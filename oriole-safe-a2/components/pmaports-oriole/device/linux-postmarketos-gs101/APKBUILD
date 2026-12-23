@@ -52,6 +52,7 @@ source="
 	0004-oriole-lab-no-ufs.patch
 	0005-scope-usb-guards.patch
 	0006-sysmmu-sleep-only.patch
+	0007-preserve-ufs-rails.patch
 "
 builddir="$srcdir/linux-gs101-$_tag"
 _bcmdhd_dir="$srcdir/bcmdhd-gs101-$_bcmdhd_ver"
@@ -114,6 +115,7 @@ package() {
 }
 
 sha512sums="
+d415a821e6b6fc3287c4ade1eeaa765031122b8449466e614408f380ce24c7fd39e026502f0877ab7bfbf1512db7003a7e45174acfd6cefb3c1861cb52f90864  0007-preserve-ufs-rails.patch
 fd4ea094c63def82538f71c20ff979cc2a03b6770605761a654ea14a22ac12de83c73abb1701b7433ebf61478684c7e7b64a3f125d16430c21216429f56dbfa0  0006-sysmmu-sleep-only.patch
 40d60ed58fb42315111b738da320fab4feeb973796615b334b1ca26f2c0115fe0b193768c96a17724a6601bcc8b52b778760f0cf528299d27e4122ff31db5ed7  0005-scope-usb-guards.patch
 9aa47eaca0e125374325059dfa71a941b59f28ec2c445b5e8661c262aefa62d05dd3331deeaa42c6287f100ef66f0db07e434012541d901066a4354fa0dedcc8  0004-oriole-lab-no-ufs.patch

@@ -1,0 +1,19 @@
+--- a/drivers/regulator/s2mps11.c
++++ b/drivers/regulator/s2mps11.c
+@@ -2336,6 +2336,16 @@
+ 		else
+ 			rdesc = &regulators[i];
+ 
++		/*
++		 * Oriole RAM diagnostics: keep the two dedicated UFS supplies
++		 * as inherited. Registering them would apply constraints and
++		 * reselect external control even without a UFS consumer.
++		 */
++		if (!IS_ENABLED(CONFIG_SCSI_UFSHCD) &&
++		    s2mps11->dev_type == S2MPG11 &&
++		    (rdesc->id == S2MPG11_BUCKD || rdesc->id == S2MPG11_LDO8))
++			continue;
++
+ 		regulator = devm_regulator_register(&pdev->dev,
+ 						    rdesc, &config);
+ 		if (IS_ERR(regulator))
