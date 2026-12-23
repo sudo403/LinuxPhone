@@ -1,0 +1,299 @@
+From 18f0aa03192d7c9f431496f1fcb967d93663e269 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 00:00:00 +0000
+Subject: [PATCH 222/262] =?UTF-8?q?local:=20Kernel=20r272=20(Abbruch-Merke?=
+ =?UTF-8?q?r=20im=20Probe,=20DECON-Stopp=20nach=20Rettung=20im=20Flush)=20?=
+ =?UTF-8?q?=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0157-gs101-nscode-decon-rettung.patch     | 243 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 246 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0157-gs101-nscode-decon-rettung.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0157-gs101-nscode-decon-rettung.patch b/device/testing/linux-postmarketos-gs101/0157-gs101-nscode-decon-rettung.patch
+new file mode 100644
+index 0000000000..26b1b48f87
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0157-gs101-nscode-decon-rettung.patch
+@@ -0,0 +1,243 @@
++From ee01c43575c84134c54f8b744cc26bd68c0b022f Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Wed, 25 Nov 2026 18:28:26 +0100
++Subject: [PATCH 1/2] soc: samsung: exynos-pmu: gs101 Abbruch-Merker im Probe
++ abbilden wie Android
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Androids exynos_cpupm_probe bildet die EL3-Seite mit den Kernzuständen
++(nscode_base, 0xBFFFF000) fest ab; exit_power_mode unterscheidet damit
++exit_sicd vom Abbruch (earlywkup_sicd, CANCEL_FLAG). Im Port ging das nur
++über den Parameter gs101_nscode_probe, der auf der Kernel-Zeile nicht
++sicher ist (ioremap vor der Speicherverwaltung). Die Seite ist am Gerät als
++lesbar belegt (r271, alle Kernzustände 0x0). Jetzt im PMU-Probe
++(gs101_betrieb_init) abgebildet, vor dem ersten SICD; der Parameter
++meldet weiter die Kernzustände.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/soc/samsung/exynos-pmu.c | 43 +++++++++++++++++++++++---------
++ 1 file changed, 31 insertions(+), 12 deletions(-)
++
++diff --git a/drivers/soc/samsung/exynos-pmu.c b/drivers/soc/samsung/exynos-pmu.c
++index cef231de1..b64bda4ac 100644
++--- a/drivers/soc/samsung/exynos-pmu.c
+++++ b/drivers/soc/samsung/exynos-pmu.c
++@@ -663,9 +663,10 @@ static bool gs101_sicd_betrieb;
++ /*
++  * Schritt 4 des Plans: Abbruch-Merker der EL3-Seite wie Androids nscode_base
++  * (exynos-cpupm.c: ioremap(0xBFFFF000), Kernzustand +0x2C + 4 * cpu, Bit 5 =
++- * CANCEL_FLAG). Erst nach der Probe über gs101_nscode_probe genutzt und nur,
++- * wenn die Seite nicht im Linux-RAM liegt. Ohne Merker gilt jeder Austritt als
++- * Abbruch und läuft über earlywkup_sicd (Obermenge von exit_sicd, wie im s2idle).
+++ * CANCEL_FLAG). Wie Android im PMU-Probe abgebildet (gs101_betrieb_init, ab
+++ * r272), nur wenn die Seite nicht im Linux-RAM liegt. Ohne Merker gilt jeder
+++ * Austritt als Abbruch und läuft über earlywkup_sicd (Obermenge von exit_sicd,
+++ * wie im s2idle).
++  */
++ #define GS101_NSCODE_BASE		0xBFFFF000
++ #define GS101_NSCODE_CPU_STATE(cpu)	(0x2C + 4 * (cpu))
++@@ -1149,19 +1150,19 @@ module_param_cb(gs101_sicd_betrieb, &gs101_sicd_betrieb_ops, &gs101_sicd_betrieb
++ MODULE_PARM_DESC(gs101_sicd_betrieb,
++ 		 "gs101 SICD im Betrieb wirklich betreten wie Android (nur mit gs101_cpd_betrieb=6)");
++ 
++-/* Schritt 4: Seite des Abbruch-Merkers einmal prüfen und abbilden (schreiben: 1) */
++-static int gs101_nscode_probe_set(const char *val, const struct kernel_param *kp)
+++/*
+++ * Seite des Abbruch-Merkers abbilden wie Androids exynos_cpupm_probe
+++ * (ioremap(NSCODE_BASE, SZ_4K)). Seit r272 im PMU-Probe (gs101_betrieb_init);
+++ * am Gerät belegt lesbar (r271: alle Kernzustände 0x0). Unter
+++ * gs101_betrieb_mutex.
+++ */
+++static int gs101_nscode_abbilden(bool melden)
++ {
++ 	void __iomem *p;
++ 	unsigned int cpu;
++-	bool an;
++ 	int ret;
++ 
++-	ret = kstrtobool(val, &an);
++-	if (ret || !an)
++-		return ret;
++-
++-	mutex_lock(&gs101_betrieb_mutex);
+++	lockdep_assert_held(&gs101_betrieb_mutex);
++ 	if (gs101_nscode) {
++ 		ret = 0;
++ 	} else if (region_intersects(GS101_NSCODE_BASE, SZ_4K, IORESOURCE_SYSTEM_RAM,
++@@ -1174,13 +1175,28 @@ static int gs101_nscode_probe_set(const char *val, const struct kernel_param *kp
++ 		if (!p) {
++ 			ret = -ENOMEM;
++ 		} else {
++-			for (cpu = 0; cpu < 8; cpu++)
+++			for (cpu = 0; melden && cpu < 8; cpu++)
++ 				pr_info("exynos-pmu: nscode CPU%u-Zustand %#010x\n", cpu,
++ 					readl_relaxed(p + GS101_NSCODE_CPU_STATE(cpu)));
++ 			WRITE_ONCE(gs101_nscode, p);
++ 			ret = 0;
++ 		}
++ 	}
+++	return ret;
+++}
+++
+++/* Schreiben 1: abbilden (falls noch nicht) und die Kernzustände melden */
+++static int gs101_nscode_probe_set(const char *val, const struct kernel_param *kp)
+++{
+++	bool an;
+++	int ret;
+++
+++	ret = kstrtobool(val, &an);
+++	if (ret || !an)
+++		return ret;
+++
+++	mutex_lock(&gs101_betrieb_mutex);
+++	ret = gs101_nscode_abbilden(true);
++ 	mutex_unlock(&gs101_betrieb_mutex);
++ 
++ 	return ret;
++@@ -1289,6 +1305,9 @@ static void gs101_betrieb_init(void)
++ 
++ 	/* Schalter von der Kernel-Zeile übernehmen */
++ 	mutex_lock(&gs101_betrieb_mutex);
+++	/* Abbruch-Merker wie Android im Probe abbilden (vor dem ersten SICD) */
+++	if (gs101_nscode_abbilden(false))
+++		pr_warn("exynos-pmu: Abbruch-Merker nicht abgebildet – SICD-Austritt immer über earlywkup_sicd\n");
++ 	gs101_betrieb_bereit = true;
++ 	gs101_betrieb_anwenden();
++ 	mutex_unlock(&gs101_betrieb_mutex);
++-- 
++2.56.1
++
++
++From 92299738ea440a62b3553d3f44db1e5face8f3e5 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Wed, 25 Nov 2026 18:30:04 +0100
++Subject: [PATCH 2/2] drm/gs101: DECON-Stopp nach gescheiterter Rettung im
++ Flush nachholen
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Befund r269 (ULPS-Probe, logbuch 2026-11-25 17:05): Nach einer
++DSIM-Störung stoppte die Rettung (Aus/An) zuerst den DSIM (Encoder vor
++CRTC). Das halbe Bild am DECON kam nicht mehr los, Per-Frame- und
++Sofort-Stopp scheiterten, der DECON blieb „aus-ohne-reset“. Auch der
++erneute Sofort-Stopp im Einschalten scheiterte, weil der CRTC vor dem
++Encoder eingeschaltet wird und der DSIM da noch steht – 63× „kein
++Start“, kein Bild bis zum nächsten Display aus.
++
++Im Flush desselben Commits läuft der DSIM wieder. Steht der DECON dort
++noch in „aus-ohne-reset“ (Domäne gehalten), wird Sofort-Stopp, Reset,
++Init und IRQ-Einrichtung wie im Einschalten nachgeholt (eigene Funktion
++gs101_decon_einrichten); gestartet wird danach wie gewohnt. Der Flush
++läuft nur bei aktivem CRTC (DRM_PLANE_COMMIT_ACTIVE_ONLY). Zähler in
++debugfs decon („im Flush nachgeholt“). Android hat dieselbe CAL-Folge
++(decon_reg_stop ohne Reset nach gescheitertem Sofort-Stopp), stoppt aber
++den CRTC vor dem Encoder.
++
++KUnit 42/42, W=1 sauber.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/gpu/drm/gs101/gs101_decon.c | 51 +++++++++++++++++++++--------
++ 1 file changed, 37 insertions(+), 14 deletions(-)
++
++diff --git a/drivers/gpu/drm/gs101/gs101_decon.c b/drivers/gpu/drm/gs101/gs101_decon.c
++index a5f3f7d0b..ff65a5ab0 100644
++--- a/drivers/gpu/drm/gs101/gs101_decon.c
+++++ b/drivers/gpu/drm/gs101/gs101_decon.c
++@@ -96,6 +96,7 @@ struct gs101_decon {
++ 	unsigned int stops;
++ 	unsigned int inst_stops;
++ 	unsigned int resets;
+++	unsigned int nachgeholt;	/* r272: Stopp nach aus-ohne-reset im Flush nachgeholt */
++ 	unsigned int init_errors;
++ 	unsigned int start_errors;
++ 	struct gs101_seq_buf init_seq;
++@@ -139,8 +140,8 @@ static int gs101_decon_show(struct seq_file *s, void *data)
++ 
++ 	seq_printf(s, "Zustand        %s\n", gs101_decon_state_name[READ_ONCE(decon->state)]);
++ 	seq_printf(s, "Inits          %u (Fehler %u)\n", decon->inits, decon->init_errors);
++-	seq_printf(s, "Stopps         %u (sofort %u, Resets %u)\n", decon->stops,
++-		   decon->inst_stops, decon->resets);
+++	seq_printf(s, "Stopps         %u (sofort %u, Resets %u, im Flush nachgeholt %u)\n",
+++		   decon->stops, decon->inst_stops, decon->resets, decon->nachgeholt);
++ 	seq_printf(s, "Starts ohne RUN %u\n", decon->start_errors);
++ 	seq_printf(s, "Domäne         %s (an %u, aus %u, pd_keep %d)\n",
++ 		   decon->pd.held ? "gehalten" : "abgegeben", decon->pd.ons,
++@@ -416,20 +417,12 @@ static int gs101_decon_power_on(struct gs101_decon *decon)
++  * nur ein stehender DECON (CAL, Review 5c). Gestartet wird erst im
++  * Commit, wenn die Ebene steht (Spec 5c 4.4).
++  */
++-static void gs101_decon_atomic_enable(struct drm_crtc *crtc,
++-				      struct drm_atomic_commit *state)
+++/* Einrichten nach gs101_decon_enable_act(); Domäne gehalten, Trigger maskiert */
+++static void gs101_decon_einrichten(struct gs101_decon *decon,
+++				   enum gs101_decon_enable_act act)
++ {
++-	struct gs101_decon *decon = to_decon(crtc);
++-	enum gs101_decon_enable_act act = gs101_decon_enable_act(decon->state);
++-	int ret;
+++	int ret = 0;
++ 
++-	/* Phase 5d.2: erst Domänen und Takte, dann der erste Registerzugriff */
++-	ret = gs101_decon_power_on(decon);
++-	if (ret) {
++-		WRITE_ONCE(decon->state, GS101_DECON_ERROR);
++-		return;
++-	}
++-	gs101_decon_set_trigger(decon, false);
++ 	if (act == GS101_DECON_ACT_STOP_RESET_INIT) {
++ 		decon->inst_stops++;
++ 		ret = gs101_decon_run(decon, &decon->inst_seq, "DECON-Stopp sofort");
++@@ -456,6 +449,22 @@ static void gs101_decon_atomic_enable(struct drm_crtc *crtc,
++ 		gs101_decon_run(decon, &decon->irq_seq, "DECON-IRQ");
++ }
++ 
+++static void gs101_decon_atomic_enable(struct drm_crtc *crtc,
+++				      struct drm_atomic_commit *state)
+++{
+++	struct gs101_decon *decon = to_decon(crtc);
+++	int ret;
+++
+++	/* Phase 5d.2: erst Domänen und Takte, dann der erste Registerzugriff */
+++	ret = gs101_decon_power_on(decon);
+++	if (ret) {
+++		WRITE_ONCE(decon->state, GS101_DECON_ERROR);
+++		return;
+++	}
+++	gs101_decon_set_trigger(decon, false);
+++	gs101_decon_einrichten(decon, gs101_decon_enable_act(decon->state));
+++}
+++
++ /*
++  * CRTC aus: nach DSIM-Stopp und Panel-unprepare. Stoppen wie
++  * decon_reg_stop (per-frame, sonst sofort), dann DECON + DSC zurücksetzen,
++@@ -556,6 +565,20 @@ static void gs101_decon_atomic_flush(struct drm_crtc *crtc,
++ 	}
++ 	spin_unlock_irq(&drm->event_lock);
++ 
+++	/*
+++	 * Rettung (r272): Scheiterte der Sofort-Stopp im Einschalten, hing
+++	 * meist noch ein halbes Bild am gestoppten DSIM (der CRTC wird vor dem
+++	 * Encoder eingeschaltet; r269, ULPS-Probe: danach 63× „kein Start“ bis
+++	 * zum nächsten Display aus). Hier im Flush läuft der DSIM wieder – den
+++	 * Stopp samt Reset und Init einmal je Commit nachholen.
+++	 */
+++	if (decon->state == GS101_DECON_OFF_NORESET && decon->pd.held) {
+++		decon->nachgeholt++;
+++		gs101_decon_einrichten(decon, GS101_DECON_ACT_STOP_RESET_INIT);
+++		dev_info_ratelimited(decon->dev, "Stopp im Flush nachgeholt: %s\n",
+++				     gs101_decon_state_name[decon->state]);
+++	}
+++
++ 	/*
++ 	 * Nach einem Reset steht RDMA_BASEADDR_Y8 auf 0, ein halb
++ 	 * eingerichteter DECON überträgt Unbekanntes: dann nicht starten
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index c7a67f2bb5..7ba70cf76c 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=271
++pkgrel=272
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -192,6 +192,7 @@ source="
+ 	0154-gs101-drm-ulps-folgen-probe.patch
+ 	0155-gs101-befunde-durchsicht.patch
+ 	0156-gs101-sicd-betrieb.patch
++	0157-gs101-nscode-decon-rettung.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -396,6 +397,7 @@ c0175bffdc619c25598fbcd1ec25d2fa8ac182786bab4ae26469b69f20f15d7cc9f993ff4ba26ec4
+ f74006a05d4fd26803b5306fa3fe4d8c28e761b7a51514ebe1dc30cdf8a5541b78e6fcb31ae90b59967f67be71a24d691c3bc2c7c03d2fb62768fbaac121269d  0154-gs101-drm-ulps-folgen-probe.patch
+ f3b2328b4cf9f8aa4de5e12a147b4b49eba001e9d9a97bda25af82d69b500aec6c079da9832b1926c19b6bfa1d74c7f479946c1b2fe07b1c09251b65c9ee2612  0155-gs101-befunde-durchsicht.patch
+ b66552481771fa44670f08ae9e7aa4341ded56a3dac475e6c3c0312ffb3c70751a83c15ce3bfd6aee21ebb94f1e58ac1d8a18a621546f845ae45861ecc607f90  0156-gs101-sicd-betrieb.patch
++109fcbbd82892f4e9f94fb7a3700c3080dcca202d86021b4922189675f407ddb7ce91c39082f88888bff3569432aeb40de808d5ad692c9644a10fba3c0bc4770  0157-gs101-nscode-decon-rettung.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

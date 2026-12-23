@@ -1,0 +1,50 @@
+From ccd00bbc0d29c3ac457b139b34e786fca6dc9c83 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20firmware-google-oriole-audio:=20r2=20?=
+ =?UTF-8?q?=E2=80=93=20Dateinamen=20cirrus/=E2=80=A6-google-oriole-{l,r}?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../testing/firmware-google-oriole-audio/APKBUILD  | 14 +++++++++++---
+ 1 file changed, 11 insertions(+), 3 deletions(-)
+
+diff --git a/device/testing/firmware-google-oriole-audio/APKBUILD b/device/testing/firmware-google-oriole-audio/APKBUILD
+index 00feefc646..a63e8485b1 100644
+--- a/device/testing/firmware-google-oriole-audio/APKBUILD
++++ b/device/testing/firmware-google-oriole-audio/APKBUILD
+@@ -4,11 +4,12 @@
+ #                        /sys/devices/platform/19000000.aoc/firmware)
+ #   cs35l41-dsp1-spk-* – CSPL-Firmware und Abstimmung der Lautsprecherverstärker
+ #                        CS35L41 (prot = Betrieb, cali = Kalibrierung, diag = Diagnose;
+-#                        R-… = Abstimmung des rechten Verstärkers, vom Mainline-Treiber
+-#                        derzeit nicht angefordert)
++#                        R-… = Abstimmung des unteren Verstärkers). Der Mainline-Treiber fragt
++#                        mit cirrus,subsystem-id „google-oriole“ (Kernel ab r303) unter
++#                        cirrus/… mit Endung -l/-r an -> Verweise
+ pkgname=firmware-google-oriole-audio
+ pkgver=20261005
+-pkgrel=1
++pkgrel=2
+ pkgdesc="AoC- und CS35L41-Lautsprecher-Firmware des Pixel 6 (Stock, privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+@@ -33,6 +34,13 @@ package() {
+ 	for f in $source; do
+ 		install -Dm644 "$srcdir/$f" "$pkgdir/usr/lib/firmware/$f"
+ 	done
++	local v z="$pkgdir"/usr/lib/firmware/cirrus
++	mkdir -p "$z"
++	for v in prot cali diag; do
++		ln -s ../cs35l41-dsp1-spk-$v.wmfw "$z"/cs35l41-dsp1-spk-$v-google-oriole.wmfw
++		ln -s ../cs35l41-dsp1-spk-$v.bin "$z"/cs35l41-dsp1-spk-$v-google-oriole-l.bin
++		ln -s ../R-cs35l41-dsp1-spk-$v.bin "$z"/cs35l41-dsp1-spk-$v-google-oriole-r.bin
++	done
+ }
+ sha512sums="
+ 5002f901a7a1b4a5f95ab680120e9db7e20b9d5376ed8f358bf5cebba6609450eebaad6a4ae14605b68cb57645f0e5704ad04f0cc5a499ecf238b81ec560673f  aoc.bin
+-- 
+2.56.1
+

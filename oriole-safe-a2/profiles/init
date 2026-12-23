@@ -1,0 +1,21 @@
+#!/bin/busybox sh
+BB=/bin/busybox
+$BB mount -t proc -o ro,nosuid,nodev,noexec proc /proc || echo "proc unavailable"
+$BB mount -t sysfs -o ro,nosuid,nodev,noexec sysfs /sys || echo "sysfs unavailable"
+echo "oriole diagnostic / RAM / no shell"
+$BB uname -r
+while true; do
+    echo "Select status, usb, display, input or uptime"
+    if ! read -r action; then
+        $BB sleep 30
+        continue
+    fi
+    case "$action" in
+        status) $BB cat /proc/meminfo ;;
+        usb) $BB ls /sys/class/udc /sys/bus/usb/devices ;;
+        display) $BB ls /sys/class/drm /sys/class/graphics ;;
+        input) $BB ls /sys/class/input ;;
+        uptime) $BB cat /proc/uptime ;;
+        *) echo "unsupported" ;;
+    esac
+done

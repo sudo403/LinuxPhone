@@ -1,0 +1,91 @@
+From 05a8f4af8dd13964302b9857a62a5bd74fa8cbbf Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: libcamera r52 mit PipeWire-Kameramodul als Unterpaket
+ pipewire-spa-libcamera (Snapshot fand keine Kamera)
+
+---
+ temp/libcamera/APKBUILD | 31 ++++++++++++++++++++++++++++++-
+ 1 file changed, 30 insertions(+), 1 deletion(-)
+
+diff --git a/temp/libcamera/APKBUILD b/temp/libcamera/APKBUILD
+index fd173087fd..628b9bc39e 100644
+--- a/temp/libcamera/APKBUILD
++++ b/temp/libcamera/APKBUILD
+@@ -4,7 +4,7 @@ maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=libcamera
+ _pkgver=0.7.2
+ pkgver=9999$_pkgver
+-pkgrel=51
++pkgrel=52
+ pkgdesc="Linux camera framework"
+ url="https://libcamera.org/"
+ arch="all"
+@@ -45,6 +45,7 @@ subpackages="
+ 	$pkgname-tools
+ 	py3-$pkgname-pyc:pyc
+ 	py3-$pkgname:py3
++	pipewire-spa-libcamera:_spa_libcamera
+ 	"
+ _tuning_files="
+ 	hi846.yaml
+@@ -62,7 +63,12 @@ _tuning_files="
+ 	"
+ # libcamera 0.7.2 with our changes, one commit each: https://github.com/Rocho-EL-Locho/libcamera-gs101
+ _gs101_tag="$_pkgver-r50"
++# PipeWire's libcamera SPA plugin is built here against this libcamera (subpackage pipewire-spa-libcamera):
++# postmarketOS ships only an empty placeholder of that package, and Alpine's is built against Alpine's libcamera.
++# Keep _pw_ver at the PipeWire version on the phone.
++_pw_ver=1.6.12
+ source="libcamera-gs101-$_gs101_tag.tar.gz::https://github.com/Rocho-EL-Locho/libcamera-gs101/archive/refs/tags/v$_gs101_tag.tar.gz
++	pipewire-$_pw_ver.tar.gz::https://gitlab.freedesktop.org/PipeWire/pipewire/-/archive/$_pw_ver/pipewire-$_pw_ver.tar.gz
+ 	qcam.desktop
+ 	$_tuning_files
+ 	"
+@@ -95,6 +101,20 @@ build() {
+ 		-Ddocumentation=disabled \
+ 		. output
+ 	meson compile -C output
++
++	# PipeWire's libcamera SPA plugin (four source files, PipeWire's header-only spa API, this libcamera)
++	local pw="$srcdir/pipewire-$_pw_ver" o="$builddir/output/spa-libcamera" f
++	local inc="-D_GNU_SOURCE -I$pw/spa/include -I$builddir/include -I$builddir/output/include"
++	mkdir -p "$o"
++	for f in libcamera-manager libcamera-device libcamera-source; do
++		${CXX:-c++} $CXXFLAGS -std=c++20 -fPIC -fvisibility=hidden $inc \
++			-c "$pw/spa/plugins/libcamera/$f.cpp" -o "$o/$f.o"
++	done
++	${CC:-cc} $CFLAGS -std=gnu11 -fPIC -fvisibility=hidden $inc \
++		-c "$pw/spa/plugins/libcamera/libcamera.c" -o "$o/libcamera.o"
++	${CXX:-c++} $LDFLAGS -shared -Wl,-z,defs -o "$o/libspa-libcamera.so" "$o"/*.o \
++		-L"$builddir/output/src/libcamera" -L"$builddir/output/src/libcamera/base" \
++		-lcamera -lcamera-base -lpthread
+ }
+ 
+ check() {
+@@ -137,6 +157,14 @@ ipa() {
+ 	done
+ }
+ 
++_spa_libcamera() {
++	pkgdesc="PipeWire libcamera SPA plugin, built against libcamera-gs101 (Pixel 6)"
++	depends="pipewire"
++	install -Dm755 "$builddir"/output/spa-libcamera/libspa-libcamera.so \
++		"$subpkgdir"/usr/lib/spa-0.2/libcamera/libspa-libcamera.so
++	strip "$subpkgdir"/usr/lib/spa-0.2/libcamera/libspa-libcamera.so
++}
++
+ qcam() {
+ 	depends=""
+ 	amove usr/bin/qcam
+@@ -177,6 +205,7 @@ py3() {
+ 
+ sha512sums="
+ fea61d912e12b3896885aab532ac27a707f80015ceb9be7f70a46410c43945567d3935659b3021a04390ba5b64902c6a2eac05e355d6400d25fe3fbc327f8df3  libcamera-gs101-0.7.2-r50.tar.gz
++4dc757e8d7538f5d7845f85ba2267943c849f4acec4af049127f2f690b0a97b6c81802277782d548b9143511b4b24732e61bcdd867d0fc10fe7196b8eb999533  pipewire-1.6.12.tar.gz
+ 22167a4eceb6d1b40b0b7c45fdf116c71684f5340de7f767535cb8e160ad9d2ae0f00cb3d461f73a344520a48a4641cf46226841d78bee06bfbfd2a91337f754  qcam.desktop
+ 2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+ 183a61fca9b8fbc7c009c89536b5d6bf8c118ce5596d1ef7e433a699c62ed1fac327f4548d2d7f5248ff342f33d61f0c52c83128839bd68c2992be55c4e28944  imx355.yaml
+-- 
+2.56.1
+

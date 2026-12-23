@@ -1,0 +1,58 @@
+From 85c06d2ed8b63bc0113310c17b1ca0ea14824440 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 00:00:00 +0000
+Subject: [PATCH 190/262] =?UTF-8?q?local:=20Ger=C3=A4t=20r30=20=E2=80=93?=
+ =?UTF-8?q?=20Schlaf-Hook=20wartet=20wie=20Androids=20libsuspend,=20bis=20?=
+ =?UTF-8?q?keine=20Weckquelle=20mehr=20aktiv=20ist=20(bcmdhd=20lehnte=20da?=
+ =?UTF-8?q?s=20Einschlafen=20sonst=20ab)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ device/testing/device-google-oriole/APKBUILD            | 4 ++--
+ device/testing/device-google-oriole/oriole-s2idle.sleep | 5 +++++
+ 2 files changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index ff775b31b1..b45f1fdf6c 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=29
++pkgrel=30
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -118,7 +118,7 @@ cdfa963f52c21dc4defbce6186b1a5444a825b546226596450d25325e64d84586603b0ac800567cf
+ a46641895f5a89f56cf603fcb8020fca5b9ddb0e404710bfe6bc33c18c6810d42eed6d41417b91c909211b68c418c06574a9e6dd30dd438eebd1db42535702de  90-google-oriole-suspend.conf
+ a131db05ae5d65f9cd68dcb4d809136a9af62fb5634dd936547f50ef324495aa8a5811652ef5775d221319a4b4d04665213b0fba38ae5e16d04f741b2b1874f1  90-oriole-wakeup.rules
+ 1a0da65244353dad516406885f288c176843387ab4460ca16c2574c36c42119a48c8503e807942dcd50075c618768291bf613c6be2b543f8ef61d6c5daee568b  71-oriole-haptik.rules
+-cae279ffe5ffd675386c8ce8b40f4404bb2db475bbc95921b556d9b3d52d2abac995e9b4b37aee5e4faa3deb5022663bd6549faa899d4a926e044c9c28fa0586  oriole-s2idle.sleep
++50a3de3763586f4f17d3651b35d7f1c3fa71b53fcbdfb06d27968b1491ab1468f6ae184e1134beeb34cc400c2bd40749c0047a62a7550999bc5525a32e58bc8d  oriole-s2idle.sleep
+ 9e6ff8278180579ebf0ad18b70434d5217b1dab41c7b67be40fcf0da8732619312945d3ed5aab47a91456bbe7f9ccde1cc95f7f8a41712b424e6abaa501a4132  oriole-s2idle.conf
+ 92ba55bcbc394f5a2de166849a791df26fb02c7f9fee49c7ae44be9e9b1a4155ff892674f71daf24a438e72478cd6725006b405c6861a50d8f24da24e9cc2d23  wlan-schlafmodus
+ 793220b52cee484f6be7a665000c8c3f958d227a7ade0e6fc3c17785139798abc9e7f9ec2561228c8b13ecf300e445018af48fed5b289cf716a893525dae9a46  einschlafen
+diff --git a/device/testing/device-google-oriole/oriole-s2idle.sleep b/device/testing/device-google-oriole/oriole-s2idle.sleep
+index 49020ecb59..0e2112f92e 100644
+--- a/device/testing/device-google-oriole/oriole-s2idle.sleep
++++ b/device/testing/device-google-oriole/oriole-s2idle.sleep
+@@ -46,6 +46,11 @@ pre)
+ 	elif wlan_oben; then
+ 		python3 "$schlafmodus" 1 >/dev/null 2>&1
+ 	fi
++	# Wie Androids libsuspend: erst einschlafen, wenn keine Weckquelle mehr aktiv
++	# ist. Das Lesen von wakeup_count blockiert so lange. Sonst lehnt bcmdhd das
++	# Einschlafen ab, solange wlan_rx_wake nach einem Paket noch gehalten wird
++	# (dhdpcie_pci_suspend returns -1; systemd weicht dann von deep auf s2idle aus).
++	timeout 4 cat /sys/power/wakeup_count >/dev/null 2>&1
+ 	;;
+ post)
+ 	if [ -s "$c2merker" ]; then
+-- 
+2.56.1
+

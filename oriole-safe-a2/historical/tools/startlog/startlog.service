@@ -1,0 +1,13 @@
+# Testdienst, nur für die Suche nach dem Startabbruch. Entfernen: startlog-einrichten.sh weg
+[Unit]
+Description=Test: Kernelmeldungen des Starts sofort auf die Platte
+DefaultDependencies=no
+RequiresMountsFor=/var/lib
+After=systemd-remount-fs.service
+Before=systemd-udev-trigger.service
+
+[Service]
+ExecStart=/usr/local/libexec/startlog /var/lib/startlog 40
+
+[Install]
+WantedBy=sysinit.target

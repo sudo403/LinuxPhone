@@ -1,0 +1,223 @@
+From 3deeef789b80d33611beee724ef4d3da23250724 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 00:00:00 +0000
+Subject: [PATCH 182/262] =?UTF-8?q?local:=20Kernel=20r238=20(=3D=20r237=20?=
+ =?UTF-8?q?+=20HSI0=20Schritt=204:=20PHY=20merkt=20Orientierung,=20Verbrau?=
+ =?UTF-8?q?cher=20von=20pd=5Fhsi0)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...hy-gs101-orientierung-merken-pd-hsi0.patch | 167 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 170 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0126-phy-gs101-orientierung-merken-pd-hsi0.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0126-phy-gs101-orientierung-merken-pd-hsi0.patch b/device/testing/linux-postmarketos-gs101/0126-phy-gs101-orientierung-merken-pd-hsi0.patch
+new file mode 100644
+index 0000000000..943d0a3fce
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0126-phy-gs101-orientierung-merken-pd-hsi0.patch
+@@ -0,0 +1,167 @@
++From d468720452bc56e0eeef3941db071f74e4b2cb24 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 23 Nov 2026 17:10:24 +0100
++Subject: [PATCH] phy: exynos5-usbdrd: gs101: Orientierung merken, nur bei
++ laufendem PHY schreiben, Verbraucher von pd_hsi0 (lokal)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Lokal für das Pixel 6, nicht für upstream. HSI0-Portierungsplan Schritt 4.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++---
++ arch/arm64/boot/dts/exynos/google/gs101.dtsi |  2 +
++ drivers/phy/samsung/phy-exynos5-usbdrd.c     | 68 +++++++++++++++++++-
++ 2 files changed, 67 insertions(+), 3 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++index d70835bcd..fab0f5dce 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++@@ -2148,6 +2148,8 @@ usbdrd31_phy: phy@11100000 {
++ 				 <&cmu_hsi0 CLK_GOUT_HSI0_UASC_HSI0_CTRL_PCLK>,
++ 				 <&cmu_hsi0 CLK_GOUT_HSI0_USB31DRD_I_USBDPPHY_SCL_APB_PCLK>;
++ 			clock-names = "phy", "ref", "ctrl_aclk", "ctrl_pclk", "scl_pclk";
+++			/* Lokal (S.2.3): Verbraucher der Domäne HSI0 */
+++			power-domains = <&pd_hsi0>;
++ 			#phy-cells = <1>;
++ 			samsung,pmu-syscon = <&pmu_system_controller>;
++ 
++diff --git a/drivers/phy/samsung/phy-exynos5-usbdrd.c b/drivers/phy/samsung/phy-exynos5-usbdrd.c
++index c3c9b3292..9d28e42d2 100644
++--- a/drivers/phy/samsung/phy-exynos5-usbdrd.c
+++++ b/drivers/phy/samsung/phy-exynos5-usbdrd.c
++@@ -18,6 +18,7 @@
++ #include <linux/iopoll.h>
++ #include <linux/phy/phy.h>
++ #include <linux/platform_device.h>
+++#include <linux/pm_runtime.h>
++ #include <linux/mutex.h>
++ #include <linux/mfd/syscon.h>
++ #include <linux/regmap.h>
++@@ -531,6 +532,12 @@ struct exynos5_usbdrd_phy {
++ 
++ 	struct typec_switch_dev *sw;
++ 	enum typec_orientation orientation;
+++	/*
+++	 * Lokal (Pixel 6, S.2.3): UTMI-PHY abgebaut (phy_exit). Dann darf der
+++	 * Orientierungsschalter weder Takte noch Register anfassen – die
+++	 * Energiedomäne HSI0 kann aus sein. Unter phy_mutex.
+++	 */
+++	bool utmi_aus;
++ };
++ 
++ static inline
++@@ -1560,7 +1567,12 @@ static void exynos850_usbdrd_utmi_init(struct exynos5_usbdrd_phy *phy_drd)
++ 	reg |= FIELD_PREP(LINKCTRL_BUS_FILTER_BYPASS, 0xf);
++ 	writel(reg, regs_base + EXYNOS850_DRD_LINKCTRL);
++ 
++-	if (!phy_drd->sw) {
+++	/*
+++	 * Lokal (Pixel 6, S.2.3): mit Orientierungsschalter die VBUS-Erzwingung
+++	 * aus der gemerkten Orientierung herstellen – nach einem Aus der
+++	 * Energiedomäne HSI0 überleben die Register den PHY-Abbau nicht mehr.
+++	 */
+++	if (!phy_drd->sw || phy_drd->orientation != TYPEC_ORIENTATION_NONE) {
++ 		reg = readl(regs_base + EXYNOS850_DRD_UTMI);
++ 		reg |= UTMI_FORCE_BVALID | UTMI_FORCE_VBUSVALID;
++ 		writel(reg, regs_base + EXYNOS850_DRD_UTMI);
++@@ -1568,6 +1580,15 @@ static void exynos850_usbdrd_utmi_init(struct exynos5_usbdrd_phy *phy_drd)
++ 		reg = readl(regs_base + EXYNOS850_DRD_HSP);
++ 		reg |= HSP_VBUSVLDEXT | HSP_VBUSVLDEXTSEL;
++ 		writel(reg, regs_base + EXYNOS850_DRD_HSP);
+++	} else {
+++		reg = readl(regs_base + EXYNOS850_DRD_UTMI);
+++		reg &= ~(UTMI_FORCE_VBUSVALID | UTMI_FORCE_BVALID);
+++		writel(reg, regs_base + EXYNOS850_DRD_UTMI);
+++
+++		reg = readl(regs_base + EXYNOS850_DRD_HSP);
+++		reg |= HSP_VBUSVLDEXTSEL;
+++		reg &= ~HSP_VBUSVLDEXT;
+++		writel(reg, regs_base + EXYNOS850_DRD_HSP);
++ 	}
++ 
++ 	reg = readl(regs_base + EXYNOS850_DRD_SSPPLLCTL);
++@@ -1765,7 +1786,20 @@ static int exynos5_usbdrd_gs101_phy_init(struct phy *phy)
++ 	 */
++ 	exynos5_usbdrd_phy_isol(inst, false);
++ 
++-	return exynos850_usbdrd_phy_init(phy);
+++	/*
+++	 * Ab hier schreibt der Orientierungsschalter wieder selbst; die
+++	 * UTMI-Init stellt die VBUS-Erzwingung aus dem Merker her.
+++	 */
+++	if (inst->phy_cfg->id == EXYNOS5_DRDPHY_UTMI)
+++		scoped_guard(mutex, &phy_drd->phy_mutex)
+++			phy_drd->utmi_aus = false;
+++
+++	ret = exynos850_usbdrd_phy_init(phy);
+++	if (ret && inst->phy_cfg->id == EXYNOS5_DRDPHY_UTMI)
+++		scoped_guard(mutex, &phy_drd->phy_mutex)
+++			phy_drd->utmi_aus = true;
+++
+++	return ret;
++ }
++ 
++ static int exynos5_usbdrd_gs101_phy_exit(struct phy *phy)
++@@ -1775,6 +1809,9 @@ static int exynos5_usbdrd_gs101_phy_exit(struct phy *phy)
++ 	int ret;
++ 
++ 	if (inst->phy_cfg->id == EXYNOS5_DRDPHY_UTMI) {
+++		scoped_guard(mutex, &phy_drd->phy_mutex)
+++			phy_drd->utmi_aus = true;
+++
++ 		ret = exynos850_usbdrd_phy_exit(phy);
++ 		if (ret)
++ 			return ret;
++@@ -1868,13 +1905,27 @@ static int exynos5_usbdrd_orien_sw_set(struct typec_switch_dev *sw,
++ 	struct exynos5_usbdrd_phy *phy_drd = typec_switch_get_drvdata(sw);
++ 	int ret;
++ 
+++	/*
+++	 * Lokal (Pixel 6, S.2.3): Die Orientierung immer merken; ist der PHY
+++	 * abgebaut, ohne Takt- und Registerzugriff zurück (HSI0 kann aus
+++	 * sein). Die nächste UTMI-Init stellt den Zustand aus dem Merker her.
+++	 * phy_mutex über die ganze Funktion, damit ein phy_exit nicht zwischen
+++	 * Prüfung und Schreiben fällt.
+++	 */
+++	guard(mutex)(&phy_drd->phy_mutex);
+++
+++	if (phy_drd->utmi_aus) {
+++		phy_drd->orientation = orientation;
+++		return 0;
+++	}
+++
++ 	ret = clk_bulk_prepare_enable(phy_drd->drv_data->n_clks, phy_drd->clks);
++ 	if (ret) {
++ 		dev_err(phy_drd->dev, "Failed to enable PHY clocks(s)\n");
++ 		return ret;
++ 	}
++ 
++-	scoped_guard(mutex, &phy_drd->phy_mutex) {
+++	{
++ 		void __iomem * const regs_base = phy_drd->reg_phy;
++ 		unsigned int reg;
++ 
++@@ -3042,6 +3093,17 @@ static int exynos5_usbdrd_phy_probe(struct platform_device *pdev)
++ 	if (ret)
++ 		return ret;
++ 
+++	/*
+++	 * Lokal (Pixel 6, S.2.3): mit Runtime-PM am PHY-Gerät hält der
+++	 * PHY-Kern die Energiedomäne (HSI0) von phy_power_on bis phy_power_off
+++	 * und während phy_init/phy_exit. Eigene Callbacks braucht es nicht.
+++	 */
+++	if (of_device_is_compatible(dev->of_node, "google,gs101-usb31drd-phy")) {
+++		ret = devm_pm_runtime_enable(dev);
+++		if (ret)
+++			return ret;
+++	}
+++
++ 	dev_vdbg(dev, "Creating usbdrd_phy phy\n");
++ 
++ 	for (i = 0; i < EXYNOS5_DRDPHYS_NUM; i++) {
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index aa787f3594..ef4629eb68 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=237
++pkgrel=238
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -161,6 +161,7 @@ source="
+ 	0123-pmdomain-gs101-hsi0-regler-spaet.patch
+ 	0124-dts-gs101-hsi0-ohne-supply.patch
+ 	0125-phy-gs101-link-reset-vor-init.patch
++	0126-phy-gs101-orientierung-merken-pd-hsi0.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -334,6 +335,7 @@ ed984c9c70bacde0f0a8949f1418e44c566cf54e3f119620c6325b1ef097c5ce00630ac1f4f8f9c8
+ 53aa24ea589a91900b123a746c7301250f9bf314ea967cd3dcdc6c0d2ed39963a3e326ca6c5ab796f95ce6212136338e22272f59004b1e15b9ba8f2cecf395ea  0123-pmdomain-gs101-hsi0-regler-spaet.patch
+ f006cbc9d48c01b79dde105e543ec8b85cdcfd40931e6985abfc5d7df1860613103b137803b75e1e1c41579d93db406cafb8dfbdd82b47d13759c72ee5db0de3  0124-dts-gs101-hsi0-ohne-supply.patch
+ 4a7494aed385bb8ac11c280528ace33bdfad677e57aa44c67905a30ce40e4138c4765ed327634c3bca7ef24ba899ff3daa909ba9f740889c87af82f6840f4d21  0125-phy-gs101-link-reset-vor-init.patch
++47a18acce3ffee8c7f1f528126cca8b3939527a5c0009697e9cfccdb928b079b2c4afdab7fe7eee5033937ab9a31a81182d6177cbb26332322aebd24b83825d7  0126-phy-gs101-orientierung-merken-pd-hsi0.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

@@ -1,0 +1,117 @@
+From f6d1e553256623b3ec871741560eb8cff8562d74 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 12 Nov 2026 00:00:00 +0000
+Subject: [PATCH 151/262] =?UTF-8?q?local:=20Kernel=20r196=20(=3D=20r195=20?=
+ =?UTF-8?q?+=20Regler-Kern:=20unbenutzte=20Regler=20nach=20deep=20erneut?=
+ =?UTF-8?q?=20abschalten)=20=E2=80=93=20nur=20RAM-Test,=20nicht=20flashen?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...-regulator-core-aufraeumen-nach-deep.patch | 61 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 64 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0099-regulator-core-aufraeumen-nach-deep.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0099-regulator-core-aufraeumen-nach-deep.patch b/device/testing/linux-postmarketos-gs101/0099-regulator-core-aufraeumen-nach-deep.patch
+new file mode 100644
+index 0000000000..ea4e057cea
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0099-regulator-core-aufraeumen-nach-deep.patch
+@@ -0,0 +1,61 @@
++From c36ee18336a675be191c3d10b04257a3b9f8c14d Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 12 Nov 2026 20:25:56 +0100
++Subject: [PATCH] regulator: core: unbenutzte Regler nach Suspend-to-RAM erneut
++ abschalten (S.2.3, lokal)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Nach SYS_SLEEP stehen auf gs101 LDO16M/LDO18M (vdd085/vdd18_pcie0, unter
++Linux ohne Verbraucher) wieder auf an – gemessen: S2MPG10 0x53 0x0a→0xca,
++0x55 0x2c→0xec, nur nach echtem deep, nicht nach s2idle. Beim Resume aus
++PM_SUSPEND_MEM das Aufräumen unbenutzter Regler wiederholen.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/regulator/core.c | 13 +++++++++++++
++ 1 file changed, 13 insertions(+)
++
++diff --git a/drivers/regulator/core.c b/drivers/regulator/core.c
++index 6a4008f38..d317c7f42 100644
++--- a/drivers/regulator/core.c
+++++ b/drivers/regulator/core.c
++@@ -6345,6 +6345,9 @@ static int regulator_suspend(struct device *dev)
++ 	return ret;
++ }
++ 
+++static int regulator_late_cleanup(struct device *dev, void *data);
+++static bool regulator_cleanup_done;
+++
++ static int regulator_resume(struct device *dev)
++ {
++ 	suspend_state_t state = pm_suspend_target_state;
++@@ -6352,6 +6355,15 @@ static int regulator_resume(struct device *dev)
++ 	struct regulator_state *rstate;
++ 	int ret = 0;
++ 
+++	/*
+++	 * Lokal (Pixel 6, S.2.3): Nach Suspend-to-RAM stehen PMIC-Regler,
+++	 * die das Aufräumen nach dem Booten abgeschaltet hat, wieder auf
+++	 * "an" (gs101: LDO16M/LDO18M für PCIe0). Unbenutzte Regler wie nach
+++	 * dem Booten erneut abschalten.
+++	 */
+++	if (state == PM_SUSPEND_MEM && regulator_cleanup_done)
+++		regulator_late_cleanup(dev, NULL);
+++
++ 	rstate = regulator_get_suspend_state(rdev, state);
++ 	if (rstate == NULL)
++ 		return 0;
++@@ -6873,6 +6885,7 @@ static void regulator_init_complete_work_function(struct work_struct *work)
++ 	 */
++ 	class_for_each_device(&regulator_class, NULL, NULL,
++ 			      regulator_late_cleanup);
+++	regulator_cleanup_done = true;
++ }
++ 
++ static DECLARE_DELAYED_WORK(regulator_init_complete_work,
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 45454c8fb9..f7e85d5569 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=195
++pkgrel=196
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -134,6 +134,7 @@ source="
+ 	0096-media-gs101-csis-cam-dvfs.patch
+ 	0097-pmdomain-gs101-g3d-domaene.patch
+ 	0098-panfrost-gs101-stufe-nur-an.patch
++	0099-regulator-core-aufraeumen-nach-deep.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -280,6 +281,7 @@ bccd52c96fec708448f2739b286730279c96f753a8c39076f2cc4afb2c9dfc1e7ecbb4cbb2f7ea7b
+ c53836ed86b36c9f1a026496935593fdb958d788ae231e7cf82cd7baf0b23d30fdb76784d6be3ef8700e768ac4b443cb5a24b3e219d2cec66fe87b7045d3277e  0096-media-gs101-csis-cam-dvfs.patch
+ a83fb00a072b1838aec322e6acdff7839ee5918a010f37e182ff290aab8cea009542af8da0c53f9c4461fcbd55c79b1c9babb4275be4399201be12d90fd5b6f9  0097-pmdomain-gs101-g3d-domaene.patch
+ 9a9806e143c6b1d20a9a63e8e83989228682394bfe8374097304bbe27428429b4acf7a90883780c547441d075de95cd6efdec53d06406328084fa677d1a2f4e4  0098-panfrost-gs101-stufe-nur-an.patch
++01cfc8a8c246d98b0cd63f6ab07de62bcf03a395fdf897cfbf410bf7712aac8be7ecb046035a08306202a1cb0d5a768a9127a11063e069b12e3f218f7137e441  0099-regulator-core-aufraeumen-nach-deep.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

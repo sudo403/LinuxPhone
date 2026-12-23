@@ -1,0 +1,262 @@
+From 81e2269142c8cab4fe8363b039b64cbe2f96071a Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 18 Oct 2026 00:00:00 +0000
+Subject: [PATCH 091/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20ex?=
+ =?UTF-8?q?ynos-pmu=20gs101=20=E2=80=93=20CPD/SICD=20im=20s2idle=20(Schalt?=
+ =?UTF-8?q?er=20exynos=5Fpmu.gs101=5Ftief,=20Standard=200),=20Patch=200014?=
+ =?UTF-8?q?=20erweitert=20(S.2.2),=20pkgrel=2077?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../0014-soc-exynos-pmu-s2idle.patch          | 192 +++++++++++++++++-
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 190 insertions(+), 6 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0014-soc-exynos-pmu-s2idle.patch b/device/testing/linux-postmarketos-gs101/0014-soc-exynos-pmu-s2idle.patch
+index 818ae71f74..d51cd7131e 100644
+--- a/device/testing/linux-postmarketos-gs101/0014-soc-exynos-pmu-s2idle.patch
++++ b/device/testing/linux-postmarketos-gs101/0014-soc-exynos-pmu-s2idle.patch
+@@ -4,18 +4,188 @@ Subject: [PATCH] soc: samsung: exynos-pmu: CPU_INFORM/Weck-Freigabe auch im s2id
+ Lokal für das Pixel 6, nicht für upstream.
+ 
+ diff --git a/drivers/soc/samsung/exynos-pmu.c b/drivers/soc/samsung/exynos-pmu.c
+-index efccdd63e..8ff6f3122 100644
++index efccdd63e..936c49f83 100644
+ --- a/drivers/soc/samsung/exynos-pmu.c
+ +++ b/drivers/soc/samsung/exynos-pmu.c
+-@@ -18,6 +18,7 @@
++@@ -16,8 +16,10 @@
++ #include <linux/of_platform.h>
++ #include <linux/platform_device.h>
+  #include <linux/delay.h>
+++#include <linux/moduleparam.h>
+  #include <linux/reboot.h>
+  #include <linux/regmap.h>
+ +#include <linux/suspend.h>
+  
+  #include <linux/soc/samsung/exynos-regs-pmu.h>
+  #include <linux/soc/samsung/exynos-pmu.h>
+-@@ -553,6 +554,16 @@ static int exynos_pmu_probe(struct platform_device *pdev)
++@@ -38,6 +40,11 @@ struct exynos_pmu_context {
++ 	unsigned long *in_cpuhp;
++ 	bool sys_insuspend;
++ 	bool sys_inreboot;
+++	/* Lokal (Pixel 6, S.2.2): CPD/SICD im s2idle, geschützt durch cpupm_lock */
+++	bool in_s2idle;
+++	unsigned long tief_idle;	/* CPUs im C2 (über CPU_PM_ENTER) */
+++	int tief_cpd[3];		/* CPU, die für Cluster 1/2 CPD gemeldet hat, sonst -1 */
+++	bool tief_sicd;
++ };
++ 
++ void __iomem *pmu_base_addr;
++@@ -227,6 +234,136 @@ EXPORT_SYMBOL_GPL(exynos_get_pmu_regmap_by_phandle);
++ #define CPU_INFORM_CLEAR	0
++ #define CPU_INFORM_C2		1
++ 
+++/*
+++ * Lokal (Pixel 6, S.2.2): tiefere Leerlaufstufen im s2idle wie Androids
+++ * exynos-cpupm (soc/gs, flexpmu_cal_*_gs101.h). Der letzte ruhende Kern eines
+++ * Clusters meldet CPD (Cluster 1 = CPU 4–5, Cluster 2 = CPU 6–7; Cluster 0 nie),
+++ * der letzte ruhende Kern überhaupt SICD (System Idle Clock Down) mit
+++ * Androids Weckkonfiguration. Den Rest erledigt die ACPM-Firmware.
+++ * gs101_tief: 0 = nur C2 (Mainline), 1 = + CPD, 2 = + SICD. Nur im s2idle
+++ * und nur, wenn C2 im Schlaf erlaubt ist (Hook: C2_IM_SCHLAF=an).
+++ */
+++#define CPU_INFORM_CPD		2
+++#define CPU_INFORM_SICD		3
+++#define GS101_WAKEUP_INT_EN	0x3944
+++#define GS101_WAKEUP_STAT	0x3950
+++#define GS101_WAKEUP2_STAT	0x3954
+++#define GS101_WAKEUP2_INT_EN	0x3964
+++#define GS101_SICD_WAKEUP	0x7f8f00ff	/* Android gs101-cpu.dtsi: + TIMER, nIRQOUT CPU0–7 */
+++#define GS101_SICD_WAKEUP2	0xc
+++#define GS101_GRP4_INTR_BID_UPEND	0x0408
+++#define GS101_GRP4_INTR_BID_CLEAR	0x040c
+++#define GS101_GRP27_INTR_BID_UPEND	0x1b08
+++#define GS101_GRP27_INTR_BID_CLEAR	0x1b0c
+++#define GS101_GRP31_INTR_BID_UPEND	0x1f08
+++#define GS101_GRP31_INTR_BID_CLEAR	0x1f0c
+++
+++static unsigned int gs101_tief;
+++module_param(gs101_tief, uint, 0644);
+++MODULE_PARM_DESC(gs101_tief, "gs101 im s2idle: 0 = C2, 1 = + CPD (Cluster 1/2), 2 = + SICD");
+++static unsigned int gs101_cpd_zahl, gs101_sicd_zahl;
+++module_param(gs101_cpd_zahl, uint, 0444);
+++module_param(gs101_sicd_zahl, uint, 0444);
+++
+++static int gs101_cluster(unsigned int cpu)
+++{
+++	return cpu < 4 ? 0 : cpu < 6 ? 1 : 2;
+++}
+++
+++static unsigned long gs101_cluster_maske(int cluster)
+++{
+++	return cluster == 0 ? 0x0f : cluster == 1 ? 0x30 : 0xc0;
+++}
+++
+++static void gs101_ausstehend_loeschen(unsigned int upend, unsigned int clear, u32 maske)
+++{
+++	u32 reg;
+++
+++	regmap_read(pmu_context->pmuintrgen, upend, &reg);
+++	if (reg & maske)
+++		regmap_write(pmu_context->pmuintrgen, clear, reg & maske);
+++}
+++
+++/* CPU_PM_ENTER im s2idle, nach dem C2-Hinweis; IRQs aus, cpupm_lock gehalten */
+++static void gs101_tief_enter(unsigned int cpu)
+++	__must_hold(&pmu_context->cpupm_lock)
+++{
+++	struct exynos_pmu_context *c = pmu_context;
+++	unsigned long online = cpumask_bits(cpu_online_mask)[0] & 0xff;
+++	int cl = gs101_cluster(cpu), i;
+++	unsigned int hinweis = 0;
+++	bool cluster_ruhig = true;
+++
+++	__set_bit(cpu, &c->tief_idle);
+++
+++	/* CPD: alle Online-Kerne des Clusters ruhen, noch niemand hat gemeldet */
+++	if (cl && c->tief_cpd[cl] < 0 &&
+++	    !(online & gs101_cluster_maske(cl) & ~c->tief_idle)) {
+++		c->tief_cpd[cl] = cpu;
+++		hinweis = CPU_INFORM_CPD;
+++		gs101_cpd_zahl++;
+++	}
+++
+++	/* SICD: alle Online-Kerne ruhen, Cluster 1/2 aus (gemeldet oder ohne Online-Kerne) */
+++	for (i = 1; i <= 2; i++)
+++		if ((online & gs101_cluster_maske(i)) && c->tief_cpd[i] < 0)
+++			cluster_ruhig = false;
+++	if (gs101_tief >= 2 && !c->tief_sicd && cluster_ruhig && !(online & ~c->tief_idle)) {
+++		regmap_write(c->pmureg, GS101_WAKEUP_STAT, 0);
+++		regmap_write(c->pmureg, GS101_WAKEUP_INT_EN, GS101_SICD_WAKEUP);
+++		regmap_write(c->pmureg, GS101_WAKEUP2_STAT, 0);
+++		regmap_write(c->pmureg, GS101_WAKEUP2_INT_EN, GS101_SICD_WAKEUP2);
+++		c->tief_sicd = true;
+++		hinweis = CPU_INFORM_SICD;
+++		gs101_sicd_zahl++;
+++	}
+++
+++	if (hinweis)
+++		regmap_write(c->pmureg, GS101_CPU_INFORM(smp_processor_id()), hinweis);
+++}
+++
+++/*
+++ * CPU_PM_EXIT, vor dem Löschen des Hinweises; IRQs aus, cpupm_lock gehalten.
+++ * Der erste aufwachende Kern räumt SICD auf – immer wie Androids
+++ * earlywkup_sicd (Obermenge von exit_sicd), so bleibt der Abbruch-Merker der
+++ * EL3-Seite 0xBFFFF000 ungelesen.
+++ */
+++static void gs101_tief_exit(unsigned int cpu)
+++	__must_hold(&pmu_context->cpupm_lock)
+++{
+++	struct exynos_pmu_context *c = pmu_context;
+++	int cl = gs101_cluster(cpu);
+++
+++	if (!__test_and_clear_bit(cpu, &c->tief_idle))
+++		return;
+++	if (c->tief_sicd) {
+++		regmap_write(c->pmureg, GS101_WAKEUP_INT_EN, 0);
+++		regmap_write(c->pmureg, GS101_WAKEUP2_INT_EN, 0);
+++		gs101_ausstehend_loeschen(GS101_GRP27_INTR_BID_UPEND, GS101_GRP27_INTR_BID_CLEAR, ~0U);
+++		gs101_ausstehend_loeschen(GS101_GRP31_INTR_BID_UPEND, GS101_GRP31_INTR_BID_CLEAR, ~0U);
+++		regmap_update_bits(c->pmureg, GS101_SYSTEM_CTRL, BIT(14), 0);
+++		gs101_ausstehend_loeschen(GS101_GRP4_INTR_BID_UPEND, GS101_GRP4_INTR_BID_CLEAR, BIT(0));
+++		c->tief_sicd = false;
+++	}
+++	/* Meldung nur durch den meldenden Kern selbst zurücknehmen (kein Doppel-CPD) */
+++	if (cl && c->tief_cpd[cl] == cpu)
+++		c->tief_cpd[cl] = -1;
+++}
+++
+++static void gs101_tief_reset(void)
+++	__must_hold(&pmu_context->cpupm_lock)
+++{
+++	struct exynos_pmu_context *c = pmu_context;
+++
+++	c->tief_idle = 0;
+++	c->tief_cpd[0] = c->tief_cpd[1] = c->tief_cpd[2] = -1;
+++	if (c->tief_sicd) {
+++		regmap_write(c->pmureg, GS101_WAKEUP_INT_EN, 0);
+++		regmap_write(c->pmureg, GS101_WAKEUP2_INT_EN, 0);
+++		c->tief_sicd = false;
+++	}
+++}
+++
++ /*
++  * __gs101_cpu_pmu_ prefix functions are common code shared by CPU PM notifiers
++  * (CPUIdle) and CPU hotplug callbacks. Functions should be called with IRQs
++@@ -268,6 +405,8 @@ static int gs101_cpu_pmu_online(void)
++ 	}
++ 
++ 	cpu = smp_processor_id();
+++	if (pmu_context->in_s2idle)
+++		gs101_tief_exit(cpu);
++ 	__gs101_cpu_pmu_online(cpu);
++ 	raw_spin_unlock(&pmu_context->cpupm_lock);
++ 
++@@ -339,6 +478,8 @@ static int gs101_cpu_pmu_offline(void)
++ 	}
++ 
++ 	__gs101_cpu_pmu_offline(cpu);
+++	if (pmu_context->in_s2idle && gs101_tief)
+++		gs101_tief_enter(cpu);
++ 	raw_spin_unlock(&pmu_context->cpupm_lock);
++ 
++ 	return NOTIFY_OK;
++@@ -553,6 +694,21 @@ static int exynos_pmu_probe(struct platform_device *pdev)
+  
+  static int exynos_cpupm_suspend_noirq(struct device *dev)
+  {
+@@ -26,9 +196,23 @@ index efccdd63e..8ff6f3122 100644
+ +	 * (zufälliger Hänger, ~1 von 5 Schläfen). Nur Plattform-Suspend
+ +	 * (deep, CPUs per Hotplug aus) übergibt an ACPM.
+ +	 */
+-+	if (pm_suspend_target_state == PM_SUSPEND_TO_IDLE)
+++	if (pm_suspend_target_state == PM_SUSPEND_TO_IDLE) {
+++		raw_spin_lock(&pmu_context->cpupm_lock);
+++		gs101_tief_reset();
+++		pmu_context->in_s2idle = true;
+++		raw_spin_unlock(&pmu_context->cpupm_lock);
+ +		return 0;
+++	}
+ +
+  	raw_spin_lock(&pmu_context->cpupm_lock);
+  	pmu_context->sys_insuspend = true;
+  	raw_spin_unlock(&pmu_context->cpupm_lock);
++@@ -563,6 +719,8 @@ static int exynos_cpupm_resume_noirq(struct device *dev)
++ {
++ 	raw_spin_lock(&pmu_context->cpupm_lock);
++ 	pmu_context->sys_insuspend = false;
+++	pmu_context->in_s2idle = false;
+++	gs101_tief_reset();
++ 	raw_spin_unlock(&pmu_context->cpupm_lock);
++ 	return 0;
++ }
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 0379327ed0..e9827c3182 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=76
++pkgrel=77
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -117,7 +117,7 @@ a8d696afcb204c8459371b861b88d560484996a9db1fd4536c68be18dcc984b93e28044e42eb5679
+ c07f22c68ea08793f175986eba7406b4235aca91f6665afbe8481d74acbbedd411cc7c05bf9fa5c5e6d90acb8e605632465822b10618b424f6944b07eb2e52d8  0011-pci-gs101.patch
+ 7df42935288b09fdee7f83569e568da89e1a1704df429a2501c6caa40e06908d25acffad92fcc89c1286727aac15b2657f61fc63392104bd0d350818c455605b  0012-bluetooth-bcm4389.patch
+ 7fa9c972ad06d3249839561603c3214560f8bc081f8bd8fc0943994dc5610b69e4b8f9f3338aee672167fbc7e6bc3ec41c3ef686d708be14803b31c34ceadd27  0013-gps-bcm47765.patch
+-32ab0ba95e406c2c11079e2dfa51cb67ec10d8c4983a98c5572dbb93759a6ee765760d3283cc1202889aa8f466deb2fb3176c910a6868a45b4a888e36407db0a  0014-soc-exynos-pmu-s2idle.patch
++ff66c51944f97d20d2aa65186af8d994529695cdd738d215e629723fcccf1f718f2cfd748ec6b7f771f5cf5d79bdd5397f55e4359cc85501714fd61cb49e7372  0014-soc-exynos-pmu-s2idle.patch
+ 8f2663d45fb2675ee079303727b6c1e4b20ca593a966488626ba57bdf6f1c592f855c769f0c32413822a5d28bbe83d2a7e4afc09ac8e34b999a4ff623a12781e  0015-rtc-s5m-s2mpg10-udr.patch
+ c5f2ba6bf3eca0b2dac2eee3ebc72d186f19a3e7ee859131eb63f97e18d4bc67eb8fad408956b5d88d9a5210069c941d318aeeaf6ba17a5bdd04ac992018092b  0016-pinctrl-gs101-s2idle-filter.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+-- 
+2.56.1
+

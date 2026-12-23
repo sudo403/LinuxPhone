@@ -1,0 +1,310 @@
+From 3f967bdfccfdcf807e294b3bb3df2721f627de35 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH 290/293] local: modem-google-oriole r9, device-google-oriole
+ r61: Temperaturanfragen des Modems beantworten, kein LLMNR
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../90-oriole-resolved.conf                   |   4 +
+ device/testing/device-google-oriole/APKBUILD  |   5 +-
+ device/testing/modem-google-oriole/APKBUILD   |   4 +-
+ .../testing/modem-google-oriole/oriole-modem  | 145 +++++++++++++++---
+ 4 files changed, 130 insertions(+), 28 deletions(-)
+ create mode 100644 device/testing/device-google-oriole/90-oriole-resolved.conf
+
+diff --git a/device/testing/device-google-oriole/90-oriole-resolved.conf b/device/testing/device-google-oriole/90-oriole-resolved.conf
+new file mode 100644
+index 0000000000..5350aa9967
+--- /dev/null
++++ b/device/testing/device-google-oriole/90-oriole-resolved.conf
+@@ -0,0 +1,4 @@
++# LLMNR gibt es unter Android nicht. systemd-resolved ruft damit nach jedem Aufwachen den eigenen Namen ins Netz, auch ins
++# Mobilfunknetz, und hält das Handy dafür rund 3 s wach.
++[Resolve]
++LLMNR=no
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index da7ad62cc6..2002555570 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=60
++pkgrel=61
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -78,6 +78,7 @@ source="
+ 	oriole-zeit
+ 	oriole-zeit.service
+ 	oriole-zeit.timer
++	90-oriole-resolved.conf
+ "
+ 
+ build() {
+@@ -175,6 +176,7 @@ package() {
+ 	install -Dm755 "$srcdir"/oriole-zeit "$pkgdir"/usr/lib/oriole/oriole-zeit
+ 	install -Dm644 "$srcdir"/oriole-zeit.service "$pkgdir"/usr/lib/systemd/system/oriole-zeit.service
+ 	install -Dm644 "$srcdir"/oriole-zeit.timer "$pkgdir"/usr/lib/systemd/system/oriole-zeit.timer
++	install -Dm644 "$srcdir"/90-oriole-resolved.conf "$pkgdir"/usr/lib/systemd/resolved.conf.d/90-oriole.conf
+ 	mkdir -p "$pkgdir"/usr/lib/systemd/system/timers.target.wants
+ 	ln -s ../oriole-zeit.timer "$pkgdir"/usr/lib/systemd/system/timers.target.wants/oriole-zeit.timer
+ }
+@@ -254,4 +256,5 @@ b31cd0445f3fac8529d910974441c8575228247aac196a5869f7de10030ea6a800d58e0be3c962d3
+ d2d6f6766004c2687629e16f4bfd38989482533e1f1e18841dca9ce1895392efde3e10355f8a78382f65441fb7568b74964eb4282d205f23744cf056fce56ad5  oriole-zeit
+ 9a4b81325ae30866dc0d835949cfb9643a59ecaa7893cd98651ad293f931712a5b4f21162bacbee0ad2f63ef1ff5cfd0f87844b4be02076a98549b43fe181878  oriole-zeit.service
+ 73d2d330d582661d679351b10e8ade2dd9dec3e6bcd19e56dbc6ec7b66a3fc88f875b094e865abc644d2d92b879e429fd5b151db1a18b799664008b991da474f  oriole-zeit.timer
++a1bb9dc017bcac141c3d0ef0ed90df2bb6411c85786a6f5881f32f1b1c10633f2f84cfc4fb3e8d751487d16bf5fed09b636f4ce5fa0e7d75c36c9d4697ce0750  90-oriole-resolved.conf
+ "
+diff --git a/device/testing/modem-google-oriole/APKBUILD b/device/testing/modem-google-oriole/APKBUILD
+index b6dd3e3a1b..54d66775c8 100644
+--- a/device/testing/modem-google-oriole/APKBUILD
++++ b/device/testing/modem-google-oriole/APKBUILD
+@@ -3,7 +3,7 @@
+ # Quelle: tools/modem/ und scripts/export-modem.sh im Pixel6-Repo.
+ pkgname=modem-google-oriole
+ pkgver=1
+-pkgrel=8
++pkgrel=9
+ pkgdesc="Modem des Pixel 6: Telefonnetz, mobiles Internet, SMS und Anrufe (privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+@@ -67,7 +67,7 @@ package() {
+ sha512sums="
+ 124e2f5b73dc87d0b6e9d1476911217d8e6e1bb129b422c33bcfbf58277e8c1684ab242b07fdba8f605711a06fbf120c758057d38663cfb4e2166a44e5e12d98  android-modem-root.tar.gz
+ eea7716f6c442e6313eeaa8ecb99f3d8755b95895c4e1b10ca6c4734962e27bed85ecd2a8d7832f9196c21624bd21ea0d302adf770fb6ab159a82ce9273ac029  props.vorgabe
+-64554aa7c528b7f1671082dae7879326ae892f402cc989ef63f0c154998e83a6eef1a1a5b8b612af8a41349446f7c3b568f374781577a36cf0e75928495092c5  oriole-modem
++8e01eef28c2e8696962492d69f082423874875188de1f33334443194b2af354db2f075a12b95e5caf9f20bf8bf0997b8ce633884fb0884e50c4797d334693007  oriole-modem
+ 7e9ad5afcec43da61b90fd0524c084b90c9809280dbcc9e63045fdd66b01c965915201bd172665014c5b6c503e8c790a11426f29ddaa6c81ff3e9ddef2ce6ef9  oriole-callaudio
+ 914dbc6079065a1432d54adfdd1abae8f7659e09f76681acf149855d77b5a0b35a881539f3235e52803b98af7109ce2d1a804a2cee26bf89fcff8e63de0128a1  oriole-ohr
+ 9d22314062e4a8ca2c70cbfb767eea15eb764f9f6b4a19228f7fb809df7a4381ee690f898ceca6599c2af3ba53c3b9fb1a24d4d0ee4a163f5247dae22cfb8cdf  gespraech.py
+diff --git a/device/testing/modem-google-oriole/oriole-modem b/device/testing/modem-google-oriole/oriole-modem
+index b13c21a2b5..1de68d874c 100644
+--- a/device/testing/modem-google-oriole/oriole-modem
++++ b/device/testing/modem-google-oriole/oriole-modem
+@@ -35,6 +35,8 @@ from gi.repository import Gio, GLib, GLibUnix  # noqa: E402
+ 
+ KANAL = os.environ.get("MODEM_KANAL", "/dev/umts_ipc0")
+ AT_KANAL = os.environ.get("MODEM_AT", "/dev/umts_router")
++OEM_KANAL = os.environ.get("MODEM_OEM", "/dev/oem_ipc1")
++DISPLAY = os.environ.get("MODEM_DISPLAY", "/sys/class/drm/card*-DSI-1/dpms")
+ STAND = os.environ.get("MODEM_STAND", "/sys/devices/platform/cpif/modem_state")
+ ORDNER = os.environ.get("MODEM_SMS", "/var/lib/modem/sms")
+ MERKER = os.environ.get("MODEM_MERKER", "/var/lib/modem/dienst.json")
+@@ -179,6 +181,73 @@ class Kanal:
+         self.offen.clear()
+ 
+ 
++def signal_lesen(g):
++    """Angaben zu 0x0900 und 0x0906 → (Güte, neu), LTE-Werte, GSM-Werte"""
++    q, lte, gsm = (0, True), {}, {}
++    if len(g) >= 198:
++        maske = struct.unpack_from("<H", g)[0]
++        w = struct.unpack_from("<49i", g, 2)
++        if maske & 4 and 30 <= abs(w[16]) <= 160:
++            rsrp = -abs(w[16])
++            q = (guete(rsrp=rsrp), True)
++            lte = {"rsrp": GLib.Variant("d", rsrp)}
++            if 0 < abs(w[17]) < 40:
++                lte["rsrq"] = GLib.Variant("d", -abs(w[17]))
++        elif maske & 1 and 0 <= w[0] <= 31:
++            q = (guete(rssi=w[0]), True)
++            gsm = {"rssi": GLib.Variant("d", -113 + 2 * w[0])}
++    return q, lte, gsm
++
++
++class Nebenkanal:
++    """Anfragen des Modems an Androids shared_modem_platform (/dev/oem_ipc1, Protokoll ModemSvcMessage, protobuf).
++
++    Das Modem meldet seine Temperatur als Anfrage. Ohne Antwort wiederholt es sie alle 10 s, solange der Funk wach ist, und
++    weckt damit jedes Mal das schlafende Handy, das den Funk wieder weckt (2026-12-17). Eine Antwort beendet das."""
++    TEMPERATUR = b"\x08\x01\x15\x0a\0\0\0\x1d"       # Art 1 = Anfrage, Nummer 10, danach 4 Byte Kennzahl
++
++    def __init__(self):
++        self.fd, self.fremd = os.open(OEM_KANAL, os.O_RDWR | os.O_NONBLOCK), set()
++        self.wache = GLibUnix.fd_add_full(GLib.PRIORITY_DEFAULT, self.fd, GLib.IOCondition.IN | GLib.IOCondition.HUP |
++                                          GLib.IOCondition.ERR, self._lesen)
++
++    def _lesen(self, fd, bedingung):
++        try:
++            b = os.read(fd, 0x10000)
++        except BlockingIOError:
++            return True
++        except OSError:
++            b = b""
++        if not b:
++            self.wache = None
++            return False
++        if b.startswith(self.TEMPERATUR) and len(b) >= 12:
++            # Art 2 = Antwort, gleiche Nummer und Kennzahl, Feld 10 mit leerer Antwort 2
++            try:
++                os.write(fd, b"\x08\x02" + b[2:12] + b"\x52\x02\x12\0")
++            except OSError as e:
++                meldung("Nebenkanal:", e)
++        elif b[:8] not in self.fremd:
++            self.fremd.add(b[:8])
++            meldung("Nebenkanal: unbekannte Meldung %s, %d Byte" % (b[:7].hex(), len(b)))
++        return True
++
++    def zu(self):
++        if self.wache:
++            GLib.source_remove(self.wache)
++        os.close(self.fd)
++
++
++def display_aus():
++    for p in glob.glob(DISPLAY):
++        try:
++            with open(p) as f:
++                return f.read().strip() == "Off"
++        except OSError:
++            pass
++    return False
++
++
+ def at(befehl, sek=8):
+     """kurzer AT-Befehl (nur beim Start); → Antwort oder None"""
+     try:
+@@ -373,7 +442,8 @@ def verbindung_lesen(r):
+ 
+ class Dienst:
+     def __init__(self, v):
+-        self.kanal = None
++        self.kanal = self.neben = self.sperre = None
++        self.schlaeft = self.wartet_auf_display = False
+         self.angaben = {}       # SIM: netz, name, imsi, iccid
+         self.paket_da = False
+         self.eps = None         # zuletzt gesetzter Anmelde-APN
+@@ -404,8 +474,9 @@ class Dienst:
+ 
+     # ---- Schlaf ----
+     def schlaf_anmelden(self, v):
+-        """Vor dem Schlaf meldet das Modem nur noch Wichtiges (Anrufe, SMS, Verbindungsende), danach wieder alles"""
+-        self.v, self.sperre = v, None
++        """Vor dem Schlaf meldet das Modem nur noch Wichtiges (Anrufe, SMS, Verbindungsende). Alles meldet es erst wieder, wenn das
++        Display an ist, wie unter Android (DeviceStateMonitor)"""
++        self.v = v
+         v.signal_subscribe("org.freedesktop.login1", "org.freedesktop.login1.Manager", "PrepareForSleep",
+                            "/org/freedesktop/login1", None, Gio.DBusSignalFlags.NONE,
+                            lambda c, s, p, i, n, a: self.schlaf(a.unpack()[0]))
+@@ -423,17 +494,36 @@ class Dienst:
+                                       GLib.VariantType("(h)"), Gio.DBusCallFlags.NONE, -1, None, None, da)
+ 
+     def schlaf(self, geht):
++        self.schlaeft = geht
++
+         def los():
+-            if self.kanal and self.angaben:
+-                yield self.kanal.frage(0x928, struct.pack("<I", FILTER_SCHLAF if geht else FILTER_WACH), 2)
+-            if geht and self.sperre is not None:
+-                os.close(self.sperre)
+-                self.sperre = None
+-            elif not geht:
++            if geht:
++                yield from self.filtern(FILTER_SCHLAF)
++                if self.sperre is not None:
++                    os.close(self.sperre)
++                    self.sperre = None
++            else:
+                 self.sperren()
+-                self.netz_planen()
++                if not self.wartet_auf_display:
++                    self.wartet_auf_display = True
++                    if self.display_an():
++                        GLib.timeout_add(1000, self.display_an)
+         ablauf(los())
+ 
++    def filtern(self, maske):
++        if self.kanal and self.angaben:
++            yield self.kanal.frage(0x928, struct.pack("<I", maske), 2)
++
++    def display_an(self):
++        """nach dem Aufwachen: sobald das Display an ist, wieder alles melden lassen. → True: weiter warten"""
++        if self.schlaeft or not display_aus():
++            self.wartet_auf_display = False
++            if not self.schlaeft:
++                ablauf(self.filtern(FILTER_WACH))
++                self.netz_planen()
++            return False
++        return True
++
+     def merken(self):
+         with open(MERKER + ".neu", "w") as f:
+             json.dump(self.merker, f)
+@@ -455,6 +545,10 @@ class Dienst:
+                 meldung("Kanal:", e)
+                 return True
+             meldung("Modem ist da")
++            try:
++                self.neben = Nebenkanal()
++            except OSError as e:
++                meldung("Nebenkanal:", e)
+             ablauf(self.start(), lambda w, f: meldung("Start: %s" % f) if f else None)
+         return True
+ 
+@@ -464,6 +558,9 @@ class Dienst:
+         meldung("Modem ist weg")
+         k, self.kanal = self.kanal, None
+         k.zu()
++        if self.neben:
++            self.neben.zu()
++            self.neben = None
+         for p in list(self.bearer):
+             self.netz_aus(self.bearer[p]["cid"])
+             self.bus.weg(p)
+@@ -599,8 +696,13 @@ class Dienst:
+             an = b[8] == 2
+             self.bus.setzen(MODEM, "Modem", PowerState=3 if an else 2)
+             self.netz_planen()
+-        elif mid in (0x70E, 0x906):
++        elif mid == 0x70E:
+             self.netz_planen()
++        elif mid == 0x906:      # gleiche Angaben wie die Antwort auf 0x0900, kommt etwa jede Sekunde
++            if self.reg[0] in (1, 5) and MODEM in self.bus.objekte:
++                self.signal_setzen(*signal_lesen(b[8:]))
++            else:
++                self.netz_planen()
+         elif mid == 0x604:
+             self.verbindungen(b)
+         elif mid == ims.REGISTRIERT:
+@@ -696,28 +798,21 @@ class Dienst:
+                 plmn = o[:6].replace(b"#", b"\0").split(b"\0")[0].decode("latin1")
+                 name = sit.text(o[0x26:0x66]) or sit.text(o[6:0x26])
+             e, g = yield k.frage(0x900, b"", 10)
+-            if len(g) >= 198:
+-                maske = struct.unpack_from("<H", g)[0]
+-                w = struct.unpack_from("<49i", g, 2)
+-                if maske & 4 and 30 <= abs(w[16]) <= 160:
+-                    rsrp = -abs(w[16])
+-                    q = (guete(rsrp=rsrp), True)
+-                    lte = {"rsrp": GLib.Variant("d", rsrp)}
+-                    if 0 < abs(w[17]) < 40:
+-                        lte["rsrq"] = GLib.Variant("d", -abs(w[17]))
+-                elif maske & 1 and 0 <= w[0] <= 31:
+-                    q = (guete(rssi=w[0]), True)
+-                    gsm = {"rssi": GLib.Variant("d", -113 + 2 * w[0])}
++            q, lte, gsm = signal_lesen(g)
+         if self.kanal is not k:
+             return
+         self.bus.setzen(MODEM, "Modem.Modem3gpp", RegistrationState=best, OperatorCode=plmn, OperatorName=name,
+                         PacketServiceState=2 if d[0] % 10 in (1, 5) else 1)
+-        self.bus.setzen(MODEM, "Modem", AccessTechnologies=self.reg[1], SignalQuality=q)
+-        self.bus.setzen(MODEM, "Modem.Signal", Lte=lte, Gsm=gsm)
++        self.bus.setzen(MODEM, "Modem", AccessTechnologies=self.reg[1])
++        self.signal_setzen(q, lte, gsm)
+         self.zustand_rechnen()
+         if self.ims_stand == "aus" and best in (1, 5) and self.reg[1] == 1 << 14 and self.merker.get("ims", True):
+             ablauf(self.ims_start(), lambda w, f: self.ims_fehler(str(f)) if f else None)
+ 
++    def signal_setzen(self, q, lte, gsm):
++        self.bus.setzen(MODEM, "Modem", SignalQuality=q)
++        self.bus.setzen(MODEM, "Modem.Signal", Lte=lte, Gsm=gsm)
++
+     # ---- IMS ----
+     def ims_start(self):
+         """Datenverbindung → Stapel → Sprachbetrieb → Gerätekennung → Adressen; danach meldet sich das Modem selbst an"""
+-- 
+2.56.1
+

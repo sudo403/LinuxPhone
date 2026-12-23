@@ -1,0 +1,354 @@
+From bfb2cb9baa007fe59e62eec96f4fa59704036dd9 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 00:00:00 +0000
+Subject: [PATCH 189/262] =?UTF-8?q?local:=20Kernel=20r246=20(=3D=20r245=20?=
+ =?UTF-8?q?+=20HSI0=20Schritt=208:=20USB-Schienen=20schalten=20mit=20der?=
+ =?UTF-8?q?=20Dom=C3=A4ne)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0133-pmdomain-gs101-hsi0-schienen.patch   | 298 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 301 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0133-pmdomain-gs101-hsi0-schienen.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0133-pmdomain-gs101-hsi0-schienen.patch b/device/testing/linux-postmarketos-gs101/0133-pmdomain-gs101-hsi0-schienen.patch
+new file mode 100644
+index 0000000000..059d2df237
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0133-pmdomain-gs101-hsi0-schienen.patch
+@@ -0,0 +1,298 @@
++From 2f8ace12bb64a6088bb9a733d8c045d0f3bbac48 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 23 Nov 2026 20:41:29 +0100
++Subject: [PATCH] =?UTF-8?q?pmdomain/dts:=20gs101:=20USB-Schienen=20=C3=BCb?=
++ =?UTF-8?q?er=20ein=20eigenes=20Ger=C3=A4t,=20geschaltet=20mit=20der=20Dom?=
++ =?UTF-8?q?=C3=A4ne=20HSI0=20(lokal)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Lokal für das Pixel 6, nicht für upstream. HSI0-Portierungsplan Schritt 8:
++L7M–L10M nicht mehr always-on; das Gerät google,gs101-pd-hsi0-supplies
++(Gegenstück zu Androids exynos-pd-hsi0) meldet sie bei exynos-pd an, die
++Domäne schaltet sie in Androids Reihenfolge. Notschalter
++exynos_pm_domains.hsi0_schienen=0.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++---
++ .../dts/exynos/google/gs101-pixel-common.dtsi |  34 +++--
++ drivers/pmdomain/samsung/exynos-pm-domains.c  | 133 ++++++++++++------
++ 2 files changed, 116 insertions(+), 51 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++index e33338a39..a427d23b6 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++@@ -317,31 +317,33 @@ ldo7m_reg: ldo7m {
++ 				regulator-max-microvolt = <950000>;
++ 				regulator-ramp-delay = <6250>;
++ 				/*
++-				 * TODO: link to HSI power domain, without this,
++-				 * Linux hangs during USB access.
+++				 * Lokal (S.2.3): gehört zur Energiedomäne HSI0
+++				 * (pd_hsi0_schienen), an nur mit der Domäne –
+++				 * das war die fehlende Verknüpfung ("Linux hangs
+++				 * during USB access").
++ 				 */
++-				regulator-always-on;
+++				regulator-boot-on;
++ 			};
++ 
++ 			ldo8m_reg: ldo8m {
++ 				regulator-name = "vdd085_usb";
++ 				regulator-min-microvolt = <725000>;
++ 				regulator-max-microvolt = <1300000>;
++-				regulator-always-on;
+++				regulator-boot-on;
++ 			};
++ 
++ 			ldo9m_reg: ldo9m {
++ 				regulator-name = "vdd18_usb";
++ 				regulator-min-microvolt = <1600000>;
++ 				regulator-max-microvolt = <1950000>;
++-				regulator-always-on;
+++				regulator-boot-on;
++ 			};
++ 
++ 			ldo10m_reg: ldo10m {
++ 				regulator-name = "vdd33_usb";
++ 				regulator-min-microvolt = <1800000>;
++ 				regulator-max-microvolt = <3350000>;
++-				regulator-always-on;
+++				regulator-boot-on;
++ 			};
++ 
++ 			ldo11m {
++@@ -1365,9 +1367,19 @@ &aoc {
++ };
++ 
++ /*
++- * Lokal (S.2.3): Die USB-Schienen (ldo7m…ldo10m) hängen noch NICHT als
++- * *-supply an pd_hsi0: fw_devlink ließe die Domäne dann auf den PMIC warten,
++- * und CMU_HSI0 (Probe im __init-Abschnitt) käme erst nach dem Ende der
++- * Initialisierung an die Reihe – r227/r228 starteten so ohne USB. Die Regler
++- * kommen in Schritt 8 über ein eigenes Gerät wie Androids exynos-pd-hsi0.
+++ * Lokal (S.2.3): Die USB-Schienen hängen wie bei Android (sub_pd_hsi0,
+++ * "exynos-pd-hsi0") an einem eigenen Gerät und nicht als *-supply an pd_hsi0:
+++ * fw_devlink ließe die Domäne sonst auf den PMIC warten, und CMU_HSI0 (Probe
+++ * im __init-Abschnitt) käme erst nach dem Ende der Initialisierung an die
+++ * Reihe (r227/r228 starteten so ohne USB). exynos-pd schaltet sie mit der
+++ * Domäne: an vdd-hsi, vdd085, vdd18, vdd30; aus vdd085, vdd18, vdd30, vdd-hsi.
++  */
+++/ {
+++	pd_hsi0_schienen: pd-hsi0-supplies {
+++		compatible = "google,gs101-pd-hsi0-supplies";
+++		vdd-hsi-supply = <&ldo7m_reg>;
+++		vdd085-supply = <&ldo8m_reg>;
+++		vdd18-supply = <&ldo9m_reg>;
+++		vdd30-supply = <&ldo10m_reg>;
+++	};
+++};
++diff --git a/drivers/pmdomain/samsung/exynos-pm-domains.c b/drivers/pmdomain/samsung/exynos-pm-domains.c
++index daff03aa5..cd24c2792 100644
++--- a/drivers/pmdomain/samsung/exynos-pm-domains.c
+++++ b/drivers/pmdomain/samsung/exynos-pm-domains.c
++@@ -491,44 +491,29 @@ static int exynos_pd_regulator_disable(struct regulator *supply)
++ }
++ 
++ /*
++- * Die Schienen erst beim ersten Schalten holen, nicht im Probe: der PMIC
++- * erscheint spät, ein verzögerter Probe der Domäne würde CMU_HSI0 (Probe im
++- * __init-Abschnitt) hinter das Ende der Initialisierung schieben. Ist die
++- * Domäne beim Holen an, die Stimmen abgeben wie Androids exynos_pd_hsi0_probe.
+++ * gs101 HSI0: Die vier USB-Schienen (L7M vdd_hsi, L8M 0,85 V, L9M 1,8 V,
+++ * L10M 3,0 V) hängen wie bei Android nicht an der Domäne selbst, sondern an
+++ * einem eigenen Gerät (Android: "exynos-pd-hsi0", hier
+++ * "google,gs101-pd-hsi0-supplies"). Als *-supply an pd_hsi0 ließe fw_devlink
+++ * die Domäne auf den PMIC warten (r227/r228: kein USB). Das Gerät meldet die
+++ * Regler hier an; ist die Domäne dann an, gibt es die Stimmen ab wie Androids
+++ * exynos_pd_hsi0_probe ("vote on due to the regulators already turned on").
+++ * gs101_hsi0_lock schützt Anmeldung gegen An/Aus der Domäne.
++  */
++-static void exynos_pd_hsi0_holen(struct exynos_pm_domain *pd, bool ist_an)
++-{
++-	struct regulator *r[ARRAY_SIZE(pd->hsi0_reg)];
++-	int i;
+++static struct exynos_pm_domain *gs101_hsi0_pd;
+++static DEFINE_MUTEX(gs101_hsi0_lock);
++ 
++-	if (!pd->hsi0 || pd->hsi0_reg_da)
++-		return;
++-	for (i = 0; i < ARRAY_SIZE(r); i++) {
++-		r[i] = regulator_get_optional(pd->dev, gs101_hsi0_supplies[i]);
++-		if (IS_ERR(r[i])) {
++-			if (PTR_ERR(r[i]) != -ENODEV) {
++-				/* noch nicht da: später erneut versuchen */
++-				while (--i >= 0)
++-					if (r[i])
++-						regulator_put(r[i]);
++-				return;
++-			}
++-			r[i] = NULL;
++-		}
++-	}
++-	for (i = 0; i < ARRAY_SIZE(r); i++) {
++-		pd->hsi0_reg[i] = r[i];
++-		if (ist_an && r[i] && regulator_enable(r[i]))
++-			dev_warn(pd->dev, "%s nicht einschaltbar\n",
++-				 gs101_hsi0_supplies[i]);
++-	}
++-	pd->hsi0_reg_da = true;
++-}
+++/* Notschalter exynos_pm_domains.hsi0_schienen=0: Schienen nie abschalten */
+++static bool hsi0_schienen = true;
+++module_param(hsi0_schienen, bool, 0444);
++ 
++ static int exynos_pd_hsi0_regulators(struct exynos_pm_domain *pd, bool an)
++ {
++ 	int i, ret;
++ 
+++	if (!pd->hsi0_reg_da)
+++		return 0;
+++
++ 	if (an) {
++ 		for (i = 0; i < ARRAY_SIZE(pd->hsi0_reg); i++) {
++ 			ret = exynos_pd_regulator_enable(pd->hsi0_reg[i]);
++@@ -551,21 +536,25 @@ static int exynos_pd_power_on(struct generic_pm_domain *domain)
++ 	struct exynos_pm_domain *pd = to_exynos_pd(domain);
++ 	int ret;
++ 
+++	if (pd->hsi0)
+++		mutex_lock(&gs101_hsi0_lock);
+++
++ 	/* im Systemschlaf nicht abgeschaltet: nichts einzuschalten */
++ 	if (pd->hsi0_aus_uebersprungen) {
++ 		pd->hsi0_aus_uebersprungen = false;
++-		return 0;
+++		ret = 0;
+++		goto aus;
++ 	}
++ 
++ 	ret = exynos_pd_regulator_enable(pd->supply);
++ 	if (ret)
++-		return ret;
+++		goto aus;
++ 
++-	exynos_pd_hsi0_holen(pd, false);
+++	/* Android exynos_pd_power_on_pre: erst vdd_hsi, dann 0,85/1,8/3,0 V */
++ 	ret = exynos_pd_hsi0_regulators(pd, true);
++ 	if (ret) {
++ 		exynos_pd_regulator_disable(pd->supply);
++-		return ret;
+++		goto aus;
++ 	}
++ 
++ 	ret = exynos_pd_power(domain, true);
++@@ -573,7 +562,9 @@ static int exynos_pd_power_on(struct generic_pm_domain *domain)
++ 		exynos_pd_hsi0_regulators(pd, false);
++ 		exynos_pd_regulator_disable(pd->supply);
++ 	}
++-
+++aus:
+++	if (pd->hsi0)
+++		mutex_unlock(&gs101_hsi0_lock);
++ 	return ret;
++ }
++ 
++@@ -588,24 +579,84 @@ static int exynos_pd_power_off(struct generic_pm_domain *domain)
++ 	 * Kabel: dann melden wir "aus", lassen die Domäne aber an – ohne
++ 	 * Sichern, SMC und Regler (Android exynos-pd.c, power_down_skipped).
++ 	 */
+++	if (pd->hsi0)
+++		mutex_lock(&gs101_hsi0_lock);
+++
++ 	if (pd->hsi0 && pm_suspend_target_state != PM_SUSPEND_ON) {
++ 		pd->hsi0_aus_uebersprungen = true;
++ 		pd->hsi0_uebersprungen++;
++-		return 0;
+++		ret = 0;
+++		goto aus;
++ 	}
++ 
++-	exynos_pd_hsi0_holen(pd, true);
++ 	ret = exynos_pd_power(domain, false);
++ 	if (ret)
++-		return ret;
+++		goto aus;
++ 
++-	/* Ignore regulator errors - the domain was disabled after all. */
+++	/*
+++	 * Ignore regulator errors - the domain was disabled after all.
+++	 * Android exynos_pd_power_off_post: 0,85/1,8/3,0 V, danach vdd_hsi.
+++	 */
++ 	exynos_pd_hsi0_regulators(pd, false);
++ 	exynos_pd_regulator_disable(pd->supply);
+++aus:
+++	if (pd->hsi0)
+++		mutex_unlock(&gs101_hsi0_lock);
+++	return ret;
+++}
+++
+++/* Das Gerät mit den USB-Schienen (Gegenstück zu Androids exynos-pd_hsi0.c) */
+++static int gs101_pd_hsi0_schienen_probe(struct platform_device *pdev)
+++{
+++	struct exynos_pm_domain *pd = gs101_hsi0_pd;
+++	struct regulator *r[ARRAY_SIZE(pd->hsi0_reg)];
+++	unsigned int status = 0;
+++	bool an;
+++	int i;
+++
+++	if (!pd)
+++		return -EPROBE_DEFER;
+++	for (i = 0; i < ARRAY_SIZE(r); i++) {
+++		r[i] = devm_regulator_get(&pdev->dev, gs101_hsi0_supplies[i]);
+++		if (IS_ERR(r[i]))
+++			return dev_err_probe(&pdev->dev, PTR_ERR(r[i]),
+++					     "Schiene %s\n", gs101_hsi0_supplies[i]);
+++	}
++ 
+++	mutex_lock(&gs101_hsi0_lock);
+++	regmap_read(pd->regmap, pd->status_reg, &status);
+++	an = (status & pd->cfg->local_pwr_cfg) == pd->cfg->local_pwr_cfg;
+++	for (i = 0; i < ARRAY_SIZE(r); i++) {
+++		/* Domäne an (oder Notschalter): Stimme abgeben */
+++		if ((an || !hsi0_schienen) && regulator_enable(r[i]))
+++			dev_warn(&pdev->dev, "%s nicht einschaltbar\n",
+++				 gs101_hsi0_supplies[i]);
+++		pd->hsi0_reg[i] = r[i];
+++	}
+++	/* mit Notschalter bleiben die Stimmen für immer stehen */
+++	pd->hsi0_reg_da = hsi0_schienen;
+++	mutex_unlock(&gs101_hsi0_lock);
+++
+++	dev_info(&pdev->dev, "USB-Schienen angemeldet, Domäne HSI0 %s, Schalten %s\n",
+++		 an ? "an" : "aus", hsi0_schienen ? "ein" : "gesperrt");
++ 	return 0;
++ }
++ 
+++static const struct of_device_id gs101_pd_hsi0_schienen_match[] = {
+++	{ .compatible = "google,gs101-pd-hsi0-supplies" },
+++	{ }
+++};
+++
+++static struct platform_driver gs101_pd_hsi0_schienen_driver = {
+++	.probe = gs101_pd_hsi0_schienen_probe,
+++	.driver = {
+++		.name = "gs101-pd-hsi0-supplies",
+++		.of_match_table = gs101_pd_hsi0_schienen_match,
+++		.suppress_bind_attrs = true,
+++	},
+++};
+++builtin_platform_driver(gs101_pd_hsi0_schienen_driver);
+++
++ static const struct exynos_pm_domain_config exynos4210_cfg = {
++ 	.local_pwr_cfg		= 0x7,
++ };
++@@ -794,6 +845,8 @@ static int exynos_pd_probe(struct platform_device *pdev)
++ 
++ 	pd->hsi0 = of_device_is_compatible(np, "google,gs101-pd") &&
++ 		   !strcmp(pd->pd.name, "hsi0");
+++	if (pd->hsi0)
+++		gs101_hsi0_pd = pd;
++ 
++ 	/*
++ 	 * Lokal (Pixel 6, S.2.3): HSI0 (USB) vorerst nie abschalten, bis PHY,
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index e656d217c6..aa8c607258 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=245
++pkgrel=246
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -168,6 +168,7 @@ source="
+ 	0130-pmdomain-gs101-hsi0-debugfs-live.patch
+ 	0131-gs101-hsi0-pll-usb-wie-android.patch
+ 	0132-clk-gs101-pll-usb-nicht-schalten.patch
++	0133-pmdomain-gs101-hsi0-schienen.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -348,6 +349,7 @@ b529853235afcf59f5eaf36f56bd0ad2258ead4a7af83f9defe9fa8d48fabb6f9275c2d9694dcd51
+ c451ff5a1e02427627010252a767073d76f7415910453ea651d9d22b474db74dd98ddba3c8d050db31273afd59efc32900bfe6e650c2e99bb69679255bb005a3  0130-pmdomain-gs101-hsi0-debugfs-live.patch
+ 734def151357c9e51f94524de681f5dff8bb4782b5fd2662edda0929901028a2022df33804de9442b6cbdae870c5c29e2b3702b58e753e77dd4b52108b29d7c9  0131-gs101-hsi0-pll-usb-wie-android.patch
+ d8cec4c8fbe5c188d12c58e69ca9fa2fe2f3d2d0d3c9a30986653533782030b56d38709a3320e82c2d8665299b9c247e1f46f690fca7f381d9702424898c3a56  0132-clk-gs101-pll-usb-nicht-schalten.patch
++b423d54aae5f56deff75296a019be3da61a3044d782fa3840e3fd3107a15c7adaad4125e34bc678e70a59216d691fa5a5204b3cdae781e61d3b0c59a6a94524e  0133-pmdomain-gs101-hsi0-schienen.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

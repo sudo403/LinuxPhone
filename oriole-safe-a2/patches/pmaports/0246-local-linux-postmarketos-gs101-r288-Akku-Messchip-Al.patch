@@ -1,0 +1,139 @@
+From 4eafd9f97ab1b763e5e691b73277f4899a04ab00 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 00:00:00 +0000
+Subject: [PATCH 246/262] local: linux-postmarketos-gs101: r288 Akku-Messchip:
+ Alarm-Wartezeit wie Android (Interrupt-Sturm)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Patch 0167 (Kernel 59664c0b1): max17042 wartet nach dem Löschen von STATUS
+500 ms wie Androids max1720x_battery.c (MAX1720X_TICLR_MS). Der Messchip
+gibt ALRT erst nach bis zu 351 ms frei; ohne Wartezeit feuerte der
+Pegel-Interrupt bei jedem SOC-Alarm rund 34-mal.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ ...max17042-alarm-wartezeit-wie-android.patch | 80 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 83 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0167-max17042-alarm-wartezeit-wie-android.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0167-max17042-alarm-wartezeit-wie-android.patch b/device/testing/linux-postmarketos-gs101/0167-max17042-alarm-wartezeit-wie-android.patch
+new file mode 100644
+index 0000000000..6e1beb6066
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0167-max17042-alarm-wartezeit-wie-android.patch
+@@ -0,0 +1,80 @@
++From 59664c0b1a6427064dfe516db4fc510a9d0fa5f6 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 13 Dec 2026 21:57:52 +0100
++Subject: [PATCH] power: supply: max17042: nach dem Alarm 500 ms warten wie
++ Android (Interrupt-Sturm)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Der Messchip (MAX77759-FG) braucht bis zu 351 ms, um ALRT nach dem Löschen
++von STATUS freizugeben. Der Oneshot-Handler demaskierte bei der Rückkehr
++sofort, und der Pegel-Interrupt (gpa9, level-low) feuerte erneut: bei jedem
++SOC-Alarm (1-%-Schritt) rund 34 Interrupts in Folge.
++
++Wie Androids max1720x_fg_irq_thread_fn (max1720x_battery.c,
++MAX1720X_TICLR_MS = 500): nach dem Löschen von STATUS und
++power_supply_changed 500 ms warten, erst dann zurückkehren.
++
++Bei STATUS == 0 unterscheidet Android: nicht geteilte Leitung = 500 ms
++warten und IRQ_HANDLED, geteilte Leitung (maxim,irqf-shared) = ohne
++Wartezeit IRQ_NONE. Mainline fordert den Interrupt mit
++IRQF_SHARED | IRQF_PROBE_SHARED an, deshalb hier der geteilte Fall:
++IRQ_NONE ohne Wartezeit, damit ein Mitnutzer der Leitung nicht gebremst
++und der Interrupt nicht fälschlich beansprucht wird. Auf dem Pixel 6
++hängt nur der Messchip an gpa9; der Sturm selbst entfällt durch die
++Wartezeit nach dem Löschen.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++---
++ drivers/power/supply/max17042_battery.c | 20 ++++++++++++++++++++
++ 1 file changed, 20 insertions(+)
++
++diff --git a/drivers/power/supply/max17042_battery.c b/drivers/power/supply/max17042_battery.c
++index 9fd2de39d..25bf590ea 100644
++--- a/drivers/power/supply/max17042_battery.c
+++++ b/drivers/power/supply/max17042_battery.c
++@@ -1153,6 +1153,14 @@ static void max17042_suspend_soc_alerts(struct max17042_chip *chip)
++ 	max17042_set_critical_soc_threshold(chip);
++ }
++ 
+++/*
+++ * Wie Androids max1720x_battery.c (MAX1720X_TICLR_MS): Der Messchip braucht
+++ * bis zu 351 ms, um ALRT nach dem Löschen von STATUS freizugeben. Ein
+++ * Oneshot-Handler ohne Filter demaskiert bei der Rückkehr sofort, und der
+++ * Pegel-Interrupt feuert erneut (Sturm bei jedem SOC-Alarm).
+++ */
+++#define MAX17042_TICLR_MS	500
+++
++ static irqreturn_t max17042_thread_handler(int id, void *dev)
++ {
++ 	struct max17042_chip *chip = dev;
++@@ -1163,6 +1171,14 @@ static irqreturn_t max17042_thread_handler(int id, void *dev)
++ 	if (ret)
++ 		return IRQ_HANDLED;
++ 
+++	/*
+++	 * Kein Alarm des Messchips: Die Leitung ist mit IRQF_SHARED
+++	 * angefordert, also wie Android im geteilten Fall nicht bremsen und
+++	 * den Interrupt nicht für sich beanspruchen.
+++	 */
+++	if (!val)
+++		return IRQ_NONE;
+++
++ 	if ((val & STATUS_SMN_BIT) || (val & STATUS_SMX_BIT) ||
++ 	    (val & STATUS_DSOCI_BIT)) {
++ 		dev_dbg(chip->dev, "SOC threshold INTR\n");
++@@ -1174,6 +1190,10 @@ static irqreturn_t max17042_thread_handler(int id, void *dev)
++ 			  0xFFFF & ~(STATUS_POR_BIT | STATUS_BST_BIT));
++ 
++ 	power_supply_changed(chip->battery);
+++
+++	/* ALRT fällt erst nach bis zu 351 ms ab, vorher nicht demaskieren. */
+++	msleep(MAX17042_TICLR_MS);
+++
++ 	return IRQ_HANDLED;
++ }
++ 
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 0488eab56c..76624524ef 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=287
++pkgrel=288
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -202,6 +202,7 @@ source="
+ 	0164-ufs-exynos-clkstop-freigaben.patch
+ 	0165-phy-gs101-ufs-kalibrierung-wie-android.patch
+ 	0166-watchdog-gs101-schlaf-wie-android.patch
++	0167-max17042-alarm-wartezeit-wie-android.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -416,6 +417,7 @@ a22192dbdf7f41418bd5a9f5118bfcc51ded4dc6968cd6e76840e835ad1971296dd302f3b68d75de
+ 9348f9d357fdaebee0a7dac83d29b1061cd39addb38ea47272a90ce2c10940a9a6cc096b545aca830114db3c589a8ee5f96d4bea5e5f546f3fd8d6c1998642b4  0164-ufs-exynos-clkstop-freigaben.patch
+ 302a61c588787d63c36dfdcb4b5d33b0b44fec69111b75b280e97e5d16c5926db8ac98b8916dbd5227db00ff82d91afe5077254cd1a6c92450801bfbb8ceb88e  0165-phy-gs101-ufs-kalibrierung-wie-android.patch
+ e34367ce5ceaafe97d8a47e5f8d6de8ba1e2ffd7dff3dab8706b7c185f362831b3b7f1b661a6263c9b602fbded57a99fe4053f8636482bf66f7849c2a9ecdb35  0166-watchdog-gs101-schlaf-wie-android.patch
++62e6f965c5c34fae5aba11e340f0e2906556ebea2627b34f5217278c2fc2f4c37e8a1a20c75c336ce26d4cf9c379a9453242db143e8cdb50c4bed3d122be73c8  0167-max17042-alarm-wartezeit-wie-android.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

@@ -1,0 +1,219 @@
+# Forked from Alpine for temporary downstream patches
+# Contributor: Robert Mader <robert.mader@collabora.com>
+maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+pkgname=libcamera
+_pkgver=0.8.0
+pkgver=9999$_pkgver
+pkgrel=54
+pkgdesc="Linux camera framework"
+url="https://libcamera.org/"
+arch="all"
+license="LGPL-2.1-or-later AND GPL-2.0-or-later"
+# upstream calls 'date' with a non-POSIX option so we pull in coreutils
+makedepends="
+	coreutils
+	doxygen
+	eudev-dev
+	glib-dev
+	gnutls-dev
+	graphviz
+	gst-plugins-base-dev
+	gtest-dev
+	libevent-dev
+	libpisp-dev
+	libunwind-dev
+	libyuv-dev
+	linux-headers
+	meson
+	py3-jinja2
+	py3-ply
+	py3-pybind11-dev
+	py3-sphinx
+	py3-sphinxcontrib-doxylink
+	py3-yaml
+	python3-dev
+	qt6-qtbase-dev
+	qt6-qttools-dev
+	yaml-dev
+	"
+subpackages="
+	$pkgname-dbg
+	$pkgname-dev
+	qcam
+	$pkgname-gstreamer
+	$pkgname-v4l2
+	$pkgname-tools
+	py3-$pkgname-pyc:pyc
+	py3-$pkgname:py3
+	pipewire-spa-libcamera:_spa_libcamera
+	"
+# Tuning files of the software ISP (ipa/softisp since libcamera 0.8.0, ipa/simple before).
+# The tuning files of the Pixel 6 cameras (imx355, imx386, s5kgn1) are derived from Google's camera tuning and
+# are installed by the private package oriole-camera-android, so this package can be shared.
+_tuning_files="
+	hi846.yaml
+	imx363.yaml
+	imx371.yaml
+	imx376.yaml
+	imx519.yaml
+	imx800.yaml
+	imx858.yaml
+	s5k3l6xx.yaml
+	s5kjn1.yaml
+	"
+# libcamera 0.8.0 with our changes, one commit each: https://github.com/Rocho-EL-Locho/libcamera-gs101
+_gs101_tag="$_pkgver-r54"
+# PipeWire's libcamera SPA plugin is built here against this libcamera (subpackage pipewire-spa-libcamera):
+# postmarketOS ships only an empty placeholder of that package, and Alpine's is built against Alpine's libcamera.
+# Keep _pw_ver at the PipeWire version on the phone.
+_pw_ver=1.6.12
+source="libcamera-gs101-$_gs101_tag.tar.gz::https://github.com/Rocho-EL-Locho/libcamera-gs101/archive/refs/tags/v$_gs101_tag.tar.gz
+	pipewire-$_pw_ver.tar.gz::https://gitlab.freedesktop.org/PipeWire/pipewire/-/archive/$_pw_ver/pipewire-$_pw_ver.tar.gz
+	qcam.desktop
+	$_tuning_files
+	"
+builddir="$srcdir/libcamera-gs101-$_gs101_tag"
+# gstreamer tests fail
+# manual strip because ipa .sign files depend on the file contents- have to re-sign after strip
+options="!strip !check"
+
+case "$CARCH" in
+arm*|aarch64)
+	subpackages="$subpackages $pkgname-raspberrypi"
+	;;
+esac
+
+case "$CARCH" in
+ppc64le|s390x|riscv64|loongarch64)
+	# doesn't install any ipa
+	;;
+*)
+	depends="$pkgname-ipa=$pkgver-r$pkgrel"
+	subpackages="$subpackages $pkgname-ipa"
+	;;
+esac
+
+build() {
+	abuild-meson \
+		-Dpipelines=auto,virtual \
+		-Dv4l2=true \
+		-Dwerror=false \
+		-Ddocumentation=disabled \
+		. output
+	meson compile -C output
+
+	# PipeWire's libcamera SPA plugin (four source files, PipeWire's header-only spa API, this libcamera)
+	local pw="$srcdir/pipewire-$_pw_ver" o="$builddir/output/spa-libcamera" f
+	local inc="-D_GNU_SOURCE -I$pw/spa/include -I$builddir/include -I$builddir/output/include"
+	mkdir -p "$o"
+	for f in libcamera-manager libcamera-device libcamera-source; do
+		${CXX:-c++} $CXXFLAGS -std=c++20 -fPIC -fvisibility=hidden $inc \
+			-c "$pw/spa/plugins/libcamera/$f.cpp" -o "$o/$f.o"
+	done
+	${CC:-cc} $CFLAGS -std=gnu11 -fPIC -fvisibility=hidden $inc \
+		-c "$pw/spa/plugins/libcamera/libcamera.c" -o "$o/libcamera.o"
+	${CXX:-c++} $LDFLAGS -shared -Wl,-z,defs -o "$o/libspa-libcamera.so" "$o"/*.o \
+		-L"$builddir/output/src/libcamera" -L"$builddir/output/src/libcamera/base" \
+		-lcamera -lcamera-base -lpthread
+}
+
+check() {
+	meson test -C output --print-errorlogs
+}
+
+package() {
+	DESTDIR="$pkgdir" meson install --no-rebuild -C output
+	install -Dm644 -t "$pkgdir"/usr/share/applications "$srcdir"/qcam.desktop
+
+	# manual strip first..
+	scanelf --recursive \
+		--nobanner \
+		--etype "ET_DYN,ET_EXEC" \
+		--format "%F" \
+		"$pkgdir" \
+		| while read -r file; do
+			strip "$file"
+	done
+}
+
+ipa() {
+	depends=""
+	amove usr/lib/libcamera
+	amove usr/share/libcamera/ipa
+
+	for _tuning_file in $_tuning_files; do
+		install -Dm644 -t "$subpkgdir"/usr/share/libcamera/ipa/softisp \
+			"$srcdir"/"$_tuning_file"
+	done
+
+	# then sign ipa's
+	local ipa
+	for ipa in "$subpkgdir"/usr/lib/libcamera/ipa/ipa*.so; do
+		msg "signing $ipa"
+		"$builddir"/src/ipa/ipa-sign.sh \
+			"$(find "$builddir"/output -type f -iname "*ipa-priv-key.pem")" \
+			"$ipa" \
+			"$ipa".sign
+	done
+}
+
+_spa_libcamera() {
+	pkgdesc="PipeWire libcamera SPA plugin, built against libcamera-gs101 (Pixel 6)"
+	depends="pipewire"
+	install -Dm755 "$builddir"/output/spa-libcamera/libspa-libcamera.so \
+		"$subpkgdir"/usr/lib/spa-0.2/libcamera/libspa-libcamera.so
+	strip "$subpkgdir"/usr/lib/spa-0.2/libcamera/libspa-libcamera.so
+}
+
+qcam() {
+	depends=""
+	amove usr/bin/qcam
+
+	amove usr/share/applications/qcam.desktop
+}
+
+gstreamer() {
+	depends=""
+	amove usr/lib/gstreamer-1.0
+}
+
+v4l2() {
+	depends=""
+	amove usr/libexec/libcamera/v4l2-compat.so
+}
+
+raspberrypi() {
+	depends=""
+	amove usr/share/libcamera/ipa/rpi
+	amove usr/libexec/libcamera/raspberrypi_ipa_proxy
+	amove usr/share/libcamera/pipeline/rpi/vc4
+}
+
+tools() {
+	depends=""
+	amove usr/bin/cam
+	amove usr/bin/lc-compliance
+}
+
+py3() {
+	pkgdesc="$pkgname (python bindings)"
+	depends="python3"
+
+	amove usr/lib/python*
+}
+
+
+sha512sums="
+0b48ba3723dc635b1357d8a60e33f5b7f79e09501e5d29c46f5a3fcd7821b445d08bcc29dcb870acc090c59850205bd301ac0262c9724c195865105ebe2e72ec  libcamera-gs101-0.8.0-r54.tar.gz
+4dc757e8d7538f5d7845f85ba2267943c849f4acec4af049127f2f690b0a97b6c81802277782d548b9143511b4b24732e61bcdd867d0fc10fe7196b8eb999533  pipewire-1.6.12.tar.gz
+22167a4eceb6d1b40b0b7c45fdf116c71684f5340de7f767535cb8e160ad9d2ae0f00cb3d461f73a344520a48a4641cf46226841d78bee06bfbfd2a91337f754  qcam.desktop
+2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+285c6d0d712df341c0117c3762ddc139f53f44e6be36c3388d1a62696429175e2916f392163131e21f410c3676f02f5d125f375171f45f8d82ad278aa5076c62  imx363.yaml
+1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx371.yaml
+1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx376.yaml
+1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx519.yaml
+55dab9dcb9b1982143b9d63e4e51138c5bffd7c8f4a8e4e122750b3ad9d475446956bc297d9f564819ade4be75a575d06633a064e14f8ba3ef77986783c5f067  imx800.yaml
+55dab9dcb9b1982143b9d63e4e51138c5bffd7c8f4a8e4e122750b3ad9d475446956bc297d9f564819ade4be75a575d06633a064e14f8ba3ef77986783c5f067  imx858.yaml
+2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  s5k3l6xx.yaml
+d59020e62520ee622282c85ce7bcdfe453c99becf48cc1005c5f8a4bb8b2511b19c89f38fb3c994e7c6a79d1f84e2ed5f5a09b4c5bdc1dc4a44b071dbccf0d44  s5kjn1.yaml
+"

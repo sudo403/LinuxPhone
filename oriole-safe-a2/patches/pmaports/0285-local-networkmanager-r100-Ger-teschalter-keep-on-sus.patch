@@ -1,0 +1,262 @@
+From e6c737ecb6570155c4671bf012d65c9bd95dd577 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH 285/293] =?UTF-8?q?local:=20networkmanager=20r100:=20Ger?=
+ =?UTF-8?q?=C3=A4teschalter=20keep-on-suspend=20(Modem=20bleibt=20im=20Sch?=
+ =?UTF-8?q?laf=20verbunden)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ ...e-WPA-PSK-SHA256-for-brcmfmac-in-AP-.patch | 120 ------------------
+ extra-repos/systemd/networkmanager/APKBUILD   |   6 +-
+ .../networkmanager/keep-on-suspend.patch      |  77 +++++++++++
+ 3 files changed, 80 insertions(+), 123 deletions(-)
+ delete mode 100644 extra-repos/systemd/networkmanager/0001-hack-wifi-Disable-WPA-PSK-SHA256-for-brcmfmac-in-AP-.patch
+ create mode 100644 extra-repos/systemd/networkmanager/keep-on-suspend.patch
+
+diff --git a/extra-repos/systemd/networkmanager/0001-hack-wifi-Disable-WPA-PSK-SHA256-for-brcmfmac-in-AP-.patch b/extra-repos/systemd/networkmanager/0001-hack-wifi-Disable-WPA-PSK-SHA256-for-brcmfmac-in-AP-.patch
+deleted file mode 100644
+index a06b255653..0000000000
+--- a/extra-repos/systemd/networkmanager/0001-hack-wifi-Disable-WPA-PSK-SHA256-for-brcmfmac-in-AP-.patch
++++ /dev/null
+@@ -1,120 +0,0 @@
+-From 058e19a3f5025501454a0237ff926b67cbcbef68 Mon Sep 17 00:00:00 2001
+-From: Jane Rachinger <user@example.org>
+-Date: Wed, 16 Apr 2025 14:21:09 +0200
+-Subject: [PATCH] hack: wifi: Disable WPA-PSK-SHA256 for brcmfmac in AP mode
+-
+-This does the equivalent of purism's patch on librem 5 on pmOS,
+-but doesn't affect other drivers.
+-
+-https://source.puri.sm/pureos/packages/network-manager/-/blob/pureos/latest/debian/patches/pureos/wifi-Disable-WPA-PSK-SHA256-in-AP-mode.patch
+----
+- src/core/devices/wifi/nm-device-wifi.c         |  3 +++
+- src/core/supplicant/nm-supplicant-config.c     | 18 +++++++++++++++++-
+- src/core/supplicant/nm-supplicant-config.h     |  1 +
+- .../supplicant/tests/test-supplicant-config.c  |  1 +
+- 4 files changed, 22 insertions(+), 1 deletion(-)
+-
+-diff --git a/src/core/devices/wifi/nm-device-wifi.c b/src/core/devices/wifi/nm-device-wifi.c
+-index 2536622f1c..ca2f099e2a 100644
+---- a/src/core/devices/wifi/nm-device-wifi.c
+-+++ b/src/core/devices/wifi/nm-device-wifi.c
+-@@ -2929,12 +2929,14 @@ build_supplicant_config(NMDeviceWifi         *self,
+-     NMSettingWirelessSecurityPmf  pmf;
+-     NMSettingWirelessSecurityFils fils;
+-     NMTernary                     ap_isolation;
+-+    gboolean                      quirk_is_brcmfmac;
+- 
+-     g_return_val_if_fail(priv->sup_iface, NULL);
+- 
+-     s_wireless = nm_connection_get_setting_wireless(connection);
+-     g_return_val_if_fail(s_wireless != NULL, NULL);
+- 
+-+    quirk_is_brcmfmac = nm_streq(nm_device_get_driver(NM_DEVICE(self)), "brcmfmac");
+-     config = nm_supplicant_config_new(nm_supplicant_interface_get_capabilities(priv->sup_iface),
+-                                       nm_utils_get_connection_first_permissions_user(connection));
+- 
+-@@ -3013,6 +3015,7 @@ build_supplicant_config(NMDeviceWifi         *self,
+-                 pmf,
+-                 fils,
+-                 nm_device_get_private_files(NM_DEVICE(self)),
+-+                quirk_is_brcmfmac,
+-                 error)) {
+-             g_prefix_error(error, "802-11-wireless-security: ");
+-             goto error;
+-diff --git a/src/core/supplicant/nm-supplicant-config.c b/src/core/supplicant/nm-supplicant-config.c
+-index 56cc832b57..5d89e1e478 100644
+---- a/src/core/supplicant/nm-supplicant-config.c
+-+++ b/src/core/supplicant/nm-supplicant-config.c
+-@@ -934,6 +934,7 @@ nm_supplicant_config_add_setting_wireless_security(NMSupplicantConfig
+-                                                    NMSettingWirelessSecurityPmf  pmf,
+-                                                    NMSettingWirelessSecurityFils fils,
+-                                                    GHashTable                   *files,
+-+                                                   gboolean                      quirk_is_brcmfmac,
+-                                                    GError                      **error)
+- {
+-     NMSupplicantConfigPrivate    *priv          = NM_SUPPLICANT_CONFIG_GET_PRIVATE(self);
+-@@ -942,6 +943,7 @@ nm_supplicant_config_add_setting_wireless_security(NMSupplicantConfig
+-     const char                   *psk;
+-     gboolean                      set_pmf, wps_disabled;
+-     gboolean                      is_ap;
+-+    gboolean                      quirk_no_ap_wpa_psk_sha256;
+- 
+-     g_return_val_if_fail(NM_IS_SUPPLICANT_CONFIG(self), FALSE);
+-     g_return_val_if_fail(setting != NULL, FALSE);
+-@@ -955,6 +957,20 @@ nm_supplicant_config_add_setting_wireless_security(NMSupplicantConfig
+-      */
+-     is_ap = nm_streq0(mode, NM_SETTING_WIRELESS_MODE_AP);
+- 
+-+    /* Some Librem 5 have a sparklan wifi card, which cannot use 
+-+     * WPA-PSK-SHA256 in AP mode. This quirk shouldn't be in this
+-+     * highlevel program but rather in the kernel, but this was 
+-+     * faster and unbreaks AP for the Librem 5 without affecting
+-+     * other drivers. I sadly wasn't able to find a matching
+-+     * bugzilla entry in the kernel. Without more details I'm scoping
+-+     * this quirk to the whole brcmfmac driver as the commit messages
+-+     * in PureOS indicate this.
+-+     *
+-+     * https://puri.sm/posts/shipping-new-sparklan-wifi-cards-with-librem-5/
+-+     * https://source.puri.sm/pureos/packages/network-manager/-/merge_requests/1
+-+     */
+-+    quirk_no_ap_wpa_psk_sha256 = is_ap && quirk_is_brcmfmac;
+-+
+-     /* Check if we actually support FILS */
+-     if (!_get_capability(priv, NM_SUPPL_CAP_TYPE_FILS)) {
+-         if (fils == NM_SETTING_WIRELESS_SECURITY_FILS_REQUIRED) {
+-@@ -984,7 +1000,7 @@ nm_supplicant_config_add_setting_wireless_security(NMSupplicantConfig
+-     } else if (nm_streq(key_mgmt, "wpa-psk")) {
+-         if (pmf != NM_SETTING_WIRELESS_SECURITY_PMF_REQUIRED)
+-             g_string_append(key_mgmt_conf, "WPA-PSK");
+--        if (_get_capability(priv, NM_SUPPL_CAP_TYPE_PMF))
+-+        if (!quirk_no_ap_wpa_psk_sha256 && _get_capability(priv, NM_SUPPL_CAP_TYPE_PMF))
+-             g_string_append(key_mgmt_conf, " WPA-PSK-SHA256");
+-         if (!is_ap && _get_capability(priv, NM_SUPPL_CAP_TYPE_FT))
+-             g_string_append(key_mgmt_conf, " FT-PSK");
+-diff --git a/src/core/supplicant/nm-supplicant-config.h b/src/core/supplicant/nm-supplicant-config.h
+-index 96460b86c7..2cb393bed3 100644
+---- a/src/core/supplicant/nm-supplicant-config.h
+-+++ b/src/core/supplicant/nm-supplicant-config.h
+-@@ -58,6 +58,7 @@ gboolean nm_supplicant_config_add_setting_wireless_security(NMSupplicantConfig
+-                                                             NMSettingWirelessSecurityPmf  pmf,
+-                                                             NMSettingWirelessSecurityFils fils,
+-                                                             GHashTable                   *files,
+-+                                                            gboolean                      quirk_is_brcmfmac,
+-                                                             GError                      **error);
+- 
+- gboolean nm_supplicant_config_add_no_security(NMSupplicantConfig *self, GError **error);
+-diff --git a/src/core/supplicant/tests/test-supplicant-config.c b/src/core/supplicant/tests/test-supplicant-config.c
+-index 416fe0054f..d934ba1b58 100644
+---- a/src/core/supplicant/tests/test-supplicant-config.c
+-+++ b/src/core/supplicant/tests/test-supplicant-config.c
+-@@ -122,6 +122,7 @@ build_supplicant_config(NMConnection  *connection,
+-                                                                pmf,
+-                                                                fils,
+-                                                                NULL,
+-+                                                               FALSE,
+-                                                                &error);
+-     } else {
+-         success = nm_supplicant_config_add_no_security(config, &error);
+--- 
+-2.53.0
+-
+diff --git a/extra-repos/systemd/networkmanager/APKBUILD b/extra-repos/systemd/networkmanager/APKBUILD
+index 0167d58524..8e9dc99291 100644
+--- a/extra-repos/systemd/networkmanager/APKBUILD
++++ b/extra-repos/systemd/networkmanager/APKBUILD
+@@ -4,7 +4,7 @@ maintainer="Achill Gilgenast <achill@achill.org>"
+ pkgname=networkmanager
+ _pkgver=1.58.0
+ pkgver=9999$_pkgver
+-pkgrel=1
++pkgrel=100
+ pkgdesc="Network Management daemon"
+ url="https://wiki.gnome.org/Projects/NetworkManager"
+ # armhf: pmb#2618
+@@ -82,8 +82,8 @@ subpackages="
+ source="$pkgname-$_pkgver.tar.gz::https://github.com/NetworkManager/NetworkManager/archive/refs/tags/$_pkgver.tar.gz
+ 	$pkgname.conf
+ 	$pkgname.rules
+-	0001-hack-wifi-Disable-WPA-PSK-SHA256-for-brcmfmac-in-AP-.patch
+ 	2469.patch
++	keep-on-suspend.patch
+ 	"
+ builddir="$srcdir/NetworkManager-$_pkgver"
+ 
+@@ -248,6 +248,6 @@ sha512sums="
+ 0fef52aa7d911ddac016f86773e029ff767ba3b2a95e92750c2bebb04b2f35bdbd46263f83dbabe384780ea18da2431246cafc1e87d66cbb6cb20956d397a40e  networkmanager-1.58.0.tar.gz
+ 0f79016bf717dea43830962f524deae8d1cedc274376e40bd912ebe63208c5b1c3b7a5aa14379da19020c587dbd5588df2f0066ca1540070a226983a43e4159b  networkmanager.conf
+ 9820ed2ead0af689644842de57657bb10330a1eaff0e85b21ae9913f55e399e47d8b41b0a12956f30de80272b4424c6e55f33acbc88e156879003a260bf576f6  networkmanager.rules
+-d1d23a2409f325814b2e361b886217efc0140af152723dfc5d049b1b6880ccc104d5c117d52fed6d0d87f46a1d477376592ba58531d383d9590cdf6af0b2b5f9  0001-hack-wifi-Disable-WPA-PSK-SHA256-for-brcmfmac-in-AP-.patch
+ cea8057ffec270eb25a37f00c142c76f69da062a8ab5fb40691ed14f85056c0d0b4a45adf900ddac25b518cb7e2a60c5c990c5860d9a8743d02713eee6facf28  2469.patch
++79be0922e594283cabcb30798fd8991d66cfb8823a92178ad9758a112a805144e66a0cd0d7e12ddca36d04065e4237ef72a8d45ceeba9825809cd3aeaf79616f  keep-on-suspend.patch
+ "
+diff --git a/extra-repos/systemd/networkmanager/keep-on-suspend.patch b/extra-repos/systemd/networkmanager/keep-on-suspend.patch
+new file mode 100644
+index 0000000000..91f91ee270
+--- /dev/null
++++ b/extra-repos/systemd/networkmanager/keep-on-suspend.patch
+@@ -0,0 +1,77 @@
++Modem bleibt über den Systemschlaf verbunden wie unter Android: [device] keep-on-suspend=yes (Pixel 6, 2026-12-17)
++
++diff --git a/src/core/nm-config.c b/src/core/nm-config.c
++index 85e36ac..8b1943d 100644
++--- a/src/core/nm-config.c
+++++ b/src/core/nm-config.c
++@@ -896,6 +896,7 @@ static const ConfigGroup config_groups[] = {
++                              NM_CONFIG_KEYFILE_KEY_DEVICE_MANAGED,
++                              NM_CONFIG_KEYFILE_KEY_DEVICE_SRIOV_NUM_VFS,
++                              NM_CONFIG_KEYFILE_KEY_DEVICE_KEEP_CONFIGURATION,
+++                             NM_CONFIG_KEYFILE_KEY_DEVICE_KEEP_ON_SUSPEND,
++                              NM_CONFIG_KEYFILE_KEY_DEVICE_ALLOWED_CONNECTIONS,
++                              NM_CONFIG_KEYFILE_KEY_DEVICE_WIFI_BACKEND,
++                              NM_CONFIG_KEYFILE_KEY_DEVICE_WIFI_SCAN_RAND_MAC_ADDRESS,
++diff --git a/src/core/nm-manager.c b/src/core/nm-manager.c
++index 7099cb8..4255582 100644
++--- a/src/core/nm-manager.c
+++++ b/src/core/nm-manager.c
++@@ -2290,6 +2290,22 @@ device_is_wake_on_lan(NMPlatform *platform, NMDevice *device)
++     return nm_platform_link_get_wake_on_lan(platform, ifindex);
++ }
++ 
+++/* [device] keep-on-suspend=yes: an activated device stays up across a system
+++ * suspend and is not reactivated on resume. Meant for phones, where the modem
+++ * keeps its data bearer and wakes the system for incoming packets. If the bearer
+++ * is lost meanwhile, ModemManager reports that as usual. */
+++static gboolean
+++device_keep_on_suspend(NMDevice *device)
+++{
+++    return nm_device_get_state(device) == NM_DEVICE_STATE_ACTIVATED
+++           && nm_config_data_get_device_config_boolean_by_device(
+++               NM_CONFIG_GET_DATA,
+++               NM_CONFIG_KEYFILE_KEY_DEVICE_KEEP_ON_SUSPEND,
+++               device,
+++               FALSE,
+++               FALSE);
+++}
+++
++ static void
++ remove_device(NMManager *self, NMDevice *device, gboolean quitting)
++ {
++@@ -7348,6 +7364,13 @@ do_sleep_wake(NMManager *self, gboolean sleeping_changed)
++                 if (suspending)
++                     continue;
++             }
+++            if (suspending && device_keep_on_suspend(device)) {
+++                _LOGD(LOGD_SUSPEND,
+++                      "sleep: device %s has keep-on-suspend, skipping",
+++                      nm_device_get_ip_iface(device));
+++                continue;
+++            }
+++
++             /* Wake-on-LAN devices will be taken down post-suspend rather than pre- */
++             if (suspending && device_is_wake_on_lan(priv->platform, device)) {
++                 _LOGD(LOGD_SUSPEND,
++@@ -7373,7 +7396,8 @@ do_sleep_wake(NMManager *self, gboolean sleeping_changed)
++                 /* Belatedly take down Wake-on-LAN devices; ideally we wouldn't have to do this
++                  * but for now it's the only way to make sure we re-check their connectivity.
++                  */
++-                if (device_is_wake_on_lan(priv->platform, device))
+++                if (!device_keep_on_suspend(device)
+++                    && device_is_wake_on_lan(priv->platform, device))
++                     nm_device_set_unmanaged_by_flags(device,
++                                                      NM_UNMANAGED_MANAGER_DISABLED,
++                                                      NM_UNMAN_FLAG_OP_SET_UNMANAGED,
++diff --git a/src/libnm-base/nm-config-base.h b/src/libnm-base/nm-config-base.h
++index 07e3fe3..3945a38 100644
++--- a/src/libnm-base/nm-config-base.h
+++++ b/src/libnm-base/nm-config-base.h
++@@ -68,6 +68,7 @@
++ #define NM_CONFIG_KEYFILE_KEY_DEVICE_CHECK_CONNECTIVITY         "check-connectivity"
++ #define NM_CONFIG_KEYFILE_KEY_DEVICE_SRIOV_NUM_VFS              "sriov-num-vfs"
++ #define NM_CONFIG_KEYFILE_KEY_DEVICE_KEEP_CONFIGURATION         "keep-configuration"
+++#define NM_CONFIG_KEYFILE_KEY_DEVICE_KEEP_ON_SUSPEND            "keep-on-suspend"
++ #define NM_CONFIG_KEYFILE_KEY_DEVICE_ALLOWED_CONNECTIONS        "allowed-connections"
++ #define NM_CONFIG_KEYFILE_KEY_DEVICE_WIFI_BACKEND               "wifi.backend"
++ #define NM_CONFIG_KEYFILE_KEY_DEVICE_WIFI_SCAN_RAND_MAC_ADDRESS "wifi.scan-rand-mac-address"
+-- 
+2.56.1
+

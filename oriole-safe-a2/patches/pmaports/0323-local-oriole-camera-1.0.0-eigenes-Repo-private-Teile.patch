@@ -1,0 +1,220 @@
+From de3e6ab4d5747634cdcdd44e18141b18fea07c0f Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: oriole-camera 1.0.0 (eigenes Repo), private Teile als
+ oriole-camera-android (Dienste mit NDK aus den englischen Quellen neu gebaut)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/gcam-google-oriole/APKBUILD    |  38 ------------------
+ .../gcam-google-oriole/gcam-ae.service        |  22 ----------
+ .../testing/gcam-google-oriole/gcam-ae.socket |  10 -----
+ .../testing/gcam-google-oriole/pdaf.service   |  23 -----------
+ device/testing/gcam-google-oriole/pdaf.socket |  10 -----
+ device/testing/oriole-camera-android/APKBUILD |  25 ++++++++++++
+ .../oriole-camera-android.tar.gz}             | Bin 10504828 -> 10504715 bytes
+ device/testing/oriole-camera/APKBUILD         |  21 ++++++++++
+ 8 files changed, 46 insertions(+), 103 deletions(-)
+ delete mode 100644 device/testing/gcam-google-oriole/APKBUILD
+ delete mode 100644 device/testing/gcam-google-oriole/gcam-ae.service
+ delete mode 100644 device/testing/gcam-google-oriole/gcam-ae.socket
+ delete mode 100644 device/testing/gcam-google-oriole/pdaf.service
+ delete mode 100644 device/testing/gcam-google-oriole/pdaf.socket
+ create mode 100644 device/testing/oriole-camera-android/APKBUILD
+ rename device/testing/{gcam-google-oriole/gcam-oriole.tar.gz => oriole-camera-android/oriole-camera-android.tar.gz} (57%)
+ create mode 100644 device/testing/oriole-camera/APKBUILD
+
+diff --git a/device/testing/gcam-google-oriole/APKBUILD b/device/testing/gcam-google-oriole/APKBUILD
+deleted file mode 100644
+index 6b2790860d..0000000000
+--- a/device/testing/gcam-google-oriole/APKBUILD
++++ /dev/null
+@@ -1,38 +0,0 @@
+-# Lokal für das Pixel 6 (Kamera K.5c): Googles Belichtungsregelung für libcamera.
+-# Quellen erzeugt scripts/export-gcam.sh im Projekt-Repo.
+-pkgname=gcam-google-oriole
+-pkgver=1
+-pkgrel=3
+-pkgdesc="Googles Belichtungsregelung (gcam AE) und Phasen-Autofokus (PDAF) der Pixel-6-Kamera für libcamera (privat)"
+-url="https://developers.google.com/android/images"
+-arch="aarch64"
+-license="proprietary"
+-depends="gnss-google-oriole"
+-options="!check !strip !archcheck !tracedeps pmb:cross-native"
+-source="
+-	gcam-oriole.tar.gz
+-	gcam-ae.socket
+-	gcam-ae.service
+-	pdaf.socket
+-	pdaf.service
+-"
+-
+-package() {
+-	local l="$pkgdir"/usr/lib/gcam-oriole s="$pkgdir"/usr/lib/systemd/system
+-	mkdir -p "$l"
+-	tar -xzf "$srcdir"/gcam-oriole.tar.gz -C "$l" --no-same-owner
+-	install -Dm644 "$srcdir"/gcam-ae.socket "$s"/gcam-ae.socket
+-	install -Dm644 "$srcdir"/gcam-ae.service "$s"/gcam-ae.service
+-	install -Dm644 "$srcdir"/pdaf.socket "$s"/pdaf.socket
+-	install -Dm644 "$srcdir"/pdaf.service "$s"/pdaf.service
+-	mkdir -p "$s"/sockets.target.wants
+-	ln -s ../gcam-ae.socket "$s"/sockets.target.wants/gcam-ae.socket
+-	ln -s ../pdaf.socket "$s"/sockets.target.wants/pdaf.socket
+-}
+-sha512sums="
+-333d0a361210592480cc581e58ab06c03bf85a8d8a2144e1b03e3a756d2aeaf538691c3c5084c1bb8040c3136c35db9c24d775a1ab93f0542156218ae476ef78  gcam-oriole.tar.gz
+-f31c3dd89b5a9e6baa259aa5b01a3c66f3a1fe01d1c1d700a092c08fa7983ee8bbb9be8f3973f33d765fc53f7ff6a8048146474fe1546d4a0e1ecd904dbe95d2  gcam-ae.socket
+-c9a572701581f4a3f31e85fb7a95c0068ddf39a45b16de76c16a2691788453591af098ae302092df3a4daa992dde2da36b66a621f9c41693dc8bbf18f29f5f0f  gcam-ae.service
+-fa53ddd743746d8cf634d24ad1c6443a5cec0b973fc7799e79a4afde96cdcf7913dc4ed56ad397ea2c1970d0f047390b44b9b2cebddf17c2869f8ebcefee3a0e  pdaf.socket
+-1792c5507b80092b37b0deb852ddf5585a0e4bd6d0519f27f19f912c516479c6a30e7e26a584af5e4a31cffaaf3e007b68025a4b7595546357b52a38b01b4fa2  pdaf.service
+-"
+diff --git a/device/testing/gcam-google-oriole/gcam-ae.service b/device/testing/gcam-google-oriole/gcam-ae.service
+deleted file mode 100644
+index f8f74e79e8..0000000000
+--- a/device/testing/gcam-google-oriole/gcam-ae.service
++++ /dev/null
+@@ -1,22 +0,0 @@
+-# Führt Googles libgcam_ae.so (Pixel-6-Kamera-HAL) für libcamera aus (Simple-IPA, GcamAe).
+-# Bionic über den Linker der GPS-Umgebung (gnss-google-oriole). Lokal für das Pixel 6.
+-[Unit]
+-Description=Googles Belichtungsregelung (gcam AE) für libcamera
+-Requires=gcam-ae.socket
+-After=gcam-ae.socket
+-
+-[Service]
+-Environment=LD_LIBRARY_PATH=/usr/lib/gnss-oriole/root/system/lib64:/usr/lib/gnss-oriole/root/apex/com.android.runtime/lib64/bionic:/usr/lib/gnss-oriole/root/vendor/lib64:/usr/lib/gcam-oriole
+-ExecStart=/usr/lib/gnss-oriole/root/apex/com.android.runtime/bin/linker64 /usr/lib/gcam-oriole/gcam-ae-dienst /usr/lib/gcam-oriole/libgcam_ae.so
+-DynamicUser=yes
+-NoNewPrivileges=yes
+-ProtectSystem=strict
+-ProtectHome=yes
+-PrivateTmp=yes
+-PrivateDevices=yes
+-PrivateNetwork=yes
+-RestrictAddressFamilies=AF_UNIX
+-ProtectKernelTunables=yes
+-ProtectKernelModules=yes
+-ProtectControlGroups=yes
+-CapabilityBoundingSet=
+diff --git a/device/testing/gcam-google-oriole/gcam-ae.socket b/device/testing/gcam-google-oriole/gcam-ae.socket
+deleted file mode 100644
+index 4a3d5e53e8..0000000000
+--- a/device/testing/gcam-google-oriole/gcam-ae.socket
++++ /dev/null
+@@ -1,10 +0,0 @@
+-[Unit]
+-Description=Googles Belichtungsregelung (gcam AE) für die Kamera, bei Bedarf
+-
+-[Socket]
+-ListenStream=/run/gcam-ae.sock
+-SocketMode=0660
+-SocketGroup=video
+-
+-[Install]
+-WantedBy=sockets.target
+diff --git a/device/testing/gcam-google-oriole/pdaf.service b/device/testing/gcam-google-oriole/pdaf.service
+deleted file mode 100644
+index 4b652fd6a9..0000000000
+--- a/device/testing/gcam-google-oriole/pdaf.service
++++ /dev/null
+@@ -1,23 +0,0 @@
+-# Führt Googles libgoog_pdaf2_core.so (Pixel-6-Kamera-HAL) für libcamera aus (Simple-IPA, Af).
+-# Bionic über den Linker der GPS-Umgebung (gnss-google-oriole), Attrappen für EGL/GLES/
+-# nativewindow/sync (im PDAF-Pfad der GN1 unbenutzt). Lokal für das Pixel 6 (K.6e).
+-[Unit]
+-Description=Googles Phasen-Autofokus (PDAF) für libcamera
+-Requires=pdaf.socket
+-After=pdaf.socket
+-
+-[Service]
+-Environment=LD_LIBRARY_PATH=/usr/lib/gnss-oriole/root/system/lib64:/usr/lib/gnss-oriole/root/apex/com.android.runtime/lib64/bionic:/usr/lib/gnss-oriole/root/vendor/lib64:/usr/lib/gcam-oriole/pdaf-attrappen:/usr/lib/gcam-oriole
+-ExecStart=/usr/lib/gnss-oriole/root/apex/com.android.runtime/bin/linker64 /usr/lib/gcam-oriole/pdaf-dienst /usr/lib/gcam-oriole/libgoog_pdaf2_core.so
+-DynamicUser=yes
+-NoNewPrivileges=yes
+-ProtectSystem=strict
+-ProtectHome=yes
+-PrivateTmp=yes
+-PrivateDevices=yes
+-PrivateNetwork=yes
+-RestrictAddressFamilies=AF_UNIX
+-ProtectKernelTunables=yes
+-ProtectKernelModules=yes
+-ProtectControlGroups=yes
+-CapabilityBoundingSet=
+diff --git a/device/testing/gcam-google-oriole/pdaf.socket b/device/testing/gcam-google-oriole/pdaf.socket
+deleted file mode 100644
+index 18afaecbc3..0000000000
+--- a/device/testing/gcam-google-oriole/pdaf.socket
++++ /dev/null
+@@ -1,10 +0,0 @@
+-[Unit]
+-Description=Googles Phasen-Autofokus (PDAF) für die Hauptkamera, bei Bedarf
+-
+-[Socket]
+-ListenStream=/run/pdaf.sock
+-SocketMode=0660
+-SocketGroup=video
+-
+-[Install]
+-WantedBy=sockets.target
+diff --git a/device/testing/oriole-camera-android/APKBUILD b/device/testing/oriole-camera-android/APKBUILD
+new file mode 100644
+index 0000000000..eeb9077cec
+--- /dev/null
++++ b/device/testing/oriole-camera-android/APKBUILD
+@@ -0,0 +1,25 @@
++# Local and private: Google's camera libraries for the Pixel 6 (gcam auto-exposure, PDAF core, HDRnet weights) from the
++# stock image Android 17 CP3A.261005.002.A1, plus our services and GL stubs built with the Android NDK from
++# https://github.com/Rocho-EL-Locho/oriole-camera. Do not publish. Assembled like scripts/export-gcam.sh in the main project.
++pkgname=oriole-camera-android
++pkgver=1
++pkgrel=0
++pkgdesc="Google Pixel 6: gcam AE and PDAF libraries with their services for oriole-camera (stock, private)"
++url="https://developers.google.com/android/images"
++arch="aarch64"
++license="proprietary"
++depends="oriole-gnss-android"
++replaces="gcam-google-oriole"
++provides="gcam-google-oriole=4-r0"
++options="!check !strip !archcheck !tracedeps pmb:cross-native"
++source="oriole-camera-android.tar.gz"
++
++package() {
++	local l="$pkgdir"/usr/lib/gcam-oriole
++	mkdir -p "$l"
++	tar -xzf "$srcdir"/oriole-camera-android.tar.gz -C "$l" --no-same-owner
++}
++
++sha512sums="
++bc5ec9bd7c1a7860c581e1b2c038e6ec90c47bedd701f83e32cff29568a3d2f6b0b34a366ba3a391a68960d6241b76369630a2724145df71f9f946af0faec36c  oriole-camera-android.tar.gz
++"
+diff --git a/device/testing/oriole-camera/APKBUILD b/device/testing/oriole-camera/APKBUILD
+new file mode 100644
+index 0000000000..6c5076c9b5
+--- /dev/null
++++ b/device/testing/oriole-camera/APKBUILD
+@@ -0,0 +1,21 @@
++# Camera services of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-camera
++# The services themselves are built with the Android NDK and shipped in the private package oriole-camera-android;
++# this package installs the socket-activated systemd units.
++pkgname=oriole-camera
++pkgver=1.0.0
++pkgrel=0
++pkgdesc="Google Pixel 6: socket units for Google's gcam AE and PDAF services used by libcamera"
++url="https://github.com/Rocho-EL-Locho/oriole-camera"
++arch="noarch"
++license="GPL-3.0-or-later"
++replaces="gcam-google-oriole"
++source="$pkgname-$pkgver.tar.gz::https://github.com/Rocho-EL-Locho/oriole-camera/archive/refs/tags/v$pkgver.tar.gz"
++options="!check"
++
++package() {
++	make install DESTDIR="$pkgdir" PREFIX=/usr
++}
++
++sha512sums="
++8df8a2bf7057abcfadcbd1f1d8cdeba5fa1972b6dbc493cf61d2661e457a44426ad071e8e847294e510245a52babe5389190416704975d8d90c11a05b00c434b  oriole-camera-1.0.0.tar.gz
++"
+-- 
+2.56.1
+

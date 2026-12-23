@@ -1,0 +1,35 @@
+From d942974a923bf039232934d90e45061cf0ba0427 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20oriole-system=201.9.0=20(R=C3=BCckweg?=
+ =?UTF-8?q?=20nach=20Updates)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ device/testing/oriole-system/APKBUILD | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/device/testing/oriole-system/APKBUILD b/device/testing/oriole-system/APKBUILD
+index d4c741224d..55b505514e 100644
+--- a/device/testing/oriole-system/APKBUILD
++++ b/device/testing/oriole-system/APKBUILD
+@@ -1,6 +1,6 @@
+ # System services of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-system
+ pkgname=oriole-system
+-pkgver=1.8.0
++pkgver=1.9.0
+ pkgrel=0
+ pkgdesc="Google Pixel 6: suspend like Android, Wi-Fi recovery, charging display, boot marker, haptics calibration"
+ url="https://github.com/Rocho-EL-Locho/oriole-system"
+@@ -18,5 +18,5 @@ package() {
+ }
+ 
+ sha512sums="
+-20dbb795a9560e3c105ab678a021d29f0b56d2fbfdb8f1a2722e91116d96c14c198cca2f1465976dd039f2687ceee50f1f30445e2c164084a1878d515d92e3c2  oriole-system-1.8.0.tar.gz
++2944934e3bf0576f5bc719947fd79a49c5d73393823f75beea716b4f21b2d07a359e98027802fe12681e38e20640ed69c653eb3cd47a90cb31c962dc1a52e480  oriole-system-1.9.0.tar.gz
+ "
+-- 
+2.56.1
+

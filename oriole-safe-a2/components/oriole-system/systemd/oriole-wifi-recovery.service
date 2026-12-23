@@ -1,0 +1,25 @@
+[Unit]
+Description=Pixel 6: restart WiFi after a crash
+After=NetworkManager.service dbus.socket
+
+[Service]
+ExecStart=/usr/lib/oriole-system/oriole-wifi-recovery
+Restart=on-failure
+RestartSec=10
+
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+# marker /run/oriole-wifi-recovery
+ReadWritePaths=/run
+NoNewPrivileges=true
+CapabilityBoundingSet=CAP_NET_ADMIN
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET
+RestrictRealtime=true
+DevicePolicy=closed
+
+[Install]
+WantedBy=multi-user.target

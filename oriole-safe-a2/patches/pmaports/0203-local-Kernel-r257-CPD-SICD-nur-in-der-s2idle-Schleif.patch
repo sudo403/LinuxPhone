@@ -1,0 +1,100 @@
+From 09ac26daab205da9b02b587db9fb76f95870ec6e Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 00:00:00 +0000
+Subject: [PATCH 203/262] =?UTF-8?q?local:=20Kernel=20r257=20(CPD/SICD=20nu?=
+ =?UTF-8?q?r=20in=20der=20s2idle-Schleife)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...s101-sicd-nur-in-der-s2idle-schleife.patch | 45 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 48 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0143-exynos-pmu-gs101-sicd-nur-in-der-s2idle-schleife.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0143-exynos-pmu-gs101-sicd-nur-in-der-s2idle-schleife.patch b/device/testing/linux-postmarketos-gs101/0143-exynos-pmu-gs101-sicd-nur-in-der-s2idle-schleife.patch
+new file mode 100644
+index 0000000000..c253666c03
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0143-exynos-pmu-gs101-sicd-nur-in-der-s2idle-schleife.patch
+@@ -0,0 +1,45 @@
++From e34a4d2d697fc4441167b3288070e66645a32500 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 24 Nov 2026 20:47:30 +0100
++Subject: [PATCH] soc: samsung: exynos-pmu: gs101 CPD/SICD nur in der
++ s2idle-Schleife
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++in_s2idle steht von suspend_noirq bis resume_noirq des PMU-Geräts. In
++den noirq-Phasen davor und danach konnten alle Kerne kurz ruhen und die
++Firmware in SICD gehen, während andere Geräte (USI, SPI) schon wieder
++eingerichtet waren. Jetzt zusätzlich an idle_should_enter_s2idle()
++gebunden.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/soc/samsung/exynos-pmu.c | 10 +++++++++-
++ 1 file changed, 9 insertions(+), 1 deletion(-)
++
++diff --git a/drivers/soc/samsung/exynos-pmu.c b/drivers/soc/samsung/exynos-pmu.c
++index 9b69a8878..06b93b459 100644
++--- a/drivers/soc/samsung/exynos-pmu.c
+++++ b/drivers/soc/samsung/exynos-pmu.c
++@@ -495,7 +495,15 @@ static int gs101_cpu_pmu_offline(void)
++ 		gs101_eintritt_zahl++;
++ 		gs101_eintritt_maske |= BIT(cpu);
++ 	}
++-	if (pmu_context->in_s2idle && gs101_tief)
+++	/*
+++	 * CPD/SICD nur in der s2idle-Schleife selbst (s2idle_state == ENTER).
+++	 * in_s2idle steht von unserem suspend_noirq bis zu unserem
+++	 * resume_noirq; davor und danach laufen die noirq-Rückrufe anderer
+++	 * Geräte. Ruhten dabei kurz alle Kerne, ging die Firmware noch einmal
+++	 * in SICD, nachdem z. B. USI schon wieder eingerichtet war. Android
+++	 * sperrt SICD dort über idle-ip (exynos-cpupm).
+++	 */
+++	if (pmu_context->in_s2idle && gs101_tief && idle_should_enter_s2idle())
++ 		gs101_tief_enter(cpu);
++ 	raw_spin_unlock(&pmu_context->cpupm_lock);
++ 
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 3624210eb6..efce4ac1c6 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=256
++pkgrel=257
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -178,6 +178,7 @@ source="
+ 	0140-pci-gs101-resumed-phydown-wie-android.patch
+ 	0141-spi-s3c64xx-fehlerzweig-wie-android.patch
+ 	0142-spi-s3c64xx-usi-runtime-resume-wie-android.patch
++	0143-exynos-pmu-gs101-sicd-nur-in-der-s2idle-schleife.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -368,6 +369,7 @@ db8b85d070743da4ec89f09684184f4a56ceed9cfb71354bcbb53ca99d0a4d503bf0d7ebe07ab068
+ bc9bce695249a263f1eef85993f9f85f8ada6941b505e5e97a32dd320e1d4a5196a2c384702a67e16a8494c7a91912a53a65171e1b70e793ad40eac23d93c013  0140-pci-gs101-resumed-phydown-wie-android.patch
+ 57c4c52e8021f3caac5f51a2115355b66198cbd2b46c55e8222046d2625cbdae5e0ad8d18355817ea353044f51526083b818c0a36e779db3dc4facae59e53657  0141-spi-s3c64xx-fehlerzweig-wie-android.patch
+ 6b4be2aa6c9e005bdfabca186fc270a0d588bf5cf1f04179f10bd694c28c744c4cce236f72578043db073a44da5f0f5e05e3feb6c07d82de55919c84774c1f99  0142-spi-s3c64xx-usi-runtime-resume-wie-android.patch
++418f58536b159dc6571fc0eeec9c6c87a60db16bb44bbdcec8f639009f9ffa9cb9e849a10798797350598f86ab15df9d431173d7999beb4dd256373146ba7ee8  0143-exynos-pmu-gs101-sicd-nur-in-der-s2idle-schleife.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ a0ac95361f442898412f8a4a089fadc20c08bf885ac1e9f1f2ff224752f1b9f96b0690bbf199bf3ea8dba72503c171ecff3d03ee13445f3fc92f7f1930c39afe  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

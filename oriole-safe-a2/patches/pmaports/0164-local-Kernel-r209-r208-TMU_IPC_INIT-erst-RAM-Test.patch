@@ -1,0 +1,109 @@
+From 87cb0e7040966da72f6e352758077b698a9c4de8 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 13 Nov 2026 00:00:00 +0000
+Subject: [PATCH 164/262] =?UTF-8?q?local:=20Kernel=20r209=20(=3D=20r208=20?=
+ =?UTF-8?q?+=20TMU=5FIPC=5FINIT)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0106-thermal-gs101-tmu-interrupt.patch    | 29 ++++++++++++++-----
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +--
+ 2 files changed, 24 insertions(+), 9 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0106-thermal-gs101-tmu-interrupt.patch b/device/testing/linux-postmarketos-gs101/0106-thermal-gs101-tmu-interrupt.patch
+index 94a3348e93..3d415a5263 100644
+--- a/device/testing/linux-postmarketos-gs101/0106-thermal-gs101-tmu-interrupt.patch
++++ b/device/testing/linux-postmarketos-gs101/0106-thermal-gs101-tmu-interrupt.patch
+@@ -1,4 +1,4 @@
+-From 7a59b07b591b815c0496540e608f929cc1f6af73 Mon Sep 17 00:00:00 2001
++From 4391e001be08cc6ac53b2324e7a27da45c076470 Mon Sep 17 00:00:00 2001
+ From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Fri, 13 Nov 2026 09:05:30 +0100
+ Subject: [PATCH] thermal: samsung: gs101-acpm-tmu: Schwellen an die Firmware,
+@@ -8,12 +8,12 @@ Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+ Claude-Session: (entfernt)
+ ---
+  arch/arm64/boot/dts/exynos/google/gs101.dtsi  |   3 +
+- drivers/firmware/samsung/exynos-acpm-tmu.c    |  26 +++++
++ drivers/firmware/samsung/exynos-acpm-tmu.c    |  26 ++++
+  drivers/firmware/samsung/exynos-acpm-tmu.h    |   3 +
+  drivers/firmware/samsung/exynos-acpm.c        |   1 +
+- drivers/thermal/samsung/gs101-acpm-tmu.c      | 105 ++++++++++++++++--
++ drivers/thermal/samsung/gs101-acpm-tmu.c      | 113 ++++++++++++++++--
+  .../firmware/samsung/exynos-acpm-protocol.h   |   3 +
+- 6 files changed, 133 insertions(+), 8 deletions(-)
++ 6 files changed, 141 insertions(+), 8 deletions(-)
+ 
+ diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+ index 0cbc123e2..0820301ed 100644
+@@ -100,7 +100,7 @@ index 942a2e9f0..bfd6063a6 100644
+  		.tz_control = acpm_tmu_tz_control,
+  		.clear_tz_irq = acpm_tmu_clear_tz_irq,
+ diff --git a/drivers/thermal/samsung/gs101-acpm-tmu.c b/drivers/thermal/samsung/gs101-acpm-tmu.c
+-index 0d50cb141..68b1d9b95 100644
++index 0d50cb141..b54e8d651 100644
+ --- a/drivers/thermal/samsung/gs101-acpm-tmu.c
+ +++ b/drivers/thermal/samsung/gs101-acpm-tmu.c
+ @@ -1,12 +1,15 @@
+@@ -207,7 +207,22 @@ index 0d50cb141..68b1d9b95 100644
+  static int gs101_tmu_probe(struct platform_device *pdev)
+  {
+  	struct device *dev = &pdev->dev;
+-@@ -77,10 +139,35 @@ static int gs101_tmu_probe(struct platform_device *pdev)
++@@ -62,6 +124,14 @@ static int gs101_tmu_probe(struct platform_device *pdev)
++ 	sensoren = tmu->sensor;
++ 	platform_set_drvdata(pdev, tmu);
++ 
+++	/*
+++	 * Wie Androids gs_tmu vor allem anderen: TMU_IPC_INIT. Die Antwort
+++	 * trägt die Fähigkeiten der Firmware (Bit 0 Interrupt über ACPM,
+++	 * Bit 1 Teiler), kein Fehlercode – daher nur ausgeben.
+++	 */
+++	dev_info(dev, "ACPM_TMU_INIT: %d\n",
+++		 handle->ops->tmu.init(handle, GS101_TMU_KANAL));
+++
++ 	for (i = 0; i < GS101_TMU_ZONEN; i++) {
++ 		struct thermal_zone_device *tz;
++ 
++@@ -77,10 +147,35 @@ static int gs101_tmu_probe(struct platform_device *pdev)
+  			return dev_err_probe(dev, PTR_ERR(tz),
+  					     "Zone %u nicht angemeldet\n", i);
+  		}
+@@ -245,7 +260,7 @@ index 0d50cb141..68b1d9b95 100644
+  	return 0;
+  }
+  
+-@@ -110,9 +197,11 @@ static int gs101_tmu_resume(struct device *dev)
++@@ -110,9 +205,11 @@ static int gs101_tmu_resume(struct device *dev)
+  	ret = tmu->handle->ops->tmu.resume(tmu->handle, GS101_TMU_KANAL);
+  	if (ret)
+  		dev_warn(dev, "ACPM_TMU_RESUME: %d\n", ret);
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 09ce75cd96..71a61fe162 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=208
++pkgrel=209
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -295,7 +295,7 @@ c730ab54d2d3dd1d40f3e51b2bf2388412f4054aa8b0756bfe1f5060892be54ca1543913d696de84
+ ada281ca8263280870ee86947e8cac3f990a917ac5a515242a43085e9c14a9fb7b453855822d5c255371f9d8ee7392a0be8aa21e9b15252f7a16bf71c863d7be  0103-dts-gs101-thermal-einschaltschwelle.patch
+ cc758f1f957c29e8633ca9665c3041bdb7b91bcf9bc8ad4fd2e17798f134c68db52c72c91de36f819966199a55053f3aa640e3f13718ffbf01a0b61a77107b66  0104-dts-gs101-gpu-848mhz.patch
+ 5e2068ee81476a711a58936b58f9891c8635350c343e3ab6243e70b650b7482339084bc8626cc980bf74b868994ccdda2ba06982f7610c63248a64661299df2c  0105-dts-oriole-taschenlampe-125ma.patch
+-c35b41892e9680889d2d196fc60f53af1db470c5468c0bce401ef90077f444806b5b8ed63690a7cda85a0206575a1f0a4c21dad8076e201529e151a6f2344781  0106-thermal-gs101-tmu-interrupt.patch
++15a7bf180f2a54cb89f82fc4cd1ec407623ebeab171ee46df08f7e3a5863644a50f1c22e57570a86237ee9b61f89e949123d8fcf995139532d21d2b618536e69  0106-thermal-gs101-tmu-interrupt.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

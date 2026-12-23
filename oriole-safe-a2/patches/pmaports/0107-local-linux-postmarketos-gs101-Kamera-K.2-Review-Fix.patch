@@ -1,0 +1,214 @@
+From 8b0fe8be69a975edfb444bcbf3575e9c5cf76cef Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 20 Oct 2026 00:00:00 +0000
+Subject: [PATCH 107/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20Ka?=
+ =?UTF-8?q?mera=20K.2=20=E2=80=93=20Review-Fixes=20gs101-csis=20(Patch=200?=
+ =?UTF-8?q?044),=20pkgrel=20121?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../0044-gs101-csis-review-fixes.patch        | 160 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 163 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0044-gs101-csis-review-fixes.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0044-gs101-csis-review-fixes.patch b/device/testing/linux-postmarketos-gs101/0044-gs101-csis-review-fixes.patch
+new file mode 100644
+index 0000000000..4c19335b50
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0044-gs101-csis-review-fixes.patch
+@@ -0,0 +1,160 @@
++From 3723888bb8babc4a7ece296051a9dca0ecb0a566 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 10:33:20 +0200
++Subject: [PATCH] =?UTF-8?q?media:=20gs101-csis:=20Review-Fixes=20=E2=80=93?=
++ =?UTF-8?q?=20Unbind-Wettlauf,=20Sturmschutz=20(Kamera=20K.2)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++- Sensor-Unbind stoppt und gibt den Sensor unter einem Lock frei; bound
++  merkt den Sensor erst nach erfolgreicher Link-Erzeugung (sonst hängender
++  Zeiger, v4l2-async ruft dann kein unbind).
++- Sturm-Warnung nur einmal je Sturm (vorher ~2 Zeilen/s je Stream).
++- Zweite Sturmstufe: hält die Flut trotz reduzierter Masken an, werden
++  alle Masken gelöscht und der Interrupt gesperrt (kein Hardirq-Livelock).
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../platform/samsung/gs101-csis/gs101_csis.h  |  3 ++
++ .../samsung/gs101-csis/gs101_csis_drv.c       | 15 ++++---
++ .../samsung/gs101-csis/gs101_csis_stream.c    | 41 +++++++++++++++++--
++ 3 files changed, 51 insertions(+), 8 deletions(-)
++
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++index a0a609c7c..8b21bce00 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++@@ -61,6 +61,7 @@ struct gs101_csis {
++ 	unsigned long win_start;		/* Sturmerkennung: Fenster 1 s */
++ 	u32 win_irqs;
++ 	bool storm;
+++	bool storm_all;			/* zweite Stufe: Interrupt gesperrt */
++ 
++ 	struct notifier_block pm_nb;		/* Stream vor System-Suspend stoppen */
++ };
++@@ -76,5 +77,7 @@ int gs101_csis_stream(struct gs101_csis *c, bool on);	/* nimmt c->lock */
++ void gs101_csis_reset_counters(struct gs101_csis *c);
++ void gs101_csis_show_counters(struct gs101_csis *c, struct seq_file *s);
++ int gs101_csis_reg_write(struct gs101_csis *c, u32 off, u32 val);
+++void gs101_csis_attach_sensor(struct gs101_csis *c, struct v4l2_subdev *sd);
+++void gs101_csis_detach_sensor(struct gs101_csis *c);
++ 
++ #endif /* __GS101_CSIS_H__ */
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++index d04dbb61b..133d13cfd 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++@@ -200,11 +200,17 @@ static int gs101_csis_bound(struct v4l2_async_notifier *nf, struct v4l2_subdev *
++ 			    struct v4l2_async_connection *asc)
++ {
++ 	struct gs101_csis *c = container_of(nf, struct gs101_csis, notifier);
+++	int ret;
++ 
++-	c->sensor = sd;
+++	/* Erst nach erfolgreicher Link-Erzeugung merken: bei Fehler ruft
+++	 * v4l2-async kein unbind, der Zeiger bliebe sonst hängen. */
+++	ret = v4l2_create_fwnode_links_to_pad(sd, &c->pad, MEDIA_LNK_FL_ENABLED |
+++					      MEDIA_LNK_FL_IMMUTABLE);
+++	if (ret)
+++		return ret;
+++	gs101_csis_attach_sensor(c, sd);
++ 	dev_info(c->dev, "Sensor %s gebunden\n", sd->name);
++-	return v4l2_create_fwnode_links_to_pad(sd, &c->pad, MEDIA_LNK_FL_ENABLED |
++-					       MEDIA_LNK_FL_IMMUTABLE);
+++	return 0;
++ }
++ 
++ static void gs101_csis_unbind(struct v4l2_async_notifier *nf, struct v4l2_subdev *sd,
++@@ -212,8 +218,7 @@ static void gs101_csis_unbind(struct v4l2_async_notifier *nf, struct v4l2_subdev
++ {
++ 	struct gs101_csis *c = container_of(nf, struct gs101_csis, notifier);
++ 
++-	gs101_csis_stream(c, false);
++-	c->sensor = NULL;
+++	gs101_csis_detach_sensor(c);
++ }
++ 
++ static int gs101_csis_complete(struct v4l2_async_notifier *nf)
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++index 018204156..66244f128 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++@@ -104,6 +104,7 @@ static irqreturn_t gs101_csis_irq(int irq, void *data)
++ 	u32 src0, src1, fs, fe;
++ 	unsigned long bits;
++ 	unsigned int b;
+++	int warn = 0;
++ 
++ 	src0 = readl(base + CSIS_INT_SRC0);
++ 	src1 = readl(base + CSIS_INT_SRC1);
++@@ -137,14 +138,30 @@ static irqreturn_t gs101_csis_irq(int irq, void *data)
++ 		 * (Gerätetest r119).
++ 		 */
++ 		c->storm = true;
+++		warn = 1;
++ 		writel(0, base + CSIS_INT_MSK0);
++ 		writel(CSIS_INT1_FRAME_START | CSIS_INT1_FRAME_END, base + CSIS_INT_MSK1);
+++	} else if (c->win_irqs > 2 * GS101_CSIS_STORM_IRQS && !c->storm_all) {
+++		/*
+++		 * Zweite Stufe: trotz reduzierter Masken weiter Flut (z. B. eine
+++		 * klebende Quelle) – alles aus und die Leitung sperren, sonst
+++		 * droht ein Hardirq-Livelock. Freigabe beim Stopp (free_irq).
+++		 */
+++		c->storm_all = true;
+++		warn = 2;
+++		writel(0, base + CSIS_INT_MSK1);
+++		writel(0, base + CSIS_FS_INT_MSK);
+++		writel(0, base + CSIS_FE_INT_MSK);
+++		disable_irq_nosync(irq);
++ 	}
++ 	spin_unlock(&c->cnt_lock);
++ 
++-	if (c->storm)
++-		dev_warn_ratelimited(c->dev, "Interrupt-Sturm auf Link %u: Fehlermasken aus\n",
++-				     c->stream_link);
+++	if (warn == 1)
+++		dev_warn(c->dev, "Interrupt-Sturm auf Link %u: Fehlermasken aus\n",
+++			 c->stream_link);
+++	else if (warn == 2)
+++		dev_err(c->dev, "Interrupt-Sturm auf Link %u hält an: Interrupt gesperrt\n",
+++			c->stream_link);
++ 	return IRQ_HANDLED;
++ }
++ 
++@@ -158,6 +175,7 @@ void gs101_csis_reset_counters(struct gs101_csis *c)
++ 	memset(c->src1_bits, 0, sizeof(c->src1_bits));
++ 	c->win_irqs = 0;
++ 	c->storm = false;
+++	c->storm_all = false;
++ 	spin_unlock_irqrestore(&c->cnt_lock, flags);
++ }
++ 
++@@ -380,6 +398,23 @@ int gs101_csis_reg_write(struct gs101_csis *c, u32 off, u32 val)
++ 	return ret;
++ }
++ 
+++/* Sensor-Unbind: Stopp und Freigabe in einem kritischen Abschnitt */
+++void gs101_csis_detach_sensor(struct gs101_csis *c)
+++{
+++	mutex_lock(&c->lock);
+++	if (c->streaming)
+++		gs101_csis_stream_off(c);
+++	c->sensor = NULL;
+++	mutex_unlock(&c->lock);
+++}
+++
+++void gs101_csis_attach_sensor(struct gs101_csis *c, struct v4l2_subdev *sd)
+++{
+++	mutex_lock(&c->lock);
+++	c->sensor = sd;
+++	mutex_unlock(&c->lock);
+++}
+++
++ int gs101_csis_stream(struct gs101_csis *c, bool on)
++ {
++ 	int ret = 0;
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index d23378c9ee..7fb5001c08 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=120
++pkgrel=121
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -79,6 +79,7 @@ source="
+ 	0041-gs101-csis-regw.patch
+ 	0042-gs101-csis-sturm-fsfe.patch
+ 	0043-gs101-csis-link4-suspend.patch
++	0044-gs101-csis-review-fixes.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -170,6 +171,7 @@ bc985e928b0ca3c1375dbed0bb6ca87015315e88631f58b7651d596cfb54e96c86ac84a6dd7a6a6d
+ 0cc7a3a3d50b0179dec0c01840af388d31e2f9b7b2a1e89c69a11cdbeca994370dcb99d6c6d198d9493228fc5e33cf6a52b17b7813e61e1899b26ac00cd6b493  0041-gs101-csis-regw.patch
+ c133266834e131d19c347f16bc77eff248349663c3b12c8b617d57e1b0bfbc96e4d594f7bc9a8d63aa02a07611a24e641f0f2963cdf4b3be47e1029d75e2a988  0042-gs101-csis-sturm-fsfe.patch
+ aaedf35655b6c16f320a89d588c9fe8d0d181d2850e3af7150759363bba2322ae6c57301ccb1a30e6120215bac7136a0e09ad0da102756a8c7ccf98ee778355f  0043-gs101-csis-link4-suspend.patch
++d91b5a89748b1901c6bcd2e1046b102f5f24b37b65012e43142dbe0a837fc3efc2d0fa19a45a5177d874e431e243a95b1b5c6da4cdb21e0c6c96ebd538fcf0a7  0044-gs101-csis-review-fixes.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

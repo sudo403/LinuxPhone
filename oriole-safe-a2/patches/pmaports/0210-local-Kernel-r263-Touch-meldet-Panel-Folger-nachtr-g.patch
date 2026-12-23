@@ -1,0 +1,193 @@
+From 30bd553d69551cbf083505ebed04088e9a74b15c Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 00:00:00 +0000
+Subject: [PATCH 210/262] =?UTF-8?q?local:=20Kernel=20r263=20(Touch=20melde?=
+ =?UTF-8?q?t=20Panel-Folger=20nachtr=C3=A4glich=20an)=20=E2=80=93=20erst?=
+ =?UTF-8?q?=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0149-fts-panel-folger-nachtraeglich.patch | 137 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 140 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0149-fts-panel-folger-nachtraeglich.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0149-fts-panel-folger-nachtraeglich.patch b/device/testing/linux-postmarketos-gs101/0149-fts-panel-folger-nachtraeglich.patch
+new file mode 100644
+index 0000000000..f8e6700da2
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0149-fts-panel-folger-nachtraeglich.patch
+@@ -0,0 +1,137 @@
++From f368d3f5e35aab07f5d46308dce667b1f3a89b9a Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Wed, 25 Nov 2026 06:25:20 +0100
++Subject: [PATCH] =?UTF-8?q?Input:=20fts=5Fspi:=20Panel-Folger=20nachtr?=
++ =?UTF-8?q?=C3=A4glich=20anmelden,=20wenn=20das=20Panel=20beim=20Probe=20f?=
++ =?UTF-8?q?ehlt?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Die Module laden lange nach dem Ende der Treiber-Wartezeit; probt der
++Touch zufällig vor gs101-drm (r262: 130 ms zu früh), fiel er dauerhaft auf
++„immer an“ zurück und folgte dem Display nie. Jetzt probt er vorläufig
++ohne Kopplung und meldet sich jede Sekunde (höchstens 2 min, einfrierbare
++Workqueue) als Panel-Folger nach. Bleibt das Panel aus (Notbremse
++gs101_drm gesperrt), bleibt der Touch wie bisher immer an.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/input/touchscreen/fts_spi/fts.c | 50 ++++++++++++++++++++++++-
++ drivers/input/touchscreen/fts_spi/fts.h |  3 ++
++ 2 files changed, 52 insertions(+), 1 deletion(-)
++
++diff --git a/drivers/input/touchscreen/fts_spi/fts.c b/drivers/input/touchscreen/fts_spi/fts.c
++index 70155f68b..fcade79fb 100644
++--- a/drivers/input/touchscreen/fts_spi/fts.c
+++++ b/drivers/input/touchscreen/fts_spi/fts.c
++@@ -3814,6 +3814,42 @@ static const struct drm_panel_follower_funcs fts_panel_follower_funcs = {
++ 	.panel_unpreparing = fts_panel_unpreparing,
++ };
++ 
+++/*
+++ * Lokal: Die Module laden erst lange nach dem Ende der Treiber-Wartezeit
+++ * (deferred_probe_timeout); probt der Touch zufällig vor gs101-drm, ist das
+++ * Panel noch nicht angemeldet (2026-11-25, r262: 130 ms zu früh). Dann probt
+++ * er vorläufig ohne Kopplung und meldet sich hier nach, sobald das Panel da
+++ * ist – wie Android, wo der Touch dem Panel immer folgt. Kommt es nicht
+++ * (Notbremse: gs101_drm gesperrt), bleibt der Touch immer an. Läuft auf einer
+++ * einfrierbaren Workqueue, also nie zugleich mit den PM-Rückrufen, die
+++ * immer_an auswerten.
+++ */
+++#define FTS_FOLGER_VERSUCHE	120	/* je 1 s */
+++
+++static void fts_folger_work(struct work_struct *work)
+++{
+++	struct fts_ts_info *info = container_of(to_delayed_work(work),
+++						struct fts_ts_info, folger_work);
+++	int error;
+++
+++	info->panel_follower.funcs = &fts_panel_follower_funcs;
+++	error = drm_panel_add_follower(info->dev, &info->panel_follower);
+++	if (!error) {
+++		info->immer_an = false;
+++		dev_info(info->dev,
+++			 "Panel nachträglich angemeldet: Touch folgt dem Display\n");
+++		return;
+++	}
+++	if (error == -EPROBE_DEFER &&
+++	    ++info->folger_versuche < FTS_FOLGER_VERSUCHE) {
+++		queue_delayed_work(system_freezable_wq, &info->folger_work, HZ);
+++		return;
+++	}
+++	dev_warn(info->dev,
+++		 "Panel-Folger nicht angemeldet (%d), Touch bleibt immer an\n",
+++		 error);
+++}
+++
++ /**
++  * From the name of the power regulator get/put the actual regulator structs (copying their references into fts_ts_info variable)
++  * @param info pointer to fts_ts_info which contains info about the device and its hw setup
++@@ -4815,6 +4851,7 @@ static int fts_probe(struct spi_device *client)
++ 	int skip_5_1 = 0;
++ 	u16 bus_type;
++ 	bool ohne_panel = false;
+++	bool panel_spaeter = false;
++ 	bool proc_ok = false;
++ 
++ 	/*
++@@ -4840,6 +4877,11 @@ static int fts_probe(struct spi_device *client)
++ 				   -EPROBE_DEFER) {
++ 			return dev_err_probe(&client->dev, -EPROBE_DEFER,
++ 					     "Panel noch nicht angemeldet\n");
+++		} else if (PTR_ERR(panel) == -EPROBE_DEFER) {
+++			dev_info(&client->dev,
+++				 "Panel noch nicht angemeldet: Touch probt vorläufig ohne Display-Kopplung und meldet sich nach\n");
+++			ohne_panel = true;
+++			panel_spaeter = true;
++ 		} else {
++ 			dev_warn(&client->dev,
++ 				 "Panel fehlt (%ld): Touch probt ohne Display-Kopplung und bleibt immer an\n",
++@@ -4893,6 +4935,7 @@ static int fts_probe(struct spi_device *client)
++ 	fts_info = info;
++ 	info->client = client;
++ 	info->dev = &info->client->dev;
+++	INIT_DELAYED_WORK(&info->folger_work, fts_folger_work);
++ 	dev_set_drvdata(info->dev, info);
++ 
++ 	if (dp) {
++@@ -5228,7 +5271,9 @@ static int fts_probe(struct spi_device *client)
++ 			info->immer_an = true;
++ 		}
++ 	}
++-	if (info->immer_an)
+++	if (panel_spaeter)
+++		queue_delayed_work(system_freezable_wq, &info->folger_work, HZ);
+++	else if (info->immer_an)
++ 		dev_info(info->dev, "Touch folgt dem Display nicht (immer an)\n");
++ 
++ 	logError(1, "%s Probe Finished! \n", tag);
++@@ -5335,6 +5380,9 @@ static void fts_remove(struct spi_device *client)
++ 
++ 	struct fts_ts_info *info = dev_get_drvdata(&(client->dev));
++ 
+++	/* Nachträgliche Anmeldung beenden, bevor immer_an ausgewertet wird */
+++	cancel_delayed_work_sync(&info->folger_work);
+++
++ 	/*
++ 	 * Folger zuerst abmelden (ruft bei vorbereitetem Panel noch einmal
++ 	 * panel_unpreparing); danach reiht nur noch der IRQ-Thread Arbeit ein.
++diff --git a/drivers/input/touchscreen/fts_spi/fts.h b/drivers/input/touchscreen/fts_spi/fts.h
++index 8da18fcba..af006eac6 100644
++--- a/drivers/input/touchscreen/fts_spi/fts.h
+++++ b/drivers/input/touchscreen/fts_spi/fts.h
++@@ -356,6 +356,9 @@ struct fts_ts_info {
++ 	bool irq_installiert;
++ 	/* Touch folgt dem Display nicht (Parameter immer_an oder kein Panel im DT) */
++ 	bool immer_an;
+++	/* Panel beim Probe noch nicht da: Folger nachträglich anmelden */
+++	struct delayed_work folger_work;
+++	unsigned int folger_versuche;
++ 	struct completion bus_resumed; /* resume_work fertig */
++ 	struct mutex bus_mutex; /* schützt bus_refmask und das Einreihen */
++ 	unsigned int bus_refmask; /* Bus-Referenzen, FTS_BUS_REF_* */
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 579ca0dfe9..675bc54c75 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=262
++pkgrel=263
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -184,6 +184,7 @@ source="
+ 	0146-fts-spi-schlafablauf-spi-autosuspend.patch
+ 	0147-slg51000-dfl-wq.patch
+ 	0148-gs101-sleep-peric-teiler.patch
++	0149-fts-panel-folger-nachtraeglich.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -380,6 +381,7 @@ af237d8de3e4c52e466e5f35ce0a26afb6f860a5bbe68e034ee3c45d5973422a1ac8e2b20491b469
+ a49a1a7a19af90225d68f57af261d36d24c80a4c5d881220e6e1c7fdea4748ca351340fc233ced3fcfcf6151491e4b505efcc3dee2f6282fd58e59cbb01aad74  0146-fts-spi-schlafablauf-spi-autosuspend.patch
+ 9559b9306e0c08771ef86e6b2c5568edf5cb37eea285e82e0e32f5c5acdb7c917ce957bf68ebc51a725a330e33cb9c220355b0eaf5245a5f8db0f6cf1c2eb30d  0147-slg51000-dfl-wq.patch
+ 6679d8d2575e3017cfc5fb87af9f516e7c842300ca43c2fe69934a470835076bb56bd652a86aea2ca39deec0f65ac331a9823676832af8118c0988a200f7424c  0148-gs101-sleep-peric-teiler.patch
++32c787507c92f9b249f139a88b38ef869134c4b82ea502c8fc0b6f96f4f515f5af93a78d4ff77570ad1a98f68d8c9b4a7274076ab511ccdefafd13e03afef558  0149-fts-panel-folger-nachtraeglich.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ e2dce1f43e7f81e80c618ac6bf5ec8efd269acdd87efaea4ed3d889e0f4e9243d80ebcb58603d72e47bb646d39fa15d0d2f642a460725d79c0d6302752fae8fa  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

@@ -1,0 +1,254 @@
+From 2f6ff6c90adb8b69cd3b0cafaf431ea38de66255 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 00:00:00 +0000
+Subject: [PATCH 264/265] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20r3?=
+ =?UTF-8?q?00=20=E2=80=93=20Thermalzonen=20ohne=20Dauer-Polling,=20MIF-Ruh?=
+ =?UTF-8?q?efenster=20aufschiebbar=20(wie=20Android)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../0183-gs101-mif-ruhe-aufschiebbar.patch    | 133 ++++++++++++++++++
+ ...-dts-gs101-thermal-ohne-dauerpolling.patch |  57 ++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   6 +-
+ 3 files changed, 195 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0183-gs101-mif-ruhe-aufschiebbar.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0184-dts-gs101-thermal-ohne-dauerpolling.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0183-gs101-mif-ruhe-aufschiebbar.patch b/device/testing/linux-postmarketos-gs101/0183-gs101-mif-ruhe-aufschiebbar.patch
+new file mode 100644
+index 0000000000..a40daf6458
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0183-gs101-mif-ruhe-aufschiebbar.patch
+@@ -0,0 +1,133 @@
++From 3cec45c5f736dcc14f85250fa0c7414b2c60dcd0 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 15 Dec 2026 13:23:11 +0100
++Subject: [PATCH] soc: samsung: gs101-mif: Ruhefenster aufschiebbar wie
++ Androids tick-getriebenes memlat
++
++---
++ drivers/soc/samsung/gs101-mif.c | 39 +++++++++++++++++++++++++--------
++ 1 file changed, 30 insertions(+), 9 deletions(-)
++
++diff --git a/drivers/soc/samsung/gs101-mif.c b/drivers/soc/samsung/gs101-mif.c
++index cd0e80303..e71a706e4 100644
++--- a/drivers/soc/samsung/gs101-mif.c
+++++ b/drivers/soc/samsung/gs101-mif.c
++@@ -92,6 +92,15 @@ static unsigned long mif_ist, int_ist;			/* kHz, nur im Setz-Work */
++ static bool mif_schlaf;					/* unter mif_lock */
++ static struct work_struct mif_setz_work;
++ static struct delayed_work mif_aktiv_work, mif_takt_work;
+++/*
+++ * Ruhefenster (CPU-Anforderung 0, Speichertakt auf der Mindeststufe) mit
+++ * aufschiebbarem Zeitgeber: weckt keinen ruhenden Kern, läuft beim nächsten
+++ * ohnehin fälligen Aufwachen. Wie Androids memlat (CONFIG_TICK_DRIVEN_LATGOV,
+++ * tastet nur im Scheduler-Tick laufender Kerne ab); steigende Last meldet der
+++ * cpufreq-Benachrichtiger sofort. Solange angehoben ist, bleibt der normale
+++ * Zeitgeber, damit der Takt auch im Leerlauf zurückfällt.
+++ */
+++static struct delayed_work mif_ruhe_work;
++ static unsigned int mif_tiefer, mif_versuche;
++ static bool mif_frisch;	/* Anstoß: erst die Zähler neu setzen, dann messen */
++ 
++@@ -192,6 +201,18 @@ static unsigned int mif_auslastung(void)
++ 	return last;
++ }
++ 
+++/* genau eine Abtastkette: ruhe = aufschiebbar, sonst der normale Zeitgeber */
+++static void mif_naechste(unsigned int ms, bool ruhe)
+++{
+++	if (ruhe) {
+++		cancel_delayed_work(&mif_aktiv_work);
+++		queue_delayed_work(system_dfl_wq, &mif_ruhe_work, msecs_to_jiffies(ms));
+++	} else {
+++		cancel_delayed_work(&mif_ruhe_work);
+++		queue_delayed_work(system_dfl_wq, &mif_aktiv_work, msecs_to_jiffies(ms));
+++	}
+++}
+++
++ static void mif_abtasten(struct work_struct *work)
++ {
++ 	unsigned long ziel = 0, jetzt, flags;
++@@ -199,7 +220,7 @@ static void mif_abtasten(struct work_struct *work)
++ 
++ 	if (!cpu) {
++ 		gs101_mif_anfordern(GS101_MIF_CPU, 0);
++-		queue_delayed_work(system_dfl_wq, &mif_aktiv_work, msecs_to_jiffies(1000));
+++		mif_naechste(1000, true);
++ 		return;
++ 	}
++ 
++@@ -207,8 +228,7 @@ static void mif_abtasten(struct work_struct *work)
++ 	if (READ_ONCE(mif_frisch)) {
++ 		/* nach einem Anstoß: Zähler stehen jetzt neu, kurz messen */
++ 		WRITE_ONCE(mif_frisch, false);
++-		queue_delayed_work(system_dfl_wq, &mif_aktiv_work,
++-				   msecs_to_jiffies(FENSTER_ERST_MS));
+++		mif_naechste(FENSTER_ERST_MS, false);
++ 		return;
++ 	}
++ 	if (last >= hoch) {
++@@ -238,8 +258,7 @@ static void mif_abtasten(struct work_struct *work)
++ 	}
++ 
++ 	/* solange angehoben ist, dicht weiter abtasten; sonst nur der Rückfall */
++-	queue_delayed_work(system_dfl_wq, &mif_aktiv_work,
++-			   msecs_to_jiffies(ziel ? FENSTER_AKTIV_MS : FENSTER_RUHE_MS));
+++	mif_naechste(ziel ? FENSTER_AKTIV_MS : FENSTER_RUHE_MS, !ziel);
++ }
++ 
++ /* Ein CPU-Cluster wird schneller: Last kommt auf, sofort neu messen */
++@@ -256,6 +275,7 @@ static int mif_cpufreq(struct notifier_block *nb, unsigned long was, void *daten
++ 		spin_unlock_irqrestore(&mif_lock, flags);
++ 		if (jetzt < MIF_MAX_KHZ) {
++ 			WRITE_ONCE(mif_frisch, true);
+++			cancel_delayed_work(&mif_ruhe_work);
++ 			mod_delayed_work(system_dfl_wq, &mif_aktiv_work, 0);
++ 		}
++ 	}
++@@ -275,6 +295,7 @@ static int mif_pm(struct notifier_block *nb, unsigned long was, void *daten)
++ 		mif_schlaf = true;
++ 		spin_unlock_irqrestore(&mif_lock, flags);
++ 		cancel_delayed_work_sync(&mif_aktiv_work);
+++		cancel_delayed_work_sync(&mif_ruhe_work);
++ 		spin_lock_irqsave(&mif_lock, flags);
++ 		mif_anf[GS101_MIF_CPU] = 0;
++ 		spin_unlock_irqrestore(&mif_lock, flags);
++@@ -287,8 +308,7 @@ static int mif_pm(struct notifier_block *nb, unsigned long was, void *daten)
++ 		mif_schlaf = false;
++ 		spin_unlock_irqrestore(&mif_lock, flags);
++ 		queue_work(system_dfl_wq, &mif_setz_work);
++-		queue_delayed_work(system_dfl_wq, &mif_aktiv_work,
++-				   msecs_to_jiffies(FENSTER_RUHE_MS));
+++		mif_naechste(FENSTER_RUHE_MS, true);
++ 		break;
++ 	}
++ 	return NOTIFY_OK;
++@@ -347,8 +367,7 @@ static void mif_takt_holen(struct work_struct *work)
++ 	register_pm_notifier(&mif_pm_nb);
++ 	cpufreq_register_notifier(&mif_cpufreq_nb, CPUFREQ_TRANSITION_NOTIFIER);
++ 	queue_work(system_dfl_wq, &mif_setz_work);
++-	queue_delayed_work(system_dfl_wq, &mif_aktiv_work,
++-			   msecs_to_jiffies(FENSTER_RUHE_MS));
+++	mif_naechste(FENSTER_RUHE_MS, true);
++ }
++ 
++ static int __init gs101_mif_init(void)
++@@ -357,6 +376,7 @@ static int __init gs101_mif_init(void)
++ 		return 0;
++ 	INIT_WORK(&mif_setz_work, mif_setzen);
++ 	INIT_DELAYED_WORK(&mif_aktiv_work, mif_abtasten);
+++	INIT_DEFERRABLE_WORK(&mif_ruhe_work, mif_abtasten);
++ 	INIT_DELAYED_WORK(&mif_takt_work, mif_takt_holen);
++ 	queue_delayed_work(system_dfl_wq, &mif_takt_work, HZ);
++ 	return 0;
++@@ -376,6 +396,7 @@ static void __exit gs101_mif_exit(void)
++ 	mif_schlaf = true;	/* zurück auf die kleinste Stufe, kein neuer Anstoß */
++ 	spin_unlock_irqrestore(&mif_lock, flags);
++ 	cancel_delayed_work_sync(&mif_aktiv_work);
+++	cancel_delayed_work_sync(&mif_ruhe_work);
++ 	queue_work(system_dfl_wq, &mif_setz_work);
++ 	flush_work(&mif_setz_work);
++ 	if (int_clk)
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/0184-dts-gs101-thermal-ohne-dauerpolling.patch b/device/testing/linux-postmarketos-gs101/0184-dts-gs101-thermal-ohne-dauerpolling.patch
+new file mode 100644
+index 0000000000..f82090a312
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0184-dts-gs101-thermal-ohne-dauerpolling.patch
+@@ -0,0 +1,57 @@
++From febdc137eef6e5648eb42f3c0cf18bef60a93c8a Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 15 Dec 2026 13:23:12 +0100
++Subject: [PATCH] arm64: dts: gs101: Thermalzonen ohne Dauer-Polling wie
++ Android
++
++---
++ arch/arm64/boot/dts/exynos/google/gs101.dtsi | 12 ++++++++----
++ 1 file changed, 8 insertions(+), 4 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++index 3e53d6704..33e160287 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++@@ -546,7 +546,8 @@ tmu: tmu {
++ 	thermal-zones {
++ 		big-thermal {
++ 			polling-delay-passive = <50>;
++-			polling-delay = <500>;
+++			/* wie Android (gs_tmu polling_delay_off = 0): nur der TMU-Interrupt, über der Einschaltschwelle 50 ms */
+++			polling-delay = <0>;
++ 			sustainable-power = <2000>;
++ 			thermal-sensors = <&tmu 0>;
++ 
++@@ -617,7 +618,8 @@ map1 {
++ 
++ 		mid-thermal {
++ 			polling-delay-passive = <50>;
++-			polling-delay = <500>;
+++			/* wie Android (gs_tmu polling_delay_off = 0): nur der TMU-Interrupt, über der Einschaltschwelle 50 ms */
+++			polling-delay = <0>;
++ 			sustainable-power = <1000>;
++ 			thermal-sensors = <&tmu 1>;
++ 
++@@ -688,7 +690,8 @@ map1 {
++ 
++ 		little-thermal {
++ 			polling-delay-passive = <50>;
++-			polling-delay = <500>;
+++			/* wie Android (gs_tmu polling_delay_off = 0): nur der TMU-Interrupt, über der Einschaltschwelle 50 ms */
+++			polling-delay = <0>;
++ 			sustainable-power = <200>;
++ 			thermal-sensors = <&tmu 2>;
++ 
++@@ -755,7 +758,8 @@ map0 {
++ 
++ 		g3d-thermal {
++ 			polling-delay-passive = <50>;
++-			polling-delay = <500>;
+++			/* wie Android (gs_tmu polling_delay_off = 0): nur der TMU-Interrupt, über der Einschaltschwelle 50 ms */
+++			polling-delay = <0>;
++ 			sustainable-power = <200>;
++ 			thermal-sensors = <&tmu 3>;
++ 
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 814a612e63..05ea356fa2 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=299
++pkgrel=300
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -218,6 +218,8 @@ source="
+ 	0180-at24-dts-gs101-pack-eeprom-schreibbereiche.patch
+ 	0181-max17042-max77759-akkumodell-selbsttaetig-dsoci-eeprom.patch
+ 	0182-max17042-max77759-cycle-count-ganze-zyklen.patch
++	0183-gs101-mif-ruhe-aufschiebbar.patch
++	0184-dts-gs101-thermal-ohne-dauerpolling.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -448,6 +450,8 @@ c783764aa1262e20de31cb8faf3a9081783300828d80b3e6d4f4ef0bd74f9f655b8d9379fa45a25a
+ 720cd75d703588e838ea94cad39079ab9d9484daadfba9d7dd9184f11295fe52fdec84ff5f43674badacdb3bc6864211e3b3c20d6a18dad13b55a51cf96c2481  0180-at24-dts-gs101-pack-eeprom-schreibbereiche.patch
+ c57c2b6a27ac1ec4a3d2e234c93fdd1c65b1c8b56afaf97d7aa12c966842bbc4040c39f4e8def073eebeca38941973ac7a28e7ed34e42837a5f85722dd4b49d2  0181-max17042-max77759-akkumodell-selbsttaetig-dsoci-eeprom.patch
+ bf8f454a98315eba74dfe10d4219fb1d1113519338f77799abcc9920fa5e9aed3d6a0df15aae8d4a7bc3675056e961acd8e2ef8fe7359ef1532cf10c6280769f  0182-max17042-max77759-cycle-count-ganze-zyklen.patch
++e5e11bd77289829fc9f5d19e84bf51265a96682a5de91dca8fac391ab52993f2cb38a038289465ed21aa2c7dcfc80218076a679de107b0ddba7140d44cd91b0b  0183-gs101-mif-ruhe-aufschiebbar.patch
++909c324171aac4792546e5ba8f92fab59eeb7751a6f0146d4e495b1b2339e8a68ecca326f85c393ff59f9bf9f94259770425fb5cf44afc577b7de1103a7281bb  0184-dts-gs101-thermal-ohne-dauerpolling.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

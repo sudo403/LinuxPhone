@@ -1,0 +1,166 @@
+From 7c048a31b5b30906fec7ad0a2cdd306d6c4bcdf6 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 00:00:00 +0000
+Subject: [PATCH 243/262] =?UTF-8?q?local:=20Kernel=20r285=20(UFS:=20Takt-S?=
+ =?UTF-8?q?topp-Freigaben=20REFCLKOUT=5FSTOP=5FEN/UFSP=5FDRCG=5FEN=20wie?=
+ =?UTF-8?q?=20Android)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../0164-ufs-exynos-clkstop-freigaben.patch   | 112 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 115 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0164-ufs-exynos-clkstop-freigaben.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0164-ufs-exynos-clkstop-freigaben.patch b/device/testing/linux-postmarketos-gs101/0164-ufs-exynos-clkstop-freigaben.patch
+new file mode 100644
+index 0000000000..655675bac7
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0164-ufs-exynos-clkstop-freigaben.patch
+@@ -0,0 +1,112 @@
++From 54ebb5c08e21e598962a0d98fcd08e43df413fc1 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Wed, 2 Dec 2026 16:18:19 +0100
++Subject: [PATCH] ufs: exynos: Takt-Stopp-Freigaben REFCLKOUT_STOP_EN und
++ UFSP_DRCG_EN wie Android (gs101)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Androids exynos_ufs_hce_enable_notify setzt nach jedem Host-Reset
++CLK_STOP_CTRL_EN_ALL in HCI_FORCE_HCS (= HCI_MISC). Mainline setzt nur
++REFCLK/UNIPRO_PCLK/UNIPRO_MCLK_CTRL_EN; ohne REFCLKOUT_STOP_EN bleibt
++REFCLKOUT_STOP wirkungslos, der Referenztakt zum UFS-Chip läuft in
++Hibern8 weiter. MPHY_APBCLK_STOP_EN bewusst nicht (Android nimmt es um
++jeden PHY-Zugriff zurück).
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ drivers/ufs/host/ufs-exynos.c | 35 ++++++++++++++++++++++++++++++++---
++ drivers/ufs/host/ufs-exynos.h |  2 ++
++ 2 files changed, 34 insertions(+), 3 deletions(-)
++
++diff --git a/drivers/ufs/host/ufs-exynos.c b/drivers/ufs/host/ufs-exynos.c
++index cd4d8752a..25ce819db 100644
++--- a/drivers/ufs/host/ufs-exynos.c
+++++ b/drivers/ufs/host/ufs-exynos.c
++@@ -74,6 +74,17 @@
++ #define UNIPRO_PCLK_CTRL_EN	BIT(6)
++ #define UNIPRO_MCLK_CTRL_EN	BIT(5)
++ #define HCI_CORECLK_CTRL_EN	BIT(4)
+++/*
+++ * Lokal (Pixel 6, S.2.3): weitere Freigaben aus Androids ufs-vs-regs.h
+++ * (HCI_FORCE_HCS). Ohne REFCLKOUT_STOP_EN bleibt REFCLKOUT_STOP in
+++ * HCI_CLKSTOP_CTRL wirkungslos und der Referenztakt zum UFS-Chip läuft in
+++ * Hibern8 weiter. UFSP_DRCG_EN = dynamisches Takt-Gating des UFSP (FMP).
+++ * MPHY_APBCLK_STOP_EN (Bit 10) setzt Android auch, nimmt es aber um jeden
+++ * PHY-Zugriff herum zurück (ufs_call_cal); der Mainline-PHY-Treiber greift
+++ * ohne dieses Wissen auf die PHY zu, deshalb bewusst nicht übernommen.
+++ */
+++#define REFCLKOUT_STOP_EN	BIT(11)
+++#define UFSP_DRCG_EN		BIT(8)
++ #define CLK_CTRL_EN_MASK	(REFCLK_CTRL_EN |\
++ 				 UNIPRO_PCLK_CTRL_EN |\
++ 				 UNIPRO_MCLK_CTRL_EN)
++@@ -542,13 +553,18 @@ static void exynos_ufs_ctrl_clkstop(struct exynos_ufs *ufs, bool en)
++ {
++ 	u32 ctrl = hci_readl(ufs, HCI_CLKSTOP_CTRL);
++ 	u32 misc = hci_readl(ufs, HCI_MISC);
+++	u32 mask = CLK_CTRL_EN_MASK;
+++
+++	/* Lokal (Pixel 6): Referenztakt zum UFS-Chip in Hibern8 aus wie Android */
+++	if (ufs->opts & EXYNOS_UFS_OPT_ANDROID_CLKSTOP_EN)
+++		mask |= REFCLKOUT_STOP_EN;
++ 
++ 	if (en) {
++-		hci_writel(ufs, misc | CLK_CTRL_EN_MASK, HCI_MISC);
+++		hci_writel(ufs, misc | mask, HCI_MISC);
++ 		hci_writel(ufs, ctrl | CLK_STOP_MASK, HCI_CLKSTOP_CTRL);
++ 	} else {
++ 		hci_writel(ufs, ctrl & ~CLK_STOP_MASK, HCI_CLKSTOP_CTRL);
++-		hci_writel(ufs, misc & ~CLK_CTRL_EN_MASK, HCI_MISC);
+++		hci_writel(ufs, misc & ~mask, HCI_MISC);
++ 	}
++ }
++ 
++@@ -1828,6 +1844,17 @@ static void exynos_ufs_hibern8_notify(struct ufs_hba *hba,
++ 	}
++ }
++ 
+++/*
+++ * Lokal (Pixel 6, S.2.3): Android setzt nach jedem Host-Reset die
+++ * Takt-Stopp-Freigaben in HCI_FORCE_HCS (exynos_ufs_hce_enable_notify,
+++ * POST_CHANGE: exynos_ufs_ctrl_clk); UFSP_DRCG_EN bleibt dort dauerhaft an.
+++ */
+++static int gs101_ufs_post_hce_enable(struct exynos_ufs *ufs)
+++{
+++	hci_writel(ufs, hci_readl(ufs, HCI_MISC) | UFSP_DRCG_EN, HCI_MISC);
+++	return 0;
+++}
+++
++ static int gs101_ufs_suspend(struct exynos_ufs *ufs)
++ {
++ 	hci_writel(ufs, 0 << 0, HCI_GPIO_OUT);
++@@ -2343,9 +2370,11 @@ static const struct exynos_ufs_drv_data gs101_ufs_drvs = {
++ 				  UFSHCD_QUIRK_SKIP_DEF_UNIPRO_TIMEOUT_SETTING,
++ 	.opts			= EXYNOS_UFS_OPT_SKIP_CONFIG_PHY_ATTR |
++ 				  EXYNOS_UFS_OPT_UFSPR_SECURE |
++-				  EXYNOS_UFS_OPT_TIMER_TICK_SELECT,
+++				  EXYNOS_UFS_OPT_TIMER_TICK_SELECT |
+++				  EXYNOS_UFS_OPT_ANDROID_CLKSTOP_EN,
++ 	.iocc_mask		= UFS_GS101_SHARABLE,
++ 	.drv_init		= gs101_ufs_drv_init,
+++	.post_hce_enable	= gs101_ufs_post_hce_enable,
++ 	.pre_link		= gs101_ufs_pre_link,
++ 	.post_link		= gs101_ufs_post_link,
++ 	.pre_pwr_change		= gs101_ufs_pre_pwr_change,
++diff --git a/drivers/ufs/host/ufs-exynos.h b/drivers/ufs/host/ufs-exynos.h
++index f348d5186..ca578b862 100644
++--- a/drivers/ufs/host/ufs-exynos.h
+++++ b/drivers/ufs/host/ufs-exynos.h
++@@ -247,6 +247,8 @@ struct exynos_ufs {
++ #define EXYNOS_UFS_OPT_SKIP_CONFIG_PHY_ATTR	BIT(5)
++ #define EXYNOS_UFS_OPT_UFSPR_SECURE		BIT(6)
++ #define EXYNOS_UFS_OPT_TIMER_TICK_SELECT	BIT(7)
+++/* Lokal (Pixel 6, S.2.3): Freigaben REFCLKOUT_STOP_EN/UFSP_DRCG_EN wie Android */
+++#define EXYNOS_UFS_OPT_ANDROID_CLKSTOP_EN	BIT(8)
++ };
++ 
++ #define for_each_ufs_rx_lane(ufs, i) \
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 4bd98e96b8..e84f1efa07 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=284
++pkgrel=285
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -199,6 +199,7 @@ source="
+ 	0161-gs101-ulps-te-fernhalten.patch
+ 	0162-gs101-drm-hibernation.patch
+ 	0163-ufs-exynos-h8-phy-vor-taktstopp.patch
++	0164-ufs-exynos-clkstop-freigaben.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -410,6 +411,7 @@ b66552481771fa44670f08ae9e7aa4341ded56a3dac475e6c3c0312ffb3c70751a83c15ce3bfd6ae
+ 9fadb2cd768f5d0857413e5dcbd67d4622a2bc18c0887d64edbfc7fec2ba89b619e0528e06ee30ae2bfde0290e353e0635ffbd11552563a887caed0702167056  0161-gs101-ulps-te-fernhalten.patch
+ 75d9447bb94d29ba4fa5e1b768f63387f5ee4c17b8ac25cf917a19a23854397ee28de38bb6d55a665b4f1ed4bff33aff532a15cbfe0d04a8b340b7ba233236c4  0162-gs101-drm-hibernation.patch
+ a22192dbdf7f41418bd5a9f5118bfcc51ded4dc6968cd6e76840e835ad1971296dd302f3b68d75de6b9d323bc797333c1d7222dcfb36dcbd4abad0a751b3cc26  0163-ufs-exynos-h8-phy-vor-taktstopp.patch
++9348f9d357fdaebee0a7dac83d29b1061cd39addb38ea47272a90ce2c10940a9a6cc096b545aca830114db3c589a8ee5f96d4bea5e5f546f3fd8d6c1998642b4  0164-ufs-exynos-clkstop-freigaben.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

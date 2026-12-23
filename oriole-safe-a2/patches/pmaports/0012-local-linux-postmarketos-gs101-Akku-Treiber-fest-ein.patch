@@ -1,0 +1,58 @@
+From a3cb3e12466d2281e349370f43ddae89abe78852 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 12 Oct 2026 00:00:00 +0000
+Subject: [PATCH 012/262] local: linux-postmarketos-gs101: Akku-Treiber fest
+ einbauen (MAX17042/MAX77759-FG, MAX77759-Lader, TCPCI-Maxim)
+
+---
+ device/testing/linux-postmarketos-gs101/APKBUILD             | 4 ++--
+ .../config-postmarketos-gs101.aarch64                        | 5 +++--
+ 2 files changed, 5 insertions(+), 4 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 3514362899..53f39eed37 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=0
++pkgrel=1
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -70,5 +70,5 @@ package() {
+ 
+ sha512sums="
+ 10dde8872a1d917254bd713ac3aba7fd288cb4d6ae0c2475b7eb33a055826e67dbe9939e0c38822118d6a62a1761e2b40fcf13a83afd25bde1a58ffd3c772320  linux-postmarketos-gs101-e8f42849a581ea8e915ad0f10c25951e696dc6b5.tar.gz
+-7d45e307c56bd0e6fbe94ef162169cb053a22c5bf958ee380ec1cc871186c73b96fc36dbb9e5b5aa146525940237ec046dce85dc14c02d912bd47e793652f2bc  config-postmarketos-gs101.aarch64
++eb1e99fb141425132919ec9f67d0be209bd30151e19471b6e89db8aaadd0800e910aadc8b27994004aba20ae088d0f5cfeaad0cf5a08d4f49637be9925bf1c0d  config-postmarketos-gs101.aarch64
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64 b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+index d3b826f382..2971f62819 100644
+--- a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
++++ b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+@@ -3173,8 +3173,9 @@ CONFIG_BATTERY_BQ27XXX_I2C=y
+ # CONFIG_BATTERY_BQ27XXX_DT_UPDATES_NVM is not set
+ # CONFIG_AXP20X_POWER is not set
+ # CONFIG_BATTERY_MAX17040 is not set
+-CONFIG_BATTERY_MAX17042=m
++CONFIG_BATTERY_MAX17042=y
+ CONFIG_BATTERY_MAX1720X=y
++CONFIG_CHARGER_MAX77759=y
+ # CONFIG_CHARGER_ISP1704 is not set
+ # CONFIG_CHARGER_MAX8903 is not set
+ # CONFIG_CHARGER_LP8727 is not set
+@@ -5353,7 +5354,7 @@ CONFIG_TYPEC=y
+ CONFIG_TYPEC_TCPM=y
+ CONFIG_TYPEC_TCPCI=y
+ CONFIG_TYPEC_RT1711H=m
+-CONFIG_TYPEC_TCPCI_MAXIM=m
++CONFIG_TYPEC_TCPCI_MAXIM=y
+ CONFIG_TYPEC_FUSB302=m
+ # CONFIG_TYPEC_UCSI is not set
+ CONFIG_TYPEC_TPS6598X=m
+-- 
+2.56.1
+

@@ -1,0 +1,228 @@
+From cab4f8bd70b3f0d5eba0b7cb7dea63ebfc5964da Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 00:00:00 +0000
+Subject: [PATCH 196/262] =?UTF-8?q?local:=20Kernel=20r251=20(PCIe:=20link?=
+ =?UTF-8?q?=5Fup=20z=C3=A4hlt=20Recovery=20wie=20Android,=20XFER=5FPENDING?=
+ =?UTF-8?q?=20zur=C3=BCck)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...i-gs101-link-up-recovery-wie-android.patch | 172 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 175 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0138-pci-gs101-link-up-recovery-wie-android.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0138-pci-gs101-link-up-recovery-wie-android.patch b/device/testing/linux-postmarketos-gs101/0138-pci-gs101-link-up-recovery-wie-android.patch
+new file mode 100644
+index 0000000000..b6952bd2fb
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0138-pci-gs101-link-up-recovery-wie-android.patch
+@@ -0,0 +1,172 @@
++From 91ab37bbaac5f28d2c95cedb8ab6810249ea13a4 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 24 Nov 2026 16:00:41 +0100
++Subject: [PATCH] =?UTF-8?q?PCI:=20gs101:=20link=5Fup=20z=C3=A4hlt=20Recove?=
++ =?UTF-8?q?ry=20wie=20Android;=20APP=5FXFER=5FPENDING=20zur=C3=BCckgenomme?=
++ =?UTF-8?q?n?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Android (dwc-whi, exynos_pcie_rc_link_up) meldet RCVRY_LOCK … L1_IDLE als oben und
++prüft im Konfigpfad die LTSSM nicht. Bei uns galt nur L0 … L1_IDLE: Während eines
++L1-Ausstiegs (Recovery) lieferte dw_pcie_other_conf_map_bus NULL, der Lesezugriff
++des bcmdhd-ISR auf 0x90 kam als 0xffffffff zurück, bcmdhd hielt den Link für tot
++(r249/r250 mit l1ss=1). APP_XFER_PENDING (dc76b762e) stammt aus dem Zuma-Treiber
++(dwc/), der gs101-Treiber kennt das Register nicht – zurückgenommen.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../pci/controller/dwc/pcie-designware-host.c  |  4 ----
++ drivers/pci/controller/dwc/pcie-designware.h   |  2 --
++ drivers/pci/controller/dwc/pcie-gs101-drv.c    | 18 ------------------
++ .../pci/controller/dwc/pcie-gs101-seq-test.c   |  4 +++-
++ drivers/pci/controller/dwc/pcie-gs101-seq.c    |  2 +-
++ drivers/pci/controller/dwc/pcie-gs101-seq.h    |  7 ++++++-
++ drivers/pci/controller/dwc/pcie-gs101.h        |  1 -
++ 7 files changed, 10 insertions(+), 28 deletions(-)
++
++diff --git a/drivers/pci/controller/dwc/pcie-designware-host.c b/drivers/pci/controller/dwc/pcie-designware-host.c
++index 232f05314..f5a38e6fd 100644
++--- a/drivers/pci/controller/dwc/pcie-designware-host.c
+++++ b/drivers/pci/controller/dwc/pcie-designware-host.c
++@@ -775,11 +775,7 @@ static int dw_pcie_rd_other_conf(struct pci_bus *bus, unsigned int devfn,
++ 	struct dw_pcie_ob_atu_cfg atu = { 0 };
++ 	int ret;
++ 
++-	if (pp->ops && pp->ops->child_cfg_read)
++-		pp->ops->child_cfg_read(pp, true);
++ 	ret = pci_generic_config_read(bus, devfn, where, size, val);
++-	if (pp->ops && pp->ops->child_cfg_read)
++-		pp->ops->child_cfg_read(pp, false);
++ 	if (ret != PCIBIOS_SUCCESSFUL)
++ 		return ret;
++ 
++diff --git a/drivers/pci/controller/dwc/pcie-designware.h b/drivers/pci/controller/dwc/pcie-designware.h
++index 51342d690..0735ae940 100644
++--- a/drivers/pci/controller/dwc/pcie-designware.h
+++++ b/drivers/pci/controller/dwc/pcie-designware.h
++@@ -439,8 +439,6 @@ struct dw_pcie_host_ops {
++ 	void (*post_init)(struct dw_pcie_rp *pp);
++ 	int (*msi_init)(struct dw_pcie_rp *pp);
++ 	void (*pme_turn_off)(struct dw_pcie_rp *pp);
++-	/* gs101: Klammer um Konfig-Lesezugriffe auf das Endgerät (Android: APP_XFER_PENDING) */
++-	void (*child_cfg_read)(struct dw_pcie_rp *pp, bool begin);
++ };
++ 
++ struct dw_pcie_rp {
++diff --git a/drivers/pci/controller/dwc/pcie-gs101-drv.c b/drivers/pci/controller/dwc/pcie-gs101-drv.c
++index c5796f281..a7e9a8575 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101-drv.c
+++++ b/drivers/pci/controller/dwc/pcie-gs101-drv.c
++@@ -287,8 +287,6 @@ static int gs101_pcie_core_up(struct gs101_pcie *p)
++ 	v = elbi_r(p, ELBI_APP_REQ_EXIT_L1_MODE);
++ 	elbi_w(p, ELBI_APP_REQ_EXIT_L1_MODE, v | APP_REQ_EXIT_L1_MODE | L1_REQ_NAK_CONTROL_MASTER);
++ 	elbi_w(p, ELBI_LINKDOWN_RST_CTRL_SEL, LINKDOWN_RST_MANUAL);
++-	/* Android: über den Link-Aufbau gesetzt, danach gelöscht (start_link) */
++-	elbi_w(p, ELBI_APP_XFER_PENDING, 1);
++ 	elbi_w(p, ELBI_QCH_SEL, elbi_r(p, ELBI_QCH_SEL) & ~QCH_GATING_ALL);
++ 	elbi_w(p, ELBI_MSTR_PEND_SEL_NAK, NACK_ENABLE);
++ 	elbi_w(p, ELBI_DBI_L1_EXIT_DISABLE, DBI_L1_EXIT_DISABLE);
++@@ -376,13 +374,11 @@ static int gs101_pcie_start_link(struct dw_pcie *pci)
++ 			p->bringups++;
++ 			dev_info(p->dev, "Link oben: Gen%u nach %u Versuch(en), PLL %d CDR %d OC %d\n",
++ 				 speed, tries, p->pll, p->cdr, p->oc);
++-			elbi_w(p, ELBI_APP_XFER_PENDING, 0);
++ 			return 0;
++ 		case GS101_PCIE_NEXT_GIVE_UP:
++ 			p->tries_last = tries;
++ 			dev_err(p->dev, "kein Link nach %u Versuchen (LTSSM 0x%02x %s)\n",
++ 				tries, ltssm, gs101_pcie_ltssm_name(ltssm));
++-			elbi_w(p, ELBI_APP_XFER_PENDING, 0);
++ 			return -ETIMEDOUT;
++ 		case GS101_PCIE_NEXT_RETRY:
++ 			break;
++@@ -570,25 +566,11 @@ static int gs101_pcie_msi_init(struct dw_pcie_rp *pp)
++ 	return 0;
++ }
++ 
++-/*
++- * Android exynos_pcie_rc_rd_other_conf: APP_XFER_PENDING um jeden Lesezugriff auf
++- * die Konfiguration des Endgeräts. Ohne das Bit trifft ein Zugriff den Link im
++- * L1.2-Eintritt (L1sub WAIT4_CLKREQ): er liefert 0xffffffff, der Link bleibt
++- * hängen (r249, 2026-11-24). Aufrufer halten pci_lock, also keine Verschachtelung.
++- */
++-static void gs101_pcie_child_cfg_read(struct dw_pcie_rp *pp, bool begin)
++-{
++-	struct gs101_pcie *p = to_gs101_pcie(to_dw_pcie_from_pp(pp));
++-
++-	elbi_w(p, ELBI_APP_XFER_PENDING, begin);
++-}
++-
++ static const struct dw_pcie_host_ops gs101_pcie_host_ops = {
++ 	.init = gs101_pcie_host_init,
++ 	.deinit = gs101_pcie_host_deinit,
++ 	.post_init = gs101_pcie_host_post_init,
++ 	.msi_init = gs101_pcie_msi_init,
++-	.child_cfg_read = gs101_pcie_child_cfg_read,
++ };
++ 
++ static const struct dw_pcie_ops gs101_pcie_dw_ops = {
++diff --git a/drivers/pci/controller/dwc/pcie-gs101-seq-test.c b/drivers/pci/controller/dwc/pcie-gs101-seq-test.c
++index bf0e474e1..fc1cc680d 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101-seq-test.c
+++++ b/drivers/pci/controller/dwc/pcie-gs101-seq-test.c
++@@ -219,7 +219,9 @@ static void gs101_pcie_test_ltssm(struct kunit *test)
++ 	KUNIT_EXPECT_STREQ(test, gs101_pcie_ltssm_name(0x00), "DETECT_QUIET");
++ 	KUNIT_EXPECT_STREQ(test, gs101_pcie_ltssm_name(0x1f), "HOT_RESET");
++ 	KUNIT_EXPECT_STREQ(test, gs101_pcie_ltssm_name(0x3f), "?");
++-	KUNIT_EXPECT_FALSE(test, gs101_pcie_ltssm_up(0x10));
+++	KUNIT_EXPECT_FALSE(test, gs101_pcie_ltssm_up(0x0c));
+++	KUNIT_EXPECT_TRUE(test, gs101_pcie_ltssm_up(0x0d));
+++	KUNIT_EXPECT_TRUE(test, gs101_pcie_ltssm_up(0x10));
++ 	KUNIT_EXPECT_TRUE(test, gs101_pcie_ltssm_up(0x11));
++ 	KUNIT_EXPECT_TRUE(test, gs101_pcie_ltssm_up(0x14));
++ 	KUNIT_EXPECT_FALSE(test, gs101_pcie_ltssm_up(0x15));
++diff --git a/drivers/pci/controller/dwc/pcie-gs101-seq.c b/drivers/pci/controller/dwc/pcie-gs101-seq.c
++index d894bcca9..0d72d8073 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101-seq.c
+++++ b/drivers/pci/controller/dwc/pcie-gs101-seq.c
++@@ -75,7 +75,7 @@ const char *gs101_pcie_ltssm_name(u32 ltssm)
++ bool gs101_pcie_ltssm_up(u32 ltssm)
++ {
++ 	ltssm &= GS101_LTSSM_MASK;
++-	return ltssm >= GS101_LTSSM_L0 && ltssm <= GS101_LTSSM_L1_IDLE;
+++	return ltssm >= GS101_LTSSM_RCVRY_LOCK && ltssm <= GS101_LTSSM_L1_IDLE;
++ }
++ 
++ enum gs101_pcie_next gs101_pcie_next_step(u32 ltssm, u32 speed, u32 max_speed,
++diff --git a/drivers/pci/controller/dwc/pcie-gs101-seq.h b/drivers/pci/controller/dwc/pcie-gs101-seq.h
++index 932fd0a9b..f7281d0df 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101-seq.h
+++++ b/drivers/pci/controller/dwc/pcie-gs101-seq.h
++@@ -84,7 +84,12 @@ int gs101_pcie_seq_run(void __iomem *const base[GS101_PCIE_RG_COUNT],
++ #define GS101_LTSSM_L1_IDLE	0x14
++ 
++ const char *gs101_pcie_ltssm_name(u32 ltssm);
++-bool gs101_pcie_ltssm_up(u32 ltssm);		/* L0 … L1_IDLE */
+++/*
+++ * Android exynos_pcie_rc_link_up: RCVRY_LOCK … L1_IDLE. Recovery zählt als „oben“ –
+++ * sonst beantwortet der DWC-Kern Konfigzugriffe während eines L1-Ausstiegs mit
+++ * 0xffffffff, und bcmdhd hält den Link für tot (r249/r250, 2026-11-24).
+++ */
+++bool gs101_pcie_ltssm_up(u32 ltssm);
++ 
++ /* Wiederholungen beim Link-Aufbau (Android: try_cnt < 10) */
++ #define GS101_PCIE_MAX_TRIES	10
++diff --git a/drivers/pci/controller/dwc/pcie-gs101.h b/drivers/pci/controller/dwc/pcie-gs101.h
++index 93ecf3e80..31b9a75fc 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101.h
+++++ b/drivers/pci/controller/dwc/pcie-gs101.h
++@@ -94,7 +94,6 @@ struct gs101_pcie {
++ 
++ /* ELBI-Register, die beide Dateien brauchen (Android pcie-exynos-rc.h) */
++ #define ELBI_APP_REQ_EXIT_L1		0x06c
++-#define ELBI_APP_XFER_PENDING		0x074	/* 1 = Übertragung steht an: kein L1 bzw. L1 verlassen */
++ #define ELBI_RDLH_LINKUP		0x2c8
++ #define ELBI_APP_REQ_EXIT_L1_MODE	0x3bc
++ #define  APP_REQ_EXIT_L1_MODE		BIT(0)	/* 1 = Hardware-Modus */
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 6d927adf19..aeffa8cb87 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=250
++pkgrel=251
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -173,6 +173,7 @@ source="
+ 	0135-dts-gs101-pcie1-schienen-wie-android.patch
+ 	0136-pci-gs101-l1ss-wie-android.patch
+ 	0137-pci-gs101-xfer-pending-wie-android.patch
++	0138-pci-gs101-link-up-recovery-wie-android.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -358,6 +359,7 @@ aa091f992b28786b7c893cd4475a0ac51f3cfb4376a5d24f1f58d875d49e5f85427b9bc4c58f9fc0
+ d90085eb1afbba7f04a1635f0ce8f285587edc6b86dbbfe445e49f07075a23b093d8536aa3941e17b888248e244d1f164ab2c7f638e7a934afa3763886dc542b  0135-dts-gs101-pcie1-schienen-wie-android.patch
+ 4b726ab9a493dd92f4c9f7414b0304264cf211e6810378dc2ccf52880dde834b0d5e0c556c814aea2192255097d545178fb61eef672434e27b33ae5e9039f927  0136-pci-gs101-l1ss-wie-android.patch
+ db8b85d070743da4ec89f09684184f4a56ceed9cfb71354bcbb53ca99d0a4d503bf0d7ebe07ab068aa4e9fb78c8305b8441711a5a23280fe4d1e7c2d91d5a94c  0137-pci-gs101-xfer-pending-wie-android.patch
++79e3a2633fc579f4604ee4b4aeaa7589414cd0a9ea09edc3ae628b4aabfd319c36cb645690504ba8689ab033c912824f287e8470b44de6c6c4691589fa859a78  0138-pci-gs101-link-up-recovery-wie-android.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

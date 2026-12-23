@@ -1,0 +1,404 @@
+From 1cab0269ed56e4dc31be1a178bbdfac41777df4f Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 00:00:00 +0000
+Subject: [PATCH 178/262] local: Kernel r224 (= r222 + PMIC-Schlafsteuerung wie
+ Android, lpm_init beim Start)
+
+---
+ ...16-regulator-s2mpg1x-schlafsteuerung.patch | 147 +++++++++++++
+ .../0117-gs101-sleep-lpm-init.patch           | 197 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   6 +-
+ 3 files changed, 349 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0116-regulator-s2mpg1x-schlafsteuerung.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0117-gs101-sleep-lpm-init.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0116-regulator-s2mpg1x-schlafsteuerung.patch b/device/testing/linux-postmarketos-gs101/0116-regulator-s2mpg1x-schlafsteuerung.patch
+new file mode 100644
+index 0000000000..a92cc5a403
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0116-regulator-s2mpg1x-schlafsteuerung.patch
+@@ -0,0 +1,147 @@
++From 28788381b059b7379fdc0846b2865cd6b6117af0 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 21 Nov 2026 20:28:55 +0100
++Subject: [PATCH] =?UTF-8?q?regulator:=20s2mps11:=20PMIC-Schlafsteuerung=20?=
++ =?UTF-8?q?wie=20Android=20f=C3=BCr=20S2MPG10/11=20(lokal)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Wie Androids s2mpg10-/s2mpg11-regulator.c: DCTRLSEL7[7:4] (LDO15M,
++VDD_SLC_M) und DCTRLSEL2[3:0] (BUCK3S) stehen im Betrieb auf AP_ACTIVE_N
++und im Systemschlaf auf PWREN_MIF. Neu: google,opmode-suspend setzt das
++Freigabefeld einer Schiene auf „extern gesteuert“ und lässt PCTRLSEL
++unverändert (Androids SEC_OPMODE_SUSPEND); für LDO2S (AoC-Retention).
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../dts/exynos/google/gs101-pixel-common.dtsi |  7 +++
++ drivers/regulator/s2mps11.c                   | 63 ++++++++++++++++++-
++ 2 files changed, 69 insertions(+), 1 deletion(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++index 1324c53fe..e13bcd1ef 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++@@ -598,6 +598,13 @@ ldo2s {
++ 				regulator-max-microvolt = <950000>;
++ 				regulator-ramp-delay = <12500>;
++ 				regulator-always-on;
+++				/*
+++				 * Lokal (S.2.3): wie Android (LDO2S
+++				 * regulator-initial-mode = SEC_OPMODE_SUSPEND):
+++				 * die Retention-Schiene des AoC folgt dem
+++				 * Steuersignal statt dauernd an zu sein.
+++				 */
+++				google,opmode-suspend;
++ 			};
++ 
++ 			/* ldo3s & ldo5s are unused, ldo4s is board specific */
++diff --git a/drivers/regulator/s2mps11.c b/drivers/regulator/s2mps11.c
++index 0fb54617b..5ec2ceaea 100644
++--- a/drivers/regulator/s2mps11.c
+++++ b/drivers/regulator/s2mps11.c
++@@ -43,6 +43,9 @@ struct s2mps11_info {
++ 
++ 	enum sec_device_type dev_type;
++ 
+++	/* Lokal (Pixel 6): Regmap für die DCTRLSEL-Umschaltung im Systemschlaf */
+++	struct regmap *regmap;
+++
++ 	/*
++ 	 * One bit for each S2MPS11/S2MPS13/S2MPS14/S2MPU02 regulator whether
++ 	 * the suspend mode was enabled.
++@@ -455,6 +458,20 @@ static int s2mpg10_of_parse_cb(struct device_node *np,
++ 	if (s2mps11->dev_type != S2MPG10 && s2mps11->dev_type != S2MPG11)
++ 		return 0;
++ 
+++	/*
+++	 * Lokal (Pixel 6, S.2.3): Androids regulator-initial-mode =
+++	 * SEC_OPMODE_SUSPEND ohne Signalwahl – das Freigabefeld steht auf
+++	 * „extern gesteuert“, PCTRLSEL bleibt, wie der Bootloader es
+++	 * hinterlässt (Android schreibt PCTRLSEL nie). Für Schienen, deren
+++	 * Signal nicht über samsung,ext-control gewählt werden soll
+++	 * (LDO2S, AoC-Retention).
+++	 */
+++	if (of_property_read_bool(np, "google,opmode-suspend")) {
+++		s2mpg10_desc->desc.enable_val = S2MPG10_PMIC_CTRL_ENABLE_EXT;
+++		s2mpg10_desc->desc.enable_val <<= (ffs(desc->enable_mask) - 1);
+++		return 0;
+++	}
+++
++ 	if (of_property_read_u32(np, "samsung,ext-control", &ext_control))
++ 		return 0;
++ 
++@@ -2160,6 +2177,35 @@ static int s2mps11_handle_ext_control(struct s2mps11_info *s2mps11,
++ 	return ret;
++ }
++ 
+++/*
+++ * Lokal (Pixel 6, S.2.3), wie Androids s2mpg10-/s2mpg11-regulator.c: die
+++ * Schienen LDO15M (VDD_SLC_M, S2MPG10 DCTRLSEL7[7:4]) und BUCK3S (Vorregler,
+++ * S2MPG11 DCTRLSEL2[3:0]) folgen im Betrieb AP_ACTIVE_N und im Systemschlaf
+++ * PWREN_MIF.
+++ */
+++#define S2MPG1X_DCTRLSEL_PWREN_MIF	0x3
+++#define S2MPG1X_DCTRLSEL_AP_ACTIVE_N	0x5
+++
+++static int s2mpg1x_dctrlsel(struct s2mps11_info *s2mps11, bool schlaf)
+++{
+++	unsigned int v = schlaf ? S2MPG1X_DCTRLSEL_PWREN_MIF :
+++				  S2MPG1X_DCTRLSEL_AP_ACTIVE_N;
+++
+++	if (!s2mps11 || !s2mps11->regmap)
+++		return 0;
+++
+++	switch (s2mps11->dev_type) {
+++	case S2MPG10:
+++		return regmap_update_bits(s2mps11->regmap, S2MPG10_PMIC_DCTRLSEL7,
+++					  GENMASK(7, 4), v << 4);
+++	case S2MPG11:
+++		return regmap_update_bits(s2mps11->regmap, S2MPG11_PMIC_DCTRLSEL2,
+++					  GENMASK(3, 0), v);
+++	default:
+++		return 0;
+++	}
+++}
+++
++ static int s2mps11_pmic_probe(struct platform_device *pdev)
++ {
++ 	struct sec_pmic_dev *iodev = dev_get_drvdata(pdev->dev.parent);
++@@ -2262,9 +2308,23 @@ static int s2mps11_pmic_probe(struct platform_device *pdev)
++ 			return ret;
++ 	}
++ 
++-	return 0;
+++	s2mps11->regmap = iodev->regmap_pmic;
+++	return s2mpg1x_dctrlsel(s2mps11, false);
++ }
++ 
+++static int s2mps11_pmic_suspend(struct device *dev)
+++{
+++	return s2mpg1x_dctrlsel(dev_get_drvdata(dev), true);
+++}
+++
+++static int s2mps11_pmic_resume(struct device *dev)
+++{
+++	return s2mpg1x_dctrlsel(dev_get_drvdata(dev), false);
+++}
+++
+++static DEFINE_SIMPLE_DEV_PM_OPS(s2mps11_pmic_pm_ops, s2mps11_pmic_suspend,
+++				s2mps11_pmic_resume);
+++
++ static const struct platform_device_id s2mps11_pmic_id[] = {
++ 	{ .name = "s2mpg10-regulator", .driver_data = S2MPG10 },
++ 	{ .name = "s2mpg11-regulator", .driver_data = S2MPG11 },
++@@ -2282,6 +2342,7 @@ static struct platform_driver s2mps11_pmic_driver = {
++ 	.driver = {
++ 		.name = "s2mps11-pmic",
++ 		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
+++		.pm = pm_sleep_ptr(&s2mps11_pmic_pm_ops),
++ 	},
++ 	.probe = s2mps11_pmic_probe,
++ 	.id_table = s2mps11_pmic_id,
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/0117-gs101-sleep-lpm-init.patch b/device/testing/linux-postmarketos-gs101/0117-gs101-sleep-lpm-init.patch
+new file mode 100644
+index 0000000000..96063cce2b
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0117-gs101-sleep-lpm-init.patch
+@@ -0,0 +1,197 @@
++From e48dcaca31abe53cc122c66a6fb733aa367c4348 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 21 Nov 2026 21:02:36 +0100
++Subject: [PATCH] soc: samsung: gs101-sleep: Androids pmucal_lpm_init einmalig
++ beim Start (lokal)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Die Grundeinstellung der Energieverwaltung aus Androids cal_if_init
++(TCXO_DURATION, DRCG/MEMCLK der Buskomponenten, HCHGEN/SHORTSTOP/
++CLKDIVSTEP, Schlafmodus der Speicher-Controller) für die immer
++eingeschalteten Blöcke. Bisher nur als Diagnosemodul tools/mifinit.
++Abschaltbar mit exynos_pmu.gs101_lpm_init=0.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/soc/samsung/gs101-lpm-cal.h | 90 +++++++++++++++++++++++++++++
++ drivers/soc/samsung/gs101-sleep.c   | 64 ++++++++++++++++++++
++ 2 files changed, 154 insertions(+)
++ create mode 100644 drivers/soc/samsung/gs101-lpm-cal.h
++
++diff --git a/drivers/soc/samsung/gs101-lpm-cal.h b/drivers/soc/samsung/gs101-lpm-cal.h
++new file mode 100644
++index 000000000..42a7eb9c3
++--- /dev/null
+++++ b/drivers/soc/samsung/gs101-lpm-cal.h
++@@ -0,0 +1,90 @@
+++/* SPDX-License-Identifier: GPL-2.0 */
+++/*
+++ * Androids pmucal_lpm_init (cal-if/gs101/flexpmu_cal_system_gs101.h), nur die
+++ * Einträge in immer eingeschalteten Blöcken – übernommen aus
+++ * tools/mifinit/lpm-cal.h (dort mit Gruppen für die Diagnose).
+++ * Basis, Offset, Maske, Wert, Bedingung (Register, Maske, Wert).
+++ */
+++static const struct gs101_lpm_op {
+++	u32 base, off, mask, val, cbase, coff, cmask, cval;
+++} gs101_lpm_ops[] = {
+++	{ 0x20c00000, 0x0844, 0x0000007f, 0x00000001, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CPUCL0_HCHGEN_CLKMUX_CPU */
+++	{ 0x20c10000, 0x0854, 0x0000007f, 0x00000001, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CPUCL1_HCHGEN_CLKMUX_CPU */
+++	{ 0x20c20000, 0x0854, 0x0000007f, 0x00000001, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CPUCL2_HCHGEN_CLKMUX_CPU */
+++	{ 0x10010000, 0x0850, 0x0000001f, 0x00000000, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* MISC_HCHGEN_CLKMUX */
+++	{ 0x17420000, 0x0420, 0xf0000000, 0xf0000000, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_APM_MASK_IRQ0 */
+++	{ 0x20c00000, 0x0834, 0xffffffff, 0x8000ffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CPUCL0_CLKDIVSTEP_SMPL_FLT */
+++	{ 0x20c00000, 0x0838, 0xffffffff, 0x00f041c3, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CPUCL0_CLKDIVSTEP_CON */
+++	{ 0x20c10000, 0x0840, 0xffffffff, 0x00f041c3, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CPUCL1_CLKDIVSTEP_CON_HEAVY */
+++	{ 0x20c10000, 0x0844, 0xffffffff, 0x00f041c5, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CPUCL1_CLKDIVSTEP_CON_LIGHT */
+++	{ 0x20c20000, 0x0840, 0xffffffff, 0x00f041c3, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CPUCL2_CLKDIVSTEP_CON_HEAVY */
+++	{ 0x20c20000, 0x0844, 0xffffffff, 0x00f041c5, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CPUCL2_CLKDIVSTEP_CON_LIGHT */
+++	{ 0x20c00000, 0x0830, 0x00000001, 0x00000001, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CPUCL0_CLKDIVSTEP */
+++	{ 0x20c10000, 0x083c, 0xffffffff, 0x8000ffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CPUCL1_CLKDIVSTEP_SMPL_FLT */
+++	{ 0x20c10000, 0x0830, 0xffffffff, 0x3fc00000, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CPUCL1_CLKDIVSTEP */
+++	{ 0x20c20000, 0x083c, 0xffffffff, 0x8000ffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CPUCL2_CLKDIVSTEP_SMPL_FLT */
+++	{ 0x20c20000, 0x0830, 0xffffffff, 0x3fc00801, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CPUCL2_CLKDIVSTEP */
+++	{ 0x1e080000, 0x0850, 0x00000001, 0x00000001, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CMU_HCHGEN_CLKMUX */
+++	{ 0x20800000, 0x0850, 0x00000001, 0x00000001, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* MIF0_HCHGEN_CLKMUX_CMUREF */
+++	{ 0x20900000, 0x0850, 0x00000001, 0x00000001, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* MIF1_HCHGEN_CLKMUX_CMUREF */
+++	{ 0x20a00000, 0x0850, 0x00000001, 0x00000001, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* MIF2_HCHGEN_CLKMUX_CMUREF */
+++	{ 0x20b00000, 0x0850, 0x00000001, 0x00000001, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* MIF3_HCHGEN_CLKMUX_CMUREF */
+++	{ 0x1e800000, 0x0840, 0x00000001, 0x00000001, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* BUS0_HCHGEN_CLKMUX_CMUREF */
+++	{ 0x1f000000, 0x0840, 0x00000001, 0x00000001, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* BUS1_HCHGEN_CLKMUX_CMUREF */
+++	{ 0x20000000, 0x0840, 0x00000001, 0x00000001, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* BUS2_HCHGEN_CLKMUX_CMUREF */
+++	{ 0x1e000000, 0x0840, 0x00000001, 0x00000001, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CORE_HCHGEN_CLKMUX_CMUREF */
+++	{ 0x20c00000, 0x0840, 0x00000001, 0x00000000, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CPUCL0_HCHGEN_CLKMUX_CMUREF */
+++	{ 0x20c10000, 0x0850, 0x00000001, 0x00000000, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CPUCL1_HCHGEN_CLKMUX_CMUREF */
+++	{ 0x20c20000, 0x0850, 0x00000001, 0x00000000, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CPUCL2_HCHGEN_CLKMUX_CMUREF */
+++	{ 0x20c00000, 0x0824, 0x00000001, 0x00000001, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CPUCL0_SHORTSTOP_DBG */
+++	{ 0x20c00000, 0x0820, 0xffffffff, 0xffffffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CPUCL0_SHORTSTOP */
+++	{ 0x20c10000, 0x0820, 0xffffffff, 0xffffffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CPUCL1_SHORTSTOP */
+++	{ 0x20c20000, 0x0820, 0xffffffff, 0xffffffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CPUCL2_SHORTSTOP */
+++	{ 0x20800000, 0x0820, 0x00000001, 0x00000001, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* MIF0_SHORTSTOP */
+++	{ 0x20900000, 0x0820, 0x00000001, 0x00000001, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* MIF1_SHORTSTOP */
+++	{ 0x20a00000, 0x0820, 0x00000001, 0x00000001, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* MIF2_SHORTSTOP */
+++	{ 0x20b00000, 0x0820, 0x00000001, 0x00000001, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* MIF3_SHORTSTOP */
+++	{ 0x1e000000, 0x0820, 0x00000001, 0x00000001, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* CORE_SHORTSTOP */
+++	{ 0x20840000, 0x623c, 0x80000000, 0x00000000, 0x10000000, 0x0000, 0xffffffff, 0x09845000 }, /* ABIed_ABIed_BLK_MIF_wrapper_SMC0_PWRMGMT_BUNDLE_PwrMgmtMode_AFIFO_DRCG_DIS */
+++	{ 0x20940000, 0x623c, 0x80000000, 0x00000000, 0x10000000, 0x0000, 0xffffffff, 0x09845000 }, /* ABIed_ABIed_BLK_MIF_wrapper_SMC1_PWRMGMT_BUNDLE_PwrMgmtMode_AFIFO_DRCG_DIS */
+++	{ 0x20a40000, 0x623c, 0x80000000, 0x00000000, 0x10000000, 0x0000, 0xffffffff, 0x09845000 }, /* ABIed_ABIed_BLK_MIF_wrapper_SMC2_PWRMGMT_BUNDLE_PwrMgmtMode_AFIFO_DRCG_DIS */
+++	{ 0x20b40000, 0x623c, 0x80000000, 0x00000000, 0x10000000, 0x0000, 0xffffffff, 0x09845000 }, /* ABIed_ABIed_BLK_MIF_wrapper_SMC3_PWRMGMT_BUNDLE_PwrMgmtMode_AFIFO_DRCG_DIS */
+++	{ 0x20840000, 0xf23c, 0x80000000, 0x00000000, 0x10000000, 0x0000, 0xffffffff, 0x09845001 }, /* ABIed_ABIed_BLK_MIF_wrapper_SMC0_PWRMGMT_BUNDLE_PwrMgmtMode_AFIFO_DRCG_DIS */
+++	{ 0x20940000, 0xf23c, 0x80000000, 0x00000000, 0x10000000, 0x0000, 0xffffffff, 0x09845001 }, /* ABIed_ABIed_BLK_MIF_wrapper_SMC1_PWRMGMT_BUNDLE_PwrMgmtMode_AFIFO_DRCG_DIS */
+++	{ 0x20a40000, 0xf23c, 0x80000000, 0x00000000, 0x10000000, 0x0000, 0xffffffff, 0x09845001 }, /* ABIed_ABIed_BLK_MIF_wrapper_SMC2_PWRMGMT_BUNDLE_PwrMgmtMode_AFIFO_DRCG_DIS */
+++	{ 0x20b40000, 0xf23c, 0x80000000, 0x00000000, 0x10000000, 0x0000, 0xffffffff, 0x09845001 }, /* ABIed_ABIed_BLK_MIF_wrapper_SMC3_PWRMGMT_BUNDLE_PwrMgmtMode_AFIFO_DRCG_DIS */
+++	{ 0x17420000, 0x0104, 0xffffffff, 0xffffffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_APM_BUS_COMPONENT_DRCG_EN */
+++	{ 0x1e820000, 0x0104, 0xffffffff, 0xffffffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_BUS0_BUS_COMPONENT_DRCG_EN */
+++	{ 0x1f020000, 0x0104, 0xffffffff, 0xffffffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_BUS1_BUS_COMPONENT_DRCG_EN */
+++	{ 0x20020000, 0x0104, 0xffffffff, 0xffffffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_BUS2_BUS_COMPONENT_DRCG_EN */
+++	{ 0x1e020000, 0x0104, 0xffffffff, 0xffffffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_CORE_BUS_COMPONENT0_DRCG_EN */
+++	{ 0x1e020000, 0x0108, 0xffffffff, 0xffffffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_CORE_BUS_COMPONENT1_DRCG_EN */
+++	{ 0x20c40000, 0x0104, 0xffffffff, 0xffffffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_CPUCL0_BUS_COMPONENT_DRCG_EN */
+++	{ 0x20c40000, 0x010c, 0xffffffff, 0xffffffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_CPUCL0_BUS_COMPONENT_DRCG_EN_INT */
+++	{ 0x11820000, 0x0104, 0xffffffff, 0xffffffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_HSI1_BUS_COMPONENT_DRCG_EN */
+++	{ 0x14420000, 0x0104, 0xffffffff, 0xffffffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_HSI2_BUS_COMPONENT_DRCG_EN */
+++	{ 0x20820000, 0x0104, 0xffffffff, 0xffffffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_MIF0_BUS_COMPONENT_DRCG_EN */
+++	{ 0x20920000, 0x0104, 0xffffffff, 0xffffffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_MIF1_BUS_COMPONENT_DRCG_EN */
+++	{ 0x20a20000, 0x0104, 0xffffffff, 0xffffffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_MIF2_BUS_COMPONENT_DRCG_EN */
+++	{ 0x20b20000, 0x0104, 0xffffffff, 0xffffffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_MIF3_BUS_COMPONENT_DRCG_EN */
+++	{ 0x10030000, 0x0104, 0xffffffff, 0xffffffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_MISC_BUS_COMPONENT_DRCG_EN */
+++	{ 0x10820000, 0x0104, 0xffffffff, 0xffffffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_PERIC0_BUS_COMPONENT_DRCG_EN */
+++	{ 0x10c20000, 0x0104, 0xffffffff, 0xffffffff, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_PERIC1_BUS_COMPONENT_DRCG_EN */
+++	{ 0x14700000, 0x11b4, 0x00000100, 0x00000100, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* UFS_HCI_WRAP_UFS_PH_MISC_UFSP_DRCG_EN */
+++	{ 0x17420000, 0x0108, 0x00000001, 0x00000000, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_APM_MEMCLK */
+++	{ 0x1e820000, 0x0108, 0x00000001, 0x00000000, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_BUS0_MEMCLK */
+++	{ 0x1f020000, 0x0108, 0x00000001, 0x00000000, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_BUS1_MEMCLK */
+++	{ 0x20020000, 0x0108, 0x00000001, 0x00000000, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_BUS2_MEMCLK */
+++	{ 0x1e020000, 0x0108, 0x00000001, 0x00000000, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_CORE_MEMCLK */
+++	{ 0x20c40000, 0x0108, 0x00000001, 0x00000000, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_CPUCL0_MEMCLK */
+++	{ 0x11820000, 0x0108, 0x00000001, 0x00000000, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_HSI1_MEMCLK */
+++	{ 0x14420000, 0x0108, 0x00000001, 0x00000000, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_HSI2_MEMCLK */
+++	{ 0x20820000, 0x0108, 0x00000001, 0x00000000, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_MIF0_MEMCLK */
+++	{ 0x20920000, 0x0108, 0x00000001, 0x00000000, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_MIF1_MEMCLK */
+++	{ 0x20a20000, 0x0108, 0x00000001, 0x00000000, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_MIF2_MEMCLK */
+++	{ 0x20b20000, 0x0108, 0x00000001, 0x00000000, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_MIF3_MEMCLK */
+++	{ 0x10030000, 0x0108, 0x00000001, 0x00000000, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* SYSREG_MISC_MEMCLK */
+++	{ 0x17460000, 0x3cc8, 0x000fffff, 0x0000066c, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* TCXO_DURATION */
+++	{ 0x1e080000, 0x0880, 0x00000003, 0x00000003, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* EARLY_WAKEUP_DPU_CTRL */
+++	{ 0x1e080000, 0x0898, 0xffffffff, 0x000000fe, 0x00000000, 0x0000, 0x00000000, 0x00000000 }, /* EARLY_WAKEUP_DPU_DEST */
+++};
++diff --git a/drivers/soc/samsung/gs101-sleep.c b/drivers/soc/samsung/gs101-sleep.c
++index 314c8b5af..fbc669249 100644
++--- a/drivers/soc/samsung/gs101-sleep.c
+++++ b/drivers/soc/samsung/gs101-sleep.c
++@@ -273,6 +273,70 @@ static struct syscore gs101_slp_syscore = {
++ 	.ops = &gs101_slp_syscore_ops,
++ };
++ 
+++/*
+++ * Androids pmucal_lpm_init (cal_if_init): einmalige Grundeinstellung der
+++ * Energieverwaltung – TCXO_DURATION, DRCG/MEMCLK der Buskomponenten,
+++ * HCHGEN/SHORTSTOP/CLKDIVSTEP der CMUs, Schlafmodus der Speicher-Controller.
+++ * Abschalten: exynos_pmu.gs101_lpm_init=0 auf der Kernel-Zeile.
+++ */
+++#include "gs101-lpm-cal.h"
+++
+++static bool gs101_lpm_init_an = true;
+++module_param_named(gs101_lpm_init, gs101_lpm_init_an, bool, 0444);
+++static unsigned int gs101_lpm_geschrieben;
+++module_param(gs101_lpm_geschrieben, uint, 0444);
+++
+++static int gs101_lpm_lesen(u32 base, u32 off, u32 *v, void __iomem **va)
+++{
+++	*va = NULL;
+++	if (base == GS101_SLP_PMU)
+++		return regmap_read(gs101_slp_pmu, off, v);
+++	*va = ioremap(base + (off & ~0xfff), 0x1000);
+++	if (!*va)
+++		return -ENOMEM;
+++	*v = readl(*va + (off & 0xfff));
+++	return 0;
+++}
+++
+++static int __init gs101_lpm_init(void)
+++{
+++	const struct gs101_lpm_op *op = gs101_lpm_ops;
+++	unsigned int i;
+++
+++	if (!gs101_slp_pmu || !gs101_lpm_init_an)
+++		return 0;
+++
+++	for (i = 0; i < ARRAY_SIZE(gs101_lpm_ops); i++, op++) {
+++		void __iomem *va;
+++		u32 alt, soll;
+++
+++		if (op->cmask) {
+++			if (gs101_lpm_lesen(op->cbase, op->coff, &alt, &va))
+++				continue;
+++			if (va)
+++				iounmap(va);
+++			if ((alt & op->cmask) != op->cval)
+++				continue;
+++		}
+++		if (gs101_lpm_lesen(op->base, op->off, &alt, &va))
+++			continue;
+++		soll = (alt & ~op->mask) | (op->val & op->mask);
+++		if (alt != soll) {
+++			if (va)
+++				writel(soll, va + (op->off & 0xfff));
+++			else
+++				regmap_write(gs101_slp_pmu, op->off, soll);
+++			gs101_lpm_geschrieben++;
+++		}
+++		if (va)
+++			iounmap(va);
+++	}
+++	pr_info("gs101-sleep: lpm_init, %u von %zu Registern angepasst\n",
+++		gs101_lpm_geschrieben, ARRAY_SIZE(gs101_lpm_ops));
+++	return 0;
+++}
+++late_initcall(gs101_lpm_init);
+++
++ int gs101_sleep_init(struct device *dev, struct regmap *pmureg)
++ {
++ 	unsigned int i;
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 3ace557355..67ea63fed8 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=222
++pkgrel=224
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -151,6 +151,8 @@ source="
+ 	0113-dts-gs101-aoc-sensor-versorgung.patch
+ 	0114-aoc-kanal-zeichen-steuertreiber.patch
+ 	0115-aoc-geraeteknoten-nur-root.patch
++	0116-regulator-s2mpg1x-schlafsteuerung.patch
++	0117-gs101-sleep-lpm-init.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -314,6 +316,8 @@ c58215ab2e2caea5fd887e8c6f9275c659c7c3532cb3d68f46f835f660f09e314c501ddca49a3e1e
+ 0a27be3df8112ba6f4d958e25b0ffe5ce4c8395d64776a0fff613ab5786550715cf538a237db03ef550636ba098bc26ebd1543f4185dab46d877ee21837aeb3b  0113-dts-gs101-aoc-sensor-versorgung.patch
+ 70007f34094cea05fba3dfb46e2f4cbb59e2fefe83cc8e189719cefe15dfe7120f38ed0db17b45b218a87b021fd41bc8114db5e627e0ab786f267e60966c880e  0114-aoc-kanal-zeichen-steuertreiber.patch
+ 44d9ac7bb6cb4b934e78b9c95b690a17a425c5341012ec4d3b0910583551318989ef5880338299ae971fc53b66b728e2575c6fd334d2b0993534f8fbf17cbb24  0115-aoc-geraeteknoten-nur-root.patch
++5364774678e472fdd564c10be0e7fbce7507d84db23c948205a464964bba12a1c6fcf2c9257fa026cf21a48d0ec3821cfaca649c16412d46c489dbfa17efbee1  0116-regulator-s2mpg1x-schlafsteuerung.patch
++b99069df6ef46aadf505a3e4b0df916052d85d0a8747435ceba6b7525464f8b489a8f4f27aec3bb9acfc16758bd3a301f35bddd760f119eaea96da7082f3e6bd  0117-gs101-sleep-lpm-init.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

@@ -1,0 +1,41 @@
+From 2da1f554dad951f89c65c232eedb3c69cfdb416c Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20powerdevil=206.8.4-r100=20OpenMP-Vorga?=
+ =?UTF-8?q?ben=20f=C3=BCr=20den=20Cross-Bau?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ temp/powerdevil/APKBUILD | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/temp/powerdevil/APKBUILD b/temp/powerdevil/APKBUILD
+index 06995ec714..cc860f0a56 100644
+--- a/temp/powerdevil/APKBUILD
++++ b/temp/powerdevil/APKBUILD
+@@ -2,6 +2,8 @@
+ # group=kde-plasma
+ # Fork of Alpine community/powerdevil (local change for the Pixel 6, not for upstream):
+ # patch 0001 keeps the display off when a suspend was aborted (no wakeup source counted), like Android.
++# The OpenMP values only matter for our cross build (pmbootstrap): CMake's OpenMP test fails there, and
++# Kirigami's CMake config needs OpenMP.
+ # Contributor: team/kde <bribbers@disroot.org>
+ maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=powerdevil
+@@ -67,7 +69,10 @@ build() {
+ 	cmake -B build -G Ninja \
+ 		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
+ 		-DCMAKE_INSTALL_PREFIX=/usr \
+-		-DCMAKE_INSTALL_LIBDIR=lib
++		-DCMAKE_INSTALL_LIBDIR=lib \
++		-DOpenMP_C_FLAGS=-fopenmp -DOpenMP_CXX_FLAGS=-fopenmp \
++		-DOpenMP_C_LIB_NAMES=gomp -DOpenMP_CXX_LIB_NAMES=gomp \
++		-DOpenMP_gomp_LIBRARY=/usr/lib/libgomp.so
+ 	cmake --build build
+ }
+ 
+-- 
+2.56.1
+

@@ -1,0 +1,5 @@
+# derived from Google camera tuning, never commit
+forks/libcamera/imx355.yaml
+forks/libcamera/imx386.yaml
+forks/libcamera/s5kgn1.yaml
+__pycache__/

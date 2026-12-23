@@ -1,0 +1,226 @@
+From 456e99be989bb96c47408225c1cf2c4f325c6c52 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 00:00:00 +0000
+Subject: [PATCH 217/262] =?UTF-8?q?local:=20Kernel=20r269=20(Befunde=20der?=
+ =?UTF-8?q?=20Durchsicht:=20ulps-probe,=20ACPM-Zeiger,=20DSIM,=20PCIe)=20?=
+ =?UTF-8?q?=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0155-gs101-befunde-durchsicht.patch       | 170 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 173 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0155-gs101-befunde-durchsicht.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0155-gs101-befunde-durchsicht.patch b/device/testing/linux-postmarketos-gs101/0155-gs101-befunde-durchsicht.patch
+new file mode 100644
+index 0000000000..a1f69579dc
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0155-gs101-befunde-durchsicht.patch
+@@ -0,0 +1,170 @@
++From e15bef6fa263f8d4c75c51d3f1ad1ef85e67b7fd Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Wed, 25 Nov 2026 14:17:37 +0100
++Subject: [PATCH] gs101: Befunde der Durchsicht zu idle-ip, ACPM-Flush und
++ ulps-probe
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++- ulps-probe: Scheitert der ULPS-Austritt, wird jetzt wie versprochen die
++  Rettung (Aus/An) angestoßen; bleibt die PHY isoliert, läuft der Austritt
++  nicht auf die isolierte D-PHY (Regel aus Review 5c). Der Eintritt läuft
++  wie dsim_reg_stop_and_enter_ulps() auch nach einem Fehler weiter
++  (best_effort), damit PLL und Lanes aus sind.
++- exynos-acpm: Kanal 0 für exynos_acpm_fvp_geleert() erst nach
++  erfolgreichem Probe freigeben und beim Lösen zurücknehmen (mit
++  synchronize_rcu gegen Leser im Leerlaufpfad) – sonst läse der
++  SICD-Trockenlauf nach einem späten Probe-Fehler nicht mehr abgebildeten
++  Speicher.
++- DSIM: idle-ip schon vor der Bootprüfung anmelden – scheitert sie, läuft
++  die Anzeige über simpledrm weiter und muss SICD sperren.
++- PCIe: idle-ip auch bei gescheitertem ersten Regler wieder ruhend.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/firmware/samsung/exynos-acpm.c      | 20 +++++++++++--
++ drivers/gpu/drm/gs101/gs101_dsim.c          | 32 +++++++++++++--------
++ drivers/pci/controller/dwc/pcie-gs101-drv.c |  3 +-
++ 3 files changed, 39 insertions(+), 16 deletions(-)
++
++diff --git a/drivers/firmware/samsung/exynos-acpm.c b/drivers/firmware/samsung/exynos-acpm.c
++index 285b21c51..ac827bc3f 100644
++--- a/drivers/firmware/samsung/exynos-acpm.c
+++++ b/drivers/firmware/samsung/exynos-acpm.c
++@@ -696,6 +696,13 @@ bool exynos_acpm_fvp_geleert(bool warten)
++ }
++ EXPORT_SYMBOL_GPL(exynos_acpm_fvp_geleert);
++ 
+++static void acpm_fvp_chan_loesen(void *unbenutzt)
+++{
+++	WRITE_ONCE(acpm_fvp_chan, NULL);
+++	/* ein Leser im Leerlaufpfad (IRQs aus) ist danach sicher fertig */
+++	synchronize_rcu();
+++}
+++
++ static void acpm_clk_pdev_unregister(void *data)
++ {
++ 	platform_device_unregister(data);
++@@ -769,8 +776,6 @@ static int acpm_probe(struct platform_device *pdev)
++ 		return ret;
++ 
++ 	acpm->handle.ops = &exynos_acpm_driver_ops;
++-	if (acpm->num_chans)
++-		WRITE_ONCE(acpm_fvp_chan, &acpm->chans[0]);
++ 
++ 	platform_set_drvdata(pdev, acpm);
++ 
++@@ -786,7 +791,16 @@ static int acpm_probe(struct platform_device *pdev)
++ 	if (ret)
++ 		return dev_err_probe(dev, ret, "Failed to add devm action.\n");
++ 
++-	return devm_of_platform_populate(dev);
+++	ret = devm_of_platform_populate(dev);
+++	if (ret)
+++		return ret;
+++
+++	/* Lokal: Kanal 0 erst nach erfolgreichem Probe freigeben, beim Lösen zurücknehmen */
+++	if (acpm->num_chans) {
+++		WRITE_ONCE(acpm_fvp_chan, &acpm->chans[0]);
+++		ret = devm_add_action_or_reset(dev, acpm_fvp_chan_loesen, NULL);
+++	}
+++	return ret;
++ }
++ 
++ /**
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
++index ba9718078..d703848d7 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim.c
++@@ -596,26 +596,33 @@ static int gs101_dsim_ulps_probe(struct gs101_dsim *dsim, unsigned int ms)
++ 		memset(&dsim->ulps, 0, sizeof(dsim->ulps));
++ 		dsim->ulps.dphy_vor = readl(dsim->regs + DSIM_DPHY_STATUS);
++ 		t0 = ktime_get();
+++		/* wie dsim_reg_stop_and_enter_ulps(): die CAL läuft auch nach einem Fehler weiter */
++ 		ret = gs101_dsim_run(dsim, dsim->ulps_in_ops, dsim->n_ulps_in, "ULPS-Eintritt",
++-				     false);
+++				     true);
++ 		dsim->ulps.us_ein = ktime_us_delta(ktime_get(), t0);
++ 		dsim->ulps.ret_ein = ret;
++ 		dsim->ulps.dphy_ulps = readl(dsim->regs + DSIM_DPHY_STATUS);
++-		if (!ret)
++-			dsim->phy_isolated = !gs101_dsim_phy_power(dsim, false);
+++		dsim->phy_isolated = !gs101_dsim_phy_power(dsim, false);
++ 		msleep(ms);
++ 		if (dsim->phy_isolated && !gs101_dsim_phy_power(dsim, true))
++ 			dsim->phy_isolated = false;
++ 		t0 = ktime_get();
++-		dsim->ulps.ret_aus = gs101_dsim_run(dsim, dsim->ulps_out_ops, dsim->n_ulps_out,
++-						    "ULPS-Austritt", false);
+++		/* isolierte D-PHY nicht anfassen (Review 5c) */
+++		dsim->ulps.ret_aus = dsim->phy_isolated ? -EIO :
+++			gs101_dsim_run(dsim, dsim->ulps_out_ops, dsim->n_ulps_out,
+++				       "ULPS-Austritt", false);
++ 		dsim->ulps.us_aus = ktime_us_delta(ktime_get(), t0);
++ 		dsim->ulps.dphy_nach = readl(dsim->regs + DSIM_DPHY_STATUS);
++ 		dsim->ulps.link1_nach = readl(dsim->regs + DSIM_LINK_STATUS1);
+++		ret = dsim->ulps.ret_ein ?: dsim->ulps.ret_aus;
++ 		if (dsim->ulps.ret_aus) {
++-			/* wie eine gescheiterte Init: Rettung über Aus/An */
+++			/*
+++			 * wie eine gescheiterte Init: Zustand „fehler“ und die
+++			 * Rettung (Aus/An) anstoßen; das Work-Item wartet auf die
+++			 * Modeset-Sperren, die wir unten freigeben.
+++			 */
++ 			dsim->state = GS101_DSIM_ERROR;
++-			ret = dsim->ulps.ret_aus;
+++			gs101_dsim_request_recover(dsim, true);
++ 		}
++ 	}
++ 	if (ret)
++@@ -937,6 +944,12 @@ static int gs101_dsim_probe(struct platform_device *pdev)
++ 	if (ret)
++ 		return ret;
++ 
+++	/*
+++	 * Android exynos_dsim_probe meldet ruhend und _dsim_enable gleich
+++	 * danach beschäftigt. Hier läuft der DSIM schon (Bootloader) – auch
+++	 * wenn die Bootprüfung scheitert und simpledrm weiter überträgt.
+++	 */
+++	dsim->idle_ip = exynos_get_idle_ip_index(dev_name(dev));
++ 	status1 = readl(dsim->regs + DSIM_LINK_STATUS1);
++ 	ret = gs101_dsim_check_boot(status1, &why);
++ 	if (ret)
++@@ -945,11 +958,6 @@ static int gs101_dsim_probe(struct platform_device *pdev)
++ 			why, status1);
++ 
++ 	dsim->state = GS101_DSIM_ADOPTED;
++-	/*
++-	 * Android exynos_dsim_probe meldet ruhend und _dsim_enable gleich
++-	 * danach beschäftigt; übernommen heißt hier: der DSIM läuft schon.
++-	 */
++-	dsim->idle_ip = exynos_get_idle_ip_index(dev_name(dev));
++ 	/* SMC-Weg prüfen: Die PHY ist an (Bootloader), Bit 0 bleibt 1 */
++ 	gs101_dsim_phy_power(dsim, true);
++ 
++diff --git a/drivers/pci/controller/dwc/pcie-gs101-drv.c b/drivers/pci/controller/dwc/pcie-gs101-drv.c
++index deb710f2a..bb8b3bb3f 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101-drv.c
+++++ b/drivers/pci/controller/dwc/pcie-gs101-drv.c
++@@ -178,7 +178,7 @@ static int gs101_pcie_power_on(struct gs101_pcie *p)
++ 	p->pci.l1ss_support = p->l1ss_link;	/* sonst löscht dw_pcie_setup_rc() die L1SS-Fähigkeit */
++ 	ret = regulator_enable(p->vdd18);
++ 	if (ret)
++-		return ret;
+++		goto err_idle;
++ 	ret = regulator_enable(p->vdd085);
++ 	if (ret)
++ 		goto err_vdd18;
++@@ -212,6 +212,7 @@ static int gs101_pcie_power_on(struct gs101_pcie *p)
++ 	regulator_disable(p->vdd085);
++ err_vdd18:
++ 	regulator_disable(p->vdd18);
+++err_idle:
++ 	exynos_update_ip_idle_status(p->idle_ip, EXYNOS_IDLE_IP_RUHEND);
++ 	return ret;
++ }
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 3754af737d..b53fe46d74 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=268
++pkgrel=269
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -190,6 +190,7 @@ source="
+ 	0152-panfrost-gs101-g3d-stufe-nach-schlaf.patch
+ 	0153-sicd-trockenlauf-idle-ip.patch
+ 	0154-gs101-drm-ulps-folgen-probe.patch
++	0155-gs101-befunde-durchsicht.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -392,6 +393,7 @@ a49a1a7a19af90225d68f57af261d36d24c80a4c5d881220e6e1c7fdea4748ca351340fc233ced3f
+ 9f5624990fedc42e4482b5f310c716fa3c33c200ba15520c23247a3a4cb1f2218665f2b464652e4b9b6e648e622bfaf8e3cc310a7f74dfc160175e721bb30ef7  0152-panfrost-gs101-g3d-stufe-nach-schlaf.patch
+ c0175bffdc619c25598fbcd1ec25d2fa8ac182786bab4ae26469b69f20f15d7cc9f993ff4ba26ec4ffad1499cbca34a5b949c5620ec36c141f040e61af2c6aa2  0153-sicd-trockenlauf-idle-ip.patch
+ f74006a05d4fd26803b5306fa3fe4d8c28e761b7a51514ebe1dc30cdf8a5541b78e6fcb31ae90b59967f67be71a24d691c3bc2c7c03d2fb62768fbaac121269d  0154-gs101-drm-ulps-folgen-probe.patch
++f3b2328b4cf9f8aa4de5e12a147b4b49eba001e9d9a97bda25af82d69b500aec6c079da9832b1926c19b6bfa1d74c7f479946c1b2fe07b1c09251b65c9ee2612  0155-gs101-befunde-durchsicht.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ e2dce1f43e7f81e80c618ac6bf5ec8efd269acdd87efaea4ed3d889e0f4e9243d80ebcb58603d72e47bb646d39fa15d0d2f642a460725d79c0d6302752fae8fa  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

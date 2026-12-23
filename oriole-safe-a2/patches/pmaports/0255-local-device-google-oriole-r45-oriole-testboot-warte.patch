@@ -1,0 +1,102 @@
+From 6e4dee0377cb5e831175d661515153b43eb6bb2b Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 00:00:00 +0000
+Subject: [PATCH 255/262] local: device-google-oriole: r45 oriole-testboot
+ wartet nach Boot-Zeit und bricht bei eingerichtetem USB ab
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Bisher „sleep 150“ und danach eine einzige Prüfung auf ein eingerichtetes
+USB-Gadget. sleep zählt CLOCK_MONOTONIC und steht im Schlaf still: Ein Test,
+der kurz nach dem Start in deep schlief und danach USB absichtlich trennte,
+löste so 13 min nach dem Start den Rettungs-Neustart aus (2026-12-14 01:53).
+
+Jetzt prüft der Dienst ab Start alle 2 s und endet, sobald ein UDC einmal
+„configured“ war. Die Frist von 150 s läuft nach Boot-Zeit einschließlich
+Schlaf (/proc/uptime); erst wenn bis dahin nie ein eingerichtetes Gadget zu
+sehen war, startet er hart neu. Der Probe-Weg bleibt unverändert. Marke,
+udc-Pfad, uptime-Datei und Frist lassen sich für Trockenproben per
+Umgebungsvariable überschreiben.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ device/testing/device-google-oriole/APKBUILD  |  4 +--
+ .../device-google-oriole/oriole-testboot      | 30 +++++++++++++++----
+ 2 files changed, 26 insertions(+), 8 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index b7beb60d76..5194064587 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=44
++pkgrel=45
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -134,7 +134,7 @@ d69e4fe4c82b08abb816ede81cd15bf86a29f4857e6a699457b90d51f45ce79bbf4630d6d2baaafb
+ 028f5beb43d11f769179c5dbe4b2b7e10ab244b10a670bda834087f249db0dbc8ec4548b65304c9744bf3239c554b86ffad9e775ab3e2bc3e202fb81546f0eb8  oriole-audio.service
+ 1407c505e2345ed2b8a4fd1a3577d3a82255917d2beee5e6863b5223894d997764cc5910a42945e4832986de038d56c631bfb5cb4ad83e62e39f76bea7648162  oriole-aoc-registry
+ ea73538d33bdd3041b851cc436935ed82aa92010843d8ef8cded1c95b877207d081ae9a4eda3b7b3c0671793138c04e2d3ef9b3f146ad4fa0b7bb4a24521080d  oriole-aoc-registry.service
+-74a2395069f9afc5d814351359e6b300141a2ec26a29bc72dc8b762628f9c7853c87123476dc3adf9045f90beb0a4c23179f556965f31b3d34be48348b739769  oriole-testboot
++8d5da3716e6207c2afcb49b2daf253aadaa11340961a8869c2183698bcfbf288380217bee04f326a41b1835268aef6a327c78f7004480b4445f398f06013c187  oriole-testboot
+ 3dd451b02fda3a334d17c2de589cfb6d39023a6e76262fb86e658e7c87a2a3ef6fe47205658d1275808f6eeb9f18b0099bdd816fc4997f5babf06db03d191bfd  oriole-testboot.service
+ e1abae18e72936dd49dbcf6f66c3aee27d88faf0d73d60303a04af716715f0b524c099f661e755977b0923054817dd9a29883556e9b1ee290eaf2a7b66844f45  50-oriole-watchdog.conf
+ 22f74871874f56deb76e5631fdbccfc33ead62ddc2ef6e893f093b67985ac1b3d0c6a3e3a873c2802304dd0369dbd715a04cfe8acfa9cfd77ddcd4b19ff3e3e8  90-oriole-panic.conf
+diff --git a/device/testing/device-google-oriole/oriole-testboot b/device/testing/device-google-oriole/oriole-testboot
+index 51692aa621..fc6b6ed377 100644
+--- a/device/testing/device-google-oriole/oriole-testboot
++++ b/device/testing/device-google-oriole/oriole-testboot
+@@ -1,11 +1,16 @@
+ #!/bin/sh
+ # Pixel 6: Selbstrettung für RAM-Tests neuer Kernel. Liegt beim Start die Marke
+ # /var/lib/oriole-testboot, wird sie gelöscht (einmalig, keine Schleife) und
+-# nach 150 s geprüft, ob das USB-Gadget vom Rechner eingerichtet wurde. Wenn
+-# nicht, Neustart – der startet den geflashten Kernel.
++# bis 150 s Boot-Zeit (Schlaf zählt mit) alle 2 s geprüft, ob das USB-Gadget
++# vom Rechner eingerichtet wurde. War es das nie, Neustart – der startet den
++# geflashten Kernel.
+ # Marke setzen (vor dem RAM-Boot): touch /var/lib/oriole-testboot && sync
+ # Rettung prüfen: echo probe > /var/lib/oriole-testboot && sync && reboot
+-M=/var/lib/oriole-testboot
++# Marke, Pfade und Frist für Trockenproben überschreibbar; Vorgabe wie auf dem Handy.
++M=${ORIOLE_TESTBOOT_MARKE:-/var/lib/oriole-testboot}
++UDC=${ORIOLE_TESTBOOT_UDC:-/sys/class/udc}
++UPTIME=${ORIOLE_TESTBOOT_UPTIME:-/proc/uptime}
++FRIST=${ORIOLE_TESTBOOT_FRIST:-150}
+ [ -e "$M" ] || exit 0
+ PROBE=$(cat "$M" 2>/dev/null)
+ rm -f "$M"; sync
+@@ -15,9 +20,22 @@ rm -f "$M"; sync
+ hart() { sync; echo b > /proc/sysrq-trigger; sleep 5; systemctl reboot --force --force; }
+ # Marke mit Inhalt „probe“: die Rettung selbst prüfen (Neustart nach 20 s)
+ [ "$PROBE" = probe ] && { sleep 20; echo "oriole-testboot: Probe – Neustart" >&2; hart; }
+-sleep 150
+-for u in /sys/class/udc/*/state; do
+-	[ "$(cat "$u" 2>/dev/null)" = configured ] && { echo "oriole-testboot: USB eingerichtet"; exit 0; }
++# Frist nach Boot-Zeit (CLOCK_BOOTTIME, erstes Feld von /proc/uptime) statt
++# „sleep 150“: sleep zählt CLOCK_MONOTONIC und steht im Schlaf still. Ein Test,
++# der kurz nach dem Start in deep schlief und danach USB absichtlich trennte,
++# löste so 13 min nach dem Start die Rettung aus (2026-12-14). Deshalb alle 2 s
++# prüfen: war das Gadget einmal eingerichtet, ist der Start gelungen – Ende.
++# Rettung erst, wenn bis Startwert + Frist nie „configured“ zu sehen war.
++# Notnagel: ist /proc/uptime nicht lesbar, zählen die Durchläufe (N, wache Zeit).
++bootzeit() { t=; { read -r t _ < "$UPTIME"; } 2>/dev/null; echo "${t%%.*}"; }
++ENDE=$(($(bootzeit) + FRIST)); N=0
++while :; do
++	for u in "$UDC"/*/state; do
++		[ "$(cat "$u" 2>/dev/null)" = configured ] && { echo "oriole-testboot: USB eingerichtet"; exit 0; }
++	done
++	[ "$(bootzeit)" -ge "$ENDE" ] 2>/dev/null && break
++	[ "$N" -ge "$FRIST" ] && break
++	sleep 2; N=$((N + 2))
+ done
+ echo "oriole-testboot: kein eingerichtetes USB-Gadget – Neustart" >&2
+ hart
+-- 
+2.56.1
+

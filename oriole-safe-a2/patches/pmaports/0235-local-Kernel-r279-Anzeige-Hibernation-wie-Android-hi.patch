@@ -1,0 +1,2837 @@
+From babb20fef696a456307871558a750ba2997b811f Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 00:00:00 +0000
+Subject: [PATCH 235/262] =?UTF-8?q?local:=20Kernel=20r279=20(Anzeige-Hiber?=
+ =?UTF-8?q?nation=20wie=20Android=20hinter=20gs101=5Fdrm.hibernation,=20Vo?=
+ =?UTF-8?q?rgabe=200)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0162-gs101-drm-hibernation.patch          | 2781 +++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |    4 +-
+ 2 files changed, 2784 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0162-gs101-drm-hibernation.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0162-gs101-drm-hibernation.patch b/device/testing/linux-postmarketos-gs101/0162-gs101-drm-hibernation.patch
+new file mode 100644
+index 0000000000..b7e5406aef
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0162-gs101-drm-hibernation.patch
+@@ -0,0 +1,2781 @@
++From 231fe493727ad7544f6233bcb3423929aea0d00e Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Wed, 25 Nov 2026 15:48:03 +0100
++Subject: [PATCH 1/7] drm/gs101: DSIM-Runtime-PM mit ULPS wie Android
++ (Hibernation, Schritt 3)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Wie Androids exynos_drm_dsim (dsim_runtime_suspend/_resume,
++dsim_host_transfer, dsim_probe):
++
++- Neuer Zustand „ulps“. Runtime-Suspend aus „an“/„übernommen“: ULPS-
++  Eintritt (dsim_reg_stop_and_enter_ulps, Folge aus Schritt 1), PHY
++  isoliert, idle-ip ruhend. Runtime-Resume aus „ulps“: PHY an, volle
++  Init samt ULPS-Austritt und Start, idle-ip beschäftigt. Ein
++  gescheiterter Austritt setzt „fehler“ und stößt die Rettung an; der
++  Rückruf liefert trotzdem 0 wie Android.
++- Autosuspend 20 ms.
++- Transfer holt die Runtime-PM-Referenz vor cmd_lock und gibt sie mit
++  Autosuspend ab; der Zustand wird danach unter cmd_lock erneut geprüft.
++- Die Rückrufe nehmen cmd_lock. Encoder-enable holt die Domäne deshalb
++  ohne cmd_lock (Android: pm_runtime_get_sync vor state_lock).
++
++Bewusste Abweichung: Bei Display aus („aus“/„fehler“) lehnt der
++Transfer ab, ohne die Domäne zu wecken; Android weckt erst und lehnt
++dann mit WARN ab.
++
++Ohne Auslöser (Schritt 4) hält der DSIM bei Display an seine Referenz;
++die Rückrufe laufen nur bei Display aus und tun dann nichts. Einzige
++Wirkung: Die Domäne geht bei Display aus bis zu 20 ms später aus, wenn
++der letzte Panelbefehl jünger ist.
++
++Gerätelink DSIM→DECON und DECON-Takte in Runtime-Rückrufen folgen mit
++Schritt 4 (Systemschlaf: die prepare-Referenz hielte den DECON samt
++cmu_dpu-Gates über deep aktiv).
++
++KUnit 42/42, W=1 sauber.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/gpu/drm/gs101/gs101_dsim.c | 175 +++++++++++++++++++++++++----
++ 1 file changed, 154 insertions(+), 21 deletions(-)
++
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
++index 9a5dd7134..bef6a025e 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim.c
++@@ -22,6 +22,7 @@
++ #include <linux/of.h>
++ #include <linux/pinctrl/consumer.h>
++ #include <linux/platform_device.h>
+++#include <linux/pm_runtime.h>
++ #include <linux/regmap.h>
++ #include <linux/seq_file.h>
++ #include <linux/workqueue.h>
++@@ -54,6 +55,8 @@
++ /* Rettung nach DSI-Hänger (Spec 5b 4.5) */
++ #define GS101_DSIM_RECOVER_GAP		(10 * HZ)
++ #define GS101_DSIM_RECOVER_STREAK	3
+++/* Hibernation Schritt 3: Autosuspend wie Androids dsim_probe (ULPS nach 20 ms ohne Befehl) */
+++#define GS101_DSIM_AUTOSUSPEND_MS	20
++ 
++ static bool lp_cmds;
++ module_param(lp_cmds, bool, 0644);
++@@ -68,6 +71,7 @@ enum gs101_dsim_state {
++ 	GS101_DSIM_ON,		/* selbst initialisiert */
++ 	GS101_DSIM_OFF,		/* gestoppt: PLL aus, PHY isoliert */
++ 	GS101_DSIM_ERROR,	/* Init gescheitert */
+++	GS101_DSIM_ULPS,	/* Runtime-Suspend: ULPS, PLL aus, PHY isoliert (Hibernation) */
++ };
++ 
++ static const char * const gs101_dsim_state_name[] = {
++@@ -75,6 +79,7 @@ static const char * const gs101_dsim_state_name[] = {
++ 	[GS101_DSIM_ON] = "an",
++ 	[GS101_DSIM_OFF] = "aus",
++ 	[GS101_DSIM_ERROR] = "fehler",
+++	[GS101_DSIM_ULPS] = "ulps",
++ };
++ 
++ struct gs101_dsim {
++@@ -116,6 +121,8 @@ struct gs101_dsim {
++ 	int n_ulps_out;
++ 	struct dentry *ulps_file;
++ 	unsigned int ulps_ok, ulps_fehler;
+++	/* Hibernation Schritt 3: Runtime-PM (ULPS) wie Androids dsim_runtime_suspend/_resume */
+++	unsigned int rpm_ulps_in, rpm_ulps_out, rpm_err;
++ 	struct {
++ 		u32 dphy_vor, dphy_ulps, dphy_nach, link1_nach, link1_befehl;
++ 		int ret_ein, ret_aus, ret_lesen, ret_nop;
++@@ -212,6 +219,9 @@ static int gs101_dsim_show(struct seq_file *s, void *data)
++ 			   dsim->ulps.dphy_nach, dsim->ulps.link1_nach, dsim->ulps.link1_befehl,
++ 			   dsim->ulps.ret_ein, dsim->ulps.us_ein, dsim->ulps.ret_aus, dsim->ulps.us_aus,
++ 			   dsim->ulps.ret_nop, dsim->ulps.ret_lesen, dsim->ulps.power_mode);
+++	seq_printf(s, "Runtime-PM   ULPS-Eintritte %u, -Austritte %u, Fehler %u, Nutzung %d\n",
+++		   dsim->rpm_ulps_in, dsim->rpm_ulps_out, dsim->rpm_err,
+++		   atomic_read(&dsim->dev->power.usage_count));
++ 	seq_printf(s, "PMU/SYSREG/TE %s/%s/%s\n", dsim->pmu ? "ja" : "nein",
++ 		   dsim->sysreg ? "ja" : "nein", dsim->pins ? "ja" : "nein");
++ 	seq_printf(s, "Domäne       %s (an %u, aus %u)\n",
++@@ -529,28 +539,137 @@ static ssize_t gs101_dsim_transfer(struct mipi_dsi_host *host,
++ 	if (ret)
++ 		return ret;
++ 
++-	guard(mutex)(&dsim->cmd_lock);
++-	/* gestoppt bzw. Init gescheitert: sofort Fehler, kein Registerzugriff */
++-	if (dsim->state == GS101_DSIM_OFF)
++-		return -ENODEV;
++-	if (dsim->state == GS101_DSIM_ERROR)
++-		return -EIO;
+++	/*
+++	 * Display aus bzw. Init gescheitert: sofort Fehler, ohne die Domäne zu
+++	 * wecken. Bewusste Abweichung: Androids dsim_host_transfer weckt erst
+++	 * und lehnt dann ab (WARN, -EPERM).
+++	 */
+++	scoped_guard(mutex, &dsim->cmd_lock) {
+++		if (dsim->state == GS101_DSIM_OFF)
+++			return -ENODEV;
+++		if (dsim->state == GS101_DSIM_ERROR)
+++			return -EIO;
+++	}
++ 
++-	if (lp)
++-		writel(readl(dsim->regs + DSIM_ESCMODE) | ESCMODE_CMD_LPDT,
++-		       dsim->regs + DSIM_ESCMODE);
+++	/*
+++	 * Hibernation Schritt 3, wie Androids dsim_host_transfer: Referenz vor
+++	 * cmd_lock holen (weckt den DSIM aus ULPS, der Rückruf nimmt cmd_lock
+++	 * selbst), danach mit Autosuspend abgeben.
+++	 */
+++	ret = pm_runtime_resume_and_get(dsim->dev);
+++	if (ret) {
+++		dev_err_ratelimited(dsim->dev, "Runtime-Resume vor dem Befehl: %zd\n", ret);
+++		return ret;
+++	}
++ 
++-	if (msg->rx_len)
++-		ret = gs101_dsim_read(dsim, msg, &pkt);
++-	else
++-		ret = gs101_dsim_send(dsim, &pkt, false) ?: msg->tx_len;
+++	scoped_guard(mutex, &dsim->cmd_lock) {
+++		/* erneut prüfen: Ein gescheiterter ULPS-Austritt setzt „fehler“ */
+++		if (dsim->state == GS101_DSIM_OFF) {
+++			ret = -ENODEV;
+++		} else if (dsim->state != GS101_DSIM_ON && dsim->state != GS101_DSIM_ADOPTED) {
+++			ret = -EIO;
+++		} else {
+++			if (lp)
+++				writel(readl(dsim->regs + DSIM_ESCMODE) | ESCMODE_CMD_LPDT,
+++				       dsim->regs + DSIM_ESCMODE);
+++
+++			if (msg->rx_len)
+++				ret = gs101_dsim_read(dsim, msg, &pkt);
+++			else
+++				ret = gs101_dsim_send(dsim, &pkt, false) ?: msg->tx_len;
+++
+++			if (lp)
+++				writel(readl(dsim->regs + DSIM_ESCMODE) & ~ESCMODE_CMD_LPDT,
+++				       dsim->regs + DSIM_ESCMODE);
+++		}
+++	}
++ 
++-	if (lp)
++-		writel(readl(dsim->regs + DSIM_ESCMODE) & ~ESCMODE_CMD_LPDT,
++-		       dsim->regs + DSIM_ESCMODE);
+++	pm_runtime_put_autosuspend(dsim->dev);
++ 	return ret;
++ }
++ 
+++/*
+++ * Hibernation Schritt 3: Runtime-PM wie Androids dsim_runtime_suspend/
+++ * _resume (exynos_drm_dsim.c). Display an hält eine Referenz (gs101_pd_on);
+++ * erst wenn sie abgegeben ist und kein DSI-Befehl mehr läuft, geht der DSIM
+++ * nach 20 ms (Autosuspend) in ULPS: Folge wie dsim_reg_stop_and_enter_ulps,
+++ * PLL aus, PHY isoliert, idle-ip ruhend. Resume aus ULPS: PHY an, volle
+++ * Init samt ULPS-Austritt und Start (dsim_reg_init +
+++ * dsim_reg_exit_ulps_and_start), idle-ip beschäftigt. Aus „aus“ und
+++ * „fehler“ tun beide nichts: Display aus gibt die Referenz erst nach dem
+++ * eigenen Stopp ab. genpd ruft den Suspend vor dem Abschalten und den
+++ * Resume nach dem Einschalten der Domäne, die Register sind in beiden
+++ * Rückrufen erreichbar. Beide nehmen cmd_lock: Wer cmd_lock hält, darf
+++ * keinen synchronen Runtime-Resume/-Suspend auslösen.
+++ *
+++ * Solange es keinen Auslöser gibt (Hibernation Schritt 4), gibt der DSIM
+++ * bei Display an seine Referenz nie ab; die Rückrufe laufen dann nur bei
+++ * Display aus und tun nichts.
+++ */
+++static int gs101_dsim_runtime_suspend(struct device *dev)
+++{
+++	struct gs101_dsim *dsim = dev_get_drvdata(dev);
+++	int ret;
+++
+++	guard(mutex)(&dsim->cmd_lock);
+++	if (dsim->state != GS101_DSIM_ON && dsim->state != GS101_DSIM_ADOPTED)
+++		return 0;
+++	if (dsim->phy_isolated) {
+++		/* isolierte D-PHY nicht anfassen (Review 5c) */
+++		dev_warn(dsim->dev, "ULPS-Eintritt: D-PHY isoliert, Ablauf übersprungen\n");
+++		dsim->rpm_err++;
+++	} else {
+++		/* wie dsim_reg_stop_and_enter_ulps(): die CAL läuft auch nach einem Fehler weiter */
+++		ret = gs101_dsim_run(dsim, dsim->ulps_in_ops, dsim->n_ulps_in,
+++				     "ULPS-Eintritt", true);
+++		if (ret)
+++			dsim->rpm_err++;
+++		dsim->phy_isolated = !gs101_dsim_phy_power(dsim, false);
+++	}
+++	dsim->state = GS101_DSIM_ULPS;
+++	dsim->rpm_ulps_in++;
+++	exynos_update_ip_idle_status(dsim->idle_ip, EXYNOS_IDLE_IP_RUHEND);
+++	return 0;
+++}
+++
+++static int gs101_dsim_runtime_resume(struct device *dev)
+++{
+++	struct gs101_dsim *dsim = dev_get_drvdata(dev);
+++	int ret;
+++
+++	guard(mutex)(&dsim->cmd_lock);
+++	if (dsim->state != GS101_DSIM_ULPS)
+++		return 0;
+++	exynos_update_ip_idle_status(dsim->idle_ip, EXYNOS_IDLE_IP_BESCHAEFTIGT);
+++	ret = gs101_dsim_phy_power(dsim, true);
+++	if (ret == -ENODEV)
+++		ret = 0;		/* ohne PMU: nie isoliert */
+++	if (!ret) {
+++		dsim->phy_isolated = false;
+++		ret = gs101_dsim_run(dsim, dsim->ulps_out_ops, dsim->n_ulps_out,
+++				     "ULPS-Austritt", false);
+++	}
+++	dsim->rpm_ulps_out++;
+++	if (ret) {
+++		/*
+++		 * wie eine gescheiterte Init: Zustand „fehler“, Rettung (Aus/An)
+++		 * anstoßen. 0 zurück wie Android – ein Fehler hier sperrte die
+++		 * Runtime-PM des DSIM bis zum Neustart.
+++		 */
+++		dsim->rpm_err++;
+++		dsim->state = GS101_DSIM_ERROR;
+++		gs101_dsim_dump(dsim, "ULPS-Austritt fehlgeschlagen");
+++		gs101_dsim_request_recover(dsim, false);
+++		return 0;
+++	}
+++	dsim->state = GS101_DSIM_ON;
+++	return 0;
+++}
+++
+++static const struct dev_pm_ops gs101_dsim_pm_ops = {
+++	RUNTIME_PM_OPS(gs101_dsim_runtime_suspend, gs101_dsim_runtime_resume, NULL)
+++};
+++
++ /*
++  * Hibernation, Schritt 2 des Plans (Messhilfe, wird später entfernt):
++  * debugfs „ulps-probe“, Schreiben von <ms> (1–60000). Bei eingeschaltetem
++@@ -714,14 +833,20 @@ static void gs101_dsim_encoder_enable(struct drm_encoder *encoder,
++ 	struct gs101_dsim *dsim = encoder_to_dsim(encoder);
++ 	int ret;
++ 
++-	guard(mutex)(&dsim->cmd_lock);
++ 	/* übernommen: Hardware läuft schon (Handover, wie Android skip_init) */
++-	if (dsim->state == GS101_DSIM_ADOPTED || dsim->state == GS101_DSIM_ON)
++-		return;
+++	scoped_guard(mutex, &dsim->cmd_lock)
+++		if (dsim->state == GS101_DSIM_ADOPTED || dsim->state == GS101_DSIM_ON)
+++			return;
++ 	/* Android _dsim_enable: beschäftigt (sperrt SICD), auch wenn die Init scheitert */
++ 	exynos_update_ip_idle_status(dsim->idle_ip, EXYNOS_IDLE_IP_BESCHAEFTIGT);
++-	/* Phase 5d.2: Domänen an, bevor ein DSIM-/D-PHY-Register angefasst wird */
+++	/*
+++	 * Phase 5d.2: Domänen an, bevor ein DSIM-/D-PHY-Register angefasst
+++	 * wird. Ohne cmd_lock wie Androids _dsim_enable (pm_runtime_get_sync
+++	 * vor state_lock): Der Runtime-Resume nimmt cmd_lock selbst.
+++	 */
++ 	ret = gs101_pd_on(&dsim->pd);
+++
+++	guard(mutex)(&dsim->cmd_lock);
++ 	if (ret) {
++ 		dsim->init_errors++;
++ 		dsim->state = GS101_DSIM_ERROR;
++@@ -788,7 +913,11 @@ static void gs101_dsim_encoder_disable(struct drm_encoder *encoder,
++ 	dsim->state = GS101_DSIM_OFF;
++ 	/* Android _dsim_disable: ruhend */
++ 	exynos_update_ip_idle_status(dsim->idle_ip, EXYNOS_IDLE_IP_RUHEND);
++-	/* Phase 5d.2: gestoppt, PHY isoliert – Referenz abgeben (DECON gibt zuletzt ab) */
+++	/*
+++	 * Phase 5d.2: gestoppt, PHY isoliert – Referenz abgeben (DECON gibt
+++	 * zuletzt ab). pm_runtime_put ist asynchron: Der Suspend-Rückruf läuft
+++	 * erst nach cmd_lock (bzw. nach 20 ms Autosuspend) und sieht „aus“.
+++	 */
++ 	gs101_pd_off(&dsim->pd);
++ }
++ 
++@@ -955,6 +1084,9 @@ static int gs101_dsim_probe(struct platform_device *pdev)
++ 	ret = gs101_pd_init(&dsim->pd, dev, false);
++ 	if (ret)
++ 		return ret;
+++	/* Hibernation Schritt 3 wie Androids dsim_probe; devm nimmt es mit pm_runtime_disable zurück */
+++	pm_runtime_set_autosuspend_delay(dev, GS101_DSIM_AUTOSUSPEND_MS);
+++	pm_runtime_use_autosuspend(dev);
++ 
++ 	/*
++ 	 * Android exynos_dsim_probe meldet ruhend und _dsim_enable gleich
++@@ -1010,6 +1142,7 @@ struct platform_driver gs101_dsim_driver = {
++ 	.driver = {
++ 		.name = "gs101-dsim",
++ 		.of_match_table = gs101_dsim_of_match,
+++		.pm = pm_ptr(&gs101_dsim_pm_ops),
++ 		.suppress_bind_attrs = true,
++ 	},
++ };
++-- 
++2.56.1
++
++
++From 4c73f20c4a80dcbc04e3be89d0e8cc2f61f5d62a Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Wed, 25 Nov 2026 16:05:37 +0100
++Subject: [PATCH 2/7] drm/gs101: Hibernation-Zustand und Entscheidungen als
++ reine Funktionen (Schritt 4)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Vorarbeit für die DECON-Hibernation wie Android, noch ohne Wirkung:
++
++- DECON-Zustand „hibernation“ (Androids DECON_STATE_HIBERNATION).
++- gs101_decon_disable_act() nach decon_disable/decon_enter_hibernation:
++  Eintritt nur aus an/übernommen, aus der Hibernation ganz aus = nur
++  Zustand „aus“, Fehlerzustände gehen den gewohnten Stopp-Weg.
++- gs101_decon_hiber_state(): Nur ein gestoppter und zurückgesetzter
++  DECON wird „hibernation“; ein gescheiterter Stopp/Reset bleibt, was er
++  ist, und gibt keine Referenz ab.
++- gs101_decon_enable_act(): Austritt = volle Init wie
++  decon_exit_hibernation (_decon_enable_locked → decon_reg_init).
++- gs101_decon_may_power_off(): auch in der Hibernation.
++- gs101_decon_rpm_ok(): Runtime-Rückrufe nie bei laufendem DECON
++  (decon_runtime_suspend/_resume).
++- gs101_dsim_disable_act() nach dsim_encoder_disable (Eintritt,
++  Display aus aus dem Self-Refresh, gewohnter Stopp).
++- gs101_hiber_try() nach is_hibernaton_blocked/_exynos_hibernation_run.
++
++Bewusste Abweichung: „übernommen“ zählt für den Eintritt als laufend.
++Android sperrt im Zustand HANDOVER, der dort mit dem ersten Einschalten
++endet; im Port bleibt „übernommen“ bis zum ersten Display aus (5c).
++
++KUnit 45/45 (3 neue Fälle), Gegenprobe (hiber_state immer
++„hibernation“, SR_STOP → STOP) rot, W=1 sauber.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/gpu/drm/gs101/gs101_decon.c   |  1 +
++ drivers/gpu/drm/gs101/gs101_hw.c      | 75 ++++++++++++++++++++++++-
++ drivers/gpu/drm/gs101/gs101_hw.h      | 36 ++++++++++++
++ drivers/gpu/drm/gs101/gs101_hw_test.c | 79 +++++++++++++++++++++++++++
++ 4 files changed, 189 insertions(+), 2 deletions(-)
++
++diff --git a/drivers/gpu/drm/gs101/gs101_decon.c b/drivers/gpu/drm/gs101/gs101_decon.c
++index ff65a5ab0..d813811e6 100644
++--- a/drivers/gpu/drm/gs101/gs101_decon.c
+++++ b/drivers/gpu/drm/gs101/gs101_decon.c
++@@ -52,6 +52,7 @@ static const char * const gs101_decon_state_name[] = {
++ 	[GS101_DECON_OFF] = "aus",
++ 	[GS101_DECON_OFF_NORESET] = "aus-ohne-reset",
++ 	[GS101_DECON_ERROR] = "fehler",
+++	[GS101_DECON_HIBERNATION] = "hibernation",
++ };
++ 
++ struct gs101_decon {
++diff --git a/drivers/gpu/drm/gs101/gs101_hw.c b/drivers/gpu/drm/gs101/gs101_hw.c
++index dc56dc888..db8276574 100644
++--- a/drivers/gpu/drm/gs101/gs101_hw.c
+++++ b/drivers/gpu/drm/gs101/gs101_hw.c
++@@ -77,11 +77,12 @@ bool gs101_decon_may_reset_dpp(enum gs101_decon_state s)
++ /*
++  * Phase 5d.2: Der DECON gibt seine Runtime-PM-Referenz (und damit die
++  * Domänen DPU/DISP) nur ab, wenn er gestoppt und zurückgesetzt ist. Nach
++- * einem gescheiterten Stopp oder Reset könnte er noch laufen.
+++ * einem gescheiterten Stopp oder Reset könnte er noch laufen. Hibernation
+++ * (Schritt 4): Der Eintritt stoppt und setzt zurück wie Display aus.
++  */
++ bool gs101_decon_may_power_off(enum gs101_decon_state s)
++ {
++-	return s == GS101_DECON_OFF;
+++	return s == GS101_DECON_OFF || s == GS101_DECON_HIBERNATION;
++ }
++ 
++ /*
++@@ -102,6 +103,7 @@ enum gs101_decon_enable_act gs101_decon_enable_act(enum gs101_decon_state s)
++ 	case GS101_DECON_ON:
++ 		return GS101_DECON_ACT_KEEP;
++ 	case GS101_DECON_OFF:
+++	case GS101_DECON_HIBERNATION:	/* Austritt: wie Androids decon_exit_hibernation volle Init */
++ 		return GS101_DECON_ACT_INIT;
++ 	case GS101_DECON_OFF_NORESET:
++ 		return GS101_DECON_ACT_STOP_RESET_INIT;
++@@ -111,6 +113,75 @@ enum gs101_decon_enable_act gs101_decon_enable_act(enum gs101_decon_state s)
++ 	}
++ }
++ 
+++/*
+++ * Hibernation (Schritt 4), CRTC aus, wie Androids decon_disable: Mit
+++ * @self_refresh (neuer Zustand self_refresh_active) tritt ein laufender
+++ * DECON in die Hibernation ein; steht er schon dort, bleibt alles, wie es
+++ * ist. Ohne @self_refresh (Display aus) wird ein DECON in der Hibernation
+++ * nur „aus“ – er ist schon gestoppt und hat seine Referenz abgegeben.
+++ * Ein DECON in einem Fehlerzustand geht den gewohnten Weg (Stopp, Reset).
+++ */
+++enum gs101_decon_disable_act gs101_decon_disable_act(enum gs101_decon_state s,
+++						     bool self_refresh)
+++{
+++	if (s == GS101_DECON_HIBERNATION)
+++		return self_refresh ? GS101_DECON_DIS_NONE : GS101_DECON_DIS_HIBER_OFF;
+++	if (self_refresh && (s == GS101_DECON_ADOPTED || s == GS101_DECON_ON))
+++		return GS101_DECON_DIS_HIBER_ENTER;
+++	return GS101_DECON_DIS_STOP;
+++}
+++
+++/*
+++ * Zustand nach dem Stopp beim Hibernation-Eintritt: gestoppt und
+++ * zurückgesetzt heißt „hibernation“. Ein gescheiterter Stopp oder Reset
+++ * bleibt, was er ist (aus-ohne-reset, fehler): Dann gibt der DECON seine
+++ * Referenz nicht ab, und das nächste An stoppt bzw. setzt erneut zurück.
+++ */
+++enum gs101_decon_state gs101_decon_hiber_state(enum gs101_decon_state stopped)
+++{
+++	return stopped == GS101_DECON_OFF ? GS101_DECON_HIBERNATION : stopped;
+++}
+++
+++/*
+++ * Runtime-Rückrufe des DECON (cmu_dpu-Gates) wie Androids
+++ * decon_runtime_suspend/_resume: nicht, solange er läuft (an, übernommen).
+++ */
+++bool gs101_decon_rpm_ok(enum gs101_decon_state s)
+++{
+++	return s != GS101_DECON_ADOPTED && s != GS101_DECON_ON;
+++}
+++
+++/*
+++ * Encoder aus wie Androids dsim_encoder_disable: Self-Refresh im neuen
+++ * Zustand = Eintritt (nur Referenz abgeben); aus dem Self-Refresh ganz aus
+++ * = erst Referenz holen (ULPS-Austritt), dann der gewohnte Stopp.
+++ */
+++enum gs101_dsim_disable_act gs101_dsim_disable_act(bool was_self_refresh,
+++						   bool self_refresh)
+++{
+++	if (self_refresh)
+++		return was_self_refresh ? GS101_DSIM_DIS_NONE : GS101_DSIM_DIS_SR_ENTER;
+++	return was_self_refresh ? GS101_DSIM_DIS_SR_STOP : GS101_DSIM_DIS_STOP;
+++}
+++
+++/*
+++ * Androids is_hibernaton_blocked/_exynos_hibernation_run: Eintritt nur,
+++ * wenn eingeschaltet, nichts sperrt und der DECON läuft. Gesperrt bei
+++ * laufendem DECON liefert Android -EBUSY, sonst nichts. „Übernommen“ zählt
+++ * hier als laufend (Abweichung: Android sperrt im Zustand HANDOVER, der
+++ * dort mit dem ersten Einschalten endet; im Port bleibt „übernommen“ bis
+++ * zum ersten Display aus, Phase 5c).
+++ */
+++enum gs101_hiber_try gs101_hiber_try(bool enabled, int block_cnt,
+++				     enum gs101_decon_state s)
+++{
+++	bool on = s == GS101_DECON_ADOPTED || s == GS101_DECON_ON;
+++
+++	if (!enabled || block_cnt > 0 || !on)
+++		return on ? GS101_HIBER_TRY_BUSY : GS101_HIBER_TRY_SKIP;
+++	return GS101_HIBER_TRY_ENTER;
+++}
+++
++ /* Shadow-Update für DECON (global + Kompression) und das Bootloader-Fenster */
++ u32 gs101_shd_up_req(void)
++ {
++diff --git a/drivers/gpu/drm/gs101/gs101_hw.h b/drivers/gpu/drm/gs101/gs101_hw.h
++index afd217cac..06ecae0d1 100644
++--- a/drivers/gpu/drm/gs101/gs101_hw.h
+++++ b/drivers/gpu/drm/gs101/gs101_hw.h
++@@ -50,6 +50,7 @@ enum gs101_decon_state {
++ 	GS101_DECON_OFF,		/* gestoppt und zurückgesetzt */
++ 	GS101_DECON_OFF_NORESET,	/* Stopp gescheitert, darum nicht zurückgesetzt */
++ 	GS101_DECON_ERROR,		/* Init oder Reset gescheitert */
+++	GS101_DECON_HIBERNATION,	/* Self-Refresh: gestoppt, zurückgesetzt, Referenz abgegeben */
++ };
++ 
++ /* Was der CRTC beim Einschalten tun muss (Review 5c) */
++@@ -60,6 +61,32 @@ enum gs101_decon_enable_act {
++ 	GS101_DECON_ACT_STOP_RESET_INIT,	/* aus-ohne-reset: erst erneut stoppen */
++ };
++ 
+++/*
+++ * Hibernation (Schritt 4): was der CRTC beim Abschalten tun muss, wie
+++ * Androids decon_disable/decon_enter_hibernation
+++ */
+++enum gs101_decon_disable_act {
+++	GS101_DECON_DIS_STOP,		/* Display aus: stoppen, zurücksetzen, Ebene ab, Domäne abgeben */
+++	GS101_DECON_DIS_HIBER_ENTER,	/* dasselbe, Zustand danach „hibernation“ */
+++	GS101_DECON_DIS_HIBER_OFF,	/* Display aus aus der Hibernation: nur Zustand „aus“ */
+++	GS101_DECON_DIS_NONE,		/* schon in der Hibernation */
+++};
+++
+++/* Hibernation (Schritt 4): Encoder aus, wie Androids dsim_encoder_disable */
+++enum gs101_dsim_disable_act {
+++	GS101_DSIM_DIS_STOP,		/* Display aus: stoppen, Referenz abgeben */
+++	GS101_DSIM_DIS_SR_ENTER,	/* Eintritt: nur Referenz abgeben (ULPS per Runtime-PM) */
+++	GS101_DSIM_DIS_SR_STOP,		/* Display aus aus der Hibernation: Referenz holen, stoppen */
+++	GS101_DSIM_DIS_NONE,		/* schon im Self-Refresh */
+++};
+++
+++/* Hibernation (Schritt 4): Eintrittsversuch wie Androids _exynos_hibernation_run */
+++enum gs101_hiber_try {
+++	GS101_HIBER_TRY_ENTER,		/* Eintritts-Commit schicken */
+++	GS101_HIBER_TRY_BUSY,		/* gesperrt, DECON läuft: -EBUSY */
+++	GS101_HIBER_TRY_SKIP,		/* gesperrt, DECON läuft nicht: nichts */
+++};
+++
++ enum gs101_wd_action gs101_watchdog_action(bool frame_active, unsigned int retries);
++ enum gs101_decon_state gs101_decon_stop_state(int perframe, int instant, int reset);
++ bool gs101_decon_may_start(enum gs101_decon_state s, bool dpp_ready);
++@@ -68,6 +95,15 @@ enum gs101_decon_enable_act gs101_decon_enable_act(enum gs101_decon_state s);
++ /* Phase 5d.2: Energiedomänen DPU/DISP */
++ bool gs101_decon_may_power_off(enum gs101_decon_state s);
++ bool gs101_disp_needs_restore(u32 bus_user, u32 option);
+++/* Hibernation (Schritt 4) */
+++enum gs101_decon_disable_act gs101_decon_disable_act(enum gs101_decon_state s,
+++						     bool self_refresh);
+++enum gs101_decon_state gs101_decon_hiber_state(enum gs101_decon_state stopped);
+++bool gs101_decon_rpm_ok(enum gs101_decon_state s);
+++enum gs101_dsim_disable_act gs101_dsim_disable_act(bool was_self_refresh,
+++						   bool self_refresh);
+++enum gs101_hiber_try gs101_hiber_try(bool enabled, int block_cnt,
+++				     enum gs101_decon_state s);
++ u32 gs101_rdma_size(u32 width, u32 height);
++ u32 gs101_trig_con(u32 cur, bool unmask);
++ u32 gs101_shd_up_req(void);
++diff --git a/drivers/gpu/drm/gs101/gs101_hw_test.c b/drivers/gpu/drm/gs101/gs101_hw_test.c
++index 0286ef0d3..efb90b12f 100644
++--- a/drivers/gpu/drm/gs101/gs101_hw_test.c
+++++ b/drivers/gpu/drm/gs101/gs101_hw_test.c
++@@ -107,6 +107,80 @@ static void gs101_test_decon_decisions(struct kunit *test)
++ 	KUNIT_EXPECT_EQ(test, gs101_decon_enable_act(GS101_DECON_ERROR), GS101_DECON_ACT_RESET_INIT);
++ 	KUNIT_EXPECT_EQ(test, gs101_decon_enable_act(GS101_DECON_OFF_NORESET),
++ 			GS101_DECON_ACT_STOP_RESET_INIT);
+++	/* Hibernation: kein Start, Ebene darf zurückgesetzt werden, Austritt = volle Init */
+++	KUNIT_EXPECT_FALSE(test, gs101_decon_may_start(GS101_DECON_HIBERNATION, true));
+++	KUNIT_EXPECT_TRUE(test, gs101_decon_may_reset_dpp(GS101_DECON_HIBERNATION));
+++	KUNIT_EXPECT_EQ(test, gs101_decon_enable_act(GS101_DECON_HIBERNATION),
+++			GS101_DECON_ACT_INIT);
+++}
+++
+++/* Hibernation (Schritt 4): CRTC aus wie Androids decon_disable */
+++static void gs101_test_decon_disable_act(struct kunit *test)
+++{
+++	/* Eintritt nur aus „läuft“ (an, übernommen) */
+++	KUNIT_EXPECT_EQ(test, gs101_decon_disable_act(GS101_DECON_ON, true),
+++			GS101_DECON_DIS_HIBER_ENTER);
+++	KUNIT_EXPECT_EQ(test, gs101_decon_disable_act(GS101_DECON_ADOPTED, true),
+++			GS101_DECON_DIS_HIBER_ENTER);
+++	/* schon in der Hibernation: nichts (Android: enter nur aus ON) */
+++	KUNIT_EXPECT_EQ(test, gs101_decon_disable_act(GS101_DECON_HIBERNATION, true),
+++			GS101_DECON_DIS_NONE);
+++	/* Display aus aus der Hibernation: nur Zustand, kein Registerzugriff */
+++	KUNIT_EXPECT_EQ(test, gs101_decon_disable_act(GS101_DECON_HIBERNATION, false),
+++			GS101_DECON_DIS_HIBER_OFF);
+++	/* Display aus wie bisher */
+++	KUNIT_EXPECT_EQ(test, gs101_decon_disable_act(GS101_DECON_ON, false),
+++			GS101_DECON_DIS_STOP);
+++	KUNIT_EXPECT_EQ(test, gs101_decon_disable_act(GS101_DECON_ADOPTED, false),
+++			GS101_DECON_DIS_STOP);
+++	/* Fehlerzustände: gewohnter Weg, auch beim Eintritt */
+++	KUNIT_EXPECT_EQ(test, gs101_decon_disable_act(GS101_DECON_ERROR, true),
+++			GS101_DECON_DIS_STOP);
+++	KUNIT_EXPECT_EQ(test, gs101_decon_disable_act(GS101_DECON_OFF_NORESET, true),
+++			GS101_DECON_DIS_STOP);
+++	KUNIT_EXPECT_EQ(test, gs101_decon_disable_act(GS101_DECON_OFF, true),
+++			GS101_DECON_DIS_STOP);
+++	/* Zustand nach dem Eintritts-Stopp: nur „gestoppt und zurückgesetzt“ wird hibernation */
+++	KUNIT_EXPECT_EQ(test, gs101_decon_hiber_state(GS101_DECON_OFF),
+++			GS101_DECON_HIBERNATION);
+++	KUNIT_EXPECT_EQ(test, gs101_decon_hiber_state(GS101_DECON_OFF_NORESET),
+++			GS101_DECON_OFF_NORESET);
+++	KUNIT_EXPECT_EQ(test, gs101_decon_hiber_state(GS101_DECON_ERROR), GS101_DECON_ERROR);
+++	/* Runtime-Rückrufe (cmu_dpu-Gates) nie bei laufendem DECON */
+++	KUNIT_EXPECT_FALSE(test, gs101_decon_rpm_ok(GS101_DECON_ON));
+++	KUNIT_EXPECT_FALSE(test, gs101_decon_rpm_ok(GS101_DECON_ADOPTED));
+++	KUNIT_EXPECT_TRUE(test, gs101_decon_rpm_ok(GS101_DECON_OFF));
+++	KUNIT_EXPECT_TRUE(test, gs101_decon_rpm_ok(GS101_DECON_HIBERNATION));
+++	KUNIT_EXPECT_TRUE(test, gs101_decon_rpm_ok(GS101_DECON_ERROR));
+++	KUNIT_EXPECT_TRUE(test, gs101_decon_rpm_ok(GS101_DECON_OFF_NORESET));
+++}
+++
+++/* Hibernation (Schritt 4): Encoder aus wie Androids dsim_encoder_disable */
+++static void gs101_test_dsim_disable_act(struct kunit *test)
+++{
+++	KUNIT_EXPECT_EQ(test, gs101_dsim_disable_act(false, false), GS101_DSIM_DIS_STOP);
+++	KUNIT_EXPECT_EQ(test, gs101_dsim_disable_act(false, true), GS101_DSIM_DIS_SR_ENTER);
+++	KUNIT_EXPECT_EQ(test, gs101_dsim_disable_act(true, false), GS101_DSIM_DIS_SR_STOP);
+++	KUNIT_EXPECT_EQ(test, gs101_dsim_disable_act(true, true), GS101_DSIM_DIS_NONE);
+++}
+++
+++/* Hibernation (Schritt 4): Androids is_hibernaton_blocked/_exynos_hibernation_run */
+++static void gs101_test_hiber_try(struct kunit *test)
+++{
+++	/* frei und läuft: Eintritt */
+++	KUNIT_EXPECT_EQ(test, gs101_hiber_try(true, 0, GS101_DECON_ON), GS101_HIBER_TRY_ENTER);
+++	KUNIT_EXPECT_EQ(test, gs101_hiber_try(true, 0, GS101_DECON_ADOPTED),
+++			GS101_HIBER_TRY_ENTER);
+++	/* gesperrt oder ausgeschaltet bei laufendem DECON: -EBUSY */
+++	KUNIT_EXPECT_EQ(test, gs101_hiber_try(true, 1, GS101_DECON_ON), GS101_HIBER_TRY_BUSY);
+++	KUNIT_EXPECT_EQ(test, gs101_hiber_try(false, 0, GS101_DECON_ON), GS101_HIBER_TRY_BUSY);
+++	/* DECON läuft nicht (aus, schon Hibernation, Fehler): nichts */
+++	KUNIT_EXPECT_EQ(test, gs101_hiber_try(true, 0, GS101_DECON_HIBERNATION),
+++			GS101_HIBER_TRY_SKIP);
+++	KUNIT_EXPECT_EQ(test, gs101_hiber_try(true, 0, GS101_DECON_OFF), GS101_HIBER_TRY_SKIP);
+++	KUNIT_EXPECT_EQ(test, gs101_hiber_try(true, 0, GS101_DECON_ERROR), GS101_HIBER_TRY_SKIP);
+++	KUNIT_EXPECT_EQ(test, gs101_hiber_try(true, 2, GS101_DECON_OFF_NORESET),
+++			GS101_HIBER_TRY_SKIP);
++ }
++ 
++ /* Phase 5d.2: Domänen nur bei gestopptem und zurückgesetztem DECON abgeben */
++@@ -117,6 +191,8 @@ static void gs101_test_pd_decisions(struct kunit *test)
++ 	KUNIT_EXPECT_FALSE(test, gs101_decon_may_power_off(GS101_DECON_ON));
++ 	KUNIT_EXPECT_FALSE(test, gs101_decon_may_power_off(GS101_DECON_OFF_NORESET));
++ 	KUNIT_EXPECT_FALSE(test, gs101_decon_may_power_off(GS101_DECON_ERROR));
+++	/* Hibernation: gestoppt und zurückgesetzt wie aus */
+++	KUNIT_EXPECT_TRUE(test, gs101_decon_may_power_off(GS101_DECON_HIBERNATION));
++ 	/* CMU_DISP: Bootloader-Werte → nichts zu tun; Reset-Werte (Vorab-Test 3) → zurückschreiben */
++ 	KUNIT_EXPECT_FALSE(test, gs101_disp_needs_restore(0x10, 0xF1000000));
++ 	KUNIT_EXPECT_TRUE(test, gs101_disp_needs_restore(0, 0));
++@@ -275,6 +351,9 @@ static struct kunit_case gs101_hw_cases[] = {
++ 	KUNIT_CASE(gs101_test_decon_stop_state),
++ 	KUNIT_CASE(gs101_test_decon_decisions),
++ 	KUNIT_CASE(gs101_test_pd_decisions),
+++	KUNIT_CASE(gs101_test_decon_disable_act),
+++	KUNIT_CASE(gs101_test_dsim_disable_act),
+++	KUNIT_CASE(gs101_test_hiber_try),
++ 	KUNIT_CASE(gs101_test_decon_boot),
++ 	KUNIT_CASE(gs101_test_dpp_boot),
++ 	KUNIT_CASE(gs101_test_dsim_boot),
++-- 
++2.56.1
++
++
++From 61427f1713a1197433fa597a7a197e27b7302450 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Wed, 25 Nov 2026 16:08:39 +0100
++Subject: [PATCH 3/7] =?UTF-8?q?drm/gs101:=20Ger=C3=A4telink=20DSIM?=
++ =?UTF-8?q?=E2=86=92DECON,=20cmu=5Fdpu-Gates=20im=20Runtime-PM=20(Schritt?=
++ =?UTF-8?q?=204)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Wie Androids exynos_drm_dsim (dsim_encoder_enable: device_link_add mit
++DL_FLAG_PM_RUNTIME) und exynos_drm_decon (decon_runtime_suspend/_resume:
++aclk aus/an):
++
++- DECON und DPP schalten ihre fünf cmu_dpu-Gates nur noch in ihren
++  Runtime-Rückrufen. gs101_pd_on/off holen bzw. geben nur die Referenz.
++- Gerätelink DSIM → DECON (DL_FLAG_PM_RUNTIME | DL_FLAG_RPM_ACTIVE |
++  DL_FLAG_STATELESS) beim Binden des DSIM.
++- DECON und DPP: LATE_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
++  pm_runtime_force_resume).
++
++Das Problem (aus Schritt 3 verschoben) und die Lösung:
++Im Systemschlaf holt der PM-Kern in device_prepare() für jedes Gerät
++pm_runtime_get_noresume(). Das Display aus im Suspend des DRM-Masters
++gibt danach zwar die Referenzen ab, kein Gerät geht aber in den
++Runtime-Suspend. Lägen die Gates nur in den Rückrufen, blieben sie über
++deep an, und das Wiederanschalten schriebe sie nicht neu (CCF-Zähler nie
++auf 0). Der Mischweg (Gates in gs101_pd_on/off und in den Rückrufen)
++öffnete ein Fenster „aktiv über den Link, Gates aus“, und genau „aktiv“
++prüfen die Lesewege (pm_runtime_get_if_active) – Zugriff ohne Takte
++hängt das Gerät auf. Dasselbe Fenster gab es schon beim DPP: Takte
++vorher synchron aus, Referenz asynchron abgegeben.
++
++Darum gilt jetzt ausnahmslos: Runtime-PM-Status ACTIVE ⇔ Gates an (und
++Domäne an, genpd). ACTIVE wird der Status erst nach dem erfolgreichen
++Resume-Rückruf, vor dem Suspend-Rückruf steht er schon auf SUSPENDING.
++Für den DSIM (keine eigenen Takte) gilt über den Link: DSIM ACTIVE ⇒
++DECON ACTIVE ⇒ Gates an – der Lieferant wird vor dem Resume-Rückruf des
++DSIM geweckt und erst nach dessen Suspend-Rückruf freigegeben. Der Link
++entsteht mit DL_FLAG_RPM_ACTIVE, weil der DSIM seit dem Probe aktiv ist.
++Den Systemschlaf löst pm_runtime_force_suspend() in suspend_late: Es
++ruft den Suspend-Rückruf trotz der prepare-Referenz, also gehen die
++Gates vor deep aus (CCF-Zähler 0, Gate-Register geschrieben); in
++resume_early schaltet pm_runtime_force_resume() sie wieder an, wenn der
++DECON danach gebraucht wird (Link vom aktiven DSIM), sonst tut es das
++nächste Display an über den normalen Runtime-Resume. Zwischen
++suspend_late und resume_early ist Runtime-PM aus: gs101_pd_active()
++liefert dann -EINVAL, es wird nichts gelesen. Reihenfolge: Der DSIM
++schläft vor dem DECON (Link ordnet ihn in dpm_list hinter den DECON),
++DECON/DPP vor CMU_DPU (fw_devlink über „clocks“); CMU_DPU sichert seine
++Register erst in der noirq-Phase (gs101_cmu_suspend_noirq, dasselbe
++Muster).
++
++Abweichungen von Android:
++- Link beim Binden statt im Encoder-enable, mit DL_FLAG_RPM_ACTIVE und
++  ohne Verwaltung durch den Treiberkern: Der Port-DSIM ist ab dem Probe
++  aktiv (übernommen), sein Encoder-enable kehrt dann sofort zurück; das
++  Binden läuft oft noch im DSIM-Probe.
++- DECON-Rückrufe bei laufendem DECON: -EBUSY statt -EINVAL (bliebe als
++  runtime_error stehen); im Systemschlaf nur eine Warnung.
++- DPP: Android hat dort keine Takte; im Port hält er dieselben Gates.
++- debugfs dsim/dsim-regs lesen erst, wenn der Link steht.
++
++Wirkung mit Hibernation aus: Bei Display aus gehen die Gates erst mit dem
++Runtime-Suspend aus (DECON nach dem DSIM, höchstens 20 ms Autosuspend
++nach dem letzten Panelbefehl), im Systemschlaf in suspend_late statt im
++Suspend des DRM-Masters. Registerzugriffe ändern sich nicht.
++
++KUnit 45/45, W=1 sauber.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/gpu/drm/gs101/gs101_decon.c   | 81 +++++++++++++++++++++++++++
++ drivers/gpu/drm/gs101/gs101_dpp.c     | 40 ++++++++++++-
++ drivers/gpu/drm/gs101/gs101_drm.h     | 16 ++++--
++ drivers/gpu/drm/gs101/gs101_drm_drv.c | 58 ++++++++++++++-----
++ drivers/gpu/drm/gs101/gs101_dsim.c    | 56 +++++++++++++++++-
++ 5 files changed, 230 insertions(+), 21 deletions(-)
++
++diff --git a/drivers/gpu/drm/gs101/gs101_decon.c b/drivers/gpu/drm/gs101/gs101_decon.c
++index d813811e6..ce8b48c7a 100644
++--- a/drivers/gpu/drm/gs101/gs101_decon.c
+++++ b/drivers/gpu/drm/gs101/gs101_decon.c
++@@ -22,6 +22,7 @@
++ #include <linux/of.h>
++ #include <linux/platform_device.h>
++ #include <linux/pm_domain.h>
+++#include <linux/pm_runtime.h>
++ #include <linux/seq_file.h>
++ #include <linux/spinlock.h>
++ #include <linux/sysfs.h>
++@@ -74,6 +75,8 @@ struct gs101_decon {
++ 	struct notifier_block pd_nb;
++ 	unsigned int disp_restores;
++ 	unsigned int disp_restore_errors;
+++	unsigned int rpm_suspends;	/* Hibernation Schritt 4: Gates per Runtime-PM aus */
+++	unsigned int rpm_resumes;	/* … und wieder an */
++ 	bool irqs_off;			/* bei abgegebener Domäne: kein Registerzugriff im IRQ */
++ 	spinlock_t reg_lock;		/* TRIG_CON: Commit und IRQ */
++ 	struct drm_crtc crtc;
++@@ -149,6 +152,9 @@ static int gs101_decon_show(struct seq_file *s, void *data)
++ 		   decon->pd.offs, READ_ONCE(gs101_pd_keep));
++ 	seq_printf(s, "CMU_DISP       %u× zurückgeschrieben (Fehler %u)\n",
++ 		   decon->disp_restores, decon->disp_restore_errors);
+++	seq_printf(s, "Runtime-PM     Gates aus %u, an %u, Nutzung %d\n",
+++		   READ_ONCE(decon->rpm_suspends), READ_ONCE(decon->rpm_resumes),
+++		   atomic_read(&decon->dev->power.usage_count));
++ 	seq_printf(s, "frame_starts   %u\n", decon->frame_starts);
++ 	seq_printf(s, "frame_dones    %u\n", decon->frame_dones);
++ 	seq_printf(s, "timeouts       %u\n", decon->timeouts);
++@@ -551,6 +557,11 @@ unsigned int gs101_decon_frames(struct drm_crtc *crtc)
++ 	return READ_ONCE(to_decon(crtc)->frame_dones);
++ }
++ 
+++struct device *gs101_decon_device(struct drm_crtc *crtc)
+++{
+++	return to_decon(crtc)->dev;
+++}
+++
++ static void gs101_decon_atomic_flush(struct drm_crtc *crtc,
++ 				     struct drm_atomic_commit *state)
++ {
++@@ -622,6 +633,74 @@ static const struct drm_crtc_funcs gs101_decon_crtc_funcs = {
++ 	.atomic_destroy_state = drm_atomic_helper_crtc_destroy_state,
++ };
++ 
+++/*
+++ * Hibernation Schritt 4: cmu_dpu-Gates im Runtime-PM wie Androids
+++ * decon_runtime_suspend/_resume (aclk, aclk_disp). Begründung und
+++ * Invariante „aktiv ⇒ Domäne und Takte an“ bei gs101_pd_clk_on()
+++ * (gs101_drm_drv.c). Die Rückrufe fassen keine DECON-Register an: Über den
+++ * Gerätelink weckt ein DSI-Befehl in der Hibernation den DECON nur
+++ * (Domäne, Takte), Zustand und Register bleiben (Android ebenso).
+++ *
+++ * Wie Android nie bei laufendem DECON (an, übernommen). Abweichung: Android
+++ * liefert dann -EINVAL; das bliebe als runtime_error stehen und sperrte die
+++ * Runtime-PM des DECON bis zum Neustart. Hier -EBUSY: Das Gerät bleibt in
+++ * einem stimmigen Zustand (Takte wie der Status), der nächste Versuch geht
+++ * wieder. Im Systemschlaf (pm_runtime_force_suspend/_resume, Runtime-PM
+++ * aus) nur eine Warnung – sonst scheiterte der Schlaf, wenn die Anzeige
+++ * nie gebunden wurde (simpledrm, DECON „übernommen“).
+++ */
+++static int gs101_decon_rpm_check(struct gs101_decon *decon, const char *what)
+++{
+++	enum gs101_decon_state st = READ_ONCE(decon->state);
+++
+++	if (gs101_decon_rpm_ok(st))
+++		return 0;
+++	dev_warn(decon->dev, "%s im Zustand %s\n", what, gs101_decon_state_name[st]);
+++	if (!pm_runtime_enabled(decon->dev))
+++		return 0;
+++	WARN_ON_ONCE(1);
+++	return -EBUSY;
+++}
+++
+++static int gs101_decon_runtime_suspend(struct device *dev)
+++{
+++	struct gs101_decon *decon = dev_get_drvdata(dev);
+++	int ret = gs101_decon_rpm_check(decon, "Runtime-Suspend");
+++
+++	if (ret)
+++		return ret;
+++	gs101_pd_clk_off(&decon->pd);
+++	WRITE_ONCE(decon->rpm_suspends, decon->rpm_suspends + 1);
+++	return 0;
+++}
+++
+++static int gs101_decon_runtime_resume(struct device *dev)
+++{
+++	struct gs101_decon *decon = dev_get_drvdata(dev);
+++	int ret = gs101_decon_rpm_check(decon, "Runtime-Resume");
+++
+++	if (ret)
+++		return ret;
+++	ret = gs101_pd_clk_on(&decon->pd);
+++	if (ret)
+++		dev_err(dev, "cmu_dpu-Takte an: %d\n", ret);
+++	else
+++		WRITE_ONCE(decon->rpm_resumes, decon->rpm_resumes + 1);
+++	return ret;
+++}
+++
+++/*
+++ * Systemschlaf: Die Referenz aus device_prepare() hält den DECON (und über
+++ * den Gerätelink der DSIM) aktiv, das Display aus im Suspend des DRM-Masters
+++ * gibt also keine Gates frei. Darum hier in suspend_late, vor CMU_DPU
+++ * (Lieferant, schläft später) und vor dem Domänen-Aus in der noirq-Phase,
+++ * wie das Muster von CMU_DPU (clk-gs101.c, gs101_cmu_suspend_noirq).
+++ */
+++static const struct dev_pm_ops gs101_decon_pm_ops = {
+++	RUNTIME_PM_OPS(gs101_decon_runtime_suspend, gs101_decon_runtime_resume, NULL)
+++	LATE_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
+++};
+++
++ static int gs101_decon_bind(struct device *dev, struct device *master,
++ 			    void *data)
++ {
++@@ -745,6 +824,7 @@ static int gs101_decon_probe(struct platform_device *pdev)
++ 	/*
++ 	 * Die Domänen sind an und die cmu_dpu-Takte laufen schon (Bootloader);
++ 	 * Runtime-PM „aktiv“ mit Referenz, Takte nur hochzählen (Phase 5d.2).
+++	 * Ab hier gehören die Takte zum Runtime-Zustand (Rückrufe oben).
++ 	 */
++ 	ret = gs101_pd_init(&decon->pd, dev, true);
++ 	if (ret)
++@@ -809,6 +889,7 @@ struct platform_driver gs101_decon_driver = {
++ 		.name = "gs101-decon",
++ 		.of_match_table = gs101_decon_of_match,
++ 		.dev_groups = gs101_decon_groups,
+++		.pm = pm_ptr(&gs101_decon_pm_ops),
++ 		.suppress_bind_attrs = true,
++ 	},
++ };
++diff --git a/drivers/gpu/drm/gs101/gs101_dpp.c b/drivers/gpu/drm/gs101/gs101_dpp.c
++index fb98c5cac..bb33a02ae 100644
++--- a/drivers/gpu/drm/gs101/gs101_dpp.c
+++++ b/drivers/gpu/drm/gs101/gs101_dpp.c
++@@ -17,6 +17,7 @@
++ #include <linux/module.h>
++ #include <linux/of.h>
++ #include <linux/platform_device.h>
+++#include <linux/pm_runtime.h>
++ #include <linux/seq_file.h>
++ 
++ #include <drm/drm_atomic.h>
++@@ -263,7 +264,10 @@ static void gs101_dpp_atomic_disable(struct drm_plane *plane,
++ 			 ret, readl(dpp->dma + RDMA_IN_CTRL_0),
++ 			 readl(dpp->dma + RDMA_BASEADDR_Y8),
++ 			 readl(dpp->dpp + DPP_COM_IO_CON));
++-	/* Phase 5d.2: gestoppt und zurückgesetzt – Referenz abgeben (DECON gibt zuletzt ab) */
+++	/*
+++	 * Phase 5d.2: gestoppt und zurückgesetzt – Referenz abgeben (DECON gibt
+++	 * zuletzt ab); die Takte schaltet der Runtime-Suspend ab
+++	 */
++ 	gs101_pd_off(&dpp->pd);
++ }
++ 
++@@ -282,6 +286,39 @@ static const struct drm_plane_funcs gs101_dpp_plane_funcs = {
++ 	.atomic_destroy_state = drm_atomic_helper_plane_destroy_state,
++ };
++ 
+++/*
+++ * Hibernation Schritt 4: wie der DECON (gs101_decon.c) hängen die
+++ * cmu_dpu-Gates des DPP an seinem Runtime-Zustand, damit „aktiv“ auch hier
+++ * „Domäne und Takte an“ heißt (Leseweg dpp/dpp-regs). Bisher schaltete
+++ * gs101_pd_off die Takte vor dem asynchronen Abgeben ab: Bis zum
+++ * Runtime-Suspend war der DPP noch „aktiv“, aber ohne eigene Takte. Android
+++ * hat für den DPP keine eigenen Takte; im Port hält er dieselben Gates wie
+++ * der DECON.
+++ */
+++static int gs101_dpp_runtime_suspend(struct device *dev)
+++{
+++	struct gs101_dpp *dpp = dev_get_drvdata(dev);
+++
+++	gs101_pd_clk_off(&dpp->pd);
+++	return 0;
+++}
+++
+++static int gs101_dpp_runtime_resume(struct device *dev)
+++{
+++	struct gs101_dpp *dpp = dev_get_drvdata(dev);
+++	int ret = gs101_pd_clk_on(&dpp->pd);
+++
+++	if (ret)
+++		dev_err(dev, "cmu_dpu-Takte an: %d\n", ret);
+++	return ret;
+++}
+++
+++/* Systemschlaf: wie beim DECON (Referenz aus device_prepare) */
+++static const struct dev_pm_ops gs101_dpp_pm_ops = {
+++	RUNTIME_PM_OPS(gs101_dpp_runtime_suspend, gs101_dpp_runtime_resume, NULL)
+++	LATE_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
+++};
+++
++ static int gs101_dpp_bind(struct device *dev, struct device *master,
++ 			  void *data)
++ {
++@@ -381,6 +418,7 @@ struct platform_driver gs101_dpp_driver = {
++ 	.driver = {
++ 		.name = "gs101-dpp",
++ 		.of_match_table = gs101_dpp_of_match,
+++		.pm = pm_ptr(&gs101_dpp_pm_ops),
++ 		.suppress_bind_attrs = true,
++ 	},
++ };
++diff --git a/drivers/gpu/drm/gs101/gs101_drm.h b/drivers/gpu/drm/gs101/gs101_drm.h
++index 88b7b35e7..b989a2f56 100644
++--- a/drivers/gpu/drm/gs101/gs101_drm.h
+++++ b/drivers/gpu/drm/gs101/gs101_drm.h
++@@ -29,10 +29,15 @@ unsigned int gs101_decon_frames(struct drm_crtc *crtc);
++ /* Ebene L0 eingerichtet (nicht im Reset-Zustand): der DECON darf starten */
++ bool gs101_dpp_ready(struct drm_plane *plane);
++ 
+++/* DECON-Gerät (Gerätelink DSIM → DECON, Hibernation Schritt 4) */
+++struct device *gs101_decon_device(struct drm_crtc *crtc);
+++
++ /*
++  * Phase 5d.2: Energiedomänen DPU/DISP über Runtime-PM. Jedes Gerät (DECON,
++- * DPP, DSIM) hält seine Referenz und seine cmu_dpu-Takte, solange es läuft;
++- * gibt das letzte sie ab, schaltet genpd beide Domänen ab.
+++ * DPP, DSIM) hält seine Referenz, solange es läuft; gibt das letzte sie ab,
+++ * schaltet genpd beide Domänen ab. Ab Hibernation Schritt 4 schalten DECON
+++ * und DPP ihre cmu_dpu-Takte in den Runtime-Rückrufen (gs101_pd_clk_*),
+++ * der DSIM hängt per Gerätelink am DECON.
++  */
++ struct clk_bulk_data;
++ 
++@@ -40,7 +45,7 @@ struct gs101_pd {
++ 	struct device *dev;
++ 	struct clk_bulk_data *clks;
++ 	int nclks;
++-	bool held;		/* Referenz und Takte gehalten */
+++	bool held;		/* eigene Display-an-Referenz gehalten */
++ 	unsigned int ons;	/* abgegeben und wieder geholt */
++ 	unsigned int offs;	/* abgegeben */
++ };
++@@ -51,7 +56,10 @@ extern bool gs101_pd_keep;
++ int gs101_pd_init(struct gs101_pd *pd, struct device *dev, bool clocks);
++ int gs101_pd_on(struct gs101_pd *pd);
++ void gs101_pd_off(struct gs101_pd *pd);
++-/* Lesen bei Display aus: nur wenn die Domäne an ist; danach gs101_pd_idle() */
+++/* Runtime-Rückrufe von DECON und DPP */
+++int gs101_pd_clk_on(struct gs101_pd *pd);
+++void gs101_pd_clk_off(struct gs101_pd *pd);
+++/* Lesen: nur wenn das Gerät aktiv ist (Domäne und Takte an); danach gs101_pd_idle() */
++ bool gs101_pd_active(struct gs101_pd *pd);
++ void gs101_pd_idle(struct gs101_pd *pd);
++ 
++diff --git a/drivers/gpu/drm/gs101/gs101_drm_drv.c b/drivers/gpu/drm/gs101/gs101_drm_drv.c
++index 6d6e18ae6..9329840ab 100644
++--- a/drivers/gpu/drm/gs101/gs101_drm_drv.c
+++++ b/drivers/gpu/drm/gs101/gs101_drm_drv.c
++@@ -38,21 +38,28 @@ bool gs101_pd_keep;
++ module_param_named(pd_keep, gs101_pd_keep, bool, 0644);
++ MODULE_PARM_DESC(pd_keep, "Energiedomänen DPU/DISP bei Display aus nicht abschalten (Verhalten 5d.1, Notschalter Spec 5d.2 3.4)");
++ 
++-/* devm: gehaltene Takte und Referenz abgeben (Probe-Fehler, Review 5d.2) */
+++/*
+++ * devm: Referenz abgeben und – solange das Gerät laut Runtime-PM aktiv ist –
+++ * die Takte, die dieser Zustand hält (Probe-Fehler, Review 5d.2). Läuft
+++ * nach pm_runtime_disable (devm gibt in umgekehrter Reihenfolge frei).
+++ */
++ static void gs101_pd_release(void *data)
++ {
++ 	struct gs101_pd *pd = data;
++ 
++-	if (!pd->held)
++-		return;
++-	clk_bulk_disable_unprepare(pd->nclks, pd->clks);
++-	pm_runtime_put_noidle(pd->dev);
+++	if (!pm_runtime_status_suspended(pd->dev)) {
+++		clk_bulk_disable_unprepare(pd->nclks, pd->clks);
+++		pm_runtime_set_suspended(pd->dev);
+++	}
+++	if (pd->held)
+++		pm_runtime_put_noidle(pd->dev);
++ 	pd->held = false;
++ }
++ 
++ /*
++  * Probe: Die Domänen sind an (Bootloader), die Takte laufen. Runtime-PM
++- * „aktiv“ mit gehaltener Referenz, Takte einschalten (zählt nur hoch).
+++ * „aktiv“ mit gehaltener Referenz, Takte einschalten (zählt nur hoch) –
+++ * „aktiv“ heißt ab Hibernation Schritt 4 immer „Takte an“ (siehe unten).
++  * Scheitert der Probe danach, gibt devm beides wieder ab; die Domänen
++  * bleiben trotzdem an, weil genpd vor sync_state nichts abschaltet.
++  */
++@@ -79,7 +86,10 @@ int gs101_pd_init(struct gs101_pd *pd, struct device *dev, bool clocks)
++ 	return devm_pm_runtime_enable(dev);
++ }
++ 
++-/* Display an, vor dem ersten Registerzugriff: Domänen an, dann Takte (weckt cmu_dpu) */
+++/*
+++ * Display an, vor dem ersten Registerzugriff: Domänen an. Die cmu_dpu-Takte
+++ * von DECON und DPP schaltet ihr Runtime-Resume ein (gs101_pd_clk_on).
+++ */
++ int gs101_pd_on(struct gs101_pd *pd)
++ {
++ 	int ret;
++@@ -91,28 +101,46 @@ int gs101_pd_on(struct gs101_pd *pd)
++ 		dev_err(pd->dev, "Energiedomäne an: %d\n", ret);
++ 		return ret;
++ 	}
++-	ret = clk_bulk_prepare_enable(pd->nclks, pd->clks);
++-	if (ret) {
++-		dev_err(pd->dev, "cmu_dpu-Takte an: %d\n", ret);
++-		pm_runtime_put(pd->dev);
++-		return ret;
++-	}
++ 	pd->held = true;
++ 	pd->ons++;
++ 	return 0;
++ }
++ 
++-/* Display aus, nach dem Stopp: Takte, dann Referenz abgeben (außer pd_keep) */
+++/* Display aus, nach dem Stopp: Referenz abgeben (außer pd_keep); Takte im Runtime-Suspend */
++ void gs101_pd_off(struct gs101_pd *pd)
++ {
++ 	if (!pd->held || READ_ONCE(gs101_pd_keep))
++ 		return;
++-	clk_bulk_disable_unprepare(pd->nclks, pd->clks);
++ 	pd->held = false;
++ 	pd->offs++;
++ 	pm_runtime_put(pd->dev);
++ }
++ 
+++/*
+++ * Hibernation Schritt 4, Punkt 7 des Auftrags: Die cmu_dpu-Gates von DECON
+++ * und DPP hängen an deren Runtime-PM-Zustand wie bei Androids
+++ * decon_runtime_suspend/_resume (aclk). Damit gilt: Runtime-PM aktiv ⇒
+++ * Domäne an und Takte an. Den DSIM hält der Gerätelink DSIM → DECON
+++ * (gs101_dsim.c): DSIM aktiv ⇒ DECON aktiv ⇒ Takte an. Die Lesewege
+++ * prüfen „aktiv“ über gs101_pd_active() (pm_runtime_get_if_active): Der
+++ * Status ist erst nach dem Resume-Rückruf ACTIVE und schon vor dem
+++ * Suspend-Rückruf SUSPENDING, und bei abgeschaltetem Runtime-PM
+++ * (Systemschlaf ab suspend_late) liefert die Abfrage -EINVAL – dann wird
+++ * nichts gelesen. Im Systemschlaf hält die Referenz aus device_prepare()
+++ * die Geräte aktiv; darum schalten DECON und DPP ihre Gates in
+++ * suspend_late per pm_runtime_force_suspend() ab und in resume_early bzw.
+++ * beim nächsten Display an wieder ein.
+++ */
+++int gs101_pd_clk_on(struct gs101_pd *pd)
+++{
+++	return clk_bulk_prepare_enable(pd->nclks, pd->clks);
+++}
+++
+++void gs101_pd_clk_off(struct gs101_pd *pd)
+++{
+++	clk_bulk_disable_unprepare(pd->nclks, pd->clks);
+++}
+++
++ bool gs101_pd_active(struct gs101_pd *pd)
++ {
++ 	return pm_runtime_get_if_active(pd->dev) > 0;
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
++index bef6a025e..a4cbf386b 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim.c
++@@ -106,6 +106,7 @@ struct gs101_dsim {
++ 	struct work_struct recover_work;
++ 	struct dentry *recover_file;
++ 	struct gs101_pd pd;		/* Phase 5d.2: Domänen DPU/DISP */
+++	struct device_link *dev_link;	/* Hibernation Schritt 4: DSIM → DECON (Runtime-PM) */
++ 	unsigned long next_recover;	/* jiffies: frühestens wieder retten */
++ 	unsigned int recover_frames;	/* DECON-Bildende-Zähler bei der letzten Rettung */
++ 	unsigned int recover_streak;	/* Rettungen ohne Bild dazwischen */
++@@ -227,6 +228,12 @@ static int gs101_dsim_show(struct seq_file *s, void *data)
++ 	seq_printf(s, "Domäne       %s (an %u, aus %u)\n",
++ 		   dsim->pd.held ? "gehalten" : "abgegeben", dsim->pd.ons, dsim->pd.offs);
++ 	seq_printf(s, "Panel        %s\n", dsim->panel ? "angemeldet" : "-");
+++	seq_printf(s, "Gerätelink   %s\n", dsim->dev_link ? "DECON" : "-");
+++	/* ohne Gerätelink hält niemand die cmu_dpu-Takte des DECON (Schritt 4) */
+++	if (!dsim->dev_link) {
+++		seq_puts(s, "# kein Gerätelink zum DECON: Register nicht gelesen\n");
+++		return 0;
+++	}
++ 	if (!gs101_pd_active(&dsim->pd)) {
++ 		seq_puts(s, "# Domäne aus: Register nicht gelesen\n");
++ 		return 0;
++@@ -264,6 +271,10 @@ static int gs101_dsim_regs_show(struct seq_file *s, void *data)
++ 	u32 off;
++ 
++ 	guard(mutex)(&dsim->cmd_lock);
+++	if (!dsim->dev_link) {
+++		seq_puts(s, "# kein Gerätelink zum DECON: nicht gelesen\n");
+++		return 0;
+++	}
++ 	if (!gs101_pd_active(&dsim->pd)) {
++ 		seq_puts(s, "# Domäne aus: nicht gelesen\n");
++ 		return 0;
++@@ -926,6 +937,35 @@ static const struct drm_encoder_helper_funcs gs101_dsim_encoder_helpers = {
++ 	.atomic_disable = gs101_dsim_encoder_disable,
++ };
++ 
+++/*
+++ * Hibernation Schritt 4: Gerätelink DSIM → DECON mit DL_FLAG_PM_RUNTIME wie
+++ * Androids dsim_encoder_enable. Ist der DSIM aktiv (Runtime-PM), ist es der
+++ * DECON auch – und mit ihm die cmu_dpu-Takte, die der DSIM für jeden
+++ * Registerzugriff braucht (DSIM liegt in DISP, die Gates in CMU_DPU). Ein
+++ * DSI-Befehl in der Hibernation weckt so über pm_runtime_resume_and_get
+++ * erst den DECON (Domänen, Takte), dann den DSIM (ULPS-Austritt); der
+++ * DECON schläft erst nach dem DSIM.
+++ *
+++ * Abweichung: Android legt den Link im Encoder-enable an, beim Wechsel aus
+++ * „suspend“ vor dem ersten pm_runtime_get_sync. Im Port ist der DSIM seit
+++ * dem Probe aktiv (übernommen, Referenz gehalten) und der Encoder-enable
+++ * kehrt dann sofort zurück. Darum hier beim Binden, mit DL_FLAG_RPM_ACTIVE
+++ * (der aktive DSIM hält den DECON ab sofort) und ohne Verwaltung durch den
+++ * Treiberkern (DL_FLAG_STATELESS statt AUTOREMOVE_SUPPLIER): Das Binden
+++ * läuft oft noch im Probe des DSIM, und es gibt nur einen DECON.
+++ */
+++static int gs101_dsim_link_decon(struct gs101_dsim *dsim, struct drm_crtc *crtc)
+++{
+++	if (dsim->dev_link)
+++		return 0;
+++	dsim->dev_link = device_link_add(dsim->dev, gs101_decon_device(crtc),
+++					 DL_FLAG_STATELESS | DL_FLAG_PM_RUNTIME |
+++					 DL_FLAG_RPM_ACTIVE);
+++	if (!dsim->dev_link)
+++		return dev_err_probe(dsim->dev, -EINVAL, "Gerätelink zum DECON\n");
+++	return 0;
+++}
+++
++ static int gs101_dsim_bind(struct device *dev, struct device *master,
++ 			   void *data)
++ {
++@@ -952,11 +992,25 @@ static int gs101_dsim_bind(struct device *dev, struct device *master,
++ 	connector = drm_bridge_connector_init(drm, &dsim->encoder);
++ 	if (IS_ERR(connector))
++ 		return PTR_ERR(connector);
++-	return drm_connector_attach_encoder(connector, &dsim->encoder);
+++	ret = drm_connector_attach_encoder(connector, &dsim->encoder);
+++	if (ret)
+++		return ret;
+++	return gs101_dsim_link_decon(dsim, drm_crtc_from_index(drm, 0));
+++}
+++
+++static void gs101_dsim_unbind(struct device *dev, struct device *master,
+++			      void *data)
+++{
+++	struct gs101_dsim *dsim = dev_get_drvdata(dev);
+++
+++	if (dsim->dev_link)
+++		device_link_del(dsim->dev_link);
+++	dsim->dev_link = NULL;
++ }
++ 
++ static const struct component_ops gs101_dsim_component_ops = {
++ 	.bind = gs101_dsim_bind,
+++	.unbind = gs101_dsim_unbind,
++ };
++ 
++ static int gs101_dsim_attach(struct mipi_dsi_host *host,
++-- 
++2.56.1
++
++
++From 915e7b8d80c3a511de7bd1771430bcb2fa4bd4c8 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Wed, 25 Nov 2026 16:10:20 +0100
++Subject: [PATCH 4/7] drm/gs101: Self-Refresh-Zweige in DECON und DSIM wie
++ Android (Schritt 4)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Noch ohne Auslöser – erst die Hibernation-Steuerung (nächster Commit)
++schickt Commits mit self_refresh_active. Bis dahin ändert sich nichts.
++
++DECON (decon_disable, decon_enter/exit_hibernation):
++- Eintritt (neuer Zustand self_refresh_active, DECON an/übernommen):
++  derselbe Stopp wie Display aus samt Reset von DECON und DSC, Ebene ab
++  (DPP-Reset), Zustand „hibernation“, Referenz abgeben.
++- Austritt (Zustand „hibernation“ im CRTC-enable): Domänen und Takte an,
++  volle Init, IRQ-Folge – derselbe Weg wie nach Display aus. WARN wie
++  Android, wenn der alte Zustand kein Self-Refresh war.
++- Display aus aus der Hibernation: nur Zustand „aus“, kein
++  Registerzugriff; eine von pd_keep gehaltene Referenz wird nachgeholt.
++- Quiesce greift einen DECON in der Hibernation nicht an.
++
++DSIM (dsim_encoder_enable/_disable):
++- Eintritt: laufendes Bild abwarten (Quiesce, Port-Reihenfolge Encoder
++  vor CRTC), Display-an-Referenz per pm_runtime_put_sync abgeben
++  (gs101_pd_put_sync, auch bei pd_keep=1). TE-Pin bleibt an; ULPS folgt
++  im Runtime-Suspend nach 20 ms Autosuspend.
++- Austritt: Referenz zurückholen (Runtime-Resume: ULPS-Austritt).
++- Display aus aus der Hibernation: erst Referenz holen, dann der
++  gewohnte Stopp mit TE-Pin aus.
++- Encoder-atomic_check: self_refresh_aware = true (Command-Mode, wie
++  exynos_panel_atomic_check).
++- Befehle in der Hibernation wecken wie bei Android nur den DSIM (über
++  den Gerätelink Domänen und Takte); die Stelle ist im Transfer als
++  HIBERNATION-BEFEHLSWEG markiert und beschreibt, was ein Umbau auf
++  „Austritt mit Bild“ bräuchte (Plan Risiko 2, CMD_LOCK).
++- Rettung: drm_atomic_crtc_effectively_active statt active, damit sie
++  auch im Self-Refresh läuft (Aus/An aus dem Self-Refresh).
++
++decon_keep/dsim_keep heißen intern gs101_decon_keep/gs101_dsim_keep
++(Parameternamen unverändert); die Steuerung sperrt damit die Hibernation.
++
++Bewusste Abweichung (Plan 2.3): Android stoppt beim Eintritt ohne Reset
++und setzt die DPP ohne Reset zurück. Der Port nimmt den erprobten
++Display-aus-Weg mit Reset: bei abgeschalteter Domäne ohne Wirkung, und
++die Prüfstufe pd_keep=1 braucht keinen zweiten Weg.
++
++KUnit 45/45, W=1 sauber.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/gpu/drm/gs101/gs101_decon.c   | 64 +++++++++++++++--
++ drivers/gpu/drm/gs101/gs101_drm.h     |  4 ++
++ drivers/gpu/drm/gs101/gs101_drm_drv.c | 14 ++++
++ drivers/gpu/drm/gs101/gs101_dsim.c    | 98 +++++++++++++++++++++++++--
++ 4 files changed, 167 insertions(+), 13 deletions(-)
++
++diff --git a/drivers/gpu/drm/gs101/gs101_decon.c b/drivers/gpu/drm/gs101/gs101_decon.c
++index ce8b48c7a..e91879072 100644
++--- a/drivers/gpu/drm/gs101/gs101_decon.c
+++++ b/drivers/gpu/drm/gs101/gs101_decon.c
++@@ -43,8 +43,8 @@
++ 
++ #define GS101_FRAME_TIMEOUT_MS	100
++ 
++-static bool decon_keep;
++-module_param(decon_keep, bool, 0644);
+++bool gs101_decon_keep;
+++module_param_named(decon_keep, gs101_decon_keep, bool, 0644);
++ MODULE_PARM_DESC(decon_keep, "DECON, DSC und DPP bei Display aus nie stoppen oder zurücksetzen (Verhalten 5b, Notschalter Spec 5c 4.5)");
++ 
++ static const char * const gs101_decon_state_name[] = {
++@@ -462,6 +462,19 @@ static void gs101_decon_atomic_enable(struct drm_crtc *crtc,
++ 	struct gs101_decon *decon = to_decon(crtc);
++ 	int ret;
++ 
+++	/*
+++	 * Hibernation (Schritt 4): Austritt wie Androids decon_exit_hibernation
+++	 * – Domänen und Takte an, volle Init (decon_reg_init samt DSC), IRQs.
+++	 * Android warnt, wenn der alte Zustand kein Self-Refresh war oder sich
+++	 * Modus/Connector ändern.
+++	 */
+++	if (decon->state == GS101_DECON_HIBERNATION) {
+++		struct drm_crtc_state *old = drm_atomic_get_old_crtc_state(state, crtc);
+++
+++		WARN_ON_ONCE(!old->self_refresh_active || crtc->state->mode_changed ||
+++			     crtc->state->connectors_changed);
+++	}
+++
++ 	/* Phase 5d.2: erst Domänen und Takte, dann der erste Registerzugriff */
++ 	ret = gs101_decon_power_on(decon);
++ 	if (ret) {
++@@ -477,15 +490,45 @@ static void gs101_decon_atomic_enable(struct drm_crtc *crtc,
++  * decon_reg_stop (per-frame, sonst sofort), dann DECON + DSC zurücksetzen,
++  * zuletzt die Ebene (DPP-Reset, gs101_dpp.c) – aber nur, wenn der DECON
++  * steht: sonst liest der DMA womöglich noch (Spec 5c 4.3, Review 5c).
+++ *
+++ * Hibernation (Schritt 4) wie Androids decon_disable: Mit
+++ * self_refresh_active im neuen Zustand derselbe Stopp, danach Zustand
+++ * „hibernation“ und Referenz abgeben (decon_enter_hibernation). Abweichung
+++ * (Plan 2.3): Android stoppt dort ohne Reset (Reset nur nach
+++ * Zeitüberschreitung) und setzt die DPP ohne Reset zurück; der Port nimmt
+++ * den erprobten Display-aus-Weg mit Reset von DECON, DSC und DPP – bei
+++ * abgeschalteter Domäne ohnehin ohne Wirkung, und die Prüfstufe pd_keep=1
+++ * braucht keinen zweiten Weg. Display aus aus der Hibernation setzt nur
+++ * den Zustand (Android ebenso): Der DECON steht schon und hat seine
+++ * Referenz abgegeben.
++  */
++ static void gs101_decon_atomic_disable(struct drm_crtc *crtc,
++ 				       struct drm_atomic_commit *state)
++ {
++ 	struct drm_crtc_state *old = drm_atomic_get_old_crtc_state(state, crtc);
+++	struct drm_crtc_state *new = drm_atomic_get_new_crtc_state(state, crtc);
++ 	struct gs101_decon *decon = to_decon(crtc);
+++	enum gs101_decon_disable_act act;
+++	enum gs101_decon_state st;
++ 	int pf, inst = 0, rst = -ECANCELED;
++ 	unsigned int i;
++ 
+++	act = gs101_decon_disable_act(decon->state, new && new->self_refresh_active);
+++	if (act == GS101_DECON_DIS_NONE) {
+++		WARN_ONCE(1, "gs101-decon: schon in der Hibernation\n");
+++		return;
+++	}
+++	if (act == GS101_DECON_DIS_HIBER_OFF) {
+++		/* kein Registerzugriff: Wächter und IRQs sind seit dem Eintritt aus */
+++		cancel_delayed_work_sync(&decon->watchdog);
+++		gs101_decon_finish(decon);
+++		WRITE_ONCE(decon->frame_active, false);
+++		WRITE_ONCE(decon->state, GS101_DECON_OFF);
+++		/* hielt pd_keep die Referenz beim Eintritt, jetzt nachholen */
+++		gs101_decon_power_off(decon);
+++		return;
+++	}
+++
++ 	/*
++ 	 * Phase 5d.2, Review: Ist das Einschalten der Domäne gescheitert, hält
++ 	 * der DECON keine Referenz – die Domäne ist womöglich aus. Dann nur das
++@@ -508,7 +551,7 @@ static void gs101_decon_atomic_disable(struct drm_crtc *crtc,
++ 	gs101_decon_finish(decon);
++ 	/* das letzte Bild ist fertig oder verworfen; nichts läuft mehr (Ledger 5a) */
++ 	WRITE_ONCE(decon->frame_active, false);
++-	if (decon_keep)
+++	if (gs101_decon_keep)
++ 		return;
++ 
++ 	pf = gs101_decon_run(decon, &decon->stop_seq, "DECON-Stopp");
++@@ -521,8 +564,11 @@ static void gs101_decon_atomic_disable(struct drm_crtc *crtc,
++ 		decon->resets++;
++ 	}
++ 	decon->stops++;
++-	WRITE_ONCE(decon->state, gs101_decon_stop_state(pf, inst, rst));
++-	if (decon->stops == 1 || decon->state != GS101_DECON_OFF)
+++	st = gs101_decon_stop_state(pf, inst, rst);
+++	if (act == GS101_DECON_DIS_HIBER_ENTER)
+++		st = gs101_decon_hiber_state(st);
+++	WRITE_ONCE(decon->state, st);
+++	if (decon->stops == 1 || (st != GS101_DECON_OFF && st != GS101_DECON_HIBERNATION))
++ 		gs101_decon_log(decon, "Stopp", pf ?: inst ?: rst);
++ 
++ 	if (gs101_decon_may_reset_dpp(decon->state))
++@@ -541,8 +587,12 @@ void gs101_decon_quiesce(struct drm_crtc *crtc)
++ 	struct gs101_decon *decon = to_decon(crtc);
++ 	bool active;
++ 
++-	/* Domäne nie angegangen (Einschalten gescheitert): kein Registerzugriff (Review 5d.2) */
++-	if (!decon->pd.held)
+++	/*
+++	 * Domäne nie angegangen (Einschalten gescheitert): kein Registerzugriff
+++	 * (Review 5d.2). Hibernation: steht schon (Display aus aus der
+++	 * Hibernation), mit pd_keep=1 auch bei gehaltener Referenz.
+++	 */
+++	if (!decon->pd.held || decon->state == GS101_DECON_HIBERNATION)
++ 		return;
++ 	gs101_decon_set_trigger(decon, false);
++ 	if (read_poll_timeout(READ_ONCE, active, !active, 1000,
++diff --git a/drivers/gpu/drm/gs101/gs101_drm.h b/drivers/gpu/drm/gs101/gs101_drm.h
++index b989a2f56..d9dc24c34 100644
++--- a/drivers/gpu/drm/gs101/gs101_drm.h
+++++ b/drivers/gpu/drm/gs101/gs101_drm.h
++@@ -52,10 +52,14 @@ struct gs101_pd {
++ 
++ /* Notschalter: Domänen nie abgeben (Verhalten 5d.1) */
++ extern bool gs101_pd_keep;
+++/* Notschalter decon_keep (Spec 5c 4.5) und dsim_keep (Spec 5b 4.8); sperren auch die Hibernation */
+++extern bool gs101_decon_keep;
+++extern bool gs101_dsim_keep;
++ 
++ int gs101_pd_init(struct gs101_pd *pd, struct device *dev, bool clocks);
++ int gs101_pd_on(struct gs101_pd *pd);
++ void gs101_pd_off(struct gs101_pd *pd);
+++void gs101_pd_put_sync(struct gs101_pd *pd);
++ /* Runtime-Rückrufe von DECON und DPP */
++ int gs101_pd_clk_on(struct gs101_pd *pd);
++ void gs101_pd_clk_off(struct gs101_pd *pd);
++diff --git a/drivers/gpu/drm/gs101/gs101_drm_drv.c b/drivers/gpu/drm/gs101/gs101_drm_drv.c
++index 9329840ab..84c2a5a7d 100644
++--- a/drivers/gpu/drm/gs101/gs101_drm_drv.c
+++++ b/drivers/gpu/drm/gs101/gs101_drm_drv.c
++@@ -116,6 +116,20 @@ void gs101_pd_off(struct gs101_pd *pd)
++ 	pm_runtime_put(pd->dev);
++ }
++ 
+++/*
+++ * Hibernation (Schritt 4), DSIM-Eintritt wie Androids dsim_encoder_disable
+++ * (pm_runtime_put_sync): Referenz synchron abgeben, auch bei pd_keep – der
+++ * DSIM soll in ULPS gehen; die Domänen hält dann der DECON (pd_keep).
+++ */
+++void gs101_pd_put_sync(struct gs101_pd *pd)
+++{
+++	if (!pd->held)
+++		return;
+++	pd->held = false;
+++	pd->offs++;
+++	pm_runtime_put_sync(pd->dev);
+++}
+++
++ /*
++  * Hibernation Schritt 4, Punkt 7 des Auftrags: Die cmu_dpu-Gates von DECON
++  * und DPP hängen an deren Runtime-PM-Zustand wie bei Androids
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
++index a4cbf386b..3cfc01e61 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim.c
++@@ -62,8 +62,8 @@ static bool lp_cmds;
++ module_param(lp_cmds, bool, 0644);
++ MODULE_PARM_DESC(lp_cmds, "DSI-Befehle im LP- statt HS-Modus senden (Notschalter, Spec 4.3)");
++ 
++-static bool dsim_keep;
++-module_param(dsim_keep, bool, 0644);
+++bool gs101_dsim_keep;
+++module_param_named(dsim_keep, gs101_dsim_keep, bool, 0644);
++ MODULE_PARM_DESC(dsim_keep, "DSIM bei Display aus nie stoppen (Verhalten 5a, Notschalter Spec 5b 4.8)");
++ 
++ enum gs101_dsim_state {
++@@ -331,9 +331,14 @@ static void gs101_dsim_recover_work(struct work_struct *work)
++ 	if (!drm)
++ 		return;
++ 	DRM_MODESET_LOCK_ALL_BEGIN(drm, ctx, 0, ret);
++-	/* unter den Sperren: weder beim Herunterfahren noch bei Display aus einschalten */
+++	/*
+++	 * unter den Sperren: weder beim Herunterfahren noch bei Display aus
+++	 * einschalten. Hibernation (Schritt 4): Im Self-Refresh ist das Display
+++	 * für den Nutzer an (effectively_active); das Aus/An läuft dann aus
+++	 * dem Self-Refresh (Display aus aus der Hibernation, dann An).
+++	 */
++ 	if (system_state != SYSTEM_RUNNING ||
++-	    !drm_crtc_from_index(drm, 0)->state->active)
+++	    !drm_atomic_crtc_effectively_active(drm_crtc_from_index(drm, 0)->state))
++ 		goto unlock;
++ 	dev_warn(dsim->dev, "Rettung: Anzeige aus und wieder an\n");
++ 	state = drm_atomic_helper_duplicate_state(drm, &ctx);
++@@ -566,6 +571,18 @@ static ssize_t gs101_dsim_transfer(struct mipi_dsi_host *host,
++ 	 * Hibernation Schritt 3, wie Androids dsim_host_transfer: Referenz vor
++ 	 * cmd_lock holen (weckt den DSIM aus ULPS, der Rückruf nimmt cmd_lock
++ 	 * selbst), danach mit Autosuspend abgeben.
+++	 *
+++	 * HIBERNATION-BEFEHLSWEG (Schritt 4, Plan Risiko 2): In der Hibernation
+++	 * weckt ein Befehl wie bei Android nur den DSIM – über den Gerätelink
+++	 * dazu Domänen und cmu_dpu-Takte des DECON, der DECON selbst bleibt
+++	 * gestoppt, es gibt kein Bild. Sperrt der DSIM nach dem ULPS-Austritt
+++	 * Befehle bis zum ersten Bild (CMD_LOCK, wird am Gerät gemessen), wäre
+++	 * hier stattdessen ein Austritt mit Bild nötig: gs101_hiber_block_exit()
+++	 * + gs101_hiber_unblock_enter() vor der Referenz. Das ginge nur von
+++	 * außerhalb eines Commits (Backlight-sysfs) – Panel-Befehle aus dem
+++	 * Commit-Tail (Panel-Bridge enable/disable) liefen sonst in den eigenen
+++	 * Commit (blockierender Commit unter Modeset-Sperren). Dafür bräuchte
+++	 * es einen Merker „im Commit“ und den asynchronen Austritt.
++ 	 */
++ 	ret = pm_runtime_resume_and_get(dsim->dev);
++ 	if (ret) {
++@@ -842,8 +859,22 @@ static void gs101_dsim_encoder_enable(struct drm_encoder *encoder,
++ 				      struct drm_atomic_commit *state)
++ {
++ 	struct gs101_dsim *dsim = encoder_to_dsim(encoder);
+++	struct drm_crtc *crtc = drm_atomic_get_new_crtc_for_encoder(state, encoder);
+++	struct drm_crtc_state *old = crtc ? drm_atomic_get_old_crtc_state(state, crtc) : NULL;
++ 	int ret;
++ 
+++	/*
+++	 * Hibernation (Schritt 4), Austritt wie Androids dsim_encoder_enable:
+++	 * die beim Eintritt abgegebene Referenz zurückholen; der Runtime-Resume
+++	 * verlässt ULPS (volle Init, ULPS-Austritt, Start). Ein gescheiterter
+++	 * Austritt setzt dort „fehler“ und stößt die Rettung an. Ohne cmd_lock:
+++	 * Der Resume-Rückruf nimmt ihn selbst.
+++	 */
+++	if (old && old->self_refresh_active) {
+++		gs101_pd_on(&dsim->pd);
+++		return;
+++	}
+++
++ 	/* übernommen: Hardware läuft schon (Handover, wie Android skip_init) */
++ 	scoped_guard(mutex, &dsim->cmd_lock)
++ 		if (dsim->state == GS101_DSIM_ADOPTED || dsim->state == GS101_DSIM_ON)
++@@ -889,16 +920,56 @@ static void gs101_dsim_encoder_enable(struct drm_encoder *encoder,
++ /*
++  * Encoder aus: läuft nach Panel-disable (Sleep-In) und vor
++  * Panel-unprepare (Reset, VCI aus). Danach: PLL aus, PHY isoliert.
+++ *
+++ * Hibernation (Schritt 4) wie Androids dsim_encoder_disable: Beim Eintritt
+++ * (neuer Zustand self_refresh_active) bleiben Panel und TE-Pin an, der
+++ * DSIM gibt nur seine Display-an-Referenz synchron ab (pm_runtime_put_sync)
+++ * – direkt, nicht über gs101_pd_off, damit pd_keep=1 die Domänen hält
+++ * (DECON, DPP), ULPS aber trotzdem kommt. Nach 20 ms Autosuspend seit dem
+++ * letzten Befehl folgt der ULPS-Eintritt im Runtime-Suspend. Display aus
+++ * aus der Hibernation holt erst die Referenz (ULPS-Austritt), dann folgt
+++ * der gewohnte Stopp; die Panel-Bridge hat vorher schon per DSI abgeschaltet
+++ * (weckt den DSIM selbst).
++  */
++ static void gs101_dsim_encoder_disable(struct drm_encoder *encoder,
++ 				       struct drm_atomic_commit *state)
++ {
++ 	struct gs101_dsim *dsim = encoder_to_dsim(encoder);
+++	struct drm_crtc_state *old, *new;
+++	struct drm_crtc *crtc;
++ 	int ret;
++ 
++-	if (dsim_keep)
+++	if (READ_ONCE(gs101_dsim_keep))
++ 		return;
++-	gs101_decon_quiesce(drm_crtc_from_index(encoder->dev, 0));
+++	crtc = drm_atomic_get_old_crtc_for_encoder(state, encoder);
+++	if (!crtc)
+++		crtc = drm_crtc_from_index(encoder->dev, 0);
+++	old = drm_atomic_get_old_crtc_state(state, crtc);
+++	new = drm_atomic_get_new_crtc_state(state, crtc);
+++	switch (gs101_dsim_disable_act(old && old->self_refresh_active,
+++				       new && new->self_refresh_active)) {
+++	case GS101_DSIM_DIS_NONE:
+++		WARN_ONCE(1, "gs101-dsim: schon im Self-Refresh (%s)\n",
+++			  gs101_dsim_state_name[dsim->state]);
+++		return;
+++	case GS101_DSIM_DIS_SR_ENTER:
+++		/*
+++		 * Androids regulärer Self-Refresh: nur in den Runtime-Leerlauf.
+++		 * Vorher das laufende Bild abwarten (Port-Reihenfolge: Encoder
+++		 * vor CRTC, Android hält den DECON davor an). TE-Pin bleibt an.
+++		 * Ohne cmd_lock: Der Suspend-Rückruf nimmt ihn selbst.
+++		 */
+++		gs101_decon_quiesce(crtc);
+++		gs101_pd_put_sync(&dsim->pd);
+++		return;
+++	case GS101_DSIM_DIS_SR_STOP:
+++		/* Referenz zurück, die der Eintritt abgab (ULPS-Austritt im Resume) */
+++		gs101_pd_on(&dsim->pd);
+++		break;
+++	case GS101_DSIM_DIS_STOP:
+++		break;
+++	}
+++	gs101_decon_quiesce(crtc);
++ 
++ 	guard(mutex)(&dsim->cmd_lock);
++ 	if (dsim->state == GS101_DSIM_OFF)
++@@ -932,7 +1003,22 @@ static void gs101_dsim_encoder_disable(struct drm_encoder *encoder,
++ 	gs101_pd_off(&dsim->pd);
++ }
++ 
+++/*
+++ * Hibernation (Schritt 4) wie Androids exynos_panel_atomic_check
+++ * (panel-samsung-drv.c): Self-Refresh nur im Command-Mode – der Port kennt
+++ * nur ihn (S6E3FC3, Bildspeicher im Panel). Ohne self_refresh_aware lässt
+++ * die Hibernation-Steuerung den Eintritts-Commit aus.
+++ */
+++static int gs101_dsim_encoder_atomic_check(struct drm_encoder *encoder,
+++					   struct drm_crtc_state *crtc_state,
+++					   struct drm_connector_state *conn_state)
+++{
+++	conn_state->self_refresh_aware = true;
+++	return 0;
+++}
+++
++ static const struct drm_encoder_helper_funcs gs101_dsim_encoder_helpers = {
+++	.atomic_check = gs101_dsim_encoder_atomic_check,
++ 	.atomic_enable = gs101_dsim_encoder_enable,
++ 	.atomic_disable = gs101_dsim_encoder_disable,
++ };
++-- 
++2.56.1
++
++
++From 86834cf6b8cb94363f0ac0d11053a47a2250d02a Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Wed, 25 Nov 2026 16:15:24 +0100
++Subject: [PATCH 5/7] drm/gs101: Hibernation-Steuerung wie Androids
++ exynos_drm_hibernation (Schritt 4)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Neu gs101_hiber.c nach exynos_drm_hibernation.c: Sperrzähler, fester
++50-ms-Zeitgeber (HIBERNATION_ENTRY_MIN_TIME_MS), Eintrittsversuch unter
++lock (_exynos_hibernation_run), Eintritts-Commit active = 0 /
++self_refresh_active = 1 nur bei self_refresh_aware-Connectoren
++(exynos_crtc_self_refresh_update), block_exit, unblock_enter, Abbruch,
++Prüfung (exynos_hibernation_check: gs101 ohne Kameraregister, Port ohne
++DQE – immer erfüllt).
++
++Schalter gs101_drm.hibernation (bool, 0644, Vorgabe 0; Kernel-Zeile oder
++Laufzeit) mit der Semantik von Androids debugfs „hibernation“: 0 =
++sperren, austreten, aus; 1 = an, sperren; danach unblock_enter.
++decon_keep=1 oder dsim_keep=1 sperren die Hibernation; pd_keep=1 lässt
++sie zu und hält die Domänen (Prüfstufe). debugfs gs101-drm/hibernation:
++Androids erste Zeile („enabled, block_cnt(n)“), dazu Zustand, Eintritte,
++Austritte (in „an“ und ganz aus), EBUSY-Abbrüche, Versuche bei Sperre,
++Fehler, Zeit in der Hibernation, Dauer des letzten Ein- und Austritts
++(Ab- und Einschalten der Ausgänge im inneren Tail).
++
++Wer sperrt:
++- CRTC-atomic_check bei active: block + unblock_enter (decon_atomic_check).
++- Eigenes atomic_commit nach exynos_atomic_commit mit Androids
++  Stall-Regel: Steht der alte Zustand im Self-Refresh, wartet ein nicht
++  blockierender Commit statt -EBUSY (sonst „Device or resource busy“ für
++  phoc beim ersten Bild nach dem Eintritt). Sonst Zeile für Zeile wie
++  drm_atomic_helper_commit, Arbeit weiter auf system_dfl_wq.
++- Äußerer Tail wie Androids commit_tail: block vor dem Warten auf die
++  Fences, unblock_enter nach dem inneren Tail gs101_drm_commit_tail.
++- Rettung: block_exit vor den Modeset-Sperren, unblock_enter danach.
++- Systemschlaf und Herunterfahren: sperren, Arbeit abbrechen; nach dem
++  Resume unblock_enter.
++
++Bewusste Abweichungen (Plan 2.3 und Code-Kommentare):
++- Eigene geordnete Workqueue statt DECON-kthread (Port hat keinen).
++- Ausgeschaltet stellt block keinen Zeitgeber (Android: immer). Schalter
++  0 entspricht Android ohne DT-Eigenschaft „hibernation“; so bleibt das
++  Verhalten mit 0 wie vorher – ohne periodische Arbeit nach Commits.
++- Systemschlaf: kein Eintritt, die Anzeige geht ganz aus (kein AOD).
++- block_exit versucht den Austritt auch ohne DECON-Zustand HIBERNATION:
++  Ein eben nicht blockierend abgeschickter Eintritts-Commit steht sonst
++  erst im Software-Zustand und käme nach der Sperre noch. Der Austritt
++  prüft unter der CRTC-Sperre „Self-Refresh im Software-Zustand“ und tut
++  sonst nichts (ein per DPMS ausgeschaltetes Display bleibt aus). Das
++  macht den Rückfall „Schalter 0“ verlässlich.
++- Kein hibernation_exit-Merker im CRTC-Zustand: nur für early_wakeup
++  (asynchroner Austritt) und skip_update nötig, beides nicht übernommen.
++- Rettung sperrt die Hibernation (Android nicht), damit zwischen Aus und
++  An kein Eintritt läuft.
++- „übernommen“ zählt als laufender DECON (siehe Vorgänger-Commit).
++
++Mit Schalter 0 ändert sich nichts außer Zählern: kein Zeitgeber, kein
++Eintritt; atomic_commit und Tail verhalten sich wie die DRM-Helfer.
++
++KUnit 45/45, W=1 sauber.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/gpu/drm/gs101/Makefile        |   2 +-
++ drivers/gpu/drm/gs101/gs101_decon.c   |  27 +-
++ drivers/gpu/drm/gs101/gs101_drm_drv.c | 168 +++++++++-
++ drivers/gpu/drm/gs101/gs101_dsim.c    |  14 +
++ drivers/gpu/drm/gs101/gs101_hiber.c   | 446 ++++++++++++++++++++++++++
++ drivers/gpu/drm/gs101/gs101_hiber.h   |  67 ++++
++ 6 files changed, 714 insertions(+), 10 deletions(-)
++ create mode 100644 drivers/gpu/drm/gs101/gs101_hiber.c
++ create mode 100644 drivers/gpu/drm/gs101/gs101_hiber.h
++
++diff --git a/drivers/gpu/drm/gs101/Makefile b/drivers/gpu/drm/gs101/Makefile
++index 3886ba068..9b07edb52 100644
++--- a/drivers/gpu/drm/gs101/Makefile
+++++ b/drivers/gpu/drm/gs101/Makefile
++@@ -1,4 +1,4 @@
++ # SPDX-License-Identifier: GPL-2.0-only
++-gs101-drm-y := gs101_drm_drv.o gs101_decon.o gs101_dpp.o gs101_dsim.o gs101_seq.o gs101_dsim_seq.o gs101_decon_seq.o gs101_hw.o
+++gs101-drm-y := gs101_drm_drv.o gs101_decon.o gs101_dpp.o gs101_dsim.o gs101_hiber.o gs101_seq.o gs101_dsim_seq.o gs101_decon_seq.o gs101_hw.o
++ gs101-drm-$(CONFIG_DRM_GS101_KUNIT_TEST) += gs101_hw_test.o gs101_seq_test.o gs101_dsim_seq_test.o gs101_decon_seq_test.o
++ obj-$(CONFIG_DRM_GS101) += gs101-drm.o
++diff --git a/drivers/gpu/drm/gs101/gs101_decon.c b/drivers/gpu/drm/gs101/gs101_decon.c
++index e91879072..875a1f412 100644
++--- a/drivers/gpu/drm/gs101/gs101_decon.c
+++++ b/drivers/gpu/drm/gs101/gs101_decon.c
++@@ -38,6 +38,7 @@
++ 
++ #include "gs101_decon_seq.h"
++ #include "gs101_drm.h"
+++#include "gs101_hiber.h"
++ #include "gs101_hw.h"
++ #include "gs101_regs.h"
++ 
++@@ -109,6 +110,8 @@ struct gs101_decon {
++ 	struct gs101_seq_buf stop_seq;
++ 	struct gs101_seq_buf inst_seq;
++ 	struct gs101_seq_buf reset_seq;
+++	/* Hibernation Schritt 4 (gs101_hiber.c); Android: decon->hibernation */
+++	struct gs101_hiber hiber;
++ };
++ 
++ static inline struct gs101_decon *to_decon(struct drm_crtc *crtc)
++@@ -320,11 +323,22 @@ static int gs101_decon_atomic_check(struct drm_crtc *crtc,
++ 				    struct drm_atomic_commit *state)
++ {
++ 	struct drm_crtc_state *cs = drm_atomic_get_new_crtc_state(state, crtc);
+++	struct gs101_decon *decon = to_decon(crtc);
+++	int ret = 0;
++ 
++ 	/* ohne Ebene würde DECON einen womöglich schon freigegebenen Puffer lesen */
++ 	if (cs->active && !(cs->plane_mask & drm_plane_mask(crtc->primary)))
++-		return -EINVAL;
++-	return 0;
+++		ret = -EINVAL;
+++	/*
+++	 * Hibernation wie Androids decon_atomic_check: bei jedem Check mit
+++	 * aktivem CRTC den Zeitgeber vor den Commit schieben (sperren und
+++	 * entsperren), auch für Test-Commits
+++	 */
+++	if (cs->active) {
+++		gs101_hiber_block(&decon->hiber);
+++		gs101_hiber_unblock_enter(&decon->hiber);
+++	}
+++	return ret;
++ }
++ 
++ /* DECON + DSC zurücksetzen; Zustand danach „aus“ bzw. „fehler“ */
++@@ -612,6 +626,11 @@ struct device *gs101_decon_device(struct drm_crtc *crtc)
++ 	return to_decon(crtc)->dev;
++ }
++ 
+++struct gs101_hiber *gs101_decon_hiber(struct drm_crtc *crtc)
+++{
+++	return &to_decon(crtc)->hiber;
+++}
+++
++ static void gs101_decon_atomic_flush(struct drm_crtc *crtc,
++ 				     struct drm_atomic_commit *state)
++ {
++@@ -771,6 +790,7 @@ static int gs101_decon_bind(struct device *dev, struct device *master,
++ 		return ret;
++ 	drm_crtc_helper_add(&decon->crtc, &gs101_decon_helper_funcs);
++ 	primary->possible_crtcs = drm_crtc_mask(&decon->crtc);
+++	decon->hiber.crtc = &decon->crtc;
++ 	return 0;
++ }
++ 
++@@ -924,6 +944,9 @@ static int gs101_decon_probe(struct platform_device *pdev)
++ 				    gs101_decon_show);
++ 	debugfs_create_devm_seqfile(dev, "decon-regs", gs101_debugfs_root,
++ 				    gs101_decon_regs_show);
+++	ret = gs101_hiber_init(&decon->hiber, dev, &decon->state);
+++	if (ret)
+++		return dev_err_probe(dev, ret, "Hibernation\n");
++ 	return component_add(dev, &gs101_decon_component_ops);
++ }
++ 
++diff --git a/drivers/gpu/drm/gs101/gs101_drm_drv.c b/drivers/gpu/drm/gs101/gs101_drm_drv.c
++index 84c2a5a7d..19ed17a82 100644
++--- a/drivers/gpu/drm/gs101/gs101_drm_drv.c
+++++ b/drivers/gpu/drm/gs101/gs101_drm_drv.c
++@@ -31,6 +31,7 @@
++ #include <drm/drm_print.h>
++ 
++ #include "gs101_drm.h"
+++#include "gs101_hiber.h"
++ 
++ struct dentry *gs101_debugfs_root;
++ 
++@@ -214,13 +215,24 @@ static const struct drm_driver gs101_drm_driver = {
++  * Ohne Vblank-Unterstützung: Das Flip-Ereignis schickt der DECON bei
++  * „Bildende“ (oder der Wächter). Darum hier auf flip_done warten statt
++  * auf Vblanks; erst danach dürfen alte Puffer freigegeben werden.
+++ * Hibernation (Schritt 4): Ein- und Austritt bestehen aus dem Ab- und
+++ * Einschalten der Ausgänge; deren Dauer geht an die Steuerung (debugfs).
++  */
++ static void gs101_drm_commit_tail(struct drm_atomic_commit *state)
++ {
++ 	struct drm_device *drm = state->dev;
+++	struct drm_crtc_state *old_cs, *new_cs;
+++	struct drm_crtc *crtc;
+++	ktime_t t0, t1;
+++	int i;
++ 
+++	t0 = ktime_get();
++ 	drm_atomic_helper_commit_modeset_disables(drm, state);
++ 	drm_atomic_helper_commit_modeset_enables(drm, state);
+++	t1 = ktime_get();
+++	for_each_oldnew_crtc_in_state(state, crtc, old_cs, new_cs, i)
+++		gs101_hiber_note(gs101_decon_hiber(crtc), old_cs->self_refresh_active,
+++				 new_cs->self_refresh_active, new_cs->active, t0, t1);
++ 	drm_atomic_helper_commit_planes(drm, state, DRM_PLANE_COMMIT_ACTIVE_ONLY);
++ 	drm_atomic_helper_fake_vblank(state);
++ 	drm_atomic_helper_commit_hw_done(state);
++@@ -228,11 +240,123 @@ static void gs101_drm_commit_tail(struct drm_atomic_commit *state)
++ 	drm_atomic_helper_cleanup_planes(drm, state);
++ }
++ 
+++/*
+++ * Hibernation (Schritt 4): äußerer Tail wie Androids commit_tail
+++ * (exynos_drm_drv.c): Betrifft der Commit einen aktiven CRTC (alt oder
+++ * neu), ist die Hibernation vom Warten auf die Fences bis nach dem inneren
+++ * Tail gesperrt; danach stellt unblock_enter den 50-ms-Zeitgeber neu.
+++ * Sonst wie commit_tail in drm_atomic_helper.c; ohne
+++ * drm_self_refresh_helper_update_avg_times – der Port nutzt die
+++ * Self-Refresh-Helfer des DRM-Kerns nicht (Android ebenso).
+++ */
+++static void gs101_drm_commit_tail_outer(struct drm_atomic_commit *state)
+++{
+++	struct drm_device *dev = state->dev;
+++	const struct drm_mode_config_helper_funcs *funcs = dev->mode_config.helper_private;
+++	struct drm_crtc_state *old_cs, *new_cs;
+++	struct drm_crtc *crtc;
+++	unsigned int mask = 0;
+++	int i;
+++
+++	for_each_oldnew_crtc_in_state(state, crtc, old_cs, new_cs, i) {
+++		if (new_cs->active || old_cs->active) {
+++			gs101_hiber_block(gs101_decon_hiber(crtc));
+++			mask |= drm_crtc_mask(crtc);
+++		}
+++	}
+++
+++	drm_atomic_helper_wait_for_fences(dev, state, false);
+++	drm_atomic_helper_wait_for_dependencies(state);
+++	funcs->atomic_commit_tail(state);
+++
+++	/* nach hw_done nur noch die CRTC-Zeiger, nicht die Zustände */
+++	for_each_new_crtc_in_state(state, crtc, new_cs, i)
+++		if (mask & drm_crtc_mask(crtc))
+++			gs101_hiber_unblock_enter(gs101_decon_hiber(crtc));
+++
+++	drm_atomic_helper_commit_cleanup_done(state);
+++	drm_atomic_commit_put(state);
+++}
+++
+++static void gs101_drm_commit_work(struct work_struct *work)
+++{
+++	gs101_drm_commit_tail_outer(container_of(work, struct drm_atomic_commit,
+++						 commit_work));
+++}
+++
+++/*
+++ * Hibernation (Schritt 4): drm_atomic_helper_commit mit Androids
+++ * Stall-Regel (exynos_atomic_commit): War der alte Zustand Self-Refresh,
+++ * wartet ein nicht blockierender Commit auf den vorigen, statt -EBUSY zu
+++ * liefern – sonst bekäme phoc beim ersten Bild nach dem Eintritt, solange
+++ * der Eintritts-Commit sein flip_done noch nicht hat, „Device or resource
+++ * busy“ (Plan Risiko 3). Der Commit bleibt nicht blockierend (Arbeit auf
+++ * system_dfl_wq wie bisher). Sonst Zeile für Zeile wie der DRM-Helfer,
+++ * damit sich mit Hibernation aus nichts ändert.
+++ */
+++static int gs101_drm_atomic_commit(struct drm_device *dev,
+++				   struct drm_atomic_commit *state, bool nonblock)
+++{
+++	struct drm_crtc_state *old_cs;
+++	struct drm_crtc *crtc;
+++	bool stall = !nonblock;
+++	int i, ret;
+++
+++	if (state->async_update) {
+++		ret = drm_atomic_helper_prepare_planes(dev, state);
+++		if (ret)
+++			return ret;
+++		drm_atomic_helper_async_commit(dev, state);
+++		drm_atomic_helper_unprepare_planes(dev, state);
+++		return 0;
+++	}
+++
+++	if (!stall) {
+++		for_each_old_crtc_in_state(state, crtc, old_cs, i) {
+++			if (old_cs->self_refresh_active) {
+++				stall = true;
+++				break;
+++			}
+++		}
+++	}
+++
+++	ret = drm_atomic_helper_setup_commit(state, !stall);
+++	if (ret)
+++		return ret;
+++
+++	INIT_WORK(&state->commit_work, gs101_drm_commit_work);
+++
+++	ret = drm_atomic_helper_prepare_planes(dev, state);
+++	if (ret)
+++		return ret;
+++
+++	if (!nonblock) {
+++		ret = drm_atomic_helper_wait_for_fences(dev, state, true);
+++		if (ret)
+++			goto err;
+++	}
+++
+++	ret = drm_atomic_helper_swap_state(state, true);
+++	if (ret)
+++		goto err;
+++
+++	drm_atomic_commit_get(state);
+++	if (nonblock)
+++		queue_work(system_dfl_wq, &state->commit_work);
+++	else
+++		gs101_drm_commit_tail_outer(state);
+++	return 0;
+++
+++err:
+++	drm_atomic_helper_unprepare_planes(dev, state);
+++	return ret;
+++}
+++
++ static const struct drm_mode_config_funcs gs101_mode_config_funcs = {
++ 	/* „dirty“: CPU-Zeichner (fbdev-Konsole) lösen so einen Commit aus */
++ 	.fb_create = drm_gem_fb_create_with_dirty,
++ 	.atomic_check = drm_atomic_helper_check,
++-	.atomic_commit = drm_atomic_helper_commit,
+++	.atomic_commit = gs101_drm_atomic_commit,
++ };
++ 
++ static const struct drm_mode_config_helper_funcs gs101_mode_config_helpers = {
++@@ -310,6 +434,8 @@ static int gs101_drm_bind(struct device *dev)
++ 	 * dürfen dann keinen alten Zeiger finden (Review S.1).
++ 	 */
++ 	dev_set_drvdata(dev, drm);
+++	/* Hibernation (Schritt 4): erst jetzt darf die Steuerung committen */
+++	gs101_hiber_start(gs101_decon_hiber(drm_crtc_from_index(drm, 0)));
++ 
++ 	drm_client_setup(drm, NULL);
++ 	drm_info(drm, "gs101-drm angemeldet, simpledrm verdrängt\n");
++@@ -324,6 +450,7 @@ static void gs101_drm_unbind(struct device *dev)
++ {
++ 	struct drm_device *drm = dev_get_drvdata(dev);
++ 
+++	gs101_hiber_stop(gs101_decon_hiber(drm_crtc_from_index(drm, 0)));
++ 	drm_dev_unregister(drm);
++ 	drm_atomic_helper_shutdown(drm);
++ 	component_unbind_all(dev, drm);
++@@ -364,33 +491,60 @@ static void gs101_drm_remove(struct platform_device *pdev)
++ 	component_master_del(&pdev->dev, &gs101_drm_master_ops);
++ }
++ 
++-/* Beim Ausschalten/Neustart das Panel sauber schlafen legen */
+++/*
+++ * Beim Ausschalten/Neustart das Panel sauber schlafen legen. Hibernation
+++ * (Schritt 4): vorher sperren und die Eintrittsarbeit abbrechen; aus dem
+++ * Self-Refresh schaltet drm_atomic_helper_shutdown ganz ab.
+++ */
++ static void gs101_drm_shutdown(struct platform_device *pdev)
++ {
++ 	struct drm_device *drm = platform_get_drvdata(pdev);
++ 
++-	if (drm)
++-		drm_atomic_helper_shutdown(drm);
+++	if (!drm)
+++		return;
+++	gs101_hiber_suspend(gs101_decon_hiber(drm_crtc_from_index(drm, 0)));
+++	drm_atomic_helper_shutdown(drm);
++ }
++ 
++ /*
++  * S.1: System-Suspend wie „Display aus“ – Pipeline und Panel ab, bevor
++  * genpd die Domänen DPU/DISP in der noirq-Phase anfasst (ohne das: kein
++  * Bildende, DSI-Ausfall, Phosh-Absturz nach dem Aufwachen). DECON/DPP/DSIM
++- * haben keine eigenen Sleep-Ops, die Reihenfolge zu ihnen spielt keine Rolle.
+++ * haben keine eigenen Sleep-Ops in dieser Phase (DECON und DPP erst in
+++ * suspend_late), die Reihenfolge zu ihnen spielt keine Rolle.
+++ *
+++ * Hibernation (Schritt 4): vorher sperren und die Eintrittsarbeit
+++ * abbrechen, nach dem Resume entsperren. Steht die Anzeige im Self-Refresh,
+++ * schaltet drm_atomic_helper_suspend sie von dort ganz ab (dupliziert mit
+++ * active = effectively_active). Abweichung (Plan 2.3): Android tritt im
+++ * Suspend in die Hibernation ein (für AOD); Phosh kennt kein AOD.
++  */
++ static int gs101_drm_sys_suspend(struct device *dev)
++ {
++ 	struct drm_device *drm = dev_get_drvdata(dev);
+++	struct gs101_hiber *h;
+++	int ret;
++ 
++-	return drm ? drm_mode_config_helper_suspend(drm) : 0;
+++	if (!drm)
+++		return 0;
+++	h = gs101_decon_hiber(drm_crtc_from_index(drm, 0));
+++	gs101_hiber_suspend(h);
+++	ret = drm_mode_config_helper_suspend(drm);
+++	if (ret)
+++		gs101_hiber_resume(h);
+++	return ret;
++ }
++ 
++ static int gs101_drm_sys_resume(struct device *dev)
++ {
++ 	struct drm_device *drm = dev_get_drvdata(dev);
+++	int ret;
++ 
++-	return drm ? drm_mode_config_helper_resume(drm) : 0;
+++	if (!drm)
+++		return 0;
+++	ret = drm_mode_config_helper_resume(drm);
+++	gs101_hiber_resume(gs101_decon_hiber(drm_crtc_from_index(drm, 0)));
+++	return ret;
++ }
++ 
++ static DEFINE_SIMPLE_DEV_PM_OPS(gs101_drm_pm_ops, gs101_drm_sys_suspend,
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
++index 3cfc01e61..92fb6753c 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim.c
++@@ -45,6 +45,7 @@
++ 
++ #include "gs101_drm.h"
++ #include "gs101_dsim_seq.h"
+++#include "gs101_hiber.h"
++ #include "gs101_hw.h"
++ #include "gs101_regs.h"
++ 
++@@ -325,11 +326,23 @@ static void gs101_dsim_recover_work(struct work_struct *work)
++ 	struct drm_device *drm = dsim->encoder.dev;
++ 	struct drm_modeset_acquire_ctx ctx;
++ 	struct drm_atomic_commit *state;
+++	struct gs101_hiber *hiber;
++ 	bool done = false;
++ 	int ret;
++ 
++ 	if (!drm)
++ 		return;
+++	/*
+++	 * Hibernation (Schritt 4): während der Rettung sperren und vorher
+++	 * austreten (vor den Sperren: der Austritt ist ein eigener Commit).
+++	 * Bleibt der Self-Refresh trotzdem (Austritt gescheitert oder
+++	 * ausgeschaltet), läuft das Aus/An unten aus dem Self-Refresh.
+++	 * Android sperrt bei der Rettung nicht (decon_trigger_recovery); der
+++	 * Port braucht die Sperre, damit nicht zwischen Aus und An ein
+++	 * Eintritt läuft.
+++	 */
+++	hiber = gs101_decon_hiber(drm_crtc_from_index(drm, 0));
+++	gs101_hiber_block_exit(hiber);
++ 	DRM_MODESET_LOCK_ALL_BEGIN(drm, ctx, 0, ret);
++ 	/*
++ 	 * unter den Sperren: weder beim Herunterfahren noch bei Display aus
++@@ -353,6 +366,7 @@ static void gs101_dsim_recover_work(struct work_struct *work)
++ 	done = true;
++ unlock:
++ 	DRM_MODESET_LOCK_ALL_END(drm, ctx, ret);
+++	gs101_hiber_unblock_enter(hiber);
++ 
++ 	scoped_guard(mutex, &dsim->cmd_lock) {
++ 		if (done) {
++diff --git a/drivers/gpu/drm/gs101/gs101_hiber.c b/drivers/gpu/drm/gs101/gs101_hiber.c
++new file mode 100644
++index 000000000..c20853a42
++--- /dev/null
+++++ b/drivers/gpu/drm/gs101/gs101_hiber.c
++@@ -0,0 +1,446 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * Hibernation der Anzeige wie Androids exynos_drm_hibernation.c: Steht das
+++ * Bild 50 ms, ohne dass etwas sperrt, schickt die Steuerung selbst einen
+++ * Atomic-Commit mit active = 0 und self_refresh_active = 1. DECON und DSIM
+++ * gehen dann in ihre Self-Refresh-Zweige (gs101_decon.c, gs101_dsim.c): der
+++ * DECON stoppt und gibt seine Referenz ab, der DSIM geht per Runtime-PM in
+++ * ULPS, das Panel zeigt weiter seinen Bildspeicher. Den Austritt löst jeder
+++ * folgende Commit aus; das erledigt der DRM-Kern (Duplizieren setzt active
+++ * auf effectively_active). Für Userspace bleibt die Anzeige an.
+++ *
+++ * Wer sperrt: CRTC-atomic_check (nur den Zeitgeber schieben), der äußere
+++ * Commit-Tail (gs101_drm_drv.c), die Rettung (gs101_dsim.c), der
+++ * Systemschlaf und der Schalter. Plan: Pixel6-Repo,
+++ * docs/phase5/2026-11-25-decon-hibernation-plan.md, Schritt 4.
+++ *
+++ * Abweichungen von Android (Plan 2.3):
+++ * - Arbeit auf einer eigenen geordneten Workqueue statt auf dem DECON-
+++ *   kthread (SCHED_FIFO): Der Port hat keinen; seine Commits laufen auf
+++ *   system_dfl_wq. Die Reihenfolge sichern Sperrzähler, lock und die
+++ *   Commit-Abhängigkeiten des DRM-Kerns.
+++ * - Ausgeschaltet stellt hibernation_block() keinen Zeitgeber: Schalter 0
+++ *   entspricht Android ohne DT-Eigenschaft „hibernation“ (kein Objekt,
+++ *   nichts geplant). So bleibt das Verhalten mit 0 wie vor Schritt 4.
+++ * - Systemschlaf: sperren und die Arbeit abbrechen, statt einzutreten; der
+++ *   DRM-Master schaltet die Anzeige danach ganz ab (kein AOD unter Phosh).
+++ * - Kein Merker hibernation_exit im CRTC-Zustand: Er dient bei Android der
+++ *   Stall-Regel für den nicht blockierenden Austritt (early_wakeup) und
+++ *   skip_update – beides übernimmt der Port nicht (Plan Schritt 7).
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++#include <linux/debugfs.h>
+++#include <linux/device.h>
+++#include <linux/moduleparam.h>
+++#include <linux/seq_file.h>
+++
+++#include <drm/drm_atomic.h>
+++#include <drm/drm_crtc.h>
+++#include <drm/drm_device.h>
+++#include <drm/drm_modeset_lock.h>
+++
+++#include "gs101_drm.h"
+++#include "gs101_hiber.h"
+++
+++/* Androids HIBERNATION_ENTRY_MIN_TIME_MS: fester Wert, keine Versuchsreihen */
+++#define GS101_HIBER_MS	50
+++
+++/*
+++ * Schalter gs101_drm.hibernation (Vorgabe 0). Umschalten wie Androids
+++ * debugfs „hibernation“ (exynos_drm_debug.c): 0 = sperren, austreten,
+++ * aus; 1 = an, sperren; danach entsperren und den Zeitgeber stellen.
+++ * gs101_hiber_inst ist die gestartete Instanz (DECON0); beides unter
+++ * kernel_param_lock, den der Kern auch beim Schreiben über sysfs hält.
+++ */
+++static bool gs101_hiber_param;
+++static struct gs101_hiber *gs101_hiber_inst;
+++
+++static bool gs101_hiber_enabled(struct gs101_hiber *h)
+++{
+++	/*
+++	 * Androids is_hibernation_enabled (der Port ist immer im Command-Mode);
+++	 * dazu sperren die Notschalter decon_keep und dsim_keep (Plan Schritt 4)
+++	 */
+++	return READ_ONCE(h->enabled) && !READ_ONCE(gs101_decon_keep) &&
+++	       !READ_ONCE(gs101_dsim_keep);
+++}
+++
+++static enum gs101_hiber_try gs101_hiber_state(struct gs101_hiber *h)
+++{
+++	return gs101_hiber_try(gs101_hiber_enabled(h), atomic_read(&h->block_cnt),
+++			       READ_ONCE(*h->decon_state));
+++}
+++
+++static void gs101_hiber_schedule(struct gs101_hiber *h)
+++{
+++	mod_delayed_work(h->wq, &h->dwork, msecs_to_jiffies(GS101_HIBER_MS));
+++}
+++
+++/* hibernation_block: sperren und den Zeitgeber auf +50 ms stellen */
+++int gs101_hiber_block(struct gs101_hiber *h)
+++{
+++	int n = atomic_inc_return(&h->block_cnt);
+++
+++	if (gs101_hiber_enabled(h))
+++		gs101_hiber_schedule(h);
+++	return n;
+++}
+++
+++static void gs101_hiber_unblock(struct gs101_hiber *h)
+++{
+++	WARN_ON(!atomic_add_unless(&h->block_cnt, -1, 0));
+++}
+++
+++/* hibernation_unblock_enter: entsperren, und sperrt nichts mehr, Zeitgeber +50 ms */
+++void gs101_hiber_unblock_enter(struct gs101_hiber *h)
+++{
+++	gs101_hiber_unblock(h);
+++	if (gs101_hiber_state(h) == GS101_HIBER_TRY_ENTER)
+++		gs101_hiber_schedule(h);
+++}
+++
+++/*
+++ * exynos_crtc_self_refresh_update: Eintritt (@enable) bzw. Austritt per
+++ * Atomic-Commit, nur wenn alle Connectoren self_refresh_aware sind.
+++ */
+++static int gs101_hiber_sr_update(struct gs101_hiber *h, bool enable, bool nonblock)
+++{
+++	struct drm_crtc *crtc = h->crtc;
+++	struct drm_device *dev = crtc->dev;
+++	struct drm_connector_state *conn_state;
+++	struct drm_modeset_acquire_ctx ctx;
+++	struct drm_crtc_state *crtc_state;
+++	struct drm_atomic_commit *state;
+++	struct drm_connector *conn;
+++	int i, ret = 0;
+++
+++	drm_modeset_acquire_init(&ctx, 0);
+++	state = drm_atomic_commit_alloc(dev);
+++	if (!state) {
+++		ret = -ENOMEM;
+++		goto out_drop_locks;
+++	}
+++retry:
+++	state->acquire_ctx = &ctx;
+++	crtc_state = drm_atomic_get_crtc_state(state, crtc);
+++	if (IS_ERR(crtc_state)) {
+++		ret = PTR_ERR(crtc_state);
+++		goto out;
+++	}
+++	if (!crtc_state->enable) {
+++		ret = -ENOTCONN;
+++		goto out;
+++	}
+++	/* schon im gewünschten Zustand (Software-Zustand, unter der CRTC-Sperre) */
+++	if (crtc->state->active == !enable)
+++		goto out;
+++	/*
+++	 * Austritt nur aus dem Self-Refresh: gs101_hiber_block_exit versucht ihn
+++	 * auch ohne DECON-Zustand HIBERNATION (siehe dort) und darf ein per
+++	 * DPMS ausgeschaltetes Display (active 0, kein Self-Refresh) nicht
+++	 * einschalten. Android braucht das nicht, es ruft den Austritt nur bei
+++	 * DECON in der Hibernation.
+++	 */
+++	if (!enable && !crtc->state->self_refresh_active)
+++		goto out;
+++	crtc_state->active = !enable;
+++	crtc_state->self_refresh_active = enable;
+++	ret = drm_atomic_add_affected_connectors(state, crtc);
+++	if (ret)
+++		goto out;
+++	for_each_new_connector_in_state(state, conn, conn_state, i)
+++		if (!conn_state->self_refresh_aware)
+++			goto out;
+++	ret = nonblock ? drm_atomic_nonblocking_commit(state) : drm_atomic_commit(state);
+++out:
+++	if (ret == -EDEADLK) {
+++		drm_atomic_commit_clear(state);
+++		ret = drm_modeset_backoff(&ctx);
+++		if (!ret)
+++			goto retry;
+++	}
+++	drm_atomic_commit_put(state);
+++out_drop_locks:
+++	drm_modeset_drop_locks(&ctx);
+++	drm_modeset_acquire_fini(&ctx);
+++	return ret;
+++}
+++
+++/*
+++ * Androids exynos_hibernation_check: keine Kamera in Betrieb (gs101/Oriole
+++ * hat kein Kind „camera-operation“ im DECON-Knoten → nie) und kein
+++ * DQE-Dimmen (Port ohne DQE). Bleibt als Stelle für spätere Bedingungen.
+++ */
+++static bool gs101_hiber_check(struct gs101_hiber *h)
+++{
+++	return true;
+++}
+++
+++/* _exynos_hibernation_run */
+++static int gs101_hiber_run(struct gs101_hiber *h, bool nonblock)
+++{
+++	unsigned long flags;
+++	int rc = 0;
+++
+++	guard(mutex)(&h->lock);
+++	switch (gs101_hiber_state(h)) {
+++	case GS101_HIBER_TRY_BUSY:
+++		spin_lock_irqsave(&h->stat_lock, flags);
+++		h->blocked++;
+++		spin_unlock_irqrestore(&h->stat_lock, flags);
+++		return -EBUSY;
+++	case GS101_HIBER_TRY_SKIP:
+++		return 0;
+++	case GS101_HIBER_TRY_ENTER:
+++		break;
+++	}
+++	if (!gs101_hiber_check(h))
+++		return -EAGAIN;
+++
+++	gs101_hiber_block(h);
+++	rc = gs101_hiber_sr_update(h, true, nonblock);
+++	gs101_hiber_unblock(h);
+++
+++	if (!rc || rc == -ENOTCONN)
+++		return rc;
+++	spin_lock_irqsave(&h->stat_lock, flags);
+++	if (rc == -EBUSY) {
+++		/* Android: „aborted due to normal commit pending“ */
+++		h->busy++;
+++	} else {
+++		h->errors++;
+++		h->last_err = rc;
+++	}
+++	spin_unlock_irqrestore(&h->stat_lock, flags);
+++	if (rc != -EBUSY)
+++		dev_warn_ratelimited(h->crtc->dev->dev, "Hibernation: Eintritt gescheitert (%d)\n",
+++				     rc);
+++	return rc;
+++}
+++
+++/* exynos_hibernation_handler */
+++static void gs101_hiber_work(struct work_struct *work)
+++{
+++	struct gs101_hiber *h = container_of(to_delayed_work(work), struct gs101_hiber,
+++					     dwork);
+++
+++	if (gs101_hiber_run(h, true) == -EAGAIN)
+++		gs101_hiber_schedule(h);
+++}
+++
+++/*
+++ * exynos_hibernation_cancel/hibernation_block_sync: sperren, laufende
+++ * Eintrittsarbeit abbrechen bzw. abwarten.
+++ */
+++static void gs101_hiber_cancel(struct gs101_hiber *h)
+++{
+++	gs101_hiber_block(h);
+++	cancel_delayed_work_sync(&h->dwork);
+++	gs101_hiber_unblock(h);
+++}
+++
+++/*
+++ * hibernation_block_exit: sperren, Arbeit abbrechen und – ist die
+++ * Hibernation eingeschaltet – synchron austreten. Nie unter Modeset-Sperren
+++ * oder aus einem Commit aufrufen: Der Austritt ist ein blockierender Commit,
+++ * und das Abbrechen wartet auf eine Arbeit, die selbst Sperren nimmt.
+++ *
+++ * Abweichung: Android tritt nur aus, wenn der DECON schon im Zustand
+++ * HIBERNATION steht. Hat die Arbeit den Eintritts-Commit aber eben erst
+++ * nicht blockierend abgeschickt, steht der Self-Refresh nur im
+++ * Software-Zustand, und der Eintritt käme nach der Sperre noch. Darum hier
+++ * immer den Austritts-Commit versuchen: gs101_hiber_sr_update prüft unter
+++ * der CRTC-Sperre den Software-Zustand und tut bei „aktiv“ nichts, sonst
+++ * wartet der blockierende Commit auf den Eintritt und tritt gleich aus.
+++ * Das macht den Rückfall „Schalter 0“ verlässlich.
+++ */
+++void gs101_hiber_block_exit(struct gs101_hiber *h)
+++{
+++	int ret;
+++
+++	gs101_hiber_block(h);
+++	if (!gs101_hiber_enabled(h))
+++		return;
+++	gs101_hiber_cancel(h);
+++	ret = gs101_hiber_sr_update(h, false, false);
+++	if (ret && ret != -ENOTCONN)
+++		dev_warn(h->crtc->dev->dev, "Hibernation: Austritt gescheitert (%d)\n", ret);
+++}
+++
+++/*
+++ * Systemschlaf (Abweichung zu exynos_hibernation_suspend, Plan 2.3): nur
+++ * sperren und die Eintrittsarbeit abbrechen; die Anzeige schaltet danach
+++ * drm_mode_config_helper_suspend ganz ab, auch aus dem Self-Refresh.
+++ */
+++void gs101_hiber_suspend(struct gs101_hiber *h)
+++{
+++	gs101_hiber_block(h);
+++	cancel_delayed_work_sync(&h->dwork);
+++}
+++
+++void gs101_hiber_resume(struct gs101_hiber *h)
+++{
+++	gs101_hiber_unblock_enter(h);
+++}
+++
+++/* Schalter umlegen wie Androids hibernation_write (exynos_drm_debug.c) */
+++static void gs101_hiber_set_enabled(struct gs101_hiber *h, bool en)
+++{
+++	if (!en) {
+++		/* erst austreten, dann ausschalten */
+++		gs101_hiber_block_exit(h);
+++		WRITE_ONCE(h->enabled, false);
+++	} else {
+++		/* einschalten und sperren, damit unblock_enter den Zeitgeber stellt */
+++		WRITE_ONCE(h->enabled, true);
+++		gs101_hiber_block(h);
+++	}
+++	gs101_hiber_unblock_enter(h);
+++}
+++
+++static int gs101_hiber_param_set(const char *val, const struct kernel_param *kp)
+++{
+++	bool en;
+++	int ret = kstrtobool(val, &en);
+++
+++	if (ret)
+++		return ret;
+++	*(bool *)kp->arg = en;
+++	if (gs101_hiber_inst)
+++		gs101_hiber_set_enabled(gs101_hiber_inst, en);
+++	return 0;
+++}
+++
+++static const struct kernel_param_ops gs101_hiber_param_ops = {
+++	.set = gs101_hiber_param_set,
+++	.get = param_get_bool,
+++};
+++module_param_cb(hibernation, &gs101_hiber_param_ops, &gs101_hiber_param, 0644);
+++MODULE_PARM_DESC(hibernation, "Anzeige-Hibernation wie Android: DECON aus und DSIM in ULPS nach 50 ms Stillstand (Hibernation-Plan Schritt 4, 0 = aus, wie vorher)");
+++
+++/*
+++ * Ein-/Austritt aus dem inneren Commit-Tail (gs101_drm_drv.c): @t0..@t1 =
+++ * Abschalten und Einschalten der Ausgänge (DECON-Stopp/Init, Domänen,
+++ * ULPS-Austritt; der ULPS-Eintritt folgt asynchron nach dem Autosuspend).
+++ */
+++void gs101_hiber_note(struct gs101_hiber *h, bool old_sr, bool new_sr,
+++		      bool new_active, ktime_t t0, ktime_t t1)
+++{
+++	unsigned long flags;
+++
+++	if (old_sr == new_sr)
+++		return;
+++	spin_lock_irqsave(&h->stat_lock, flags);
+++	if (new_sr) {
+++		h->entries++;
+++		h->last_enter_us = ktime_us_delta(t1, t0);
+++		h->entered = t1;
+++		h->in_sr = true;
+++	} else {
+++		if (h->in_sr)
+++			h->total_us += ktime_us_delta(t0, h->entered);
+++		h->in_sr = false;
+++		if (new_active) {
+++			h->exits++;
+++			h->last_exit_us = ktime_us_delta(t1, t0);
+++		} else {
+++			h->exits_off++;
+++		}
+++	}
+++	spin_unlock_irqrestore(&h->stat_lock, flags);
+++}
+++
+++static int gs101_hiber_show(struct seq_file *s, void *unused)
+++{
+++	static const char * const was[] = {
+++		[GS101_HIBER_TRY_ENTER] = "frei",
+++		[GS101_HIBER_TRY_BUSY] = "gesperrt",
+++		[GS101_HIBER_TRY_SKIP] = "DECON läuft nicht",
+++	};
+++	struct gs101_hiber *h = s->private;
+++	unsigned long flags;
+++	u64 total;
+++	bool in;
+++
+++	/* erste Zeile wie Androids debugfs „hibernation“ */
+++	seq_printf(s, "%s, block_cnt(%d)\n", READ_ONCE(h->enabled) ? "enabled" : "disabled",
+++		   atomic_read(&h->block_cnt));
+++	seq_printf(s, "Schalter        %s%s\n", READ_ONCE(h->enabled) ? "an" : "aus",
+++		   READ_ONCE(gs101_decon_keep) || READ_ONCE(gs101_dsim_keep) ?
+++		   " (gesperrt: decon_keep/dsim_keep)" : "");
+++	seq_printf(s, "Eintritt        %s\n", was[gs101_hiber_state(h)]);
+++	spin_lock_irqsave(&h->stat_lock, flags);
+++	in = h->in_sr;
+++	total = h->total_us + (in ? ktime_us_delta(ktime_get(), h->entered) : 0);
+++	seq_printf(s, "Zustand         %s\n", in ? "in Hibernation" : "aktiv");
+++	seq_printf(s, "Eintritte       %u\n", h->entries);
+++	seq_printf(s, "Austritte       %u (dazu %u× ganz aus)\n", h->exits, h->exits_off);
+++	seq_printf(s, "EBUSY-Abbrüche  %u (Commit offen)\n", h->busy);
+++	seq_printf(s, "gesperrt        %u (Versuche bei Sperre)\n", h->blocked);
+++	seq_printf(s, "Fehler          %u (zuletzt %d)\n", h->errors, h->last_err);
+++	seq_printf(s, "Zeit in Hib.    %llu ms\n", total / 1000);
+++	seq_printf(s, "letzter Eintritt %lld µs\n", h->last_enter_us);
+++	seq_printf(s, "letzter Austritt %lld µs\n", h->last_exit_us);
+++	spin_unlock_irqrestore(&h->stat_lock, flags);
+++	return 0;
+++}
+++DEFINE_SHOW_ATTRIBUTE(gs101_hiber);
+++
+++/* devm: debugfs weg, Arbeit abbrechen (vor der Workqueue, devm rückwärts) */
+++static void gs101_hiber_release(void *data)
+++{
+++	struct gs101_hiber *h = data;
+++
+++	debugfs_remove(h->file);
+++	WRITE_ONCE(h->enabled, false);
+++	cancel_delayed_work_sync(&h->dwork);
+++}
+++
+++/* exynos_hibernation_register (DECON-Probe); @decon_state: Zustand des DECON */
+++int gs101_hiber_init(struct gs101_hiber *h, struct device *dev,
+++		     const enum gs101_decon_state *decon_state)
+++{
+++	int ret;
+++
+++	h->decon_state = decon_state;
+++	atomic_set(&h->block_cnt, 0);
+++	spin_lock_init(&h->stat_lock);
+++	ret = devm_mutex_init(dev, &h->lock);
+++	if (ret)
+++		return ret;
+++	h->wq = devm_alloc_ordered_workqueue(dev, "gs101-hiber", 0);
+++	if (!h->wq)
+++		return -ENOMEM;
+++	INIT_DELAYED_WORK(&h->dwork, gs101_hiber_work);
+++	h->file = debugfs_create_file("hibernation", 0444, gs101_debugfs_root, h,
+++				      &gs101_hiber_fops);
+++	return devm_add_action_or_reset(dev, gs101_hiber_release, h);
+++}
+++
+++/*
+++ * Nach drm_dev_register (gs101_drm_drv.c): erst dann darf die Arbeit
+++ * committen. Übernimmt den Schalter (Kernel-Zeile oder vor dem Binden
+++ * gesetzt); ist er an, wie beim Umschalten sperren und entsperren.
+++ */
+++void gs101_hiber_start(struct gs101_hiber *h)
+++{
+++	kernel_param_lock(THIS_MODULE);
+++	gs101_hiber_inst = h;
+++	WRITE_ONCE(h->enabled, false);
+++	if (READ_ONCE(gs101_hiber_param))
+++		gs101_hiber_set_enabled(h, true);
+++	kernel_param_unlock(THIS_MODULE);
+++	dev_info(h->crtc->dev->dev, "Hibernation %s (Schalter gs101_drm.hibernation)\n",
+++		 READ_ONCE(h->enabled) ? "an" : "aus");
+++}
+++
+++/* Vor drm_dev_unregister: Schalter abkoppeln, nichts mehr planen */
+++void gs101_hiber_stop(struct gs101_hiber *h)
+++{
+++	kernel_param_lock(THIS_MODULE);
+++	gs101_hiber_inst = NULL;
+++	WRITE_ONCE(h->enabled, false);
+++	kernel_param_unlock(THIS_MODULE);
+++	cancel_delayed_work_sync(&h->dwork);
+++}
++diff --git a/drivers/gpu/drm/gs101/gs101_hiber.h b/drivers/gpu/drm/gs101/gs101_hiber.h
++new file mode 100644
++index 000000000..928da0a53
++--- /dev/null
+++++ b/drivers/gpu/drm/gs101/gs101_hiber.h
++@@ -0,0 +1,67 @@
+++/* SPDX-License-Identifier: GPL-2.0-only */
+++/*
+++ * Hibernation der Anzeige (DRM-Self-Refresh) nach Androids
+++ * exynos_drm_hibernation.h. Plan: Pixel6-Repo,
+++ * docs/phase5/2026-11-25-decon-hibernation-plan.md, Schritt 4.
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++#ifndef __GS101_HIBER_H__
+++#define __GS101_HIBER_H__
+++
+++#include <linux/atomic.h>
+++#include <linux/ktime.h>
+++#include <linux/mutex.h>
+++#include <linux/spinlock.h>
+++#include <linux/types.h>
+++#include <linux/workqueue.h>
+++
+++#include "gs101_hw.h"
+++
+++struct dentry;
+++struct device;
+++struct drm_atomic_commit;
+++struct drm_crtc;
+++
+++struct gs101_hiber {
+++	struct drm_crtc *crtc;
+++	const enum gs101_decon_state *decon_state;	/* gs101_decon.c */
+++	atomic_t block_cnt;
+++	struct mutex lock;		/* Eintrittsversuch (Android: hiber->lock) */
+++	struct workqueue_struct *wq;	/* geordnet; Android: DECON-kthread */
+++	struct delayed_work dwork;
+++	bool enabled;			/* Schalter gs101_drm.hibernation */
+++	struct dentry *file;
+++	/* debugfs „hibernation“, unter stat_lock */
+++	spinlock_t stat_lock;
+++	unsigned int entries;		/* Eintritte (Commit mit Self-Refresh fertig) */
+++	unsigned int exits;		/* Austritte in „an“ */
+++	unsigned int exits_off;		/* aus der Hibernation ganz aus */
+++	unsigned int busy;		/* Eintritts-Commit -EBUSY (normaler Commit offen) */
+++	unsigned int blocked;		/* Versuch bei Sperre und laufendem DECON */
+++	unsigned int errors;		/* andere Fehler des Eintritts-Commits */
+++	int last_err;
+++	bool in_sr;
+++	ktime_t entered;
+++	u64 total_us;
+++	s64 last_enter_us;
+++	s64 last_exit_us;
+++};
+++
+++int gs101_hiber_init(struct gs101_hiber *h, struct device *dev,
+++		     const enum gs101_decon_state *decon_state);
+++void gs101_hiber_start(struct gs101_hiber *h);
+++void gs101_hiber_stop(struct gs101_hiber *h);
+++
+++int gs101_hiber_block(struct gs101_hiber *h);
+++void gs101_hiber_unblock_enter(struct gs101_hiber *h);
+++void gs101_hiber_block_exit(struct gs101_hiber *h);
+++void gs101_hiber_suspend(struct gs101_hiber *h);
+++void gs101_hiber_resume(struct gs101_hiber *h);
+++void gs101_hiber_note(struct gs101_hiber *h, bool old_sr, bool new_sr,
+++		      bool new_active, ktime_t t0, ktime_t t1);
+++
+++/* gs101_decon.c */
+++struct gs101_hiber *gs101_decon_hiber(struct drm_crtc *crtc);
+++
+++#endif
++-- 
++2.56.1
++
++
++From f4669b5ffe9eab938f0f4e87f97cfd82b3452ee7 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Wed, 25 Nov 2026 16:44:37 +0100
++Subject: [PATCH 6/7] drm/gs101: Befunde der Durchsicht zur Hibernation
++ (Schritt 4)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Unabhängige Durchsicht von e15bef6fa..ac2ddac31: kein Hänger, keine
++Verklemmung, Referenz- und IRQ-Bilanz stimmen. Eingearbeitet:
++
++- Systemschlaf (auch mit hibernation=0): DECON und DPP schalten ihre
++  cmu_dpu-Gates in suspend_late nur noch ab, wenn sie gestoppt und
++  zurückgesetzt sind (DECON aus/Hibernation, DPP aus). Nach einem
++  gescheiterten Stopp oder bei „übernommen“ ohne gebundene Anzeige
++  (simpledrm) läuft womöglich noch DMA; dann bleiben die Gates an wie bis
++  r269 und fallen mit der Domäne in noirq. resume_early nur, wenn vorher
++  erzwungen.
++- Self-Refresh-Austritt mit DSIM im Zustand „fehler“ (Austritt
++  gescheitert, Rettung gedrosselt): volle Init wie bei Display an statt
++  nur der Referenz, sonst startete der DECON Bilder ins Leere.
++- Kommentar zur Reihenfolge im DRM-Suspend: Der Gerätelink schiebt DSIM,
++  Panel und Backlight in dpm_list hinter den Master.
++
++Geprüft, ohne Änderung: ULPS-Eintritt vor dem DECON-Stopp ist durch
++gs101_decon_quiesce gedeckt (Trigger maskiert, Bildende abgewartet) –
++dieselbe Reihenfolge wie Display aus (DSIM-Stopp vor DECON-Stopp).
++
++KUnit 45/45, W=1 sauber.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/gpu/drm/gs101/gs101_decon.c   | 32 +++++++++++++++++++++++++-
++ drivers/gpu/drm/gs101/gs101_dpp.c     | 33 +++++++++++++++++++++++++--
++ drivers/gpu/drm/gs101/gs101_drm_drv.c |  6 ++++-
++ drivers/gpu/drm/gs101/gs101_dsim.c    | 12 +++++++++-
++ 4 files changed, 78 insertions(+), 5 deletions(-)
++
++diff --git a/drivers/gpu/drm/gs101/gs101_decon.c b/drivers/gpu/drm/gs101/gs101_decon.c
++index 875a1f412..1d7554120 100644
++--- a/drivers/gpu/drm/gs101/gs101_decon.c
+++++ b/drivers/gpu/drm/gs101/gs101_decon.c
++@@ -78,6 +78,7 @@ struct gs101_decon {
++ 	unsigned int disp_restore_errors;
++ 	unsigned int rpm_suspends;	/* Hibernation Schritt 4: Gates per Runtime-PM aus */
++ 	unsigned int rpm_resumes;	/* … und wieder an */
+++	bool sleep_forced;		/* Systemschlaf: Gates per force_suspend aus (Durchsicht) */
++ 	bool irqs_off;			/* bei abgegebener Domäne: kein Registerzugriff im IRQ */
++ 	spinlock_t reg_lock;		/* TRIG_CON: Commit und IRQ */
++ 	struct drm_crtc crtc;
++@@ -765,9 +766,38 @@ static int gs101_decon_runtime_resume(struct device *dev)
++  * (Lieferant, schläft später) und vor dem Domänen-Aus in der noirq-Phase,
++  * wie das Muster von CMU_DPU (clk-gs101.c, gs101_cmu_suspend_noirq).
++  */
+++static int gs101_decon_suspend_late(struct device *dev)
+++{
+++	struct gs101_decon *decon = dev_get_drvdata(dev);
+++
+++	/*
+++	 * Durchsicht: Läuft der DECON noch (Stopp gescheitert, „übernommen“
+++	 * ohne gebundene Anzeige mit simpledrm-Dauerübertragung), die Gates an
+++	 * lassen wie bis r269 – sonst gingen sie mitten in laufendem DMA aus.
+++	 * Sie fallen dann mit der Domäne in der noirq-Phase.
+++	 */
+++	decon->sleep_forced = gs101_decon_may_power_off(READ_ONCE(decon->state));
+++	if (!decon->sleep_forced) {
+++		dev_warn(dev, "Systemschlaf im Zustand %s: Gates bleiben an\n",
+++			 gs101_decon_state_name[READ_ONCE(decon->state)]);
+++		return 0;
+++	}
+++	return pm_runtime_force_suspend(dev);
+++}
+++
+++static int gs101_decon_resume_early(struct device *dev)
+++{
+++	struct gs101_decon *decon = dev_get_drvdata(dev);
+++
+++	if (!decon->sleep_forced)
+++		return 0;
+++	decon->sleep_forced = false;
+++	return pm_runtime_force_resume(dev);
+++}
+++
++ static const struct dev_pm_ops gs101_decon_pm_ops = {
++ 	RUNTIME_PM_OPS(gs101_decon_runtime_suspend, gs101_decon_runtime_resume, NULL)
++-	LATE_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
+++	LATE_SYSTEM_SLEEP_PM_OPS(gs101_decon_suspend_late, gs101_decon_resume_early)
++ };
++ 
++ static int gs101_decon_bind(struct device *dev, struct device *master,
++diff --git a/drivers/gpu/drm/gs101/gs101_dpp.c b/drivers/gpu/drm/gs101/gs101_dpp.c
++index bb33a02ae..f94d5bc88 100644
++--- a/drivers/gpu/drm/gs101/gs101_dpp.c
+++++ b/drivers/gpu/drm/gs101/gs101_dpp.c
++@@ -60,6 +60,7 @@ struct gs101_dpp {
++ 	/* Phase 5c: geändert nur im Commit-Ablauf (DRM arbeitet ihn je CRTC der Reihe nach ab) */
++ 	struct gs101_seq_ctx seq;
++ 	enum gs101_dpp_state state;
+++	bool sleep_forced;		/* Systemschlaf: Gates per force_suspend aus (Durchsicht) */
++ 	unsigned int inits;
++ 	unsigned int stops;
++ 	struct gs101_seq_buf init_seq;
++@@ -313,10 +314,38 @@ static int gs101_dpp_runtime_resume(struct device *dev)
++ 	return ret;
++ }
++ 
++-/* Systemschlaf: wie beim DECON (Referenz aus device_prepare) */
+++/*
+++ * Systemschlaf: wie beim DECON (Referenz aus device_prepare). Nur wenn der
+++ * DPP zurückgesetzt ist (Durchsicht: nach gescheitertem DECON-Stopp oder
+++ * „übernommen“ ohne gebundene Anzeige läuft sein DMA womöglich noch – dann
+++ * Gates an lassen wie bis r269, sie fallen mit der Domäne in noirq).
+++ */
+++static int gs101_dpp_suspend_late(struct device *dev)
+++{
+++	struct gs101_dpp *dpp = dev_get_drvdata(dev);
+++
+++	dpp->sleep_forced = READ_ONCE(dpp->state) == GS101_DPP_OFF;
+++	if (!dpp->sleep_forced) {
+++		dev_warn(dev, "Systemschlaf im Zustand %s: Gates bleiben an\n",
+++			 gs101_dpp_state_name[READ_ONCE(dpp->state)]);
+++		return 0;
+++	}
+++	return pm_runtime_force_suspend(dev);
+++}
+++
+++static int gs101_dpp_resume_early(struct device *dev)
+++{
+++	struct gs101_dpp *dpp = dev_get_drvdata(dev);
+++
+++	if (!dpp->sleep_forced)
+++		return 0;
+++	dpp->sleep_forced = false;
+++	return pm_runtime_force_resume(dev);
+++}
+++
++ static const struct dev_pm_ops gs101_dpp_pm_ops = {
++ 	RUNTIME_PM_OPS(gs101_dpp_runtime_suspend, gs101_dpp_runtime_resume, NULL)
++-	LATE_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
+++	LATE_SYSTEM_SLEEP_PM_OPS(gs101_dpp_suspend_late, gs101_dpp_resume_early)
++ };
++ 
++ static int gs101_dpp_bind(struct device *dev, struct device *master,
++diff --git a/drivers/gpu/drm/gs101/gs101_drm_drv.c b/drivers/gpu/drm/gs101/gs101_drm_drv.c
++index 19ed17a82..b1aa80a2b 100644
++--- a/drivers/gpu/drm/gs101/gs101_drm_drv.c
+++++ b/drivers/gpu/drm/gs101/gs101_drm_drv.c
++@@ -511,7 +511,11 @@ static void gs101_drm_shutdown(struct platform_device *pdev)
++  * genpd die Domänen DPU/DISP in der noirq-Phase anfasst (ohne das: kein
++  * Bildende, DSI-Ausfall, Phosh-Absturz nach dem Aufwachen). DECON/DPP/DSIM
++  * haben keine eigenen Sleep-Ops in dieser Phase (DECON und DPP erst in
++- * suspend_late), die Reihenfolge zu ihnen spielt keine Rolle.
+++ * suspend_late), die Reihenfolge zu ihnen spielt keine Rolle. Achtung
+++ * (Durchsicht): Der Gerätelink DSIM→DECON schiebt DSIM samt Panel und
+++ * Backlight in dpm_list hinter diesen Master – sie suspendieren also vor
+++ * ihm. Bekommen Panel oder Backlight je eigene Sleep- oder Shutdown-
+++ * Rückrufe, liefen die vor dem Display aus hier.
++  *
++  * Hibernation (Schritt 4): vorher sperren und die Eintrittsarbeit
++  * abbrechen, nach dem Resume entsperren. Steht die Anzeige im Self-Refresh,
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
++index 92fb6753c..da629c0d4 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim.c
++@@ -886,7 +886,17 @@ static void gs101_dsim_encoder_enable(struct drm_encoder *encoder,
++ 	 */
++ 	if (old && old->self_refresh_active) {
++ 		gs101_pd_on(&dsim->pd);
++-		return;
+++		scoped_guard(mutex, &dsim->cmd_lock)
+++			if (dsim->state == GS101_DSIM_ON || dsim->state == GS101_DSIM_ADOPTED)
+++				return;
+++		/*
+++		 * Durchsicht: Austritt gescheitert („fehler“) und die Rettung
+++		 * gedrosselt – dann volle Init wie bei Display an, sonst startete
+++		 * der DECON Bilder ins Leere, bis jemand das Display aus- und
+++		 * wieder einschaltet.
+++		 */
+++		dev_warn(dsim->dev, "Self-Refresh-Austritt im Zustand %s: volle Init\n",
+++			 gs101_dsim_state_name[dsim->state]);
++ 	}
++ 
++ 	/* übernommen: Hardware läuft schon (Handover, wie Android skip_init) */
++-- 
++2.56.1
++
++
++From 261a4ee2cbd545dc172f058b3e90e149e94c020d Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Fri, 27 Nov 2026 10:13:05 +0100
++Subject: [PATCH 7/7] =?UTF-8?q?drm/gs101:=20Hibernation=20h=C3=A4lt=20TE?=
++ =?UTF-8?q?=20w=C3=A4hrend=20ULPS=20und=20Neueinrichtung=20fern?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Wie die ulps-probe (2e5c1de31): TE-Pin vor dem ULPS-Eintritt im Runtime-Suspend
++ab, nach Austritt und Start im Runtime-Resume wieder an. Ein TE-Ereignis in der
++Neueinrichtung sperrt den DSIM sonst bis zum nächsten Bild (CMD_LOCK, ~4 % der
++Austritte). Abweichung von Android, dessen Austritte am Vsync liegen.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/gpu/drm/gs101/gs101_dsim.c | 8 ++++++++
++ 1 file changed, 8 insertions(+)
++
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
++index da629c0d4..5e05773fc 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim.c
++@@ -661,6 +661,12 @@ static int gs101_dsim_runtime_suspend(struct device *dev)
++ 		dev_warn(dsim->dev, "ULPS-Eintritt: D-PHY isoliert, Ablauf übersprungen\n");
++ 		dsim->rpm_err++;
++ 	} else {
+++		/*
+++		 * TE fernhalten bis nach dem Start beim Austritt (Abweichung von
+++		 * Android, siehe gs101_dsim_ulps_probe): ein TE-Ereignis in der
+++		 * Neueinrichtung sperrt den DSIM (CMD_LOCK) bis zum nächsten Bild.
+++		 */
+++		gs101_dsim_te_pins(dsim, false);
++ 		/* wie dsim_reg_stop_and_enter_ulps(): die CAL läuft auch nach einem Fehler weiter */
++ 		ret = gs101_dsim_run(dsim, dsim->ulps_in_ops, dsim->n_ulps_in,
++ 				     "ULPS-Eintritt", true);
++@@ -692,6 +698,8 @@ static int gs101_dsim_runtime_resume(struct device *dev)
++ 				     "ULPS-Austritt", false);
++ 	}
++ 	dsim->rpm_ulps_out++;
+++	/* nach dem Start stört TE nicht mehr; nach einem Fehler setzt die Rettung ihn ohnehin */
+++	gs101_dsim_te_pins(dsim, true);
++ 	if (ret) {
++ 		/*
++ 		 * wie eine gescheiterte Init: Zustand „fehler“, Rettung (Aus/An)
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 45e5ed8ece..271925b404 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=278
++pkgrel=279
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -197,6 +197,7 @@ source="
+ 	0159-gs101-seq-zuletzt-gelesen.patch
+ 	0160-gs101-ulps-probe-te-aus.patch
+ 	0161-gs101-ulps-te-fernhalten.patch
++	0162-gs101-drm-hibernation.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -406,6 +407,7 @@ b66552481771fa44670f08ae9e7aa4341ded56a3dac475e6c3c0312ffb3c70751a83c15ce3bfd6ae
+ 6f63fa828111de99b0d2d965a304fd654f90e039688ccbb61e4c576bcf4805eb7a9cbc4b67aead0adfd9eabe8f288f470a2fbf824a0a9f035e7a55aa402e360e  0159-gs101-seq-zuletzt-gelesen.patch
+ 5940e859e929c81ac8851497898466d1455e8325efdd6a76b9c369a5e286bd2adec3b96130de20c3ffae98d50ffb6c508737e4abd5c58bea943d75a3f16ebe64  0160-gs101-ulps-probe-te-aus.patch
+ 9fadb2cd768f5d0857413e5dcbd67d4622a2bc18c0887d64edbfc7fec2ba89b619e0528e06ee30ae2bfde0290e353e0635ffbd11552563a887caed0702167056  0161-gs101-ulps-te-fernhalten.patch
++3085f3f7f21297ad5dcdd30336baf23ff36c5852a0a56bc4d1fd9931173faa8e4f1750cc5ead21ab6134b8185149ee2d4b76c158a3d4fb3035091f747fe712db  0162-gs101-drm-hibernation.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

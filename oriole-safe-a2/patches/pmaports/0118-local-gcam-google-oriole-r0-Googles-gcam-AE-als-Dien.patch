@@ -1,0 +1,281 @@
+From d9baf636f694ce6ae68f64e4dd88db50a70e7dfd Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 00:00:00 +0000
+Subject: [PATCH 118/262] local: gcam-google-oriole r0 (Googles gcam AE als
+ Dienst) + temp/libcamera r15 (GcamAe im imx355.yaml)
+
+gcam-google-oriole: libgcam_ae.so aus der Stock-HAL + gcam-ae-dienst (NDK),
+Socket /run/gcam-ae.sock (root:video 0660), Dienst mit DynamicUser ueber den
+Bionic-Linker von gnss-google-oriole. libcamera r15: 0019 Rueckfall auf Agc
+ohne Dienst; imx355.yaml nutzt GcamAe (Agc-Werte aus K.5b als fallback).
+---
+ device/testing/gcam-google-oriole/APKBUILD    |  31 ++++
+ .../gcam-google-oriole/gcam-ae.service        |  22 +++
+ .../testing/gcam-google-oriole/gcam-ae.socket |  10 ++
+ .../gcam-google-oriole/gcam-oriole.tar.gz     | Bin 0 -> 1763913 bytes
+ ...ae-Fall-back-to-the-Agc-algorithm-wi.patch | 133 ++++++++++++++++++
+ temp/libcamera/APKBUILD                       |   6 +-
+ temp/libcamera/imx355.yaml                    |  15 +-
+ 7 files changed, 209 insertions(+), 8 deletions(-)
+ create mode 100644 device/testing/gcam-google-oriole/APKBUILD
+ create mode 100644 device/testing/gcam-google-oriole/gcam-ae.service
+ create mode 100644 device/testing/gcam-google-oriole/gcam-ae.socket
+ create mode 100644 device/testing/gcam-google-oriole/gcam-oriole.tar.gz
+ create mode 100644 temp/libcamera/0019-ipa-simple-gcam_ae-Fall-back-to-the-Agc-algorithm-wi.patch
+
+diff --git a/device/testing/gcam-google-oriole/APKBUILD b/device/testing/gcam-google-oriole/APKBUILD
+new file mode 100644
+index 0000000000..2debb0cbca
+--- /dev/null
++++ b/device/testing/gcam-google-oriole/APKBUILD
+@@ -0,0 +1,31 @@
++# Lokal für das Pixel 6 (Kamera K.5c): Googles Belichtungsregelung für libcamera.
++# Quellen erzeugt scripts/export-gcam.sh im Projekt-Repo.
++pkgname=gcam-google-oriole
++pkgver=1
++pkgrel=0
++pkgdesc="Googles Belichtungsregelung (gcam AE) der Pixel-6-Kamera für libcamera (privat)"
++url="https://developers.google.com/android/images"
++arch="aarch64"
++license="proprietary"
++depends="gnss-google-oriole"
++options="!check !strip !archcheck !tracedeps pmb:cross-native"
++source="
++	gcam-oriole.tar.gz
++	gcam-ae.socket
++	gcam-ae.service
++"
++
++package() {
++	local l="$pkgdir"/usr/lib/gcam-oriole s="$pkgdir"/usr/lib/systemd/system
++	mkdir -p "$l"
++	tar -xzf "$srcdir"/gcam-oriole.tar.gz -C "$l" --no-same-owner
++	install -Dm644 "$srcdir"/gcam-ae.socket "$s"/gcam-ae.socket
++	install -Dm644 "$srcdir"/gcam-ae.service "$s"/gcam-ae.service
++	mkdir -p "$s"/sockets.target.wants
++	ln -s ../gcam-ae.socket "$s"/sockets.target.wants/gcam-ae.socket
++}
++sha512sums="
++da64051425c49a4eb84da3d27484d6ae056a365768b3b54a22aa33bfb59988ca63312206bf27e4c1d797583e9ecb3bf3e75756c1b4b9c40fff2ce3e1769e8549  gcam-oriole.tar.gz
++f31c3dd89b5a9e6baa259aa5b01a3c66f3a1fe01d1c1d700a092c08fa7983ee8bbb9be8f3973f33d765fc53f7ff6a8048146474fe1546d4a0e1ecd904dbe95d2  gcam-ae.socket
++c9a572701581f4a3f31e85fb7a95c0068ddf39a45b16de76c16a2691788453591af098ae302092df3a4daa992dde2da36b66a621f9c41693dc8bbf18f29f5f0f  gcam-ae.service
++"
+diff --git a/device/testing/gcam-google-oriole/gcam-ae.service b/device/testing/gcam-google-oriole/gcam-ae.service
+new file mode 100644
+index 0000000000..f8f74e79e8
+--- /dev/null
++++ b/device/testing/gcam-google-oriole/gcam-ae.service
+@@ -0,0 +1,22 @@
++# Führt Googles libgcam_ae.so (Pixel-6-Kamera-HAL) für libcamera aus (Simple-IPA, GcamAe).
++# Bionic über den Linker der GPS-Umgebung (gnss-google-oriole). Lokal für das Pixel 6.
++[Unit]
++Description=Googles Belichtungsregelung (gcam AE) für libcamera
++Requires=gcam-ae.socket
++After=gcam-ae.socket
++
++[Service]
++Environment=LD_LIBRARY_PATH=/usr/lib/gnss-oriole/root/system/lib64:/usr/lib/gnss-oriole/root/apex/com.android.runtime/lib64/bionic:/usr/lib/gnss-oriole/root/vendor/lib64:/usr/lib/gcam-oriole
++ExecStart=/usr/lib/gnss-oriole/root/apex/com.android.runtime/bin/linker64 /usr/lib/gcam-oriole/gcam-ae-dienst /usr/lib/gcam-oriole/libgcam_ae.so
++DynamicUser=yes
++NoNewPrivileges=yes
++ProtectSystem=strict
++ProtectHome=yes
++PrivateTmp=yes
++PrivateDevices=yes
++PrivateNetwork=yes
++RestrictAddressFamilies=AF_UNIX
++ProtectKernelTunables=yes
++ProtectKernelModules=yes
++ProtectControlGroups=yes
++CapabilityBoundingSet=
+diff --git a/device/testing/gcam-google-oriole/gcam-ae.socket b/device/testing/gcam-google-oriole/gcam-ae.socket
+new file mode 100644
+index 0000000000..4a3d5e53e8
+--- /dev/null
++++ b/device/testing/gcam-google-oriole/gcam-ae.socket
+@@ -0,0 +1,10 @@
++[Unit]
++Description=Googles Belichtungsregelung (gcam AE) für die Kamera, bei Bedarf
++
++[Socket]
++ListenStream=/run/gcam-ae.sock
++SocketMode=0660
++SocketGroup=video
++
++[Install]
++WantedBy=sockets.target
+diff --git a/temp/libcamera/0019-ipa-simple-gcam_ae-Fall-back-to-the-Agc-algorithm-wi.patch b/temp/libcamera/0019-ipa-simple-gcam_ae-Fall-back-to-the-Agc-algorithm-wi.patch
+new file mode 100644
+index 0000000000..ebb394ed6c
+--- /dev/null
++++ b/temp/libcamera/0019-ipa-simple-gcam_ae-Fall-back-to-the-Agc-algorithm-wi.patch
+@@ -0,0 +1,133 @@
++From e10ebed31db2584a333dc179b7c41aea2d957e56 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 24 Oct 2026 23:05:11 +0200
++Subject: [PATCH 19/19] ipa: simple: gcam_ae: Fall back to the Agc algorithm
++ without the service (local)
++
++While the gcam AE service does not answer (not installed, not running),
++the Agc algorithm with the tuning under 'fallback' controls the exposure,
++so the camera never keeps a frozen exposure.
++---
++ src/ipa/simple/algorithms/gcam_ae.cpp | 42 ++++++++++++++++++---------
++ src/ipa/simple/algorithms/gcam_ae.h   |  4 +++
++ 2 files changed, 33 insertions(+), 13 deletions(-)
++
++diff --git a/src/ipa/simple/algorithms/gcam_ae.cpp b/src/ipa/simple/algorithms/gcam_ae.cpp
++index 2db96f7..b515548 100644
++--- a/src/ipa/simple/algorithms/gcam_ae.cpp
+++++ b/src/ipa/simple/algorithms/gcam_ae.cpp
++@@ -54,15 +54,18 @@ namespace ipa::soft::algorithms {
++  *       maxHdrRatio: 4.0
++  *       maxDigitalGain: 4.0     # of the sensor, beyond the analogue gain
++  *       timeout: 50             # ms
+++ *       fallback:               # Agc tuning, used without the service
+++ *         highlightQuantile: 0.02
++  *
++- * Without an answer from the service the exposure stays as it is.
+++ * While the service does not answer, the Agc algorithm with the fallback
+++ * tuning controls the exposure.
++  */
++ GcamAe::~GcamAe()
++ {
++ 	disconnectService();
++ }
++ 
++-int GcamAe::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningData)
+++int GcamAe::init(IPAContext &context, const ValueNode &tuningData)
++ {
++ 	socketPath_ = tuningData["socket"].get<std::string>("/run/gcam-ae.sock");
++ 	sensorId_ = tuningData["sensorId"].get<int>(1);
++@@ -85,18 +88,16 @@ int GcamAe::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningDa
++ 
++ 	payload_.resize(GCAM_AE_MAX_ZONEN * 48);
++ 
++-	return 0;
+++	return fallback_.init(context, tuningData["fallback"]);
++ }
++ 
++-int GcamAe::configure(IPAContext &context,
++-		      [[maybe_unused]] const IPAConfigInfo &configInfo)
+++int GcamAe::configure(IPAContext &context, const IPAConfigInfo &configInfo)
++ {
++ 	context.activeState.gcamAe = {};
++ 	context.activeState.gcamAe.hdrRatio = 1.0;
++-	context.activeState.agc.vblank =
++-		context.configuration.agc.vblankDefault.value_or(0);
+++	context.activeState.agc.dgain = 1.0;
++ 
++-	return 0;
+++	return fallback_.configure(context, configInfo);
++ }
++ 
++ bool GcamAe::connectService()
++@@ -306,7 +307,7 @@ void GcamAe::applyExposure(IPAContext &context, IPAFrameContext &frameContext,
++ }
++ 
++ void GcamAe::process(IPAContext &context,
++-		     [[maybe_unused]] const uint32_t frame,
+++		     const uint32_t frame,
++ 		     IPAFrameContext &frameContext,
++ 		     const SwIspStats *stats,
++ 		     ControlList &metadata)
++@@ -339,6 +340,19 @@ void GcamAe::process(IPAContext &context,
++ 		frameContext.sensor.vblank = context.activeState.agc.vblank;
++ 	};
++ 
+++	/* Without the service the fallback controls the exposure. */
+++	auto fallback = [&]() {
+++		context.activeState.gcamAe.shortTet = 0.0;
+++		context.activeState.gcamAe.hdrRatio = 1.0;
+++		context.activeState.agc.dgain = 1.0;
+++		fallback_.process(context, frame, frameContext, stats, metadata);
+++	};
+++
+++	if (!connectService()) {
+++		fallback();
+++		return;
+++	}
+++
++ 	if (!stats->valid || !stats->aeValid) {
++ 		hold();
++ 		return;
++@@ -353,10 +367,12 @@ void GcamAe::process(IPAContext &context,
++ 	const size_t size = fillStats(context, stats);
++ 
++ 	gcam_ae_antwort answer;
++-	if (!ask(request, payload_.data(), size, answer) || answer.rc_process ||
++-	    answer.final_short_tet <= 0.0f) {
++-		if (fd_ >= 0)
++-			LOG(IPASoftGcamAe, Warning) << "gcam AE failed: " << answer.rc_process;
+++	if (!ask(request, payload_.data(), size, answer)) {
+++		fallback();
+++		return;
+++	}
+++	if (answer.rc_process || answer.final_short_tet <= 0.0f) {
+++		LOG(IPASoftGcamAe, Warning) << "gcam AE failed: " << answer.rc_process;
++ 		hold();
++ 		return;
++ 	}
++diff --git a/src/ipa/simple/algorithms/gcam_ae.h b/src/ipa/simple/algorithms/gcam_ae.h
++index cad0658..41e222e 100644
++--- a/src/ipa/simple/algorithms/gcam_ae.h
+++++ b/src/ipa/simple/algorithms/gcam_ae.h
++@@ -10,6 +10,7 @@
++ 
++ #include <libcamera/base/utils.h>
++ 
+++#include "agc.h"
++ #include "algorithm.h"
++ #include "gcam_ae_protokoll.h"
++ 
++@@ -58,6 +59,9 @@ private:
++ 	int fd_ = -1;
++ 	utils::time_point nextConnect_;
++ 	std::vector<uint8_t> payload_;
+++
+++	/* Exposure control while the service does not answer */
+++	Agc fallback_;
++ };
++ 
++ } /* namespace ipa::soft::algorithms */
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/APKBUILD b/temp/libcamera/APKBUILD
+index a95668d578..bb7e066b18 100644
+--- a/temp/libcamera/APKBUILD
++++ b/temp/libcamera/APKBUILD
+@@ -3,7 +3,7 @@ maintainer="Robert Mader <robert.mader@collabora.com>"
+ pkgname=libcamera
+ _pkgver=0.7.2
+ pkgver=9999$_pkgver
+-pkgrel=14
++pkgrel=15
+ pkgdesc="Linux camera framework"
+ url="https://libcamera.org/"
+ arch="all"
+@@ -76,6 +76,7 @@ source="https://gitlab.freedesktop.org/camera/libcamera/-/archive/v$_pkgver/libc
+ 	0016-software_isp-Gather-an-exposure-grid-and-a-downscale.patch
+ 	0017-ipa-simple-Add-exposure-control-by-the-Pixel-6-gcam-.patch
+ 	0018-ipa-simple-Use-the-digital-gain-of-the-sensor-local.patch
++	0019-ipa-simple-gcam_ae-Fall-back-to-the-Agc-algorithm-wi.patch
+ 	qcam.desktop
+ 	$_tuning_files
+ 	"
+@@ -208,9 +209,10 @@ aec3d24ea9be2701d7ad325ea506268c5e9a24411d3919cb78d88f7a04a702853b24e7f329854dc3
+ 6934891934e72477225302181fa77df9d4ae15ff70056437e220465eed518fd7e16d038d8cda4441273b98861d983e5072d8ba73d721f59e3400fbc2f36880b3  0016-software_isp-Gather-an-exposure-grid-and-a-downscale.patch
+ 799298888ccd22913cae8692c07019859a93c890013f54844a75e3f752791b7355ebcd06fc01c9558aa3d1a24960f28448f17b79555a1817daa58975a412567f  0017-ipa-simple-Add-exposure-control-by-the-Pixel-6-gcam-.patch
+ ff2db063f6fe9eb7ed9c291dd55bc8c9840c1f6567c9af23bab611603b4056fcf0dd97f53b7eaf4669e5e459ff8d624bba581f5c4e07574424acda2ab7875efb  0018-ipa-simple-Use-the-digital-gain-of-the-sensor-local.patch
++1614e543e21de354609deae764a2e5387bb38d196e5030ab61df40c8d34e77011b6bf8bb2a19aefd7318c57ece4ee56ef94edb0922c0218d69dd6a806865123f  0019-ipa-simple-gcam_ae-Fall-back-to-the-Agc-algorithm-wi.patch
+ 22167a4eceb6d1b40b0b7c45fdf116c71684f5340de7f767535cb8e160ad9d2ae0f00cb3d461f73a344520a48a4641cf46226841d78bee06bfbfd2a91337f754  qcam.desktop
+ 2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+-65a7bc404f1d77f0ba49ea503ff0ce692914d20edb852a6e1a55edc1b5a439980dd567c250866ba926631de2ff1a43f0988f2993d4d82d297a41f7bd7c133fc6  imx355.yaml
++e92b567c8835b9a6df25832515f86856717761382dbf3250e4090c5691bea52cd8702b86cc98851246719b3759427d2d21ee7a5f3da2463cc37e6fe77e95d0a9  imx355.yaml
+ 285c6d0d712df341c0117c3762ddc139f53f44e6be36c3388d1a62696429175e2916f392163131e21f410c3676f02f5d125f375171f45f8d82ad278aa5076c62  imx363.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx371.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx376.yaml
+-- 
+2.56.1
+

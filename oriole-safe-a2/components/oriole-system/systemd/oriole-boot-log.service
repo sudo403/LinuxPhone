@@ -1,0 +1,16 @@
+# Pixel 6: keep the bootloader's log of this boot (reset and power-off reasons) in /var/log/oriole-boot-log. Only reads
+# the memory area. Emergency switch: systemctl mask <this unit>.
+# Local to the Pixel 6, not for upstream.
+[Unit]
+Description=Pixel 6: keep the bootloader log of this boot
+After=local-fs.target
+ConditionPathExistsGlob=/sys/firmware/devicetree/base/reserved-memory/bldr-log-reserved@*
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/oriole-system/oriole-boot-log
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

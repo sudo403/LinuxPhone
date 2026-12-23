@@ -1,0 +1,237 @@
+From 14490c2749ffabde6472e9b34d0755230cd17abc Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20kdeconnect=20r101=20(Verbindungen=20zu?=
+ =?UTF-8?q?=20ungekoppelten=20Ger=C3=A4ten=20vor=20dem=20Schlaf=20schlie?=
+ =?UTF-8?q?=C3=9Fen),=20oriole-system=201.6.0=20(WLAN=20bleibt=20=C3=BCber?=
+ =?UTF-8?q?=20den=20Schlaf),=20oriole-modem=201.1.0=20(Fast=20Dormancy=20w?=
+ =?UTF-8?q?ie=20Android)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+pmaports-oriole v1.21.0, #34, #3.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/oriole-modem/APKBUILD          |   4 +-
+ device/testing/oriole-system/APKBUILD         |   4 +-
+ ...1-keep-the-links-across-system-sleep.patch |   8 +-
+ ...nks-to-unpaired-devices-before-sleep.patch | 103 ++++++++++++++++++
+ temp/kdeconnect/APKBUILD                      |   7 +-
+ 5 files changed, 116 insertions(+), 10 deletions(-)
+ create mode 100644 temp/kdeconnect/0002-close-the-links-to-unpaired-devices-before-sleep.patch
+
+diff --git a/device/testing/oriole-modem/APKBUILD b/device/testing/oriole-modem/APKBUILD
+index 7b18ecc01b..a88825791a 100644
+--- a/device/testing/oriole-modem/APKBUILD
++++ b/device/testing/oriole-modem/APKBUILD
+@@ -1,6 +1,6 @@
+ # Telephony of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-modem
+ pkgname=oriole-modem
+-pkgver=1.0.1
++pkgver=1.1.0
+ pkgrel=0
+ pkgdesc="Google Pixel 6: modem start, ModemManager-compatible service, LTE data, SMS, VoLTE calls, eSIM, headset"
+ url="https://github.com/Rocho-EL-Locho/oriole-modem"
+@@ -17,5 +17,5 @@ package() {
+ }
+ 
+ sha512sums="
+-d5a79eb5c06466c01432924ca30d04cedb72ca7db29c9124b4c5bd6d788442417c3995f0a3ae368a527007216399a75cab062ee63de070c7247a3def315f9a51  oriole-modem-1.0.1.tar.gz
++19d2a8ce7ebc202c4aff00efffd62cdd44b81f29ff999a91ef92eb9a5ce36b880ce1728ee8a829294221a23683eceb48e3ca8755a7858e8c026dc4ec30382500  oriole-modem-1.1.0.tar.gz
+ "
+diff --git a/device/testing/oriole-system/APKBUILD b/device/testing/oriole-system/APKBUILD
+index dfb6335eb6..300efadef3 100644
+--- a/device/testing/oriole-system/APKBUILD
++++ b/device/testing/oriole-system/APKBUILD
+@@ -1,6 +1,6 @@
+ # System services of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-system
+ pkgname=oriole-system
+-pkgver=1.5.0
++pkgver=1.6.0
+ pkgrel=0
+ pkgdesc="Google Pixel 6: suspend like Android, Wi-Fi recovery, charging display, boot marker, haptics calibration"
+ url="https://github.com/Rocho-EL-Locho/oriole-system"
+@@ -18,5 +18,5 @@ package() {
+ }
+ 
+ sha512sums="
+-69556411ed10b59b609444f2100bb762201d012335ddaf30838330e5e2531b7f9b2b47fce0d0cfadea65558a31ccb9945acdaebc8d26f58caf853fbf51fd09e2  oriole-system-1.5.0.tar.gz
++704e0a6f5e50ab9b5210da5edccae2c2a18418fd9d0e6dc601967edbe1f4e7f5d375609252e7b6bce83eb60b5561f247f8e7daecba145a09f9b5eb1eea44b5b2  oriole-system-1.6.0.tar.gz
+ "
+diff --git a/temp/kdeconnect/0001-keep-the-links-across-system-sleep.patch b/temp/kdeconnect/0001-keep-the-links-across-system-sleep.patch
+index 256714bf77..ad32d61030 100644
+--- a/temp/kdeconnect/0001-keep-the-links-across-system-sleep.patch
++++ b/temp/kdeconnect/0001-keep-the-links-across-system-sleep.patch
+@@ -1,9 +1,9 @@
+ From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Subject: [PATCH] Keep the links across system sleep
+ 
+-A phone suspends every few seconds and wakes up for network traffic. Dropping all links on
++A phone suspends every few seconds and wakes up for network traffic. Stopping discovery on
+ PrepareForSleep and announcing ourselves again on every resume made the peers reconnect and wake
+-the phone again and again. Keep the links across sleep like the Android app; still close them
++the phone again and again. Keep discovery running across sleep like the Android app; still stop it
+ on shutdown (local change for the Pixel 6, not for upstream).
+ ---
+ diff --git a/core/backends/linkprovider.cpp b/core/backends/linkprovider.cpp
+@@ -22,8 +22,8 @@ index a430a8d..a17c6ea 100644
+ -                                         this,
+ -                                         SLOT(suspend(bool)));
+ +    // Terminate connections when we shut down. Not on sleep: a phone suspends every few seconds and
+-+    // wakes up for network traffic; dropping the links and announcing ourselves again on every resume
+-+    // made the peers reconnect and wake the phone again (the Android app keeps its links across sleep).
+++    // wakes up for network traffic; stopping discovery and announcing ourselves again on every resume
+++    // made the peers reconnect and wake the phone again (the Android app keeps running across sleep).
+      QDBusConnection::systemBus().connect(QStringLiteral("org.freedesktop.login1"),
+                                           QStringLiteral("/org/freedesktop/login1"),
+                                           QStringLiteral("org.freedesktop.login1.Manager"),
+diff --git a/temp/kdeconnect/0002-close-the-links-to-unpaired-devices-before-sleep.patch b/temp/kdeconnect/0002-close-the-links-to-unpaired-devices-before-sleep.patch
+new file mode 100644
+index 0000000000..2e0b0c0fd1
+--- /dev/null
++++ b/temp/kdeconnect/0002-close-the-links-to-unpaired-devices-before-sleep.patch
+@@ -0,0 +1,103 @@
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Subject: [PATCH] Close the links to unpaired devices before sleep
++
++Devices that are reachable but not paired keep a TCP link to us, and their keepalives
++(every 30 s) woke the sleeping phone for nothing. Close those links on PrepareForSleep;
++paired devices keep theirs. The unpaired devices come back with the next discovery
++(local change for the Pixel 6, not for upstream).
++---
++ core/backends/lan/landevicelink.cpp   |  8 ++++++++
++ core/backends/lan/landevicelink.h     |  1 +
++ core/backends/lan/lanlinkprovider.cpp | 25 +++++++++++++++++++++++++
++ core/backends/lan/lanlinkprovider.h   |  1 +
++ 4 files changed, 35 insertions(+)
++
++diff --git a/core/backends/lan/landevicelink.cpp b/core/backends/lan/landevicelink.cpp
++index 3bb5611..cade117 100644
++--- a/core/backends/lan/landevicelink.cpp
+++++ b/core/backends/lan/landevicelink.cpp
++@@ -48,6 +48,14 @@ void LanDeviceLink::reset(QSslSocket *socket)
++     connect(socket, &QAbstractSocket::readyRead, this, &LanDeviceLink::dataReceived);
++ }
++ 
+++void LanDeviceLink::abort()
+++{
+++    // the link deletes itself once the socket reports the disconnection
+++    if (m_socket) {
+++        m_socket->abort();
+++    }
+++}
+++
++ QHostAddress LanDeviceLink::hostAddress() const
++ {
++     if (!m_socket) {
++diff --git a/core/backends/lan/landevicelink.h b/core/backends/lan/landevicelink.h
++index f4cbd49..2d421d6 100644
++--- a/core/backends/lan/landevicelink.h
+++++ b/core/backends/lan/landevicelink.h
++@@ -27,6 +27,7 @@ class KDECONNECTCORE_EXPORT LanDeviceLink : public DeviceLink
++ public:
++     LanDeviceLink(const DeviceInfo &deviceInfo, LanLinkProvider *parent, QSslSocket *socket);
++     void reset(QSslSocket *socket);
+++    void abort();
++ 
++     bool sendPacket(NetworkPacket &np) override;
++ 
++diff --git a/core/backends/lan/lanlinkprovider.cpp b/core/backends/lan/lanlinkprovider.cpp
++index b6b858f..481c0d8 100644
++--- a/core/backends/lan/lanlinkprovider.cpp
+++++ b/core/backends/lan/lanlinkprovider.cpp
++@@ -20,6 +20,7 @@
++ #include <mstcpip.h>
++ #endif
++ 
+++#include <QDBusConnection>
++ #include <QHostInfo>
++ #include <QMetaEnum>
++ #include <QNetworkInterface>
++@@ -96,6 +97,30 @@ LanLinkProvider::LanLinkProvider(bool testMode, bool isDisabled)
++     // We want to know if our current network reachability has changed, or if we change from one network to another
++     connect(QNetworkInformation::instance(), &QNetworkInformation::reachabilityChanged, this, checkNetworkChange);
++     connect(QNetworkInformation::instance(), &QNetworkInformation::transportMediumChanged, this, checkNetworkChange);
+++
+++    // Before system sleep, close the links to devices we are not paired with. Their TCP keepalives
+++    // (every 30 s) would wake a sleeping phone for nothing; they come back with the next discovery.
+++    QDBusConnection::systemBus().connect(QStringLiteral("org.freedesktop.login1"),
+++                                         QStringLiteral("/org/freedesktop/login1"),
+++                                         QStringLiteral("org.freedesktop.login1.Manager"),
+++                                         QStringLiteral("PrepareForSleep"),
+++                                         this,
+++                                         SLOT(dropUnpairedLinks(bool)));
+++}
+++
+++void LanLinkProvider::dropUnpairedLinks(bool sleeping)
+++{
+++    if (!sleeping) {
+++        return;
+++    }
+++    const QStringList trusted = KdeConnectConfig::instance().trustedDevices();
+++    const QList<LanDeviceLink *> links = m_links.values();
+++    for (LanDeviceLink *link : links) {
+++        if (!trusted.contains(link->deviceId())) {
+++            qCDebug(KDECONNECT_CORE) << "Closing the link to unpaired device" << link->deviceId() << "before sleep";
+++            link->abort();
+++        }
+++    }
++ }
++ 
++ LanLinkProvider::~LanLinkProvider()
++diff --git a/core/backends/lan/lanlinkprovider.h b/core/backends/lan/lanlinkprovider.h
++index d421170..253343c 100644
++--- a/core/backends/lan/lanlinkprovider.h
+++++ b/core/backends/lan/lanlinkprovider.h
++@@ -83,6 +83,7 @@ private Q_SLOTS:
++     void tcpPacketReceived();
++     void sslErrors(const QList<QSslError> &errors);
++     void debouncedOnNetworkChange();
+++    void dropUnpairedLinks(bool sleeping);
++ 
++ private:
++     void addLink(QSslSocket *socket, const DeviceInfo &deviceInfo);
++-- 
++2.56.1
++
+diff --git a/temp/kdeconnect/APKBUILD b/temp/kdeconnect/APKBUILD
+index b0b13221da..633c49b120 100644
+--- a/temp/kdeconnect/APKBUILD
++++ b/temp/kdeconnect/APKBUILD
+@@ -3,13 +3,14 @@
+ # Fork of Alpine community/kdeconnect (local change for the Pixel 6, not for upstream):
+ # patch 0001 keeps the links across system sleep, so a phone that suspends every few seconds does not
+ # re-announce itself after every wakeup (the answers of the peers woke it up again).
++# patch 0002 closes the links to unpaired devices before sleep (their keepalives woke the phone).
+ # The OpenMP values only matter for our cross build (pmbootstrap): CMake's OpenMP test fails there, and
+ # Kirigami's CMake config needs OpenMP.
+ # Contributor: team/kde <bribbers@disroot.org>
+ maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=kdeconnect
+ pkgver=26.08.3
+-pkgrel=100
++pkgrel=101
+ pkgdesc="Adds communication between KDE and your smartphone"
+ url="https://community.kde.org/KDEConnect"
+ # armhf blocked by qt6-qtdeclarative
+@@ -56,6 +57,7 @@ _repo_url="https://invent.kde.org/network/kdeconnect-kde.git"
+ source="https://download.kde.org/stable/release-service/$pkgver/src/kdeconnect-kde-$pkgver.tar.xz
+ 	60_kdeconnect.nft
+ 	0001-keep-the-links-across-system-sleep.patch
++	0002-close-the-links-to-unpaired-devices-before-sleep.patch
+ 	"
+ builddir="$srcdir/$pkgname-kde-$pkgver"
+ 
+@@ -92,5 +94,6 @@ package() {
+ sha512sums="
+ aba49be2c2378598982995fb79ce54437dd91eb9e4ce01eda4daee3e4d0b0fa0a2d61015c52eeb66d20bcfe248dab3c614c416c3407d4e7f43b7bbc341f2ce60  kdeconnect-kde-26.08.3.tar.xz
+ c09cefc5012ac7b1cae65fc16722cc08d9f0124dd69131e2910ac3e2a38c374e159b6ab73fd8b20221fbe039334ed2764e7ebc068eca5c7dd8d68dc565d3452d  60_kdeconnect.nft
+-75f563d4ca35917c7c699a70f14212786f867c94448da45174379836411544b5c13806675782868a31f6d5ec3933544b8d73b17ac0de0138aa26e9f3a3f9f280  0001-keep-the-links-across-system-sleep.patch
++5c936b10518c0b074727e3b818193b34a2b4e0874ba976689d350936e17182c28decf183d327ff89dc8a4299a8f057ba318c4a9938193a12c90645e8d34c829b  0001-keep-the-links-across-system-sleep.patch
++9a33cc09047928661aebea1d0565373ec64e5490bb2b26d7441b5d38f9e993b3c41886cc47fa4698ff4b1d35a447905e136e2700a2be4590ae05d26666b26fc9  0002-close-the-links-to-unpaired-devices-before-sleep.patch
+ "
+-- 
+2.56.1
+

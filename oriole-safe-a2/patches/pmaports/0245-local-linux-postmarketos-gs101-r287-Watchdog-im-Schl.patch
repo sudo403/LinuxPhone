@@ -1,0 +1,287 @@
+From 3ac8509480364de4f04ba72e9b8a8087ee6a9270 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 00:00:00 +0000
+Subject: [PATCH 245/262] local: linux-postmarketos-gs101: r287 Watchdog im
+ Schlaf und Panik-Neustart wie Android
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 0166: Watchdog des kleinen Clusters läuft im Suspend-to-RAM weiter wie
+  Androids s3c2410_wdt.c (syscore stellt ihn neu), s2idle unverändert.
+- Config wie der Stock-Kernel: PANIC_TIMEOUT=-1 (sofort neu starten),
+  Softlockup-Erkennung mit Panik (Android: softlockup_panic=1),
+  Hung-Task-Erkennung 120 s nur als Warnung.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...66-watchdog-gs101-schlaf-wie-android.patch | 194 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   6 +-
+ .../config-postmarketos-gs101.aarch64         |   9 +-
+ 3 files changed, 204 insertions(+), 5 deletions(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0166-watchdog-gs101-schlaf-wie-android.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0166-watchdog-gs101-schlaf-wie-android.patch b/device/testing/linux-postmarketos-gs101/0166-watchdog-gs101-schlaf-wie-android.patch
+new file mode 100644
+index 0000000000..68822be4a3
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0166-watchdog-gs101-schlaf-wie-android.patch
+@@ -0,0 +1,194 @@
++From 8aeb53e10c18c7ad1247800380fbee8a0619f090 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 3 Dec 2026 10:46:53 +0100
++Subject: [PATCH] =?UTF-8?q?watchdog:=20s3c2410:=20gs101=20l=C3=A4uft=20im?=
++ =?UTF-8?q?=20Suspend-to-RAM=20weiter=20wie=20Android?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Wie Androids s3c2410_wdt.c (Watchdog des kleinen Clusters): PM_SUSPEND_PREPARE
++frischt ihn auf, die Geräte-Callbacks lassen ihn laufen, syscore_suspend frischt
++ihn zuletzt auf und sichert WTCON/WTDAT, syscore_resume stellt ihn nach
++exit_sleep sofort neu. Ein Hänger im Schlaf- oder Aufwachpfad endet so im
++Watchdog-Neustart statt im Dauerhänger. Bei s2idle bleibt es beim
++Mainline-Ablauf (abschalten), denn dort läuft der SoC weiter.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ drivers/watchdog/s3c2410_wdt.c | 124 +++++++++++++++++++++++++++++++++
++ 1 file changed, 124 insertions(+)
++
++diff --git a/drivers/watchdog/s3c2410_wdt.c b/drivers/watchdog/s3c2410_wdt.c
++index e31f93db0..9fb25b7a0 100644
++--- a/drivers/watchdog/s3c2410_wdt.c
+++++ b/drivers/watchdog/s3c2410_wdt.c
++@@ -28,6 +28,8 @@
++ #include <linux/regmap.h>
++ #include <linux/delay.h>
++ #include <linux/math64.h>
+++#include <linux/suspend.h>
+++#include <linux/syscore_ops.h>
++ 
++ #define S3C2410_WTCON		0x00
++ #define S3C2410_WTDAT		0x04
++@@ -206,6 +208,11 @@ struct s3c2410_wdt {
++ 	const struct s3c2410_wdt_variant *drv_data;
++ 	struct regmap *pmureg;
++ 	u32 max_cnt;
+++	/* gs101 (lokal): Schlafpfad wie Android, siehe s3c2410wdt_schlaf_wie_android() */
+++	bool			schlaf_android;
+++	bool			im_schlaf;
+++	struct syscore		syscore;
+++	struct notifier_block	pm_nb;
++ };
++ 
++ static const struct s3c2410_wdt_variant drv_data_s3c6410 = {
++@@ -748,6 +755,108 @@ static void s3c2410wdt_wdt_disable_action(void *data)
++ 	s3c2410wdt_enable(data, false);
++ }
++ 
+++/*
+++ * gs101 (lokal, Pixel 6, S.2.3 – nicht für upstream): Schlafpfad des Watchdogs
+++ * wie Androids s3c2410_wdt.c (gs-Kernel, Watchdog des kleinen Clusters, dort
+++ * s3c2410wdt_pm_notifier, s3c2410wdt_dev_suspend/-resume für LITTLE_CLUSTER und
+++ * s3c2410wdt_syscore_suspend/-resume):
+++ *  - PM_SUSPEND_PREPARE frischt ihn auf,
+++ *  - die Geräte-Callbacks lassen ihn laufen,
+++ *  - syscore_suspend frischt ihn als Letztes auf und sichert WTCON/WTDAT;
+++ *    er zählt weiter, bis die Firmware im SYS_SLEEP den Block MISC abschaltet,
+++ *  - syscore_resume stellt ihn nach exit_sleep sofort neu (anhalten, Interrupt
+++ *    löschen, WTDAT/WTCNT/WTCON zurück, PMU-Freigaben).
+++ * Ein Hänger irgendwo im Schlaf- oder Aufwachpfad endet so wie bei Android im
+++ * Watchdog-Neustart. Mainline schaltet ihn schon im Geräte-Suspend ab und erst
+++ * im Geräte-Resume wieder an; dazwischen (späte Gerätephasen, syscore,
+++ * Firmware, frühes Aufwachen) fing nichts einen Hänger (Alltagslauf r285,
+++ * 02.12.2026: über 17 h kein Rückweg).
+++ * Bewusste Abweichung: Bei s2idle (Android nutzt es nicht) bleibt es beim
+++ * Mainline-Ablauf, denn dort läuft der SoC weiter und der Watchdog löste im
+++ * Leerlauf aus. Windowed-Watchdog (WTMINCNT) und Mehrstufen-Watchdog des
+++ * großen Clusters nutzt Mainline nicht; entfallen.
+++ */
+++static bool s3c2410wdt_schlaf_wie_android(struct s3c2410_wdt *wdt)
+++{
+++	return wdt->schlaf_android &&
+++	       pm_suspend_target_state != PM_SUSPEND_TO_IDLE;
+++}
+++
+++static int s3c2410wdt_pm_notifier(struct notifier_block *nb,
+++				  unsigned long ereignis, void *v)
+++{
+++	struct s3c2410_wdt *wdt = container_of(nb, struct s3c2410_wdt, pm_nb);
+++
+++	if (ereignis == PM_SUSPEND_PREPARE)
+++		s3c2410wdt_keepalive(&wdt->wdt_device);
+++
+++	return NOTIFY_OK;
+++}
+++
+++static int s3c2410wdt_syscore_suspend(void *data)
+++{
+++	struct s3c2410_wdt *wdt = data;
+++
+++	if (!wdt->im_schlaf)
+++		return 0;
+++
+++	s3c2410wdt_keepalive(&wdt->wdt_device);
+++	wdt->wtcon_save = readl(wdt->reg_base + S3C2410_WTCON);
+++	wdt->wtdat_save = readl(wdt->reg_base + S3C2410_WTDAT);
+++
+++	return 0;
+++}
+++
+++static void s3c2410wdt_syscore_resume(void *data)
+++{
+++	struct s3c2410_wdt *wdt = data;
+++	unsigned long flags;
+++
+++	if (!wdt->im_schlaf)
+++		return;
+++
+++	spin_lock_irqsave(&wdt->lock, flags);
+++	__s3c2410wdt_stop(wdt);
+++	if (wdt->drv_data->quirks & QUIRK_HAS_WTCLRINT_REG)
+++		writel(0x1, wdt->reg_base + S3C2410_WTCLRINT);
+++	writel(wdt->wtdat_save, wdt->reg_base + S3C2410_WTDAT);
+++	writel(wdt->wtdat_save, wdt->reg_base + S3C2410_WTCNT); /* Reset count */
+++	writel(wdt->wtcon_save, wdt->reg_base + S3C2410_WTCON);
+++	spin_unlock_irqrestore(&wdt->lock, flags);
+++
+++	s3c2410wdt_enable(wdt, true);
+++	dev_info(wdt->dev, "watchdog %sabled (syscore wie Android)\n",
+++		 (wdt->wtcon_save & S3C2410_WTCON_ENABLE) ? "en" : "dis");
+++}
+++
+++static const struct syscore_ops s3c2410wdt_syscore_ops = {
+++	.suspend = s3c2410wdt_syscore_suspend,
+++	.resume = s3c2410wdt_syscore_resume,
+++};
+++
+++static void s3c2410wdt_schlaf_abmelden(void *data)
+++{
+++	struct s3c2410_wdt *wdt = data;
+++
+++	unregister_pm_notifier(&wdt->pm_nb);
+++	unregister_syscore(&wdt->syscore);
+++}
+++
+++static int s3c2410wdt_schlaf_anmelden(struct s3c2410_wdt *wdt)
+++{
+++	if (wdt->drv_data != &drv_data_gs101_cl0 || !IS_ENABLED(CONFIG_PM_SLEEP))
+++		return 0;
+++
+++	wdt->schlaf_android = true;
+++	wdt->syscore.ops = &s3c2410wdt_syscore_ops;
+++	wdt->syscore.data = wdt;
+++	register_syscore(&wdt->syscore);
+++	wdt->pm_nb.notifier_call = s3c2410wdt_pm_notifier;
+++	register_pm_notifier(&wdt->pm_nb);
+++
+++	return devm_add_action_or_reset(wdt->dev, s3c2410wdt_schlaf_abmelden, wdt);
+++}
+++
++ static int s3c2410wdt_probe(struct platform_device *pdev)
++ {
++ 	struct device *dev = &pdev->dev;
++@@ -863,6 +972,10 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
++ 	if (ret)
++ 		return ret;
++ 
+++	ret = s3c2410wdt_schlaf_anmelden(wdt);
+++	if (ret)
+++		return ret;
+++
++ 	platform_set_drvdata(pdev, wdt);
++ 
++ 	/* print out a statement of readiness */
++@@ -890,6 +1003,11 @@ static int s3c2410wdt_suspend(struct device *dev)
++ 	int ret;
++ 	struct s3c2410_wdt *wdt = dev_get_drvdata(dev);
++ 
+++	/* gs101 wie Android: läuft weiter, syscore übernimmt (s.o.) */
+++	wdt->im_schlaf = s3c2410wdt_schlaf_wie_android(wdt);
+++	if (wdt->im_schlaf)
+++		return 0;
+++
++ 	/* Save watchdog state, and turn it off. */
++ 	wdt->wtcon_save = readl(wdt->reg_base + S3C2410_WTCON);
++ 	wdt->wtdat_save = readl(wdt->reg_base + S3C2410_WTDAT);
++@@ -909,6 +1027,12 @@ static int s3c2410wdt_resume(struct device *dev)
++ 	int ret;
++ 	struct s3c2410_wdt *wdt = dev_get_drvdata(dev);
++ 
+++	/* gs101 wie Android: syscore_resume hat ihn schon neu gestellt */
+++	if (wdt->im_schlaf) {
+++		wdt->im_schlaf = false;
+++		return 0;
+++	}
+++
++ 	/* Restore watchdog state. */
++ 	writel(wdt->wtdat_save, wdt->reg_base + S3C2410_WTDAT);
++ 	writel(wdt->wtdat_save, wdt->reg_base + S3C2410_WTCNT);/* Reset count */
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 1f69cfbb07..0488eab56c 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=286
++pkgrel=287
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -201,6 +201,7 @@ source="
+ 	0163-ufs-exynos-h8-phy-vor-taktstopp.patch
+ 	0164-ufs-exynos-clkstop-freigaben.patch
+ 	0165-phy-gs101-ufs-kalibrierung-wie-android.patch
++	0166-watchdog-gs101-schlaf-wie-android.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -250,7 +251,7 @@ package() {
+ 
+ sha512sums="
+ 10dde8872a1d917254bd713ac3aba7fd288cb4d6ae0c2475b7eb33a055826e67dbe9939e0c38822118d6a62a1761e2b40fcf13a83afd25bde1a58ffd3c772320  linux-postmarketos-gs101-e8f42849a581ea8e915ad0f10c25951e696dc6b5.tar.gz
+-3514eb9b073d80ed54f7f6cded24afc9cb4570482dca6cd2d415605185842e7553b2f5483e9f3c43b0899feb41a81fd047ff3473ffe16fa03e5006389a843d71  config-postmarketos-gs101.aarch64
++2fd24ef5608857329c59da9efe94adebf44bfc0ed0aff23dd3dd323b55229614ae39bff2874063c1d8c59c69167025c9d297ceb188e141e55d94a268d972201e  config-postmarketos-gs101.aarch64
+ 638480308b5bd515a216218b6d034ad4fc834a645e8ca0c834cde6364315a0c0dd594092e71b13b799d4cfd754d9ff4ae80fce548d7d48e1a9108140f4b6298d  0001-drm-panfrost-add-Mali-G78.patch
+ 6b5aad02af7f041d992708f2d87f1b77f0bd36302f9f2bafc3ab9140ab8905fc1454f932d521a25decf3c15ef3912712a25a4af8f6ca56b967fb46e85668a9d8  0002-drm-sysfb-cache-sync.patch
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+@@ -414,6 +415,7 @@ b66552481771fa44670f08ae9e7aa4341ded56a3dac475e6c3c0312ffb3c70751a83c15ce3bfd6ae
+ a22192dbdf7f41418bd5a9f5118bfcc51ded4dc6968cd6e76840e835ad1971296dd302f3b68d75de6b9d323bc797333c1d7222dcfb36dcbd4abad0a751b3cc26  0163-ufs-exynos-h8-phy-vor-taktstopp.patch
+ 9348f9d357fdaebee0a7dac83d29b1061cd39addb38ea47272a90ce2c10940a9a6cc096b545aca830114db3c589a8ee5f96d4bea5e5f546f3fd8d6c1998642b4  0164-ufs-exynos-clkstop-freigaben.patch
+ 302a61c588787d63c36dfdcb4b5d33b0b44fec69111b75b280e97e5d16c5926db8ac98b8916dbd5227db00ff82d91afe5077254cd1a6c92450801bfbb8ceb88e  0165-phy-gs101-ufs-kalibrierung-wie-android.patch
++e34367ce5ceaafe97d8a47e5f8d6de8ba1e2ffd7dff3dab8706b7c185f362831b3b7f1b661a6263c9b602fbded57a99fe4053f8636482bf66f7849c2a9ecdb35  0166-watchdog-gs101-schlaf-wie-android.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64 b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+index 5becf6ce73..13e5e50798 100644
+--- a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
++++ b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+@@ -7853,11 +7853,14 @@ CONFIG_HAVE_ARCH_KFENCE=y
+ # Debug Oops, Lockups and Hangs
+ #
+ # CONFIG_PANIC_ON_OOPS is not set
+-CONFIG_PANIC_TIMEOUT=0
+-# CONFIG_SOFTLOCKUP_DETECTOR is not set
++CONFIG_PANIC_TIMEOUT=-1
++CONFIG_SOFTLOCKUP_DETECTOR=y
++CONFIG_BOOTPARAM_SOFTLOCKUP_PANIC=1
+ CONFIG_HAVE_HARDLOCKUP_DETECTOR_BUDDY=y
+ # CONFIG_HARDLOCKUP_DETECTOR is not set
+-# CONFIG_DETECT_HUNG_TASK is not set
++CONFIG_DETECT_HUNG_TASK=y
++CONFIG_DEFAULT_HUNG_TASK_TIMEOUT=120
++CONFIG_BOOTPARAM_HUNG_TASK_PANIC=0
+ # CONFIG_WQ_WATCHDOG is not set
+ # CONFIG_WQ_CPU_INTENSIVE_REPORT is not set
+ # CONFIG_TEST_LOCKUP is not set
+-- 
+2.56.1
+

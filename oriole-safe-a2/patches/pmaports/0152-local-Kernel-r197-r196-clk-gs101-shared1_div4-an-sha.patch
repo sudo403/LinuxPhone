@@ -1,0 +1,94 @@
+From 3b04d5e48cab7a9e5cb381ba5928192a747d9d55 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 12 Nov 2026 00:00:00 +0000
+Subject: [PATCH 152/262] =?UTF-8?q?local:=20Kernel=20r197=20(=3D=20r196=20?=
+ =?UTF-8?q?+=20clk-gs101:=20shared1=5Fdiv4=20an=20shared1=5Fdiv2=20wie=20A?=
+ =?UTF-8?q?ndroid)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0100-clk-gs101-shared1-div4-eltern.patch  | 38 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 41 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0100-clk-gs101-shared1-div4-eltern.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0100-clk-gs101-shared1-div4-eltern.patch b/device/testing/linux-postmarketos-gs101/0100-clk-gs101-shared1-div4-eltern.patch
+new file mode 100644
+index 0000000000..e70186905c
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0100-clk-gs101-shared1-div4-eltern.patch
+@@ -0,0 +1,38 @@
++From eb1b174ab850cf5d7ed9dc9332ef3f5392618f31 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 12 Nov 2026 21:09:51 +0100
++Subject: [PATCH] =?UTF-8?q?clk:=20samsung:=20gs101:=20dout=5Fcmu=5Fshared1?=
++ =?UTF-8?q?=5Fdiv4=20h=C3=A4ngt=20an=20shared1=5Fdiv2=20(lokal)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Androids cmucal-node.c: CLK_DIV(PLL_SHARED1_DIV4, PLL_SHARED1_DIV2, …), wie
++bei SHARED0_DIV4. Mit der PLL als Eltern nimmt Linux für alle Takte aus
++shared1_div4 die doppelte Rate an (clk_summary 930 statt 465 MHz) und
++rechnet Teiler entsprechend falsch.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/clk/samsung/clk-gs101.c | 3 ++-
++ 1 file changed, 2 insertions(+), 1 deletion(-)
++
++diff --git a/drivers/clk/samsung/clk-gs101.c b/drivers/clk/samsung/clk-gs101.c
++index 39e6d5ab6..f2e74dba1 100644
++--- a/drivers/clk/samsung/clk-gs101.c
+++++ b/drivers/clk/samsung/clk-gs101.c
++@@ -1246,8 +1246,9 @@ static const struct samsung_div_clock top_div_clks[] __initconst = {
++ 	    "mout_pll_shared1", CLK_CON_DIV_PLL_SHARED1_DIV2, 0, 1),
++ 	DIV(CLK_DOUT_CMU_SHARED1_DIV3, "dout_cmu_shared1_div3",
++ 	    "mout_pll_shared1", CLK_CON_DIV_PLL_SHARED1_DIV3, 0, 2),
+++	/* lokal: Eltern wie Androids cmucal (PLL_SHARED1_DIV2), nicht die PLL */
++ 	DIV(CLK_DOUT_CMU_SHARED1_DIV4, "dout_cmu_shared1_div4",
++-	    "mout_pll_shared1", CLK_CON_DIV_PLL_SHARED1_DIV4, 0, 1),
+++	    "dout_cmu_shared1_div2", CLK_CON_DIV_PLL_SHARED1_DIV4, 0, 1),
++ 	DIV(CLK_DOUT_CMU_SHARED2_DIV2, "dout_cmu_shared2_div2",
++ 	    "mout_pll_shared2", CLK_CON_DIV_PLL_SHARED2_DIV2, 0, 1),
++ 	DIV(CLK_DOUT_CMU_SHARED3_DIV2, "dout_cmu_shared3_div2",
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index f7e85d5569..4f762335a1 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=196
++pkgrel=197
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -135,6 +135,7 @@ source="
+ 	0097-pmdomain-gs101-g3d-domaene.patch
+ 	0098-panfrost-gs101-stufe-nur-an.patch
+ 	0099-regulator-core-aufraeumen-nach-deep.patch
++	0100-clk-gs101-shared1-div4-eltern.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -282,6 +283,7 @@ c53836ed86b36c9f1a026496935593fdb958d788ae231e7cf82cd7baf0b23d30fdb76784d6be3ef8
+ a83fb00a072b1838aec322e6acdff7839ee5918a010f37e182ff290aab8cea009542af8da0c53f9c4461fcbd55c79b1c9babb4275be4399201be12d90fd5b6f9  0097-pmdomain-gs101-g3d-domaene.patch
+ 9a9806e143c6b1d20a9a63e8e83989228682394bfe8374097304bbe27428429b4acf7a90883780c547441d075de95cd6efdec53d06406328084fa677d1a2f4e4  0098-panfrost-gs101-stufe-nur-an.patch
+ 01cfc8a8c246d98b0cd63f6ab07de62bcf03a395fdf897cfbf410bf7712aac8be7ecb046035a08306202a1cb0d5a768a9127a11063e069b12e3f218f7137e441  0099-regulator-core-aufraeumen-nach-deep.patch
++68b5177123bb595e1bbf7e67d9582266c7a95bf3fc800cc31c4f196bc5affe912ba899507740b0bcedffef78d9a60c8bc5a5dbbb7a4077849a4094ddb01c17d6  0100-clk-gs101-shared1-div4-eltern.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

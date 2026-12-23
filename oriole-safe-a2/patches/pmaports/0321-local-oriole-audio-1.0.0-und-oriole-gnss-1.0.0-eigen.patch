@@ -1,0 +1,1737 @@
+From 484c2dccd3bb7ad6e80bcdcf52dce86493d8f47e Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: oriole-audio 1.0.0 und oriole-gnss 1.0.0 (eigene
+ Repos), private Teile als oriole-audio-android und oriole-gnss-android,
+ device-google-oriole r72, modem-google-oriole r12
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../device-google-oriole/90-oriole-48k.conf   |   7 -
+ .../91-oriole-pulse.rules                     |   4 -
+ device/testing/device-google-oriole/APKBUILD  |  32 +-
+ .../google-oriole-aoc.conf                    |  35 --
+ .../testing/device-google-oriole/oriole-audio | 162 ----------
+ .../device-google-oriole/oriole-audio.service |  15 -
+ .../gnss-google-oriole/90-oriole-gnss.conf    |   4 -
+ device/testing/gnss-google-oriole/APKBUILD    |  60 ----
+ .../gnss-google-oriole/gnss-oriole-kette      |  86 -----
+ .../gnss-google-oriole/gnss-oriole-lto        |  48 ---
+ .../gnss-oriole-lto.service                   |  17 -
+ .../gnss-google-oriole/gnss-oriole-lto.timer  |  11 -
+ .../gnss-google-oriole/gnss-oriole-start      |  81 -----
+ .../gnss-google-oriole/gnss-oriole.service    |  11 -
+ .../gnss-google-oriole/gnss-oriole.socket     |  12 -
+ .../gnss-google-oriole/gnss-oriole.tmpfiles   |   1 -
+ .../gnss-google-oriole/logdw_empfaenger.py    | 219 -------------
+ device/testing/klang-google-oriole/APKBUILD   |  39 ---
+ .../testing/klang-google-oriole/oriole-klang  | 300 ------------------
+ .../klang-google-oriole/oriole-klang.service  |  20 --
+ device/testing/klang-google-oriole/sprache.py | 108 -------
+ device/testing/modem-google-oriole/APKBUILD   |   6 +-
+ .../testing/modem-google-oriole/gespraech.py  |  16 +-
+ device/testing/oriole-audio-android/APKBUILD  |  32 ++
+ .../android-klang-root.tar.gz                 | Bin
+ .../sprache.tar.gz                            | Bin
+ device/testing/oriole-audio/APKBUILD          |  21 ++
+ device/testing/oriole-gnss-android/APKBUILD   |  30 ++
+ .../android-gnss-root.tar.gz                  | Bin 11140215 -> 11139769 bytes
+ .../dummy.pol                                 | Bin
+ device/testing/oriole-gnss/APKBUILD           |  20 ++
+ 31 files changed, 120 insertions(+), 1277 deletions(-)
+ delete mode 100644 device/testing/device-google-oriole/90-oriole-48k.conf
+ delete mode 100644 device/testing/device-google-oriole/91-oriole-pulse.rules
+ delete mode 100644 device/testing/device-google-oriole/google-oriole-aoc.conf
+ delete mode 100644 device/testing/device-google-oriole/oriole-audio
+ delete mode 100644 device/testing/device-google-oriole/oriole-audio.service
+ delete mode 100644 device/testing/gnss-google-oriole/90-oriole-gnss.conf
+ delete mode 100644 device/testing/gnss-google-oriole/APKBUILD
+ delete mode 100755 device/testing/gnss-google-oriole/gnss-oriole-kette
+ delete mode 100755 device/testing/gnss-google-oriole/gnss-oriole-lto
+ delete mode 100644 device/testing/gnss-google-oriole/gnss-oriole-lto.service
+ delete mode 100644 device/testing/gnss-google-oriole/gnss-oriole-lto.timer
+ delete mode 100755 device/testing/gnss-google-oriole/gnss-oriole-start
+ delete mode 100644 device/testing/gnss-google-oriole/gnss-oriole.service
+ delete mode 100644 device/testing/gnss-google-oriole/gnss-oriole.socket
+ delete mode 100644 device/testing/gnss-google-oriole/gnss-oriole.tmpfiles
+ delete mode 100755 device/testing/gnss-google-oriole/logdw_empfaenger.py
+ delete mode 100644 device/testing/klang-google-oriole/APKBUILD
+ delete mode 100755 device/testing/klang-google-oriole/oriole-klang
+ delete mode 100644 device/testing/klang-google-oriole/oriole-klang.service
+ delete mode 100644 device/testing/klang-google-oriole/sprache.py
+ create mode 100644 device/testing/oriole-audio-android/APKBUILD
+ rename device/testing/{klang-google-oriole => oriole-audio-android}/android-klang-root.tar.gz (100%)
+ rename device/testing/{klang-google-oriole => oriole-audio-android}/sprache.tar.gz (100%)
+ create mode 100644 device/testing/oriole-audio/APKBUILD
+ create mode 100644 device/testing/oriole-gnss-android/APKBUILD
+ rename device/testing/{gnss-google-oriole => oriole-gnss-android}/android-gnss-root.tar.gz (64%)
+ rename device/testing/{gnss-google-oriole => oriole-gnss-android}/dummy.pol (100%)
+ create mode 100644 device/testing/oriole-gnss/APKBUILD
+
+diff --git a/device/testing/device-google-oriole/90-oriole-48k.conf b/device/testing/device-google-oriole/90-oriole-48k.conf
+deleted file mode 100644
+index b3170d44cb..0000000000
+--- a/device/testing/device-google-oriole/90-oriole-48k.conf
++++ /dev/null
+@@ -1,7 +0,0 @@
+-# AoC arbeitet mit 48 kHz (Androids Abtastrate für Wiedergabe und Aufnahme)
+-default-sample-rate = 48000
+-alternate-sample-rate = 48000
+-# Geräte ohne Zeitplanung (die Aufnahme: kein MMAP ab Kernel r302) wie Androids
+-# UC_AUDIO_RECORD: 4 Perioden à 20 ms (audio_platform_configuration.xml)
+-default-fragments = 4
+-default-fragment-size-msec = 20
+diff --git a/device/testing/device-google-oriole/91-oriole-pulse.rules b/device/testing/device-google-oriole/91-oriole-pulse.rules
+deleted file mode 100644
+index bfa6dbf64e..0000000000
+--- a/device/testing/device-google-oriole/91-oriole-pulse.rules
++++ /dev/null
+@@ -1,4 +0,0 @@
+-# AoC-Soundkarte: eigenes PulseAudio-Profil (Lautsprecher PCM 0, Mikrofon PCM 8)
+-SUBSYSTEM=="sound", KERNEL=="card*", ATTR{id}=="googleaocsndcar", ENV{PULSE_PROFILE_SET}="google-oriole-aoc.conf"
+-# … und erst nach der Lautsprecher-Kalibrierung sichtbar (oriole-audio legt die Marke an und löst „change“ aus)
+-SUBSYSTEM=="sound", KERNEL=="card*", ATTR{id}=="googleaocsndcar", TEST!="/run/oriole-audio-bereit", ENV{PULSE_IGNORE}="1"
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index dde784a350..cc21f60ff2 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=71
++pkgrel=72
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -14,9 +14,11 @@ depends="
+ 	firmware-google-oriole-bt
+ 	firmware-google-oriole-sensors
+ 	firmware-google-oriole-wlan
+-	gnss-google-oriole
++	oriole-gnss
++	oriole-gnss-android
+ 	iw
+-	klang-google-oriole
++	oriole-audio
++	oriole-audio-android
+ 	linux-postmarketos-gs101
+ 	oriole-sensors
+ 	oriole-system
+@@ -36,14 +38,9 @@ source="
+ 	modules-initfs
+ 	phoc.ini
+ 	90_google-oriole.gschema.override
+-	oriole-audio
+-	oriole-audio.service
+ 	oriole-helligkeit-vorgabe
+ 	kwinrc
+ 	plasma-kwin_wayland-oriole.conf
+-	google-oriole-aoc.conf
+-	91-oriole-pulse.rules
+-	90-oriole-48k.conf
+ 	zurueck
+ 	oriole-zurueck.service
+ 	72-oriole-zurueck.rules
+@@ -63,12 +60,7 @@ package() {
+ 	# Schlaf, WLAN-Neustart, Lademodus, Uhrzeit, Testboot, Boot-Merker, Haptik-Kalibrierung, tuned: eigenes Paket
+ 	# oriole-system (https://github.com/Rocho-EL-Locho/oriole-system)
+ 	mkdir -p "$pkgdir"/usr/lib/systemd/system/multi-user.target.wants
+-	# Audio (Phase E.2): AoC-Firmware laden, Lautsprecher-DSP und Mixer setzen
+-	install -Dm755 "$srcdir"/oriole-audio "$pkgdir"/usr/libexec/oriole-audio
+-	install -Dm644 "$srcdir"/oriole-audio.service \
+-		"$pkgdir"/usr/lib/systemd/system/oriole-audio.service
+-	ln -s ../oriole-audio.service \
+-		"$pkgdir"/usr/lib/systemd/system/multi-user.target.wants/oriole-audio.service
++	# Audio: eigene Pakete oriole-audio (https://github.com/Rocho-EL-Locho/oriole-audio) und oriole-audio-android (privat)
+ 	# Sensoren (E.4): eigenes Paket oriole-sensors (https://github.com/Rocho-EL-Locho/oriole-sensors)
+ 	# KWin: Näherungssensor nicht bei dunklem Bildschirm laufen lassen
+ 	install -Dm644 "$srcdir"/kwinrc "$pkgdir"/etc/xdg/kwinrc
+@@ -76,13 +68,6 @@ package() {
+ 	install -Dm755 "$srcdir"/oriole-helligkeit-vorgabe "$pkgdir"/usr/lib/oriole/oriole-helligkeit-vorgabe
+ 	install -Dm644 "$srcdir"/plasma-kwin_wayland-oriole.conf \
+ 		"$pkgdir"/usr/lib/systemd/user/plasma-kwin_wayland.service.d/50-oriole.conf
+-	# Mikrofon (E.2b): PulseAudio-Profil der AoC-Karte (Lautsprecher PCM 0, Mikrofon PCM 8), 48 kHz
+-	install -Dm644 "$srcdir"/google-oriole-aoc.conf \
+-		"$pkgdir"/usr/share/pulseaudio/alsa-mixer/profile-sets/google-oriole-aoc.conf
+-	install -Dm644 "$srcdir"/91-oriole-pulse.rules \
+-		"$pkgdir"/usr/lib/udev/rules.d/91-oriole-pulse.rules
+-	install -Dm644 "$srcdir"/90-oriole-48k.conf \
+-		"$pkgdir"/etc/pulse/daemon.conf.d/90-oriole-48k.conf
+ }
+ 
+ # Bedienung wie Android (Plasma Mobile): Zurück-Geste mit Pfeil und Haptik-Tick
+@@ -110,14 +95,9 @@ sha512sums="
+ a5171dc7a4221a5a63c02820bac1e372c557cee72db9f777099f67eb272595fad6019f876cb47dd1bf455eeb3a45a74f215f2e8c44a6e1bf7cf3d7d9f49d98ad  modules-initfs
+ db7e2191888ab264eafa962721d2926958d9fd70479858003f7e4934d530aaa59e3090057eff7d5148a4c4e483f11aa8122ac2f33ec4a20c8127718a5114d466  phoc.ini
+ 72b86434432b8107594d88ccb24fa22a53233ef81d25983f267f506c646f27d2ae6c0f7f52110395d8775da1e890ef1dcc6d75642e9b9b0b713a785f3b36eb27  90_google-oriole.gschema.override
+-8332afa6a0d0db0aae1bd88e06769a6a61397ca73f90aa7534844f0382d909fb640bd0b1b23081931ec231397561e5b07a6e083b635170b203b78fc51382a38b  oriole-audio
+-028f5beb43d11f769179c5dbe4b2b7e10ab244b10a670bda834087f249db0dbc8ec4548b65304c9744bf3239c554b86ffad9e775ab3e2bc3e202fb81546f0eb8  oriole-audio.service
+ 6d4356bfed3c1c795424b56ff0c83d8a1ef743935c7bd35dd82fec6a6b6f8b7c836335ae30886f925c310fc2df5c3311719d43a876dc3ad7618a85b309892753  oriole-helligkeit-vorgabe
+ 623f66f32d98df16ceeadd7a78ed29ff3ab0bbe4a78a6e05b66fb29c99bcb409a9f0fba15b661600b464e17f26b83fc34b0e8cded5d94ab7cba3cf1dbced0fca  kwinrc
+ 3f31f86fe2d470c5fee0410b3d2cfc469770b10981c244d0d03c954a46c1b87afab2d41d2f3f213464365310ffbb6f17a88ac79359f79daa3bc3e97d7933950e  plasma-kwin_wayland-oriole.conf
+-3eed3b8c3ac40019ae6451d5c4254e924ce435a6d0d026ad6fb8fd27067b4341531868b23bcf0d885be3a43172f7d9a9e1b9be74d17ecbdd072224acb88ad5b7  google-oriole-aoc.conf
+-4390792e05ef84cd0b1337bfc0533d2452a968774d2dc7f9065dc0c1450c0b94894eb974b396bbea43de3939b99a6fd0782fb1ff93330bb0ac6df1e2443d97b8  91-oriole-pulse.rules
+-cbeddd7a1c4ef01e8337645873dd800588232ad0a579db45ac7f8f30544f250f8fee5f4b451042acb2c21ef890e86ebccd8d9515a3e0693125e80a61a1e7699c  90-oriole-48k.conf
+ 51a315d8838254e48afdccb311e3e6fd5261e7450707610f9df64d2ea660721abbca7e583ea0042518163f13e16f2d5da08e0b566431626b4990c5d97a3f7369  zurueck
+ 5e928ea5bace27ba6384b4eb3e3b6d88a8db5895830013132c12c3802a4a1e9f6d41e1499307db52269a606751d02a3b0e684e42d1d30b5f11cd9924515f6411  oriole-zurueck.service
+ 14b6bb4f87c60cd32cd425a9de17e0fff261441175d7bf3b6e7df3d0d50c9c7c51d24db6a5008595711af1363fb67e1df8b43e828657476b2321208ce74ea5a7  72-oriole-zurueck.rules
+diff --git a/device/testing/device-google-oriole/google-oriole-aoc.conf b/device/testing/device-google-oriole/google-oriole-aoc.conf
+deleted file mode 100644
+index 3a1ecee168..0000000000
+--- a/device/testing/device-google-oriole/google-oriole-aoc.conf
++++ /dev/null
+@@ -1,35 +0,0 @@
+-# PulseAudio-Profil für die AoC-Soundkarte des Pixel 6 (google,aoc-snd-card)
+-# Ausgang: EP1 playback (PCM 0) -> AoC -> TDM_0 -> CS35L41 (Androids UC_LOW_LATENCY_PLAYBACK dev1=1 /
+-#          deep buffer dev1=5; hier wie bisher PCM 0)
+-# Eingang: EP1 capture (PCM 8), Androids UC_AUDIO_RECORD (dev1=8, Route audio-recordC:
+-#          "EP1 TX Mixer INTERNAL_MIC_TX" = 1, gesetzt von oriole-audio)
+-[General]
+-auto-profiles = no
+-
+-[Mapping lautsprecher]
+-description = Lautsprecher
+-device-strings = hw:%f,0
+-channel-map = left,right
+-direction = output
+-priority = 100
+-
+-[Mapping mikrofon]
+-description = Eingebautes Mikrofon
+-# Stereo wie Androids HAL (setup_general_input: pcm_config 2 Kanäle, 48 kHz, S16) – die
+-# Raumverarbeitung des AoC liefert Stereo; mono angefordert klang die Stimme verzerrt
+-# (2026-12-15). Mono-Apps mischt PulseAudio herunter.
+-device-strings = hw:%f,8
+-channel-map = front-left,front-right
+-direction = input
+-priority = 100
+-
+-[Profile output:lautsprecher+input:mikrofon]
+-description = Lautsprecher und Mikrofon
+-output-mappings = lautsprecher
+-input-mappings = mikrofon
+-priority = 200
+-
+-[Profile output:lautsprecher]
+-description = Nur Lautsprecher
+-output-mappings = lautsprecher
+-priority = 100
+diff --git a/device/testing/device-google-oriole/oriole-audio b/device/testing/device-google-oriole/oriole-audio
+deleted file mode 100644
+index f2b86e3c5b..0000000000
+--- a/device/testing/device-google-oriole/oriole-audio
++++ /dev/null
+@@ -1,162 +0,0 @@
+-#!/bin/sh
+-# Pixel 6 (E.2): AoC-Audio und den Lautsprecher-DSP der CS35L41 hochfahren.
+-# Gestartet von oriole-audio.service. Idempotent: Ist die Soundkarte schon da,
+-# wird nur der Mixer gesetzt (kein erneutes Laden der AoC-Firmware, also kein
+-# Reset der laufenden Kette).
+-#
+-# Lautsprecher: lädt Googles CSPL-Schutz-/Abstimm-Firmware in die CS35L41-DSPs (oben und unten je
+-# eigene Abstimmung), spielt die Werkskalibrierung ein und setzt dann Androids Verstärkung 17.
+-# Firmware: Paket firmware-google-oriole-audio.
+-set -u
+-AOC=/sys/devices/platform/19000000.aoc
+-
+-if [ ! -e /proc/asound/card0/id ]; then
+-	# Module (nicht alle werden automatisch geladen; ohne mailbox_wc
+-	# verschiebt sich der AoC-Probe mit -517)
+-	for m in trusty-core trusty-log trusty-virtio trusty-ipc gsa_aoc mailbox_wc \
+-	         aoc_core aoc_alsa_dev; do
+-		modprobe "$m" 2>/dev/null || true
+-	done
+-	# AoC-Firmware laden -> „did become online with N services“. Der AoC-Treiber legt
+-	# „firmware“ erst nach dem (oft verschobenen) Probe an – bis 10 s darauf warten
+-	# (2026-12-15: 50 ms zu früh geprüft, Firmware nie geladen, keine Soundkarte).
+-	i=0
+-	while [ ! -e "$AOC/firmware" ] && [ "$i" -lt 20 ]; do
+-		sleep 0.5; i=$((i + 1))
+-	done
+-	[ -e "$AOC/firmware" ] && echo aoc.bin > "$AOC/firmware" 2>/dev/null || true
+-	# auf die Soundkarte warten (höchstens ~15 s)
+-	i=0
+-	while [ ! -e /proc/asound/card0/id ] && [ "$i" -lt 30 ]; do
+-		sleep 0.5; i=$((i + 1))
+-	done
+-fi
+-
+-if [ ! -e /proc/asound/card0/id ]; then
+-	echo "oriole-audio: AoC-Soundkarte nicht erschienen" >&2
+-	exit 1
+-fi
+-
+-# PulseAudio sieht die Karte erst, wenn die Verstärker fertig sind (91-oriole-pulse.rules): wie Androids
+-# HAL erst kalibrieren, dann abspielen. Ein früher geöffnetes PCM startet die DSPs ohne Kalibrierung.
+-freigeben() {
+-	[ -e /run/oriole-audio-bereit ] && return
+-	: > /run/oriole-audio-bereit
+-	udevadm trigger --action=change /sys/class/sound/card0
+-}
+-trap freigeben EXIT
+-trap 'exit 1' TERM
+-
+-set_c() { amixer -c0 cset name="$1" "$2" >/dev/null 2>&1; }
+-
+-# Datenpfad AoC -> CS35L41 (TDM_0), DSP-Eingang oben auf ASPRX1
+-set_c 'TDM_0_RX Mixer EP1'  1
+-set_c 'L DSP RX1 Source'    1
+-# Wie Androids mixer_paths.xml: Ton über den Schutz-/Klang-DSP der Verstärker (CSPL) statt an
+-# ihm vorbei (Treibervorgabe ASP), beide DSP-Eingänge vom selben Kanal. Gemessen 2026-12-15:
+-# Klirr bei 1 kHz 1,5 statt 4,9 %, bei 440 Hz ~16 statt ~19 %, etwa 3 dB leiser
+-set_c 'L PCM Source' DSP
+-set_c 'R PCM Source' DSP
+-set_c 'L DSP RX2 Source' ASPRX1
+-# TDM wie Android: vier Plätze zu 32 Bit. Mit der Treibervorgabe S16_LE stand die Platzbreite der Verstärker auf 16 Bit,
+-# der Platz des rechten Kanals lag damit daneben.
+-set_c 'TDM_0_RX Format' S32_LE
+-set_c 'TDM_0_RX Chan' Four
+-# Oben linker, unten rechter Kanal. Ab Kernel r316 wie Android: unten die Plätze drehen. Ältere Kernel kennen das nicht,
+-# ASPRX2 ist dort derselbe Platz. Bis Gerät r57 spielten beide nur den linken Kanal (2026-12-17).
+-if set_c 'R ASPRX1 Slot Position' 1; then
+-	set_c 'R ASPRX2 Slot Position' 0
+-	set_c 'R DSP RX1 Source' ASPRX1
+-	set_c 'R DSP RX2 Source' ASPRX1
+-else
+-	set_c 'R DSP RX1 Source' ASPRX2
+-	set_c 'R DSP RX2 Source' ASPRX2
+-fi
+-# Androids „DRE DRE Switch“: weniger Ruherauschen, Pegel unverändert
+-set_c 'L DRE Switch' 1
+-set_c 'R DRE Switch' 1
+-
+-# Lautsprecher-DSP: Firmware-Variante „Protection“ (9) und Preload an -> CSPL lädt. Oben (L) und
+-# unten (R) haben eigene Abstimmungen (Android-DT: cirrus,tuning-has-prefix); ab Kernel r303 fragt
+-# der Treiber sie selbst an (cirrus,subsystem-id, Dateien cirrus/…-google-oriole-{l,r}.bin).
+-set_c 'L DSP1 Preload Switch' 0
+-set_c 'R DSP1 Preload Switch' 0
+-set_c 'L DSP1 Firmware'     9
+-set_c 'R DSP1 Firmware'     9
+-set_c 'L DSP1 Preload Switch' 1
+-set_c 'R DSP1 Preload Switch' 1
+-# Das Laden läuft im Hintergrund: auf die CAL-Steuerungen warten, danach folgt noch die Abstimmung
+-i=0
+-while [ "$i" -lt 25 ]; do
+-	amixer -c0 cget name='L DSP1 Protection cd CAL_R' >/dev/null 2>&1 &&
+-	amixer -c0 cget name='R DSP1 Protection cd CAL_R' >/dev/null 2>&1 && break
+-	sleep 0.2; i=$((i + 1))
+-done
+-sleep 1
+-
+-# Werkskalibrierung (persist/audio/speaker.cal) wie Androids audio_spk_35l41.so: je Verstärker sechs
+-# u32 (cal_r, status, checksum = cal_r + status, ambient, amp_pcm_gain, digital_pcm_gain), oben zuerst;
+-# CAL_* höchstwertiges Byte zuerst schreiben, Stille abspielen, CAL_SET_STATUS 2 = übernommen.
+-# Androids Verstärkung (17) nur bei bestätigter Kalibrierung beider Verstärker, sonst 10.
+-CAL=/var/lib/oriole/lautsprecher.cal
+-if [ ! -s "$CAL" ] && [ -e /dev/disk/by-partlabel/persist ]; then
+-	m=$(mktemp -d)
+-	if mount -o ro,noload /dev/disk/by-partlabel/persist "$m"; then
+-		mkdir -p /var/lib/oriole
+-		cp "$m"/audio/speaker.cal "$CAL.neu" && mv "$CAL.neu" "$CAL"
+-		umount "$m"
+-	fi
+-	rmdir "$m" 2>/dev/null
+-fi
+-be() { printf '0x%02x,0x%02x,0x%02x,0x%02x' $(($1 >> 24 & 255)) $(($1 >> 16 & 255)) $(($1 >> 8 & 255)) $(($1 & 255)); }
+-cal_c() { set_c "$1 DSP1 Protection cd CAL_R" "$(be "$2")"
+-	set_c "$1 DSP1 Protection cd CAL_STATUS" "$(be "$3")"
+-	set_c "$1 DSP1 Protection cd CAL_CHECKSUM" "$(be "$4")"
+-	set_c "$1 DSP1 Protection cd CAL_AMBIENT" "$(be "$5")"; }
+-cal_ok() { amixer -c0 cget name="$1 DSP1 Protection cd CAL_SET_STATUS" 2>/dev/null | grep -q 'values=0x00,0x00,0x00,0x02'; }
+-# Alter Kernel (vor r303): unten liefe mit der oberen Abstimmung -> bei 10 bleiben
+-abst_ok() { for f in /sys/bus/spi/drivers/cs35l41/spi*/of_node/cirrus,subsystem-id; do [ -e "$f" ] && return 0; done; return 1; }
+-verst=10
+-kal='ohne Werkskalibrierung'
+-if [ "$(stat -c %s "$CAL" 2>/dev/null)" = 48 ]; then
+-	set -- $(od -An -v -tu4 "$CAL")
+-	if [ $# -eq 12 ] && [ "$1" -gt 0 ] && [ "$2" -eq 1 ] && [ "$3" -eq $(($1 + $2)) ] &&
+-	   [ "$7" -gt 0 ] && [ "$8" -eq 1 ] && [ "$9" -eq $(($7 + $8)) ]; then
+-		cal_c L "$1" "$2" "$3" "$4"
+-		cal_c R "$7" "$8" "$9" "${10}"
+-		aplay -q -D hw:0,0 -f S16_LE -r 48000 -c 2 --period-size=480 --buffer-size=1920 \
+-			-d 2 /dev/zero 2>/dev/null &
+-		stille=$!
+-		i=0
+-		while [ "$i" -lt 8 ]; do
+-			sleep 0.2; i=$((i + 1))
+-			if cal_ok L && cal_ok R; then
+-				kal='Werkskalibrierung übernommen'
+-				[ "$5" -le 17 ] && [ "${11}" -le 17 ] && abst_ok && verst=$5
+-				break
+-			fi
+-		done
+-		kill "$stille" 2>/dev/null; wait
+-	fi
+-fi
+-
+-# Mikrofon (E.2b): Androids Aufnahmeroute audio-recordC (mixer_paths.xml) – reine Auswahl,
+-# der AoC bindet erst beim Öffnen von PCM 8 (EP1 capture); PulseAudio-Quelle „mikrofon“
+-set_c 'EP1 TX Mixer INTERNAL_MIC_TX' 1
+-# Androids Eingabegerät „handset-mic“ (mixer_paths.xml): Raumverarbeitung an, drei
+-# Mikrofone (unten, hinten, oben), Gleichspannungsfilter; „handset-mic-post“: Aufnahme-
+-# pegel 22 dB – wirkt erst im laufenden Stream, der Treiber sendet ihn ab Kernel r301
+-# nach jedem Aufnahmestart erneut (wie Androids -post-Pfad)
+-set_c 'Mic Spatial Module Enable' 1
+-set_c 'BUILDIN MIC ID CAPTURE LIST' 0,1,2,-1
+-set_c 'MIC DC Blocker' 1
+-set_c 'MIC Record Soft Gain (dB)' 22
+-
+-set_c 'L Analog PCM Volume' "$verst"
+-set_c 'R Analog PCM Volume' "$verst"
+-# Spulenstrom des Boost-Wandlers begrenzen wie Androids Pfad „speaker“ (ab Kernel r318; r316 und r317
+-# fielen bei jedem Aufwachen des Verstärkers auf 3,5 A zurück).
+-set_c 'L Boost Peak Current Limit' 1.70A
+-set_c 'R Boost Peak Current Limit' 1.90A
+-
+-echo "oriole-audio: AoC-Audio und Lautsprecher-DSP aktiv ($kal, Verstärkung $verst)."
+diff --git a/device/testing/device-google-oriole/oriole-audio.service b/device/testing/device-google-oriole/oriole-audio.service
+deleted file mode 100644
+index c0d13d3cb6..0000000000
+--- a/device/testing/device-google-oriole/oriole-audio.service
++++ /dev/null
+@@ -1,15 +0,0 @@
+-[Unit]
+-Description=Pixel 6: AoC-Audio und CS35L41-Lautsprecher-DSP hochfahren
+-# Spät starten; das Skript wartet selbst auf die Soundkarte.
+-After=multi-user.target
+-
+-[Service]
+-Type=oneshot
+-ExecStart=/usr/libexec/oriole-audio
+-RemainAfterExit=yes
+-# Start nie blockieren: ein Fehlschlag ist unkritisch (kein Ton).
+-TimeoutStartSec=30
+-SuccessExitStatus=0 1
+-
+-[Install]
+-WantedBy=multi-user.target
+diff --git a/device/testing/gnss-google-oriole/90-oriole-gnss.conf b/device/testing/gnss-google-oriole/90-oriole-gnss.conf
+deleted file mode 100644
+index aab24c438a..0000000000
+--- a/device/testing/gnss-google-oriole/90-oriole-gnss.conf
++++ /dev/null
+@@ -1,4 +0,0 @@
+-# Pixel 6 (lokal, G.3): NMEA der Broadcom-Kette; die Verbindung startet gnss-oriole.service
+-[network-nmea]
+-enable=true
+-nmea-socket=/run/gnss-share.sock
+diff --git a/device/testing/gnss-google-oriole/APKBUILD b/device/testing/gnss-google-oriole/APKBUILD
+deleted file mode 100644
+index 3410cc8cf4..0000000000
+--- a/device/testing/gnss-google-oriole/APKBUILD
++++ /dev/null
+@@ -1,60 +0,0 @@
+-# Lokal und privat: GPS des Pixel 6 – Broadcom-Kette (lhd/gpsd aus dem Stock-Image
+-# Android 17 CP3A.261005.002.A1) in einer bionic-Chroot, gestartet bei Bedarf über
+-# systemd-Socket-Aktivierung (GeoClue). Nicht veröffentlichen.
+-# Quelle der Dateien: tools/gnss-oriole/ und scripts/export-gnss.sh im Pixel6-Repo.
+-pkgname=gnss-google-oriole
+-pkgver=1
+-pkgrel=5
+-pkgdesc="GPS des Pixel 6 (Broadcom-Kette, bei Bedarf, privat)"
+-url="https://developers.google.com/android/images"
+-arch="aarch64"
+-license="proprietary"
+-depends="python3 geoclue ca-certificates"
+-options="!check !strip !archcheck !tracedeps pmb:cross-native"
+-source="
+-	android-gnss-root.tar.gz
+-	dummy.pol
+-	logdw_empfaenger.py
+-	gnss-oriole-start
+-	gnss-oriole-kette
+-	gnss-oriole-lto
+-	gnss-oriole.socket
+-	gnss-oriole.service
+-	gnss-oriole-lto.service
+-	gnss-oriole-lto.timer
+-	90-oriole-gnss.conf
+-	gnss-oriole.tmpfiles
+-"
+-
+-package() {
+-	local l="$pkgdir"/usr/lib/gnss-oriole s="$pkgdir"/usr/lib/systemd/system
+-	mkdir -p "$l"
+-	tar -xzf "$srcdir"/android-gnss-root.tar.gz -C "$l" --no-same-owner
+-	install -Dm644 "$srcdir"/dummy.pol "$l"/dummy.pol
+-	install -Dm644 "$srcdir"/logdw_empfaenger.py "$l"/logdw_empfaenger.py
+-	install -Dm755 "$srcdir"/gnss-oriole-start "$l"/gnss-oriole-start
+-	install -Dm755 "$srcdir"/gnss-oriole-kette "$l"/gnss-oriole-kette
+-	install -Dm755 "$srcdir"/gnss-oriole-lto "$l"/gnss-oriole-lto
+-	for u in gnss-oriole.socket gnss-oriole.service gnss-oriole-lto.service gnss-oriole-lto.timer; do
+-		install -Dm644 "$srcdir"/$u "$s"/$u
+-	done
+-	mkdir -p "$s"/sockets.target.wants "$s"/timers.target.wants
+-	ln -s ../gnss-oriole.socket "$s"/sockets.target.wants/gnss-oriole.socket
+-	ln -s ../gnss-oriole-lto.timer "$s"/timers.target.wants/gnss-oriole-lto.timer
+-	install -Dm644 "$srcdir"/90-oriole-gnss.conf "$pkgdir"/etc/geoclue/conf.d/90-oriole-gnss.conf
+-	install -Dm644 "$srcdir"/gnss-oriole.tmpfiles "$pkgdir"/usr/lib/tmpfiles.d/gnss-oriole.conf
+-}
+-sha512sums="
+-d9f3b0582faeeecba482b26a3cc4d332a17d412a8d293c33d02af4c4d38f3f5c7648eac97ba02444de7359cd65a2cc7f6bb818d6e1701a4f872045e7b977ee43  android-gnss-root.tar.gz
+-345b3b245337cd610d5113ca79038d68a87f5d1a04115f968cca675313b1ff2021748918218c178159b16e523328a2b40abbe3d03cf8fd28c264e4ec7dbd0edb  dummy.pol
+-beab64f8acd36679cf6207452715ad20dc486bdb9de217f74d870461b8b40dfc4e9f86926650d8afb4ed9cda70c710ec737d1095f092b274d0668c2206e4c925  logdw_empfaenger.py
+-69e75fb50986660e1791b648b239d6f5b24df43e50ccf3e7c926e7d52b75821a1b99bfa50192420896c2de38c61a8967a8fc01a6aebe234f353cec7a54e53dff  gnss-oriole-start
+-5489741cceab682e33545a635f1de618ba27131a8a14943fe1eb492b0902a8ae58f53d89d36c343274057c4459c00a99e06e1d5dbedae06b0a24da0e81843cde  gnss-oriole-kette
+-d9709d1f3193025a3d111853ed59c66b4a2f1ce496d09dc239584e91ff52325ded920a430034015199d33d687825cb521b25dc3a9bee0f511c09fd2a6b0e1dd9  gnss-oriole-lto
+-7d8ecaabbc03fdb9c097d8d3801e72ba8571ff9df3356b0af8180d5da197f5075320fb8832831933afd6005b69e1961a7a92f60abbad4747c784f6673c3749e0  gnss-oriole.socket
+-3fd73f5579f1721aff7fdf224e53c3abfc3dad3902de40049a80b900713b4f1b51d1c191fdda8c9c314866690baf958965071505bacb8037f0469b3df2e0226d  gnss-oriole.service
+-d47cd1113233f13d21cc6a639011ef6e11a0edec75d2bed67f3fd049713ed7524ce1ac482ae11062f87d054fc4c4b257e3956515e5382bcfba7ee6af0b8f4c52  gnss-oriole-lto.service
+-78dfd94cc154395aae565018b63498f0ee85b3edb42ac74cb08f0b576f2b5eb0d539fbf55397099b9bcd27b06239f279de097e379a072af96a994be0f576a9d0  gnss-oriole-lto.timer
+-712bd2ebdc7cd91b91b15f4649cc669b9999d34f7a391941fed54a6012711ffaecec2fa3061d2b3463f7d7d80c6bf87b6520de7fea695add3a6226a3ed31f069  90-oriole-gnss.conf
+-97865309d92cd19eca64dfdbeba9c78afc1b6d602fe1fe2b1dc1a8e4426d9d47effe4a6b7b3ff0fcf9ec6fa03e4934563a5106159cc2bc634efa853125ffc7b2  gnss-oriole.tmpfiles
+-"
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole-kette b/device/testing/gnss-google-oriole/gnss-oriole-kette
+deleted file mode 100755
+index 11ef8f6db3..0000000000
+--- a/device/testing/gnss-google-oriole/gnss-oriole-kette
++++ /dev/null
+@@ -1,86 +0,0 @@
+-#!/bin/sh
+-# gnss-oriole-kette – läuft per unshare -m im eigenen Mount-Namespace:
+-# Aufruf: gnss-oriole-kette <chroot> <datenverz> <bereit-datei> <gps.xml in der chroot> "<breite länge genauigkeit>"
+-# Bindet /dev, /proc, /sys, selinuxfs und das Datenverzeichnis ein, startet
+-# vndservicemanager, fake-sensorservice, lhd (wartet ≤ 20 s auf „bereit“), scd (SUPL), gpsd und
+-# gnss-bridge. SIGTERM → Bridge per SIGINT (stop/cleanup), dann Rest, Code 0.
+-# Stirbt ein Teil → Rest stoppen, Code 1; lhd nicht bereit → Code 2.
+-R=$1 D=$2 B=$3 XML=$4 POS=$5
+-mount --bind /dev "$R/dev" && mount -t proc proc "$R/proc" && mount --bind /sys "$R/sys" &&
+-	mount -t selinuxfs selinuxfs "$R/sys/fs/selinux" && mount --bind "$D" "$R/data/vendor/gps" || exit 9
+-# SUPL: Namensauflösung für scd (hosts vom Startskript, bionic ohne netd) und
+-# CA-Liste = Broadcom-gps.cer + System-CAs (supl.google.com endet bei GlobalSign)
+-if [ "${GNSS_SUPL:-}" != aus ]; then
+-	cat "$R/vendor/etc/gnss/gps.cer" /etc/ssl/certs/ca-certificates.crt > /run/gnss-oriole/supl-ca.pem &&
+-		mount --bind /run/gnss-oriole/supl-ca.pem "$R/vendor/etc/gnss/supl-ca.pem" &&
+-		mount --bind /run/gnss-oriole/hosts "$R/system/etc/hosts" ||
+-		echo "gnss-oriole: SUPL-Dateien nicht eingebunden" >&2
+-fi
+-
+-# exec: mit & wird c zur Subshell, die SIGINT ignoriert – erst exec macht $! zur PID
+-# des Programms selbst (sonst erreicht SIGINT gnss-bridge nie, kein stop/cleanup)
+-c() { exec chroot "$R" "$@"; }
+-PIDS=
+-BRIDGE=
+-
+-aufraeumen() {
+-	if [ -n "$BRIDGE" ] && kill -0 $BRIDGE 2>/dev/null; then
+-		kill -INT $BRIDGE
+-		i=0
+-		while kill -0 $BRIDGE 2>/dev/null && [ $i -lt 40 ]; do sleep 0.25; i=$((i + 1)); done
+-	fi
+-	kill -TERM $BRIDGE $PIDS 2>/dev/null
+-	sleep 1
+-	kill -KILL $BRIDGE $PIDS 2>/dev/null
+-	wait
+-}
+-trap 'aufraeumen; exit 0' TERM INT
+-
+-rm -f "$D/nmea_out"
+-mkfifo -m 600 "$D/nmea_out"
+-cat "$D/nmea_out" > /dev/null &
+-PIDS="$PIDS $!"
+-c /vendor/bin/vndservicemanager /dev/vndbinder &
+-PIDS="$PIDS $!"
+-sleep 1
+-c /vendor/bin/fake-sensorservice &
+-PIDS="$PIDS $!"
+-c /vendor/bin/hw/lhd /vendor/etc/gnss/lhd.conf &
+-PIDS="$PIDS $!"
+-i=0
+-while [ ! -e "$B" ]; do
+-	i=$((i + 1))
+-	if [ $i -gt 80 ]; then
+-		echo "gnss-oriole: lhd nach 20 s nicht bereit" >&2
+-		aufraeumen
+-		exit 2
+-	fi
+-	sleep 0.25
+-done
+-if [ "${GNSS_SUPL:-}" != aus ]; then
+-	# scd baut im Auftrag von gpsd die TLS-Verbindung zum SUPL-Server auf
+-	ANDROID_DNS_MODE=local
+-	export ANDROID_DNS_MODE
+-	c /vendor/bin/hw/scd /vendor/etc/gnss/scd.conf &
+-	PIDS="$PIDS $!"
+-fi
+-c /vendor/bin/preload-exec /vendor/lib64/libgnss-shim.so /vendor/bin/hw/gpsd -c "$XML" &
+-PIDS="$PIDS $!"
+-sleep 3
+-# $POS absichtlich ohne Anführungszeichen: leer = keine Position, sonst drei Argumente
+-c /vendor/bin/gnss-bridge /data/vendor/gps/nmea.sock 1000 $POS &
+-BRIDGE=$!
+-
+-while kill -0 $BRIDGE 2>/dev/null; do
+-	for p in $PIDS; do
+-		if ! kill -0 $p 2>/dev/null; then
+-			echo "gnss-oriole: Prozess $p der Kette beendet" >&2
+-			aufraeumen
+-			exit 1
+-		fi
+-	done
+-	sleep 1
+-done
+-echo "gnss-oriole: gnss-bridge beendet" >&2
+-aufraeumen
+-exit 1
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole-lto b/device/testing/gnss-google-oriole/gnss-oriole-lto
+deleted file mode 100755
+index 24ece7a338..0000000000
+--- a/device/testing/gnss-google-oriole/gnss-oriole-lto
++++ /dev/null
+@@ -1,48 +0,0 @@
+-#!/bin/sh
+-# gnss-oriole-lto – lädt die Broadcom-LTO-Datei (Bahnvorhersage, 4 Tage gültig).
+-# Nur über HTTPS mit Zertifikatsprüfung (python3/ssl, ca-certificates): die Datei
+-# geht an den root-gpsd (proprietärer Parser); busybox-wget prüft keine Zertifikate.
+-#
+-# S.2.3 (r5) wie Androids GnssLocationProvider.handleDownloadPsdsData: der Download läuft
+-# unter einer Schlafsperre (Wakelock-Ersatz, logind „sleep“/block; der Einschlafdienst
+-# wartet sie ab), höchstens 60 s (DOWNLOAD_PSDS_DATA_TIMEOUT_MS). Nach dem Aufwachen aus
+-# deep ist das Netz oft noch nicht bereit (DHCP neu, DNS „Try again“) – innerhalb der 60 s
+-# erneut versuchen. Scheitert es, wiederholt systemd den Dienst ohne Sperre nach 5 min,
+-# mit doppeltem Abstand bis 4 h (mPsdsBackOff, gnss-oriole-lto.service).
+-if [ -z "$GNSS_ORIOLE_LTO_SPERRE" ]; then
+-	export GNSS_ORIOLE_LTO_SPERRE=1
+-	exec systemd-inhibit --what=sleep --mode=block --who=gnss-oriole-lto \
+-		--why="GPS: LTO-Bahndaten laden" timeout 60 "$0" "$@"
+-fi
+-D=${GNSS_ORIOLE_DATEN:-/var/lib/gnss-oriole}
+-URL=https://gllto2.glpals.com/4day/v5/latest/lto2.dat
+-rm -f "$D/lto2.dat.neu"
+-python3 - "$URL" "$D/lto2.dat.neu" <<'PY' || { rm -f "$D/lto2.dat.neu"; echo "gnss-oriole-lto: Download fehlgeschlagen" >&2; exit 1; }
+-import shutil, ssl, sys, time, urllib.error, urllib.request
+-# Der Server lehnt den Python-Standard-User-Agent ab (403)
+-anfrage = urllib.request.Request(sys.argv[1], headers={'User-Agent': 'gnss-oriole-lto/1'})
+-ende = time.monotonic() + 55	# innerhalb der 60 s von timeout(1)
+-while True:
+-    try:
+-        with urllib.request.urlopen(anfrage, context=ssl.create_default_context(),
+-                                    timeout=max(5, ende - time.monotonic())) as r, \
+-                open(sys.argv[2], 'wb') as f:
+-            shutil.copyfileobj(r, f)
+-        break
+-    except urllib.error.HTTPError as fehler:
+-        sys.exit('gnss-oriole-lto: %s' % fehler)	# Server antwortet: kein Netzproblem
+-    except Exception as fehler:
+-        # Netz (noch) nicht bereit: Namensauflösung, Verbindung, Zeitüberschreitung
+-        if time.monotonic() + 3 > ende:
+-            sys.exit('gnss-oriole-lto: %s' % fehler)
+-        print('gnss-oriole-lto: %s, neuer Versuch in 3 s' % fehler, file=sys.stderr)
+-        time.sleep(3)
+-PY
+-GR=$(stat -c %s "$D/lto2.dat.neu")
+-if [ "$GR" -le 50000 ]; then
+-	rm -f "$D/lto2.dat.neu"
+-	echo "gnss-oriole-lto: Datei zu klein ($GR Byte)" >&2
+-	exit 1
+-fi
+-mv "$D/lto2.dat.neu" "$D/lto2.dat"
+-echo "gnss-oriole-lto: lto2.dat aktualisiert ($GR Byte)"
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole-lto.service b/device/testing/gnss-google-oriole/gnss-oriole-lto.service
+deleted file mode 100644
+index ffa7fe3ef9..0000000000
+--- a/device/testing/gnss-google-oriole/gnss-oriole-lto.service
++++ /dev/null
+@@ -1,17 +0,0 @@
+-[Unit]
+-Description=GPS: LTO-Bahndaten laden
+-Wants=network-online.target
+-After=network-online.target
+-# Wiederholungen nicht begrenzen (Androids PSDS-Backoff kennt kein Ende)
+-StartLimitIntervalSec=0
+-
+-[Service]
+-Type=oneshot
+-ExecStart=/usr/lib/gnss-oriole/gnss-oriole-lto
+-# S.2.3 (r5) wie Androids mPsdsBackOff (ExponentialBackOff 5 min … 4 h): nach einem Fehlschlag
+-# neuer Versuch nach 5 min, Abstand etwa verdoppelt bis 4 h. Die Zeit läuft wie bei Androids
+-# Handler.postDelayed nur im Wachzustand (CLOCK_MONOTONIC), weckt also nicht.
+-Restart=on-failure
+-RestartSec=5min
+-RestartSteps=6
+-RestartMaxDelaySec=4h
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole-lto.timer b/device/testing/gnss-google-oriole/gnss-oriole-lto.timer
+deleted file mode 100644
+index ca4d341f2c..0000000000
+--- a/device/testing/gnss-google-oriole/gnss-oriole-lto.timer
++++ /dev/null
+@@ -1,11 +0,0 @@
+-[Unit]
+-Description=GPS: LTO-Bahndaten täglich laden
+-
+-[Timer]
+-OnCalendar=daily
+-OnBootSec=5min
+-Persistent=true
+-RandomizedDelaySec=1h
+-
+-[Install]
+-WantedBy=timers.target
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole-start b/device/testing/gnss-google-oriole/gnss-oriole-start
+deleted file mode 100755
+index 7f5d61433d..0000000000
+--- a/device/testing/gnss-google-oriole/gnss-oriole-start
++++ /dev/null
+@@ -1,81 +0,0 @@
+-#!/bin/sh
+-# gnss-oriole-start – Pixel 6 (lokal, G.3): Hauptprozess von gnss-oriole.service.
+-# Lädt die SELinux-Dummy-Richtlinie, startet den Empfänger (übernimmt den Socket
+-# von systemd über LISTEN_FDS) und die Android-Kette im eigenen Mount-Namespace.
+-# Endet der Empfänger (Leerlauf) → Kette stoppen, Code 0; endet die Kette → Fehler.
+-L=/usr/lib/gnss-oriole
+-D=/var/lib/gnss-oriole
+-B=/run/gnss-oriole/lhd-bereit
+-XML=/vendor/etc/gnss/gps.xml
+-ERSATZ_POSITION=
+-[ -r /etc/gnss-oriole.conf ] && . /etc/gnss-oriole.conf
+-
+-# Schnelle Fehler: kurz warten, sonst startet die wartende GeoClue-Verbindung den Dienst
+-# sofort neu, und nach 5 Starts in 10 s legt systemd den Socket bis zum Neustart still
+-fehler() { echo "gnss-oriole: $1" >&2; sleep 5; exit 1; }
+-mountpoint -q /sys/fs/selinux || mount -t selinuxfs selinuxfs /sys/fs/selinux || fehler "selinuxfs nicht eingehängt"
+-[ "$(cat /sys/fs/selinux/deny_unknown)" = 0 ] || cat $L/dummy.pol > /sys/fs/selinux/load || fehler "SELinux-Richtlinie nicht geladen"
+-
+-POS=
+-if [ -r $D/letzte-position ] && read BR LA < $D/letzte-position && [ -n "$LA" ]; then
+-	POS="$BR $LA 50000"
+-elif [ -n "$ERSATZ_POSITION" ]; then
+-	POS=$ERSATZ_POSITION
+-fi
+-
+-rm -f $B
+-# SUPL: supl.google.com hier auflösen (bionic in der Chroot hat kein netd);
+-# ohne Netz bleibt nur localhost → gpsd fällt von selbst auf STANDALONE zurück
+-H=/run/gnss-oriole/hosts
+-echo "127.0.0.1 localhost" > $H
+-if [ "${GNSS_SUPL:-}" != aus ]; then
+-	IP=$(timeout 3 getent ahostsv4 supl.google.com 2>/dev/null | awk 'NR == 1 { print $1 }')
+-	if [ -n "$IP" ]; then
+-		echo "$IP supl.google.com" >> $H
+-	else
+-		echo "gnss-oriole: supl.google.com nicht auflösbar, ohne SUPL-Server"
+-	fi
+-fi
+-if [ "${GNSS_LOG:-}" = voll ]; then
+-	XML=/vendor/etc/gnss/gps-diagnose.xml
+-	mkdir -p $D/log
+-	python3 $L/logdw_empfaenger.py /dev/socket/logdw /run/gnss-share.sock \
+-		--position $D/letzte-position --bereit $B > $D/log/logcat-$(date +%Y%m%d-%H%M%S).txt 2>&1 &
+-else
+-	python3 $L/logdw_empfaenger.py /dev/socket/logdw /run/gnss-share.sock \
+-		--position $D/letzte-position --bereit $B &
+-fi
+-EMPF=$!
+-unset LISTEN_FDS LISTEN_PID LISTEN_FDNAMES
+-i=0
+-while [ ! -S /dev/socket/logdw ] && [ $i -lt 20 ]; do sleep 0.25; i=$((i + 1)); done
+-
+-unshare -m $L/gnss-oriole-kette $L/root $D $B "$XML" "$POS" 3>&- &
+-KETTE=$!
+-echo "gnss-oriole: Kette gestartet (Position: ${POS:-keine})"
+-
+-stopp() {
+-	kill -TERM $KETTE 2>/dev/null
+-	wait $KETTE
+-	kill -TERM $EMPF 2>/dev/null
+-	wait $EMPF
+-}
+-trap 'stopp; exit 0' TERM INT
+-
+-while kill -0 $EMPF 2>/dev/null && kill -0 $KETTE 2>/dev/null; do sleep 1; done
+-if kill -0 $KETTE 2>/dev/null; then
+-	wait $EMPF
+-	RC=$?
+-	echo "gnss-oriole: Leerlauf (Empfänger $RC), Kette wird gestoppt"
+-	kill -TERM $KETTE
+-	wait $KETTE
+-	exit $RC
+-fi
+-wait $KETTE
+-RC=$?
+-echo "gnss-oriole: Kette beendet mit $RC" >&2
+-kill -TERM $EMPF 2>/dev/null
+-wait $EMPF
+-sleep 5
+-[ $RC = 0 ] && exit 1
+-exit $RC
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole.service b/device/testing/gnss-google-oriole/gnss-oriole.service
+deleted file mode 100644
+index d3c1ee160b..0000000000
+--- a/device/testing/gnss-google-oriole/gnss-oriole.service
++++ /dev/null
+@@ -1,11 +0,0 @@
+-[Unit]
+-Description=GPS (Broadcom-Kette in der Android-Chroot)
+-Requires=gnss-oriole.socket
+-After=gnss-oriole.socket
+-
+-[Service]
+-Type=simple
+-ExecStart=/usr/lib/gnss-oriole/gnss-oriole-start
+-RuntimeDirectory=gnss-oriole
+-KillMode=mixed
+-TimeoutStopSec=15
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole.socket b/device/testing/gnss-google-oriole/gnss-oriole.socket
+deleted file mode 100644
+index 2d658f8836..0000000000
+--- a/device/testing/gnss-google-oriole/gnss-oriole.socket
++++ /dev/null
+@@ -1,12 +0,0 @@
+-[Unit]
+-Description=GPS (Broadcom-Kette) bei Bedarf – NMEA-Socket für GeoClue
+-
+-[Socket]
+-ListenStream=/run/gnss-share.sock
+-# Nur GeoClue (prüft die App-Berechtigung) und root lesen die Position
+-SocketMode=0660
+-SocketGroup=geoclue
+-Accept=no
+-
+-[Install]
+-WantedBy=sockets.target
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole.tmpfiles b/device/testing/gnss-google-oriole/gnss-oriole.tmpfiles
+deleted file mode 100644
+index 02837b1b77..0000000000
+--- a/device/testing/gnss-google-oriole/gnss-oriole.tmpfiles
++++ /dev/null
+@@ -1 +0,0 @@
+-d /var/lib/gnss-oriole 0700 root root -
+diff --git a/device/testing/gnss-google-oriole/logdw_empfaenger.py b/device/testing/gnss-google-oriole/logdw_empfaenger.py
+deleted file mode 100755
+index d150ef8749..0000000000
+--- a/device/testing/gnss-google-oriole/logdw_empfaenger.py
++++ /dev/null
+@@ -1,219 +0,0 @@
+-#!/usr/bin/env python3
+-# logdw_empfaenger.py – Pixel 6 (postmarketOS, lokal, G.3)
+-# Ersatz für Androids logd-Schreibsocket: nimmt liblog-Datagramme der Broadcom-
+-# GNSS-Kette an /dev/socket/logdw an und
+-#  - verteilt NMEA-Sätze aus gpsd-Meldungen („GL_NMEA[0][$GPGGA,…“) an alle Clients
+-#    eines Unix-Sockets (GeoClue „nmea-socket“); den lauschenden Socket übergibt
+-#    systemd (LISTEN_FDS=1, fd 3), sonst wird er selbst angelegt,
+-#  - beendet sich mit Code 0, wenn --leerlauf Sekunden lang kein Client verbunden ist,
+-#  - schreibt die letzte Position (GGA mit Fix) höchstens einmal pro Minute,
+-#  - legt die Bereit-Datei an, sobald lhd „OnLhReady“ meldet,
+-#  - gibt nur Fehler (E/F) aus, mit GNSS_LOG=voll alles.
+-# Datagramm (liblog logd_writer): 11 Byte Kopf (id u8, tid u16, sec u32, nsec u32),
+-# Priorität u8, Tag\0, Text\0; binäre Ereignisse (id 2) werden übersprungen.
+-import argparse, os, re, socket, struct, sys, threading, time
+-
+-NMEA_RE = re.compile(r'GL_NMEA\[\d\]\[(\$G[A-Z]{4},[^\]\s]*)')
+-PRIO = {2: 'V', 3: 'D', 4: 'I', 5: 'W', 6: 'E', 7: 'F'}
+-SD_LISTEN_FDS_START = 3
+-
+-
+-def zerlege(d):
+-    """liblog-Datagramm → (tid, sec, nsec, prio, tag, text) oder None."""
+-    if len(d) < 13:
+-        return None
+-    lid, tid, sec, nsec = struct.unpack_from('<BHII', d, 0)
+-    if lid == 2:
+-        return None
+-    teile = d[12:].split(b'\0')
+-    tag = teile[0].decode(errors='replace')
+-    text = teile[1].decode(errors='replace') if len(teile) > 1 else ''
+-    return tid, sec, nsec, d[11], tag, text
+-
+-
+-def nmea_aus(tag, text):
+-    """NMEA-Satz aus einer gpsd-Meldung oder None."""
+-    if tag != 'gpsd':
+-        return None
+-    m = NMEA_RE.search(text)
+-    return m.group(1) if m else None
+-
+-
+-def gga_position(satz):
+-    """GGA mit Fix (Qualität ≥ 1) → (breite, länge) in Grad, sonst None."""
+-    f = satz.split(',')
+-    if len(f) < 7 or not f[0].endswith('GGA'):
+-        return None
+-    try:
+-        if int(f[6] or 0) < 1:
+-            return None
+-        b = int(f[2][:2]) + float(f[2][2:]) / 60
+-        l = int(f[4][:3]) + float(f[4][3:]) / 60
+-    except ValueError:
+-        return None
+-    if f[3] == 'S':
+-        b = -b
+-    if f[5] == 'W':
+-        l = -l
+-    return b, l
+-
+-
+-class PositionsSpeicher:
+-    """Letzte Position für den nächsten Start (inject_location)."""
+-
+-    def __init__(self, pfad, abstand=60.0, uhr=time.monotonic):
+-        self.pfad, self.abstand, self.uhr = pfad, abstand, uhr
+-        self.zuletzt = None
+-
+-    def melde(self, satz):
+-        """Schreibt die Position aus satz bei Fix und erreichtem Abstand; True = geschrieben."""
+-        pos = gga_position(satz)
+-        if pos is None or not self.pfad:
+-            return False
+-        jetzt = self.uhr()
+-        if self.zuletzt is not None and jetzt - self.zuletzt < self.abstand:
+-            return False
+-        tmp = self.pfad + '.neu'
+-        try:
+-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+-            with os.fdopen(fd, 'w') as f:
+-                f.write('%.6f %.6f\n' % pos)
+-            os.replace(tmp, self.pfad)
+-        except OSError as fehler:
+-            print('logdw-empfaenger: Position nicht gespeichert: %s' % fehler, file=sys.stderr, flush=True)
+-            return False
+-        self.zuletzt = jetzt
+-        return True
+-
+-
+-class Verteiler:
+-    """Clients am NMEA-Socket; misst, wie lange keiner verbunden ist."""
+-
+-    def __init__(self, uhr=time.monotonic):
+-        self.uhr = uhr
+-        self.clients = []
+-        self.lock = threading.Lock()
+-        self.leer_seit = uhr()
+-
+-    def neu(self, c):
+-        with self.lock:
+-            self.clients.append(c)
+-
+-    def weg(self, c):
+-        with self.lock:
+-            if c in self.clients:
+-                self.clients.remove(c)
+-                if not self.clients:
+-                    self.leer_seit = self.uhr()
+-        try:
+-            c.close()
+-        except OSError:
+-            pass
+-
+-    def sende(self, satz):
+-        """An alle Clients, ohne zu blockieren; wer nicht liest, verpasst den Satz."""
+-        daten = (satz + '\r\n').encode()
+-        with self.lock:
+-            liste = self.clients[:]
+-        for c in liste:
+-            try:
+-                c.send(daten, socket.MSG_DONTWAIT)
+-            except BlockingIOError:
+-                pass
+-            except OSError:
+-                self.weg(c)
+-
+-    def leerlauf(self):
+-        """Sekunden ohne Client (0, solange einer verbunden ist)."""
+-        with self.lock:
+-            return 0.0 if self.clients else self.uhr() - self.leer_seit
+-
+-
+-def beobachte(v, c):
+-    """Trennung erkennen: GeoClue schickt nichts, recv liefert erst beim Schließen b''."""
+-    try:
+-        while c.recv(256):
+-            pass
+-    except OSError:
+-        pass
+-    v.weg(c)
+-
+-
+-def annehmen(v, srv):
+-    while True:
+-        c, _ = srv.accept()
+-        v.neu(c)
+-        threading.Thread(target=beobachte, args=(v, c), daemon=True).start()
+-
+-
+-def lausch_socket(pfad):
+-    """Lauschender NMEA-Socket: von systemd (fd 3) oder selbst angelegt."""
+-    if os.environ.pop('LISTEN_FDS', None) == '1':
+-        os.environ.pop('LISTEN_PID', None)
+-        return socket.socket(fileno=SD_LISTEN_FDS_START)
+-    try:
+-        os.unlink(pfad)
+-    except FileNotFoundError:
+-        pass
+-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+-    s.bind(pfad)
+-    os.chmod(pfad, 0o666)
+-    s.listen(4)
+-    return s
+-
+-
+-def logdw_socket(pfad):
+-    os.makedirs(os.path.dirname(pfad), exist_ok=True)
+-    try:
+-        os.unlink(pfad)
+-    except FileNotFoundError:
+-        pass
+-    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+-    s.bind(pfad)
+-    os.chmod(pfad, 0o600)   # nur die Kette (root) schreibt; sonst ließe sich NMEA fälschen
+-    s.settimeout(1.0)
+-    return s
+-
+-
+-def verarbeite(datagramm, v, speicher, bereit, voll, aus=sys.stdout):
+-    z = zerlege(datagramm)
+-    if z is None:
+-        return
+-    tid, sec, nsec, prio, tag, text = z
+-    satz = nmea_aus(tag, text)
+-    if satz:
+-        v.sende(satz)
+-        speicher.melde(satz)
+-    if bereit and tag == 'lhd' and 'OnLhReady' in text and not os.path.exists(bereit):
+-        open(bereit, 'w').close()
+-    if voll or prio >= 6:
+-        zeit = time.strftime('%H:%M:%S', time.localtime(sec))
+-        for t in text.rstrip('\n').split('\n'):
+-            print(f'{zeit}.{nsec // 1000000:03d} {tid:5d} {PRIO.get(prio, prio)} {tag}: {t}', file=aus, flush=True)
+-
+-
+-def main(argv=None):
+-    a = argparse.ArgumentParser(description='logd-Ersatz und NMEA-Verteiler für die Broadcom-GNSS-Kette')
+-    a.add_argument('logdw')
+-    a.add_argument('nmea')
+-    a.add_argument('--position')
+-    a.add_argument('--bereit')
+-    a.add_argument('--leerlauf', type=float, default=60.0)
+-    o = a.parse_args(argv)
+-    voll = os.environ.get('GNSS_LOG') == 'voll'
+-    v = Verteiler()
+-    speicher = PositionsSpeicher(o.position)
+-    srv = lausch_socket(o.nmea)
+-    threading.Thread(target=annehmen, args=(v, srv), daemon=True).start()
+-    s = logdw_socket(o.logdw)
+-    while v.leerlauf() < o.leerlauf:
+-        try:
+-            d = s.recv(65536)
+-        except socket.timeout:
+-            continue
+-        verarbeite(d, v, speicher, o.bereit, voll)
+-    return 0
+-
+-
+-if __name__ == '__main__':
+-    sys.exit(main())
+diff --git a/device/testing/klang-google-oriole/APKBUILD b/device/testing/klang-google-oriole/APKBUILD
+deleted file mode 100644
+index bd49ae3c0e..0000000000
+--- a/device/testing/klang-google-oriole/APKBUILD
++++ /dev/null
+@@ -1,39 +0,0 @@
+-# Lokal und privat: Androids Klangabstimmung „Waves MaxxAudio“ für den Lautsprecher des Pixel 6. Enthält Bibliotheken und
+-# Abstimmung aus dem Stock-Image 17 CP3A.261005.002.A1 (/vendor). Nicht veröffentlichen.
+-# Dazu die Sprachabstimmung (Fortemedia) für Gespräche.
+-# Quelle: tools/audio/waves/, tools/audio/sprache/ und scripts/export-klang.sh im Pixel6-Repo.
+-pkgname=klang-google-oriole
+-pkgver=1
+-pkgrel=3
+-pkgdesc="Klangabstimmung des Lautsprechers wie unter Android, Pixel 6 (privat)"
+-url="https://developers.google.com/android/images"
+-arch="aarch64"
+-license="proprietary"
+-depends="python3 setpriv pulseaudio-utils"
+-options="!check !strip !archcheck !tracedeps pmb:cross-native"
+-source="
+-	android-klang-root.tar.gz
+-	sprache.tar.gz
+-	sprache.py
+-	oriole-klang
+-	oriole-klang.service
+-"
+-
+-package() {
+-	local l="$pkgdir"/usr/lib/oriole/klang s="$pkgdir"/usr/lib/systemd/system
+-	mkdir -p "$l" "$s"/multi-user.target.wants
+-	tar -xzf "$srcdir"/android-klang-root.tar.gz -C "$l" --no-same-owner
+-	tar -xzf "$srcdir"/sprache.tar.gz -C "$l" --no-same-owner
+-	install -Dm644 "$srcdir"/sprache.py "$l"/sprache.py
+-	install -Dm755 "$srcdir"/oriole-klang "$l"/oriole-klang
+-	install -Dm644 "$srcdir"/oriole-klang.service "$s"/oriole-klang.service
+-	ln -s ../oriole-klang.service "$s"/multi-user.target.wants/oriole-klang.service
+-}
+-
+-sha512sums="
+-7412ceaf5f418493606a084a1d96d6bc1159dfbc1727db71f3631d01b109e866e1979d55cf721ba4123480ad264f317bdff931c76f5a3bdab962eaa6f6067645  android-klang-root.tar.gz
+-3b03dd74fdce2d8f2dc921cc1f8fbb2da5e0b3d51273104c4df3f807dd48c25389673e221d447aee41a760bff315670ac44f2ba3224d0d7364a68f4f80c552e4  sprache.tar.gz
+-3382565b1ee29e4d00bf5f6c63a67bfbcd45b73441aee5fcad500921c4d0951636997f79ba8520bc48b0ad339f4be1f8643f6d9ed4f0f18fae5788ef64d33b46  sprache.py
+-4d9c88a4a1b7968ecf6919a3adcde70e272c5848643670d1e9de29041080d257c8a6a990e22e071e9ae3146a687084290fc379848782c0a4627aa982cafbfa72  oriole-klang
+-d7341e0d1f760479b5ff87fd7139b308481c13851211736b02ce2695d49f9084e92b756c70d8011600358cf8bae014bdd1a4ca0438549c35dc83750256833cfc  oriole-klang.service
+-"
+diff --git a/device/testing/klang-google-oriole/oriole-klang b/device/testing/klang-google-oriole/oriole-klang
+deleted file mode 100755
+index 8d9c99a120..0000000000
+--- a/device/testing/klang-google-oriole/oriole-klang
++++ /dev/null
+@@ -1,300 +0,0 @@
+-#!/usr/bin/python3
+-# SPDX-License-Identifier: GPL-3.0-or-later
+-"""oriole-klang: Androids Klangabstimmung „Waves MaxxAudio“ für den Lautsprecher (Pixel 6, als root).
+-
+-  oriole-klang dienst          bei jedem Öffnen eines Wiedergabekanals senden (oriole-klang.service)
+-  oriole-klang einmal [LAUTSTÄRKE [DREHUNG [GERÄT [MODUS [bypass]]]]]
+-
+-Das Waves-Modul läuft in der Firmware des AoC (Block 16 = Lautsprecher, Komponente 2), tut aber ohne Koeffizienten
+-nichts und vergisst sie, sobald der Kanal schließt. Unter Android rechnet audio_waves_aoc.so sie aus waves_preset.mps
+-und sendet bei jedem Einschalten des Lautsprechers und jeder Lautstärkeänderung. Hier rechnet dieselbe Bibliothek in einer
+-kleinen bionic-Umgebung (waves.c), gesendet wird von dieser Datei. Protokoll: aoc_tuning_set_get_bulk_data (Android-HAL)
+-und aoc-interface-gs101.h. Beschreibung: docs/e/2026-12-17-lautsprecher-waves.md
+-"""
+-import ctypes
+-import glob
+-import os
+-import select
+-import socket
+-import struct
+-import subprocess
+-import sys
+-import threading
+-import time
+-
+-sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+-from sprache import steuerkanal  # noqa: E402
+-
+-WURZEL = os.environ.get("KLANG_WURZEL", "/usr/lib/oriole/klang/root")
+-SENKE = "alsa_output.platform-sound-aoc.lautsprecher"
+-MUSIK, GESPRAECH = "pcmC0D0p", "pcmC0D4p"	# PulseAudio; Sprachkanal EP5 (gespraech.py)
+-HOERER, LAUTSPRECHER = 1, 2			# Ausgabegerät wie Android (AUDIO_DEVICE_OUT_*)
+-RING = 0x4000
+-IN_CLOSE, IN_OPEN = 0x18, 0x20
+-NIEMAND = 65534
+-
+-
+-def rechnen(lautstaerke, drehung, geraet, modus, *rest):
+-	def einsperren():
+-		os.chroot(WURZEL)
+-		os.chdir("/")
+-		os.setgroups([])
+-		os.setresgid(NIEMAND, NIEMAND, NIEMAND)
+-		os.setresuid(NIEMAND, NIEMAND, NIEMAND)
+-	r = subprocess.run(["/waves", "%.4f" % lautstaerke, str(drehung), str(geraet), str(modus), *rest],
+-			   stdin=subprocess.DEVNULL, capture_output=True, timeout=10, preexec_fn=einsperren, env={})
+-	if r.returncode or not 0 < len(r.stdout) <= RING:
+-		raise OSError("waves: rc=%d, %d Byte: %s" % (r.returncode, len(r.stdout), r.stderr.decode(errors="replace")[-200:]))
+-	return r.stdout
+-
+-
+-def senden(daten, zaehler=[0]):
+-	"""CMD_AUDIO_OUTPUT_SET_GET_PARAM_BULK: Daten in den Ring, Befehl an den Steuerkanal, Status abwarten"""
+-	kanal = {}
+-	try:
+-		kanal["output_tuning"] = steuerkanal()
+-		for n, m in (("bulk_tx", os.O_WRONLY), ("bulk_rx", os.O_RDONLY)):
+-			kanal[n] = os.open("/dev/acd-audio_" + n, m | os.O_NONBLOCK | os.O_CLOEXEC)
+-		steuer = kanal["output_tuning"]
+-		for fd in (steuer, kanal["bulk_rx"]):		# alte Antworten verwerfen wie der HAL
+-			try:
+-				while os.read(fd, RING):
+-					pass
+-			except BlockingIOError:
+-				pass
+-		if os.write(kanal["bulk_tx"], daten.ljust(RING, b"\0")) != RING:
+-			raise OSError("Ring nimmt die Daten nicht an")
+-		zaehler[0] = (zaehler[0] + 1) & 0xff
+-		os.write(steuer, struct.pack("<BBHHhBBHHIIHH", 0, zaehler[0], 26, 0xd5, 0, 16, 2, 0, 0, 0, 0, len(daten), 0))
+-		ende = time.monotonic() + 2
+-		while (rest := ende - time.monotonic()) > 0:
+-			if select.select([steuer], [], [], rest)[0]:
+-				a = os.read(steuer, RING)
+-				if len(a) >= 8 and struct.unpack_from("<H", a, 4)[0] == 0xd5:
+-					status = struct.unpack_from("<h", a, 6)[0]
+-					if status:
+-						raise OSError("AoC lehnt ab: Status %d" % status)
+-					return
+-		raise OSError("AoC antwortet nicht")
+-	finally:
+-		for fd in kanal.values():
+-			os.close(fd)
+-
+-
+-class Lautstaerke(threading.Thread):
+-	"""Reglerstand von PulseAudio als Verstärkung 0..1 (Android gibt Waves die Lautstärke des lautesten Streams)"""
+-
+-	def __init__(self, geaendert):
+-		super().__init__(daemon=True)
+-		self.geaendert, self.wert, self.uid, self.abo = geaendert, 1.0, None, None
+-		self.neu = threading.Event()
+-
+-	def pactl(self, *a, **kw):
+-		return subprocess.Popen(["setpriv", "--reuid=%d" % self.uid, "--regid=%d" % self.uid, "--clear-groups", "pactl",
+-					 "--server=unix:/run/user/%d/pulse/native" % self.uid, *a], stdin=subprocess.DEVNULL,
+-					stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+-					env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"}, **kw)
+-
+-	@staticmethod
+-	def aktiver_nutzer():
+-		def lc(*a):
+-			return subprocess.run(["loginctl", *a, "--value"], capture_output=True, text=True).stdout.strip()
+-		s = lc("show-seat", "seat0", "-p", "ActiveSession")
+-		u = lc("show-session", s, "-p", "User") if s else ""
+-		return int(u) if u.isdigit() and glob.glob("/run/user/%s/pulse/native" % u) else None
+-
+-	def pruefen(self):
+-		"""nach einem Kanal-Öffnen: Gehört PulseAudio inzwischen jemand anderem (Anmeldebildschirm → Sitzung)?"""
+-		self.neu.set()
+-
+-	def lesen(self):
+-		for z in self.pactl("get-sink-volume", SENKE).communicate()[0].splitlines():
+-			if " / " in z and z.lstrip().startswith("Volume:"):
+-				# „front-left: 65536 / 100% / 0.00 dB, …“: lautester Kanal; über 100 % wie 100 %
+-				db = [t.rsplit("/", 1)[-1].replace("dB", "").strip() for t in z.split(",")]
+-				return min(1.0, max(10 ** (float(d) / 20) if d != "-inf" else 0.0 for d in db))
+-		return None
+-
+-	def aktualisieren(self):
+-		w = self.lesen()
+-		if w is not None and abs(w - self.wert) > 0.0005:
+-			self.wert = w
+-			self.geaendert()
+-
+-	def waechter(self):
+-		while True:
+-			self.neu.wait()
+-			self.neu.clear()
+-			u = self.aktiver_nutzer()
+-			if u != self.uid or self.abo is None:
+-				self.uid = u
+-				if self.abo:
+-					self.abo.terminate()
+-				else:
+-					self.los.set()
+-
+-	def run(self):
+-		self.los = threading.Event()
+-		threading.Thread(target=self.waechter, daemon=True).start()
+-		self.neu.set()
+-		while True:
+-			self.los.clear()
+-			if self.uid is None:
+-				self.los.wait()		# der nächste geöffnete Kanal stößt die Suche wieder an
+-				continue
+-			self.abo = self.pactl("subscribe", bufsize=1)
+-			self.aktualisieren()
+-			for z in self.abo.stdout:
+-				if " on sink #" in z:
+-					self.aktualisieren()
+-			self.abo.wait()
+-			self.abo = None
+-			time.sleep(1)
+-			self.uid = self.aktiver_nutzer()
+-
+-
+-class Drehung(threading.Thread):
+-	"""Bildschirmdrehung der Oberfläche (wl_output.geometry) in Androids Zählweise 0/90/180/270
+-
+-	Androids AudioService reicht sie als „rotation“ an den HAL und der an Waves. Gemessen 2026-12-17: Bei 270 tauschen die
+-	Koeffizienten links und rechts, bei 0, 90 und 180 nicht. Der Anschluss wartet nur auf Meldungen, er fragt nichts ab."""
+-
+-	# wl_output.transform 90 = linke Kante oben = Android ROTATION_270
+-	ANDROID = {0: 0, 1: 270, 2: 180, 3: 90, 4: 0, 5: 270, 6: 180, 7: 90}
+-
+-	def __init__(self, geaendert):
+-		super().__init__(daemon=True)
+-		self.geaendert, self.wert, self.neu = geaendert, 0, threading.Event()
+-
+-	def setzen(self, wert):
+-		if wert != self.wert:
+-			self.wert = wert
+-			self.geaendert()
+-
+-	def zuhoeren(self, uid):
+-		for pfad in sorted(glob.glob("/run/user/%d/wayland-*" % uid)):
+-			if not pfad.endswith(".lock"):
+-				break
+-		else:
+-			return
+-		with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC) as s:
+-			s.connect(pfad)
+-			s.sendall(struct.pack("<III", 1, 12 << 16 | 1, 2))		# wl_display.get_registry → 2
+-			puffer, gebunden = b"", False
+-			while d := s.recv(65536):
+-				puffer += d
+-				while len(puffer) >= 8:
+-					objekt, kopf = struct.unpack_from("<II", puffer)
+-					n = kopf >> 16
+-					if n < 8:
+-						raise OSError("Wayland: ungültige Nachricht")
+-					if len(puffer) < n:
+-						break
+-					a, puffer, art = puffer[8:n], puffer[n:], kopf & 0xffff
+-					if objekt == 1 and art == 0:
+-						raise OSError("Wayland: " + a[12:].rstrip(b"\0").decode(errors="replace"))
+-					if objekt == 2 and art == 0 and not gebunden:		# wl_registry.global
+-						name, l = struct.unpack_from("<II", a)
+-						if a[8:8 + l] == b"wl_output\0":		# eingebautes Display = erster Ausgang
+-							t = b"wl_output\0".ljust(12, b"\0")
+-							s.sendall(struct.pack("<IIII", 2, 36 << 16, name, 10) + t + struct.pack("<II", 1, 3))
+-							gebunden = True
+-					elif objekt == 3 and art == 0:				# wl_output.geometry: Drehung zuletzt
+-						self.setzen(self.ANDROID.get(struct.unpack_from("<i", a, len(a) - 4)[0], 0))
+-
+-	def run(self):
+-		while True:
+-			self.neu.wait()
+-			self.neu.clear()
+-			u = Lautstaerke.aktiver_nutzer()
+-			if u is None:
+-				continue		# der nächste geöffnete Kanal stößt die Suche wieder an
+-			try:
+-				self.zuhoeren(u)	# kehrt zurück, wenn die Sitzung endet
+-			except (OSError, struct.error) as e:
+-				print("Drehung: %s" % e, flush=True)
+-			self.setzen(0)
+-
+-
+-class Dienst:
+-	def __init__(self):
+-		self.offen, self.speicher, self.zuletzt = set(), {}, None
+-		self.r, self.w = os.pipe2(os.O_CLOEXEC | os.O_NONBLOCK)
+-		self.laut = Lautstaerke(lambda: os.write(self.w, b"l"))
+-		self.drehung = Drehung(lambda: os.write(self.w, b"d"))
+-
+-	def stellen(self, anlass):
+-		# Androids waves_config.ini: Lautsprecher mit Modus 0/1 = Musik, Gespräch und Hörer = „Speaker Safe“
+-		modus = 2 if GESPRAECH in self.offen else 0
+-		# Lautstärke im Gespräch regelt der AoC nicht über PulseAudio
+-		k = (1.0 if modus else round(self.laut.wert, 3), self.drehung.wert, LAUTSPRECHER, modus)
+-		try:
+-			if k not in self.speicher:
+-				if len(self.speicher) > 200:
+-					self.speicher.clear()
+-				self.speicher[k] = rechnen(*k)
+-			senden(self.speicher[k])
+-		except (OSError, subprocess.SubprocessError) as e:
+-			print("%s: %s" % (anlass, e), flush=True)
+-			return
+-		if k != self.zuletzt:
+-			self.zuletzt = k
+-			print("%s: Abstimmung %s, Lautstärke %.3f, Drehung %d" % (anlass, "Gespräch" if modus else "Musik", k[0], k[1]),
+-			      flush=True)
+-
+-	def lauf(self):
+-		libc = ctypes.CDLL(None, use_errno=True)
+-		i = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
+-		if i < 0 or libc.inotify_add_watch(i, b"/dev/snd", IN_OPEN | IN_CLOSE) < 0:
+-			raise OSError(ctypes.get_errno(), "inotify /dev/snd")
+-		for k in (MUSIK, GESPRAECH):	# schon offen, bevor der Dienst lief?
+-			try:
+-				with open("/proc/asound/card0/pcm%sp/sub0/status" % k[6:-1]) as f:
+-					if f.read().strip() != "closed":
+-						self.offen.add(k)
+-			except OSError:
+-				pass
+-		self.laut.start()
+-		self.drehung.start()
+-		self.drehung.neu.set()
+-		rechnen(1.0, 0, LAUTSPRECHER, 0)	# meldet fehlende Dateien gleich beim Start
+-		if self.offen:
+-			self.stellen("Start")
+-		while True:
+-			bereit = select.select([i, self.r], [], [])[0]
+-			if i in bereit:
+-				d, o, senden_ = os.read(i, 65536), 0, False
+-				while o < len(d):
+-					_, maske, _, n = struct.unpack_from("<iIII", d, o)
+-					name = d[o + 16:o + 16 + n].rstrip(b"\0").decode()
+-					o += 16 + n
+-					if name not in (MUSIK, GESPRAECH):
+-						continue
+-					if maske & IN_OPEN:
+-						self.offen.add(name)
+-						senden_ = True
+-					else:
+-						self.offen.discard(name)
+-						senden_ |= name == GESPRAECH and bool(self.offen)
+-				if senden_:
+-					self.stellen("Kanal offen")
+-					self.laut.pruefen()
+-					self.drehung.neu.set()
+-			if self.r in bereit:
+-				time.sleep(0.05)	# Ziehen am Regler zusammenfassen
+-				os.read(self.r, 4096)
+-				if self.offen:
+-					self.stellen("Regler oder Drehung")
+-
+-
+-if __name__ == "__main__":
+-	a = sys.argv[1:]
+-	if a[:1] == ["dienst"]:
+-		Dienst().lauf()
+-	elif a[:1] == ["einmal"]:
+-		v = a[1:] + ["1.0", "0", "2", "0"][len(a) - 1:]
+-		d = rechnen(float(v[0]), *v[1:])
+-		senden(d)
+-		print("%d Byte gesendet" % len(d))
+-	else:
+-		sys.exit(__doc__)
+diff --git a/device/testing/klang-google-oriole/oriole-klang.service b/device/testing/klang-google-oriole/oriole-klang.service
+deleted file mode 100644
+index 20f95c7ae2..0000000000
+--- a/device/testing/klang-google-oriole/oriole-klang.service
++++ /dev/null
+@@ -1,20 +0,0 @@
+-[Unit]
+-Description=Pixel 6: Klangabstimmung des Lautsprechers (Waves MaxxAudio im AoC)
+-# After=multi-user.target muss hier selbst stehen, weil oriole-audio.service es auch hat (sonst Ordnungsschleife)
+-After=multi-user.target oriole-audio.service
+-
+-[Service]
+-ExecStart=/usr/bin/python3 /usr/lib/oriole/klang/oriole-klang dienst
+-Restart=on-failure
+-RestartSec=10
+-ProtectSystem=strict
+-# /run/user muss erreichbar bleiben (Reglerstand von PulseAudio)
+-ProtectHome=read-only
+-PrivateTmp=true
+-PrivateNetwork=true
+-NoNewPrivileges=true
+-CapabilityBoundingSet=CAP_SYS_CHROOT CAP_SETUID CAP_SETGID CAP_DAC_OVERRIDE
+-RestrictAddressFamilies=AF_UNIX
+-
+-[Install]
+-WantedBy=multi-user.target
+diff --git a/device/testing/klang-google-oriole/sprache.py b/device/testing/klang-google-oriole/sprache.py
+deleted file mode 100644
+index 15c6125378..0000000000
+--- a/device/testing/klang-google-oriole/sprache.py
++++ /dev/null
+@@ -1,108 +0,0 @@
+-# SPDX-License-Identifier: GPL-3.0-or-later
+-"""Sprachmodul (Fortemedia) im AoC für Gespräche einstellen: Abstimmung, Lautstärketabelle und Lautstärkestufe (Pixel 6, als root).
+-
+-Ablauf und Aufbau wie Androids audio_fortemedia_aoc.so (update_voice_call, send_rx_tuning) und audio.platform.aoc.so
+-(aoc_send_voice_process_info, aoc_send_rtc_voice_tuning, aoc_send_voice_volume_table, aoc_set_voice_vol; REA 2026-12-17).
+-Block 19 = ABLOCK_MODEM, Komponente 3 = Fortemedia. Daten: sprache/<Gerät>-<Bandbreite>.bin, erzeugt mit fvsam.c aus Androids
+-/vendor/etc/aoc/*.dat. Die Tabelle hat 7 Stufen (ro.config.vc_call_vol_steps), je etwa 4,4 dB.
+-"""
+-import errno
+-import os
+-import select
+-import struct
+-import time
+-
+-ORDNER = os.path.join(os.path.dirname(os.path.realpath(__file__)), "sprache")
+-HOERER, LAUTSPRECHER = 0, 32            # Gerätekennung in HANDSET.dat und HANDSFREE.dat
+-# BLUETOOTH.dat: 67, wenn das Headset Echo und Geräusche selbst unterdrückt (AT+NREC=0), sonst 68 (remap_to_fvsam_dev)
+-BLUETOOTH, BLUETOOTH_NREC = 67, 68
+-MIKROFONE = {HOERER: 2, LAUTSPRECHER: 3, BLUETOOTH: 1, BLUETOOTH_NREC: 1}
+-STUFEN = 7
+-RING, BLOCK, FORTE, MCPS = 0x4000, 19, 3, 31
+-PARAMETER, MASSE = 0xD1, 0xD2           # CMD_AUDIO_OUTPUT_SET_PARAMETER(_BULK)
+-SATZ, TABELLE, STUFE = 0x10, 0x11, 0x12
+-
+-
+-def steuerkanal(frist=1.5):
+-    """Der Kanal lässt sich nur einmal öffnen: warten, falls gerade der andere Dienst sendet (oriole-klang, oriole-gespraech)"""
+-    ende = time.monotonic() + frist
+-    while True:
+-        try:
+-            return os.open("/dev/acd-audio_output_tuning", os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
+-        except OSError as e:
+-            if e.errno != errno.EBUSY or time.monotonic() > ende:
+-                raise
+-            time.sleep(0.005)
+-
+-
+-class Sprachmodul:
+-    def __init__(self):
+-        self.zaehler = 0
+-
+-    def befehl(self, nummer, rest, daten=None):
+-        steuer = tx = None
+-        try:
+-            steuer = steuerkanal()
+-            try:
+-                while os.read(steuer, RING):    # alte Antworten verwerfen wie der HAL
+-                    pass
+-            except BlockingIOError:
+-                pass
+-            if daten is not None:
+-                tx = os.open("/dev/acd-audio_bulk_tx", os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+-                if len(daten) > RING or os.write(tx, daten.ljust(RING, b"\0")) != RING:
+-                    raise OSError("Ring nimmt die Daten nicht an")
+-            self.zaehler = (self.zaehler + 1) & 0xFF
+-            os.write(steuer, struct.pack("<BBHHh", 0, self.zaehler, 8 + len(rest), nummer, 0) + rest)
+-            ende = time.monotonic() + 2
+-            while (frist := ende - time.monotonic()) > 0:
+-                if select.select([steuer], [], [], frist)[0]:
+-                    a = os.read(steuer, RING)
+-                    if len(a) >= 8 and struct.unpack_from("<H", a, 4)[0] == nummer:
+-                        status = struct.unpack_from("<h", a, 6)[0]
+-                        if status:
+-                            raise OSError("AoC lehnt Befehl 0x%x ab: %d" % (nummer, status))
+-                        return
+-            raise OSError("AoC antwortet nicht auf 0x%x" % nummer)
+-        finally:
+-            for fd in (steuer, tx):
+-                if fd is not None:
+-                    os.close(fd)
+-
+-    def setzen(self, komponente, schluessel, wert):
+-        self.befehl(PARAMETER, struct.pack("<BBII", BLOCK, komponente, schluessel, wert))
+-
+-    def masse(self, daten):
+-        self.befehl(MASSE, struct.pack("<BBIII", BLOCK, FORTE, 0, 0, len(daten)), daten)
+-
+-    def satz(self, daten):
+-        self.masse(struct.pack("<HHII", 2, len(daten) + 12, SATZ, len(daten)) + daten)
+-
+-    @staticmethod
+-    def lesen(geraet, rate):
+-        with open("%s/%d-%d.bin" % (ORDNER, geraet, rate), "rb") as f:
+-            d = f.read()
+-        kennung, tx, rx, tab, anzahl, zusatz, _ = struct.unpack_from("<4s6I", d)
+-        if kennung != b"FVS1" or len(d) != 28 + tx + rx + tab or anzahl != STUFEN:
+-            raise OSError("Sprachabstimmung %d-%d unbrauchbar" % (geraet, rate))
+-        o = 28
+-        return d[o:o + tx], d[o + tx:o + tx + rx], d[o + tx + rx:], anzahl, zusatz
+-
+-    def einstellen(self, geraet, rate, stufe):
+-        """alles, was Android beim Beginn eines Gesprächs und beim Wechsel Hörer/Lautsprecher sendet"""
+-        tx, rx, tab, anzahl, zusatz = self.lesen(geraet, rate)
+-        self.setzen(MCPS, 0, 0)         # volle Rechenleistung während des Umstellens
+-        # struct voice_process_info: u16 0, u16 Länge, u32 Schlüssel 0x10, u32 Länge der Daten, dann nur Bandbreite und Mikrofonzahl belegt
+-        info = bytearray(struct.pack("<HHII", 0, 0x20, 0x10, 0x14) + b"\xff" * 20)
+-        struct.pack_into("<H", info, 0x12, rate & 0xFFFF)
+-        struct.pack_into("<H", info, 0x18, MIKROFONE[geraet])
+-        self.masse(bytes(info))
+-        self.satz(tx)
+-        self.satz(rx)
+-        self.masse(struct.pack("<HHIIII", 0, len(tab) + 0x14, TABELLE, len(tab) + 8, anzahl, zusatz) + tab)
+-        self.stufe(stufe)
+-        if rate < 48000 and not (rate in (16000, 32000) and MIKROFONE[geraet] >= 3):
+-            self.setzen(MCPS, 1, 0)
+-
+-    def stufe(self, n):
+-        self.setzen(FORTE, STUFE, min(max(n, 0), STUFEN - 1))
+diff --git a/device/testing/modem-google-oriole/APKBUILD b/device/testing/modem-google-oriole/APKBUILD
+index 38e6e73e4c..0481788bba 100644
+--- a/device/testing/modem-google-oriole/APKBUILD
++++ b/device/testing/modem-google-oriole/APKBUILD
+@@ -3,13 +3,13 @@
+ # Quelle: tools/modem/ und scripts/export-modem.sh im Pixel6-Repo.
+ pkgname=modem-google-oriole
+ pkgver=1
+-pkgrel=11
++pkgrel=12
+ pkgdesc="Modem des Pixel 6: Telefonnetz, mobiles Internet, SMS und Anrufe (privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+ license="proprietary"
+ # modemmanager bleibt installiert (D-Bus-Regeln, polkit, XML der Schnittstelle), sein Dienst ist maskiert
+-depends="python3 py3-gobject3 modemmanager mobile-broadband-provider-info iproute2 nftables setpriv lpac alsa-utils callaudiod py3-evdev klang-google-oriole"
++depends="python3 py3-gobject3 modemmanager mobile-broadband-provider-info iproute2 nftables setpriv lpac alsa-utils callaudiod py3-evdev oriole-audio"
+ # eigene Fassung von org.mobian_project.CallAudio.service
+ replaces="callaudiod"
+ options="!check !strip !archcheck !tracedeps pmb:cross-native"
+@@ -76,7 +76,7 @@ eea7716f6c442e6313eeaa8ecb99f3d8755b95895c4e1b10ca6c4734962e27bed85ecd2a8d7832f9
+ 7e9ad5afcec43da61b90fd0524c084b90c9809280dbcc9e63045fdd66b01c965915201bd172665014c5b6c503e8c790a11426f29ddaa6c81ff3e9ddef2ce6ef9  oriole-callaudio
+ a083d93a184875fc5731a8f92deaeb9e8670d3ccc239766d5c23c44b3668254d0088ef8134d0b83b31b8e25c32ee8e28438fbd90913b638669edeceb9da61304  oriole-ohr
+ beded4ba956a913ce0c36afaaf744fd50af93753b25c2701518256a62452f1aff7af71e6af6a59013bd765b0dd8212ebdb793213ba74ed080fcafb89969a88a5  oriole-headset
+-55361bdeb28c6473d4548b388a7d6a2f29a70e328be08976b016023027bb9d836767f05db2313693514859f7de803d604f8f32b986a0639742718bf35c84932f  gespraech.py
++b32ccdf0e6057de404cf63da47be7ef4235fd3614daee5319388dbd6138d261bd78077ddf01fe297e882cf8da865dd52a17127f3d7367174c601ede27ef01800  gespraech.py
+ 0b05a97c681ea474a7a977921fd223f3c7f5cb1b4701a81b3ec86ac28cc43d805f6302786ecf3ab5aaf067e0aaadebce77de5872d5c19c71f485d546496827ca  ims.py
+ b8bd92dc86825e332c1bb871f89c06332c5f2338c64fa5384d36fae2d3eea3e4702c0c32655bd30c293b1a3f70cfad59585daec6e974417b1c9f7d5d17719d64  sit.py
+ ee5abed173ec277a025ee09d6860ddf78c218f566dc6b74568aad4027557c85c0687c71a8badaaee0fe8d5397f938fecac2871a5248eca9b02ca3dafcd656ce4  sms.py
+diff --git a/device/testing/modem-google-oriole/gespraech.py b/device/testing/modem-google-oriole/gespraech.py
+index b9114e9679..6a00e8317c 100644
+--- a/device/testing/modem-google-oriole/gespraech.py
++++ b/device/testing/modem-google-oriole/gespraech.py
+@@ -9,7 +9,7 @@ Der Ton läuft nicht über Linux: Modem ↔ AoC ↔ Verstärker und Mikrofone. O
+ (Wiedergabe, Gerät 4) und EP4 (Aufnahme, Gerät 11) vorbereitet und gestartet sind; Daten fließen dort keine. Das macht unter
+ Android der Audio-HAL, hier diese Datei (Vorbild: aoc-voiced von TheNoswad, GPL-3.0-or-later). Schalterstellungen aus Androids
+ mixer_paths.xml: voice-callP/C, voice-handset(-mic), voice-speaker(-mic). Das Sprachmodul im AoC (Aufbereitung, Lautstärke) lädt
+-„Audio DSP Mode = Telephony“; Abstimmung und Lautstärkestufe schickt sprache.py aus klang-google-oriole.
++„Audio DSP Mode = Telephony“; Abstimmung und Lautstärkestufe schickt voice_tuning.py aus oriole-audio.
+ 
+ Lautstärketasten: im Gespräch abgefangen, sieben Stufen wie unter Android, je Ausgang gemerkt. Die Musiklautstärke bleibt, wie sie ist.
+ 
+@@ -25,10 +25,10 @@ import subprocess
+ import sys
+ import time
+ 
+-sys.path.append("/usr/lib/oriole/klang")
++sys.path.append("/usr/lib/oriole-audio")
+ try:
+-    import sprache
+-except ImportError:     # ohne klang-google-oriole: Gespräche wie früher, unbearbeitet und ohne Lautstärkestufen
++    import voice_tuning as sprache
++except ImportError:     # ohne oriole-audio: Gespräche wie früher, unbearbeitet und ohne Lautstärkestufen
+     sprache = None
+ 
+ KARTE = "0"
+@@ -134,7 +134,7 @@ class Gespraech:
+     def __init__(self):
+         self.vorher, self.kanaele, self.weg = {}, [], "hoerer"
+         self.funk = None            # am Headset: (Abtastrate, Geräuschunterdrückung am Telefon)
+-        self.rate, self.modul = 16000, sprache and sprache.Sprachmodul()
++        self.rate, self.modul = 16000, sprache and sprache.VoiceModule()
+         self.stufen = {"hoerer": STUFE_VORGABE, "lautsprecher": STUFE_VORGABE}
+         try:
+             with open(STUFEN_DATEI) as f:
+@@ -192,7 +192,7 @@ class Gespraech:
+     def geraet(self):
+         if self.weg == "bluetooth":
+             return sprache.BLUETOOTH_NREC if self.funk[1] else sprache.BLUETOOTH
+-        return sprache.LAUTSPRECHER if self.weg == "lautsprecher" else sprache.HOERER
++        return sprache.SPEAKER if self.weg == "lautsprecher" else sprache.EARPIECE
+ 
+     def abstimmen(self):
+         """Androids Sprachabstimmung für Ausgang und Bandbreite; solange bleibt der Ton aus"""
+@@ -203,7 +203,7 @@ class Gespraech:
+             for versuch in range(10):       # das Sprachmodul braucht nach „Telephony“ einen Augenblick
+                 try:
+                     stufe = self.stufen.get(self.weg, 6)        # Bluetooth: voll, das Headset regelt
+-                    self.modul.einstellen(self.geraet(), self.rate, stufe)
++                    self.modul.configure(self.geraet(), self.rate, stufe)
+                     print("Sprachabstimmung %s, %d Hz, Stufe %d" % (self.weg, self.rate, stufe + 1), flush=True)
+                     break
+                 except OSError as e:
+@@ -223,7 +223,7 @@ class Gespraech:
+         n = min(max(self.stufen[self.weg] + um, 0), 6)
+         if n != self.stufen[self.weg] and self.modul:
+             try:
+-                self.modul.stufe(n)
++                self.modul.set_level(n)
+             except OSError as e:
+                 print("Lautstärke:", e, flush=True)
+                 return self.stufen[self.weg]
+diff --git a/device/testing/oriole-audio-android/APKBUILD b/device/testing/oriole-audio-android/APKBUILD
+new file mode 100644
+index 0000000000..5f7d8cd7df
+--- /dev/null
++++ b/device/testing/oriole-audio-android/APKBUILD
+@@ -0,0 +1,32 @@
++# Local and private: Android parts for the Pixel 6 audio (oriole-audio). Libraries and tuning from the stock image
++# Android 17 CP3A.261005.002.A1 (/vendor): Android runtime with Waves MaxxAudio for the speaker tuning, and the
++# Fortemedia voice tuning data for calls. Do not publish.
++# Sources: tools/audio/waves/, tools/audio/sprache/ and scripts/export-klang.sh in the main project.
++pkgname=oriole-audio-android
++pkgver=1
++pkgrel=0
++pkgdesc="Google Pixel 6: Android runtime and tuning data for oriole-audio (stock, private)"
++url="https://developers.google.com/android/images"
++arch="aarch64"
++license="proprietary"
++replaces="klang-google-oriole"
++provides="klang-google-oriole=4-r0"
++options="!check !strip !archcheck !tracedeps pmb:cross-native"
++source="
++	android-klang-root.tar.gz
++	sprache.tar.gz
++"
++
++package() {
++	local l="$pkgdir"/usr/lib/oriole-audio
++	mkdir -p "$l/android" "$l/voice" "$srcdir/x"
++	tar -xzf "$srcdir"/android-klang-root.tar.gz -C "$srcdir/x" --no-same-owner
++	tar -xzf "$srcdir"/sprache.tar.gz -C "$srcdir/x" --no-same-owner
++	cp -a "$srcdir"/x/root/. "$l/android/"
++	cp -a "$srcdir"/x/sprache/. "$l/voice/"
++}
++
++sha512sums="
++7412ceaf5f418493606a084a1d96d6bc1159dfbc1727db71f3631d01b109e866e1979d55cf721ba4123480ad264f317bdff931c76f5a3bdab962eaa6f6067645  android-klang-root.tar.gz
++3b03dd74fdce2d8f2dc921cc1f8fbb2da5e0b3d51273104c4df3f807dd48c25389673e221d447aee41a760bff315670ac44f2ba3224d0d7364a68f4f80c552e4  sprache.tar.gz
++"
+diff --git a/device/testing/oriole-audio/APKBUILD b/device/testing/oriole-audio/APKBUILD
+new file mode 100644
+index 0000000000..9788075a6f
+--- /dev/null
++++ b/device/testing/oriole-audio/APKBUILD
+@@ -0,0 +1,21 @@
++# Audio of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-audio
++pkgname=oriole-audio
++pkgver=1.0.0
++pkgrel=0
++pkgdesc="Google Pixel 6: AoC sound card bring-up, Android's speaker tuning, voice-call processing, PulseAudio profile"
++url="https://github.com/Rocho-EL-Locho/oriole-audio"
++arch="aarch64"
++license="GPL-3.0-or-later"
++depends="python3 setpriv pulseaudio-utils alsa-utils"
++# took these files over from the device package (r71 and older) and klang-google-oriole
++replaces="device-google-oriole klang-google-oriole"
++source="$pkgname-$pkgver.tar.gz::https://github.com/Rocho-EL-Locho/oriole-audio/archive/refs/tags/v$pkgver.tar.gz"
++options="!check"	# tests run in the repository ("make check")
++
++package() {
++	make install DESTDIR="$pkgdir" PREFIX=/usr
++}
++
++sha512sums="
++52a5fe673b3fc2e5fa72097669dfbcd6515d39aa1fc1b009b71ddc4909105ae446176455462ba70432b09c2626e350f86629eb05395261832a697cbc177a9bd9  oriole-audio-1.0.0.tar.gz
++"
+diff --git a/device/testing/oriole-gnss-android/APKBUILD b/device/testing/oriole-gnss-android/APKBUILD
+new file mode 100644
+index 0000000000..14bbe7514e
+--- /dev/null
++++ b/device/testing/oriole-gnss-android/APKBUILD
+@@ -0,0 +1,30 @@
++# Local and private: Android parts for the Pixel 6 GPS (oriole-gnss). Broadcom's GNSS chain (lhd, gpsd, scd) and the
++# Android runtime from the stock image Android 17 CP3A.261005.002.A1, our NDK helpers built from
++# https://github.com/Rocho-EL-Locho/oriole-gnss (tools/gnss-bridge), and an SELinux policy stub. Do not publish.
++# Assembled with scripts/export-gnss.sh in the main project.
++pkgname=oriole-gnss-android
++pkgver=1
++pkgrel=0
++pkgdesc="Google Pixel 6: Broadcom GNSS chain in an Android chroot for oriole-gnss (stock, private)"
++url="https://developers.google.com/android/images"
++arch="aarch64"
++license="proprietary"
++replaces="gnss-google-oriole"
++provides="gnss-google-oriole=6-r0"
++options="!check !strip !archcheck !tracedeps pmb:cross-native"
++source="
++	android-gnss-root.tar.gz
++	dummy.pol
++"
++
++package() {
++	local l="$pkgdir"/usr/lib/gnss-oriole
++	mkdir -p "$l"
++	tar -xzf "$srcdir"/android-gnss-root.tar.gz -C "$l" --no-same-owner
++	install -Dm644 "$srcdir"/dummy.pol "$l"/dummy.pol
++}
++
++sha512sums="
++c055ea7bc9f46f6209f7b67ea7e54e0d16aef32b6ce8338fc4773b372b71d9038bff0430af36f83891cb8fd7a41be134f52e3440435db196323ea27084ec9962  android-gnss-root.tar.gz
++345b3b245337cd610d5113ca79038d68a87f5d1a04115f968cca675313b1ff2021748918218c178159b16e523328a2b40abbe3d03cf8fd28c264e4ec7dbd0edb  dummy.pol
++"
+diff --git a/device/testing/oriole-gnss/APKBUILD b/device/testing/oriole-gnss/APKBUILD
+new file mode 100644
+index 0000000000..a1d0a07bd9
+--- /dev/null
++++ b/device/testing/oriole-gnss/APKBUILD
+@@ -0,0 +1,20 @@
++# GPS of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-gnss
++pkgname=oriole-gnss
++pkgver=1.0.0
++pkgrel=0
++pkgdesc="Google Pixel 6: GPS via Broadcom's GNSS chain, started on demand for GeoClue, with SUPL and LTO"
++url="https://github.com/Rocho-EL-Locho/oriole-gnss"
++arch="aarch64"
++license="GPL-3.0-or-later AND GPL-2.0-only"
++depends="python3 geoclue ca-certificates"
++replaces="gnss-google-oriole"
++source="$pkgname-$pkgver.tar.gz::https://github.com/Rocho-EL-Locho/oriole-gnss/archive/refs/tags/v$pkgver.tar.gz"
++options="!check"	# tests run in the repository ("make check")
++
++package() {
++	make install DESTDIR="$pkgdir" PREFIX=/usr
++}
++
++sha512sums="
++0c60da9b06891d8a6048925e14ca996cf2d56634274bf7f2e0fc5745687494c3837973ac528ee08317601ec7a9eb7a05ca0ec5fe9bc78af56736b490db5a249c  oriole-gnss-1.0.0.tar.gz
++"
+-- 
+2.56.1
+

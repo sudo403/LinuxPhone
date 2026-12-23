@@ -1,0 +1,495 @@
+From 061fc4d81954c6813983f8b673f00263d35baaa4 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 00:00:00 +0000
+Subject: [PATCH 249/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20r2?=
+ =?UTF-8?q?89=20SysMMU=20der=20DPU:=20Treiber-Ger=C3=BCst,=20nur=20lesen?=
+ =?UTF-8?q?=20(5e.3=20Schritt=201)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Patch 0168 (Kernel d6c17f80b): DT-Knoten sysmmu_dpu0..2 ohne Kunden, Treiber samsung-iommu als Gerüst (CONFIG_SAMSUNG_IOMMU=y), liest über debugfs samsung-iommu/<Gerät>/lesen je Befehl ein Register.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ ...0168-samsung-iommu-geruest-nur-lesen.patch | 416 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   6 +-
+ .../config-postmarketos-gs101.aarch64         |   1 +
+ 3 files changed, 421 insertions(+), 2 deletions(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0168-samsung-iommu-geruest-nur-lesen.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0168-samsung-iommu-geruest-nur-lesen.patch b/device/testing/linux-postmarketos-gs101/0168-samsung-iommu-geruest-nur-lesen.patch
+new file mode 100644
+index 0000000000..3ff6d278dd
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0168-samsung-iommu-geruest-nur-lesen.patch
+@@ -0,0 +1,416 @@
++From d6c17f80b3fd8441d80ab41e2900fb2a77e40e64 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 13 Dec 2026 23:21:59 +0100
++Subject: [PATCH] =?UTF-8?q?iommu:=20samsung-iommu:=20Ger=C3=BCst=20f=C3=BC?=
++ =?UTF-8?q?r=20die=20SysMMU=20v8=20der=20Anzeige,=20nur=20lesen=20(5e.3=20?=
++ =?UTF-8?q?Schritt=201)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Erster Schritt der Portierung von Androids samsung-iommu (SysMMU v8,
++gs101) für die DPU. Noch keine Übersetzung: der Treiber schreibt kein
++Register, fordert keinen Interrupt an und meldet sich nicht beim
++IOMMU-Kern an.
++
++Gerätebaum: sysmmu_dpu0..2 (0x1C100000/0x1C110000/0x1C120000, SPI
++370/373/376, power-domains = pd_dpu) wie Androids gs101-sysmmu.dtsi,
++ohne Kunden (kein "iommus"), ohne Secure-IRQ und secure_base. Android
++hat an den Knoten keinen Takt (der Treiber holt wahlweise "gate", die
++DPU-Knoten haben keinen; das Gatter läuft über den Q-Kanal). Hier
++zusätzlich clocks = CLK_GOUT_DPU_SYSMMU_DPUDn_CLK_S1 unter Androids
++Namen "gate": S1 ist das Gatter des Stufe-1-Blocks, dessen Register
++gelesen werden (S2 gehört zur S2MPU). CMU_DPU läuft im Auto-Gating,
++Ein- und Ausschalten des Gatters ist dort ohne Wirkung auf die
++Hardware; das Vorbereiten des Takts hält aber CMU_DPU (Runtime-PM,
++Register zurückgeschrieben) für die Dauer des Zugriffs aktiv.
++
++Treiber: Probe bildet den Registerbereich ab, holt den Takt und schaltet
++Runtime-PM ein, liest und schreibt nichts. debugfs (root)
++samsung-iommu/<Gerät>/lesen: "version", "capa1", "ctrl" oder "cfg"
++liest genau ein Register (0x034, 0x874, 0x000, 0x004 wie Androids
++samsung-iommu.h) unter pm_runtime_resume_and_get und eingeschaltetem
++Takt. Vor dem Zugriff steht "lese <Name> 0x<Offset>" im Protokoll,
++damit bei einem Hänger das Register feststeht; danach der Wert. Lesen
++der Datei zeigt nur den gemerkten letzten Wert.
++
++Notschalter: samsung_iommu.lesen=0 (Kernel-Zeile oder
++/sys/module/samsung_iommu/parameters/lesen) sperrt den Hardwarezugriff,
++status = "disabled" an den Knoten bindet den Treiber nicht.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++---
++ .../boot/dts/exynos/google/gs101-oriole.dts   |  13 +
++ arch/arm64/boot/dts/exynos/google/gs101.dtsi  |  40 +++
++ drivers/iommu/Kconfig                         |  11 +
++ drivers/iommu/Makefile                        |   1 +
++ drivers/iommu/samsung-iommu.c                 | 248 ++++++++++++++++++
++ 5 files changed, 313 insertions(+)
++ create mode 100644 drivers/iommu/samsung-iommu.c
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
++index 9fbb26463..1a7c9f1b0 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
++@@ -113,6 +113,19 @@ &dpp0 {
++ 	status = "okay";
++ };
++ 
+++/* 5e.3 Schritt 1: Notschalter = status "disabled" */
+++&sysmmu_dpu0 {
+++	status = "okay";
+++};
+++
+++&sysmmu_dpu1 {
+++	status = "okay";
+++};
+++
+++&sysmmu_dpu2 {
+++	status = "okay";
+++};
+++
++ &dsim0 {
++ 	status = "okay";
++ 	/* TE vom Panel: EINT bei Display an, Eingang bei Display aus (Android hw_te_on/off) */
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++index 9fd89828e..06b935d3c 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++@@ -2780,6 +2780,46 @@ dpp0: dpp@1c0b0000 {
++ 			status = "disabled";
++ 		};
++ 
+++		/*
+++		 * Lokal (5e.3 Schritt 1): SysMMU der Anzeige, Adressen, IRQ und
+++		 * Domäne wie Androids gs101-sysmmu.dtsi. Noch ohne Kunden (kein
+++		 * „iommus“), der Treiber liest nur auf Befehl. Android hat am
+++		 * Knoten keinen Takt (Q-Kanal); hier das Gatter der Stufe 1 unter
+++		 * Androids Namen „gate“, damit CMU_DPU beim Zugriff sicher läuft.
+++		 */
+++		sysmmu_dpu0: sysmmu@1c100000 {
+++			compatible = "samsung,sysmmu-v8";
+++			reg = <0x1c100000 0x10000>;
+++			interrupts = <GIC_SPI 370 IRQ_TYPE_LEVEL_HIGH 0>;
+++			port-name = "DPU L0/L1";
+++			clocks = <&cmu_dpu CLK_GOUT_DPU_SYSMMU_DPUD0_CLK_S1>;
+++			clock-names = "gate";
+++			power-domains = <&pd_dpu>;
+++			status = "disabled";
+++		};
+++
+++		sysmmu_dpu1: sysmmu@1c110000 {
+++			compatible = "samsung,sysmmu-v8";
+++			reg = <0x1c110000 0x10000>;
+++			interrupts = <GIC_SPI 373 IRQ_TYPE_LEVEL_HIGH 0>;
+++			port-name = "DPU L2/L3";
+++			clocks = <&cmu_dpu CLK_GOUT_DPU_SYSMMU_DPUD1_CLK_S1>;
+++			clock-names = "gate";
+++			power-domains = <&pd_dpu>;
+++			status = "disabled";
+++		};
+++
+++		sysmmu_dpu2: sysmmu@1c120000 {
+++			compatible = "samsung,sysmmu-v8";
+++			reg = <0x1c120000 0x10000>;
+++			interrupts = <GIC_SPI 376 IRQ_TYPE_LEVEL_HIGH 0>;
+++			port-name = "DPU L4/L5/W";
+++			clocks = <&cmu_dpu CLK_GOUT_DPU_SYSMMU_DPUD2_CLK_S1>;
+++			clock-names = "gate";
+++			power-domains = <&pd_dpu>;
+++			status = "disabled";
+++		};
+++
++ 		/* Lokal (Phase 5d.2) */
++ 		/* Lokal (S.2.3) */
++ 		dtzpc_g3d: dtzpc@1c410000 {
++diff --git a/drivers/iommu/Kconfig b/drivers/iommu/Kconfig
++index 6e07bd694..4634ac13b 100644
++--- a/drivers/iommu/Kconfig
+++++ b/drivers/iommu/Kconfig
++@@ -270,6 +270,17 @@ config EXYNOS_IOMMU
++ 
++ 	  If unsure, say N here.
++ 
+++config SAMSUNG_IOMMU
+++	bool "Samsung SysMMU v8 (Google gs101)"
+++	depends on ARCH_EXYNOS || COMPILE_TEST
+++	help
+++	  SysMMU v8 der Google-Tensor-SoCs (gs101), portiert aus Androids
+++	  samsung-iommu. Derzeit nur ein Gerüst: bildet die Register ab und
+++	  liest auf Befehl über debugfs einzelne Register; keine Übersetzung,
+++	  keine Anmeldung beim IOMMU-Kern.
+++
+++	  If unsure, say N here.
+++
++ config EXYNOS_IOMMU_DEBUG
++ 	bool "Debugging log for Exynos IOMMU"
++ 	depends on EXYNOS_IOMMU
++diff --git a/drivers/iommu/Makefile b/drivers/iommu/Makefile
++index 2f05725ea..66242eac3 100644
++--- a/drivers/iommu/Makefile
+++++ b/drivers/iommu/Makefile
++@@ -29,6 +29,7 @@ obj-$(CONFIG_ROCKCHIP_IOMMU) += rockchip-iommu.o
++ obj-$(CONFIG_SUN50I_IOMMU) += sun50i-iommu.o
++ obj-$(CONFIG_TEGRA_IOMMU_SMMU) += tegra-smmu.o
++ obj-$(CONFIG_EXYNOS_IOMMU) += exynos-iommu.o
+++obj-$(CONFIG_SAMSUNG_IOMMU) += samsung-iommu.o
++ obj-$(CONFIG_FSL_PAMU) += fsl_pamu.o fsl_pamu_domain.o
++ obj-$(CONFIG_S390_IOMMU) += s390-iommu.o
++ obj-$(CONFIG_VIRTIO_IOMMU) += virtio-iommu.o
++diff --git a/drivers/iommu/samsung-iommu.c b/drivers/iommu/samsung-iommu.c
++new file mode 100644
++index 000000000..bb96fee73
++--- /dev/null
+++++ b/drivers/iommu/samsung-iommu.c
++@@ -0,0 +1,248 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * SysMMU v8 (Samsung/Google gs101) – Gerüst, Schritt 1 der Portierung von
+++ * Androids samsung-iommu: nur abbilden und auf Befehl EIN Register lesen.
+++ *
+++ * Der Treiber schreibt kein Register, fordert keinen Interrupt an und meldet
+++ * sich nicht beim IOMMU-Kern an. Probe bildet den Registerbereich ab und holt
+++ * den Takt; gelesen wird ausschließlich über debugfs:
+++ *
+++ *   echo version|capa1|ctrl|cfg > /sys/kernel/debug/samsung-iommu/<Gerät>/lesen
+++ *
+++ * Jeder Befehl liest genau ein Register bei eingeschalteter Energiedomäne
+++ * (Runtime-PM) und eingeschaltetem Takt. Die Zeile „lese …“ erscheint vor dem
+++ * Zugriff im Kernel-Protokoll, damit bei einem Hänger das Register feststeht.
+++ *
+++ * Registeradressen aus Androids drivers/iommu/samsung-iommu.h (gs101).
+++ */
+++
+++#include <linux/clk.h>
+++#include <linux/debugfs.h>
+++#include <linux/io.h>
+++#include <linux/kernel.h>
+++#include <linux/mod_devicetable.h>
+++#include <linux/module.h>
+++#include <linux/mutex.h>
+++#include <linux/platform_device.h>
+++#include <linux/pm_runtime.h>
+++#include <linux/seq_file.h>
+++#include <linux/string.h>
+++#include <linux/uaccess.h>
+++
+++#define REG_MMU_CTRL		0x000
+++#define REG_MMU_CFG		0x004
+++#define REG_MMU_VERSION		0x034
+++#define REG_MMU_CAPA1_V7	0x874
+++
+++/* Notschalter: 0 = debugfs „lesen“ fasst die Hardware nicht an */
+++static bool lesen = true;
+++module_param(lesen, bool, 0644);
+++MODULE_PARM_DESC(lesen, "Registerlesen über debugfs erlauben (Vorgabe 1)");
+++
+++struct sysmmu_reg {
+++	const char *name;
+++	u32 offset;
+++};
+++
+++static const struct sysmmu_reg sysmmu_lesbar[] = {
+++	{ "version", REG_MMU_VERSION },
+++	{ "capa1", REG_MMU_CAPA1_V7 },
+++	{ "ctrl", REG_MMU_CTRL },
+++	{ "cfg", REG_MMU_CFG },
+++};
+++
+++struct sysmmu_drvdata {
+++	struct device *dev;
+++	void __iomem *sfrbase;
+++	struct clk *clk;
+++	struct mutex lock;	/* ein Lesebefehl zur Zeit; schützt letztes* */
+++	const struct sysmmu_reg *letztes;
+++	u32 letzter_wert;
+++	unsigned int gelesen;
+++};
+++
+++static struct dentry *sysmmu_debugfs_root;
+++
+++static int sysmmu_lese_register(struct sysmmu_drvdata *data,
+++				const struct sysmmu_reg *reg)
+++{
+++	struct device *dev = data->dev;
+++	u32 val;
+++	int ret;
+++
+++	ret = pm_runtime_resume_and_get(dev);
+++	if (ret) {
+++		dev_err(dev, "Runtime-Resume gescheitert: %d\n", ret);
+++		return ret;
+++	}
+++
+++	ret = clk_prepare_enable(data->clk);
+++	if (ret) {
+++		dev_err(dev, "Takt ließ sich nicht einschalten: %d\n", ret);
+++		goto put;
+++	}
+++
+++	dev_info(dev, "lese %s 0x%03x\n", reg->name, reg->offset);
+++	val = readl(data->sfrbase + reg->offset);
+++	dev_info(dev, "%s 0x%03x = 0x%08x\n", reg->name, reg->offset, val);
+++
+++	data->letztes = reg;
+++	data->letzter_wert = val;
+++	data->gelesen++;
+++
+++	clk_disable_unprepare(data->clk);
+++put:
+++	pm_runtime_put(dev);
+++	return ret;
+++}
+++
+++static ssize_t sysmmu_lesen_write(struct file *file, const char __user *ubuf,
+++				  size_t len, loff_t *ppos)
+++{
+++	struct seq_file *s = file->private_data;
+++	struct sysmmu_drvdata *data = s->private;
+++	char buf[16];
+++	unsigned int i;
+++	int ret;
+++
+++	if (len == 0 || len >= sizeof(buf))
+++		return -EINVAL;
+++	if (copy_from_user(buf, ubuf, len))
+++		return -EFAULT;
+++	buf[len] = '\0';
+++
+++	if (!lesen) {
+++		dev_info(data->dev, "Lesen gesperrt (samsung_iommu.lesen=0)\n");
+++		return -EPERM;
+++	}
+++
+++	for (i = 0; i < ARRAY_SIZE(sysmmu_lesbar); i++)
+++		if (sysfs_streq(buf, sysmmu_lesbar[i].name))
+++			break;
+++	if (i == ARRAY_SIZE(sysmmu_lesbar))
+++		return -EINVAL;
+++
+++	ret = mutex_lock_interruptible(&data->lock);
+++	if (ret)
+++		return ret;
+++	ret = sysmmu_lese_register(data, &sysmmu_lesbar[i]);
+++	mutex_unlock(&data->lock);
+++
+++	return ret ? ret : len;
+++}
+++
+++/* Zeigt nur gemerkte Werte, fasst die Hardware nicht an */
+++static int sysmmu_lesen_show(struct seq_file *s, void *unused)
+++{
+++	struct sysmmu_drvdata *data = s->private;
+++	unsigned int i;
+++	int ret;
+++
+++	ret = mutex_lock_interruptible(&data->lock);
+++	if (ret)
+++		return ret;
+++
+++	seq_puts(s, "Befehle:");
+++	for (i = 0; i < ARRAY_SIZE(sysmmu_lesbar); i++)
+++		seq_printf(s, " %s", sysmmu_lesbar[i].name);
+++	seq_printf(s, "\nTakt: %s\n", data->clk ? "gate" : "keiner");
+++	seq_printf(s, "gelesen: %u\n", data->gelesen);
+++	if (data->letztes)
+++		seq_printf(s, "zuletzt: %s 0x%03x = 0x%08x\n",
+++			   data->letztes->name, data->letztes->offset,
+++			   data->letzter_wert);
+++	else
+++		seq_puts(s, "zuletzt: -\n");
+++
+++	mutex_unlock(&data->lock);
+++	return 0;
+++}
+++
+++static int sysmmu_lesen_open(struct inode *inode, struct file *file)
+++{
+++	return single_open(file, sysmmu_lesen_show, inode->i_private);
+++}
+++
+++static const struct file_operations sysmmu_lesen_fops = {
+++	.owner = THIS_MODULE,
+++	.open = sysmmu_lesen_open,
+++	.read = seq_read,
+++	.write = sysmmu_lesen_write,
+++	.llseek = seq_lseek,
+++	.release = single_release,
+++};
+++
+++static void sysmmu_debugfs_entfernen(void *dentry)
+++{
+++	debugfs_remove_recursive(dentry);
+++}
+++
+++static int samsung_sysmmu_probe(struct platform_device *pdev)
+++{
+++	struct device *dev = &pdev->dev;
+++	struct sysmmu_drvdata *data;
+++	struct dentry *dir;
+++	int ret;
+++
+++	data = devm_kzalloc(dev, sizeof(*data), GFP_KERNEL);
+++	if (!data)
+++		return -ENOMEM;
+++
+++	data->dev = dev;
+++	ret = devm_mutex_init(dev, &data->lock);
+++	if (ret)
+++		return ret;
+++
+++	/* Nur abbilden – Probe liest und schreibt kein Register. */
+++	data->sfrbase = devm_platform_ioremap_resource(pdev, 0);
+++	if (IS_ERR(data->sfrbase))
+++		return PTR_ERR(data->sfrbase);
+++
+++	/* Wie Android: Takt „gate“, darf fehlen */
+++	data->clk = devm_clk_get_optional(dev, "gate");
+++	if (IS_ERR(data->clk))
+++		return dev_err_probe(dev, PTR_ERR(data->clk),
+++				     "Takt „gate“ nicht erhalten\n");
+++
+++	platform_set_drvdata(pdev, data);
+++
+++	ret = devm_pm_runtime_enable(dev);
+++	if (ret)
+++		return ret;
+++
+++	dir = debugfs_create_dir(dev_name(dev), sysmmu_debugfs_root);
+++	debugfs_create_file("lesen", 0600, dir, data, &sysmmu_lesen_fops);
+++	ret = devm_add_action_or_reset(dev, sysmmu_debugfs_entfernen, dir);
+++	if (ret)
+++		return ret;
+++
+++	dev_info(dev, "Gerüst gebunden (nur lesen über debugfs), %s\n",
+++		 data->clk ? "Takt „gate“" : "kein Takt");
+++	return 0;
+++}
+++
+++static const struct of_device_id samsung_sysmmu_of_match[] = {
+++	{ .compatible = "samsung,sysmmu-v8" },
+++	{ }
+++};
+++
+++static struct platform_driver samsung_sysmmu_driver = {
+++	.driver = {
+++		.name = "samsung-sysmmu",
+++		.of_match_table = samsung_sysmmu_of_match,
+++		.suppress_bind_attrs = true,
+++	},
+++	.probe = samsung_sysmmu_probe,
+++};
+++
+++static int __init samsung_sysmmu_init(void)
+++{
+++	int ret;
+++
+++	sysmmu_debugfs_root = debugfs_create_dir("samsung-iommu", NULL);
+++	ret = platform_driver_register(&samsung_sysmmu_driver);
+++	if (ret)
+++		debugfs_remove_recursive(sysmmu_debugfs_root);
+++	return ret;
+++}
+++device_initcall(samsung_sysmmu_init);
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 76624524ef..b97a19c328 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=288
++pkgrel=289
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -203,6 +203,7 @@ source="
+ 	0165-phy-gs101-ufs-kalibrierung-wie-android.patch
+ 	0166-watchdog-gs101-schlaf-wie-android.patch
+ 	0167-max17042-alarm-wartezeit-wie-android.patch
++	0168-samsung-iommu-geruest-nur-lesen.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -252,7 +253,7 @@ package() {
+ 
+ sha512sums="
+ 10dde8872a1d917254bd713ac3aba7fd288cb4d6ae0c2475b7eb33a055826e67dbe9939e0c38822118d6a62a1761e2b40fcf13a83afd25bde1a58ffd3c772320  linux-postmarketos-gs101-e8f42849a581ea8e915ad0f10c25951e696dc6b5.tar.gz
+-2fd24ef5608857329c59da9efe94adebf44bfc0ed0aff23dd3dd323b55229614ae39bff2874063c1d8c59c69167025c9d297ceb188e141e55d94a268d972201e  config-postmarketos-gs101.aarch64
++6644d1908a029e25d4438c2021cfa0a8b5ec3e381cb4a536e41e0af7b5fd4daf85779d2fa7776ec848116584d234b63b245b35babdac74aa61c0055ccc071633  config-postmarketos-gs101.aarch64
+ 638480308b5bd515a216218b6d034ad4fc834a645e8ca0c834cde6364315a0c0dd594092e71b13b799d4cfd754d9ff4ae80fce548d7d48e1a9108140f4b6298d  0001-drm-panfrost-add-Mali-G78.patch
+ 6b5aad02af7f041d992708f2d87f1b77f0bd36302f9f2bafc3ab9140ab8905fc1454f932d521a25decf3c15ef3912712a25a4af8f6ca56b967fb46e85668a9d8  0002-drm-sysfb-cache-sync.patch
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+@@ -418,6 +419,7 @@ a22192dbdf7f41418bd5a9f5118bfcc51ded4dc6968cd6e76840e835ad1971296dd302f3b68d75de
+ 302a61c588787d63c36dfdcb4b5d33b0b44fec69111b75b280e97e5d16c5926db8ac98b8916dbd5227db00ff82d91afe5077254cd1a6c92450801bfbb8ceb88e  0165-phy-gs101-ufs-kalibrierung-wie-android.patch
+ e34367ce5ceaafe97d8a47e5f8d6de8ba1e2ffd7dff3dab8706b7c185f362831b3b7f1b661a6263c9b602fbded57a99fe4053f8636482bf66f7849c2a9ecdb35  0166-watchdog-gs101-schlaf-wie-android.patch
+ 62e6f965c5c34fae5aba11e340f0e2906556ebea2627b34f5217278c2fc2f4c37e8a1a20c75c336ce26d4cf9c379a9453242db143e8cdb50c4bed3d122be73c8  0167-max17042-alarm-wartezeit-wie-android.patch
++1cb056df6b5dd90401eb5695af8c3a403a53ec3fa1aebdac6b2397cd1a922984e4f63d60e2c6b1421fe020a84e9d613a65d6495c5c8ca7a61783e6e40fd6e436  0168-samsung-iommu-geruest-nur-lesen.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64 b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+index 13e5e50798..f2cc083344 100644
+--- a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
++++ b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+@@ -5930,6 +5930,7 @@ CONFIG_ARM_SMMU_V3=y
+ # CONFIG_TEGRA241_CMDQV is not set
+ # CONFIG_IOMMUFD is not set
+ CONFIG_EXYNOS_IOMMU=y
++CONFIG_SAMSUNG_IOMMU=y
+ # CONFIG_EXYNOS_IOMMU_DEBUG is not set
+ # CONFIG_VIRTIO_IOMMU is not set
+ 
+-- 
+2.56.1
+

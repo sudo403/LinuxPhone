@@ -1,0 +1,40 @@
+# Testpaket (privat, noch kein eigenes Repo): Quellen aus pixel6/tools/titan/fde
+pkgname=oriole-fde
+pkgver=0.1.0
+pkgrel=5
+pkgdesc="Pixel 6: disk encryption like Android (UFS inline crypto, PIN protected by the Titan M2)"
+url="https://github.com/Rocho-EL-Locho/pixel6-nura-postmarketos-unofficial"
+arch="aarch64"
+license="GPL-3.0-or-later"
+depends="unl0kr cryptsetup blkid"
+makedepends="cryptsetup-dev lvm2-dev openssl-dev"
+source="oriole-fde.c weaver.h ladeanzeige.c glyphen.h 50-oriole.conf 50-oriole-fde.sh 50-oriole-fde.files 50-oriole-fde.modules initramfs-modprobe.conf"
+options="!check"
+builddir="$srcdir"
+
+build() {
+	${CC:-gcc} $CFLAGS -Wall -Wextra -o oriole-fde oriole-fde.c $LDFLAGS -lcryptsetup -ldevmapper -lcrypto
+	${CC:-gcc} $CFLAGS -Wall -Wextra -o oriole-fde-charging ladeanzeige.c $LDFLAGS -lm
+}
+
+package() {
+	install -Dm755 oriole-fde oriole-fde-charging -t "$pkgdir"/usr/bin/
+	install -Dm644 50-oriole.conf -t "$pkgdir"/usr/share/unl0kr/unl0kr.conf.d/
+	install -Dm755 50-oriole-fde.sh -t "$pkgdir"/usr/share/mkinitfs/hooks-extra/
+	install -Dm644 50-oriole-fde.files -t "$pkgdir"/usr/share/mkinitfs/files-extra/
+	install -Dm644 50-oriole-fde.modules -t "$pkgdir"/usr/share/mkinitfs/modules-extra/
+	install -Dm644 initramfs-modprobe.conf -t "$pkgdir"/usr/share/oriole-fde/
+	mkdir -p "$pkgdir"/usr/share/mkinitfs-triggers
+	touch "$pkgdir"/usr/share/mkinitfs-triggers/oriole-fde
+}
+sha512sums="
+9cbd7cab09e22a97be231509c2aa1d71830b826d9b0ffed380733bcaeefb49a67914f638f760b998e58997bdd88f29f1b864b2d78a60d4f6837a540f7cf3cc1b  oriole-fde.c
+87056f5ff18fd4054e49bf4b152d96d9d7319e32d0821341afe67a3d49ade486ee42fd327efd0eefde816e23e054fa2cd749b181d8566268128de186c4de0241  weaver.h
+2be6fc2f851af40bca4af4066f618544e8fa434a08eda45350e03c5571d8e8cc1f00aa32f1949beef09c9bccc8d0c740025c2660196e5a7ecfeda98dad3a3671  ladeanzeige.c
+c57cc16a63c21d8559db003810c0b39a01a67aef6fb545ea12c5c1786930130801aa156b9213fcd1d90305ce2499313ba39674685d9b87792777d8ff74c87762  glyphen.h
+0f1bc200ca1fbb9a8c076c78f7c6fcbd188da8d5ee7624e4f0b7dc5bb2e757be573e34409feb9d369e8ee5697525593ef3a15c1ff38581bd6d4f936949ed1faf  50-oriole.conf
+128f1cf72e361366eca3d165dd03bf6c91eeaacf9dbbc1788434bb5bb6f63bd071006213254906a1fcaf01c91bcb54e05c0e20f1674570073f14ed7405d33083  50-oriole-fde.sh
+d87d87db971f2ae394eb6fb465e7cbd749e654b8137370be42d01f11b2bbf5eedbc2918b7fb4b3e3ba14a88a3a2249b54f5dadb82d4804bddb2211fa7a722a6f  50-oriole-fde.files
+cacf0994f8aca4b839a92c6bbe9178f34d01e6476663a6778245ebab680dd75e3346cbaad77f27470506638b1303d70352739aba54e3f848979477aaebd150ab  50-oriole-fde.modules
+b6cde693cabac641b0a68a12a2f673a05dc1b150c2eeb59372ee6ede94057bc050c7f3224d0c6200684f19bdcb11a0b2699fb47b7f8f1613aef42cb9506c0fad  initramfs-modprobe.conf
+"

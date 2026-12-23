@@ -1,0 +1,104 @@
+From 33d539a1ee25a4ace64a269334e271b74b71127e Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 00:00:00 +0000
+Subject: [PATCH 125/262] local: temp/libcamera r28, LSC im Dunkeln nur
+ Helligkeit ausblenden (K.5d)
+
+---
+ ...ade-out-only-the-luminance-part-at-h.patch | 49 +++++++++++++++++++
+ temp/libcamera/APKBUILD                       |  6 ++-
+ temp/libcamera/imx355.yaml                    |  4 +-
+ 3 files changed, 55 insertions(+), 4 deletions(-)
+ create mode 100644 temp/libcamera/0030-ipa-simple-lsc-Fade-out-only-the-luminance-part-at-h.patch
+
+diff --git a/temp/libcamera/0030-ipa-simple-lsc-Fade-out-only-the-luminance-part-at-h.patch b/temp/libcamera/0030-ipa-simple-lsc-Fade-out-only-the-luminance-part-at-h.patch
+new file mode 100644
+index 0000000000..1f41a4f224
+--- /dev/null
++++ b/temp/libcamera/0030-ipa-simple-lsc-Fade-out-only-the-luminance-part-at-h.patch
+@@ -0,0 +1,49 @@
++From 2a318e94e4573bcf32501b7af0791b0dd8c2a09c Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 10:46:44 +0100
++Subject: [PATCH] ipa: simple: lsc: Fade out only the luminance part at high
++ gain (local)
++
++Keep the colour ratios of the lens shading correction in the dark, so
++that the corners stay neutral; only the green (luminance) gain fades
++towards one.
++---
++ src/ipa/simple/algorithms/lsc.cpp | 13 +++++++++----
++ 1 file changed, 9 insertions(+), 4 deletions(-)
++
++diff --git a/src/ipa/simple/algorithms/lsc.cpp b/src/ipa/simple/algorithms/lsc.cpp
++index fc042a1..abe3b06 100644
++--- a/src/ipa/simple/algorithms/lsc.cpp
+++++ b/src/ipa/simple/algorithms/lsc.cpp
++@@ -46,8 +46,9 @@ constexpr float kStrengthThreshold = 0.02f;
++  * At configure time the tables are resampled to the part of the pixel array
++  * the sensor mode reads out. Per frame the table is interpolated by the
++  * colour temperature of the AWB. Towards high analogue gain (dark scenes) the
++- * correction fades out between gainFadeStart and gainFadeEnd, it would mainly
++- * amplify the noise in the corners there.
+++ * luminance part of the correction fades out between gainFadeStart and
+++ * gainFadeEnd, it would mainly amplify the noise in the corners there; the
+++ * colour part stays.
++  */
++ int Lsc::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningData)
++ {
++@@ -195,10 +196,14 @@ void Lsc::prepare(IPAContext &context,
++ 				     ? 0.0f
++ 				     : static_cast<float>(ct - lo.ct) / (hi.ct - lo.ct);
++ 
++-	const RGB<float> one{ { 1.0f, 1.0f, 1.0f } };
+++	/*
+++	 * Fade out only the luminance part (the green gain) and keep the
+++	 * colour ratios: the corners stay neutral in the dark.
+++	 */
++ 	for (size_t i = 0; i < params->lscGains.size(); i++) {
++ 		RGB<float> g = lo.gains[i] * (1.0f - lambda) + hi.gains[i] * lambda;
++-		params->lscGains[i] = one + (g - one) * strength;
+++		const float luminance = 1.0f + (g.g() - 1.0f) * strength;
+++		params->lscGains[i] = g * (luminance / g.g());
++ 	}
++ 
++ 	/* 0 means no correction for the debayer. */
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/APKBUILD b/temp/libcamera/APKBUILD
+index 8c724866d4..a9df3e238b 100644
+--- a/temp/libcamera/APKBUILD
++++ b/temp/libcamera/APKBUILD
+@@ -3,7 +3,7 @@ maintainer="Robert Mader <robert.mader@collabora.com>"
+ pkgname=libcamera
+ _pkgver=0.7.2
+ pkgver=9999$_pkgver
+-pkgrel=27
++pkgrel=28
+ pkgdesc="Linux camera framework"
+ url="https://libcamera.org/"
+ arch="all"
+@@ -87,6 +87,7 @@ source="https://gitlab.freedesktop.org/camera/libcamera/-/archive/v$_pkgver/libc
+ 	0027-software_isp-Correct-defect-pixels-and-sharpen-the-o.patch
+ 	0028-software_isp-White-balance-the-samples-before-the-de.patch
+ 	0029-software_isp-Demosaic-with-part-of-the-cross-colour-.patch
++	0030-ipa-simple-lsc-Fade-out-only-the-luminance-part-at-h.patch
+ 	qcam.desktop
+ 	$_tuning_files
+ 	"
+@@ -230,9 +231,10 @@ a60cec0e32f3d20ce4702180a731f3ef2bf71261d88f2c60077bb568779a8bd305cd98eeb29d0aee
+ e76696c97d7badc88a66c45a2314a1f32c02f1a0d4c4fb35099ac2f456ac5dfd38cc8c3fc2de61711872969c9ad9ca16e5c20717849085ae80a3767b191107d8  0027-software_isp-Correct-defect-pixels-and-sharpen-the-o.patch
+ a6e27c411e4c326faef3efca4c67d2df5673503b1837a3367a0a9a07168d248f2f40ecfccd864af73c4f3f5320f6fef39fa77cf0eea08d06bf1f1c025808bbf1  0028-software_isp-White-balance-the-samples-before-the-de.patch
+ 90a03b0fe3a05c0ba5a480ac62a7cd69dfbcf17c099b79e00d230d755d729393b5981e1a79a35c8931b1526f78f0989569f93acabbe8226b9427c0b2197b4788  0029-software_isp-Demosaic-with-part-of-the-cross-colour-.patch
++63fd3a8b82e0ae26b434aec5cdf1604abce19d3ca982c2c7b71bca5af7d391ab67f9c64034170bb0d5f1fef527eca938dfd8b0582e6f3b16066e3d059af104ed  0030-ipa-simple-lsc-Fade-out-only-the-luminance-part-at-h.patch
+ 22167a4eceb6d1b40b0b7c45fdf116c71684f5340de7f767535cb8e160ad9d2ae0f00cb3d461f73a344520a48a4641cf46226841d78bee06bfbfd2a91337f754  qcam.desktop
+ 2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+-d9123b7365fa990dd6803c15f27494056ca585fe76ef74ab60afc5de26e6f140f024b1f9e5611ee68887194dd6778683573011a0c15a2be69b813ad7c94e08e5  imx355.yaml
++183a61fca9b8fbc7c009c89536b5d6bf8c118ce5596d1ef7e433a699c62ed1fac327f4548d2d7f5248ff342f33d61f0c52c83128839bd68c2992be55c4e28944  imx355.yaml
+ 285c6d0d712df341c0117c3762ddc139f53f44e6be36c3388d1a62696429175e2916f392163131e21f410c3676f02f5d125f375171f45f8d82ad278aa5076c62  imx363.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx371.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx376.yaml
+-- 
+2.56.1
+

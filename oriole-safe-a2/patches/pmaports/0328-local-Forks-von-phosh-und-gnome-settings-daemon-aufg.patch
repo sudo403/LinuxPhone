@@ -1,0 +1,527 @@
+From d3d83ff3afde73cc969b73c39d937930ca2270b5 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: Forks von phosh und gnome-settings-daemon aufgegeben
+ (pmaports-oriole 1.2.0), phosh-Rezept wieder wie upstream
+
+---
+ extra-repos/systemd/phosh/APKBUILD            |  16 +--
+ .../phosh/oriole-suspend-inhibitor.patch      | 128 ------------------
+ temp/gnome-settings-daemon/APKBUILD           |  90 ------------
+ .../gnome-settings-daemon/desktop-files.patch | 105 --------------
+ .../night-light-geoclue.patch                 |  46 -------
+ .../resume-keep-dark.patch                    |  59 --------
+ 6 files changed, 5 insertions(+), 439 deletions(-)
+ delete mode 100644 extra-repos/systemd/phosh/oriole-suspend-inhibitor.patch
+ delete mode 100644 temp/gnome-settings-daemon/APKBUILD
+ delete mode 100644 temp/gnome-settings-daemon/desktop-files.patch
+ delete mode 100644 temp/gnome-settings-daemon/night-light-geoclue.patch
+ delete mode 100644 temp/gnome-settings-daemon/resume-keep-dark.patch
+
+diff --git a/extra-repos/systemd/phosh/APKBUILD b/extra-repos/systemd/phosh/APKBUILD
+index c4993fe9dd..7ba38eb5d3 100644
+--- a/extra-repos/systemd/phosh/APKBUILD
++++ b/extra-repos/systemd/phosh/APKBUILD
+@@ -1,16 +1,13 @@
+-# Local change for the Pixel 6 (r100): oriole-suspend-inhibitor.patch - suspend inhibitor only while the display is on,
+-# at most one (otherwise logind waits 5 s after every background wake-up)
+ # Forked from Alpine to build against polkit with systemd session tracking
+ # Otherwise polkit auth agent will be broken to some mismatch for elogind/systemd session tracking
+ # See https://gitlab.postmarketos.org/postmarketOS/pmaports/-/work_items/4344
+-# Contributor: Pablo Correa Gomez <pabloyoyoista@postmarketos.org>
+-# Contributor: Achill Gilgenast <achill@achill.org>
+-# Contributor: Stefan Hansson <newbyte@postmarketos.org>
+-maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
++# Co-Maintainer: Pablo Correa Gomez <pabloyoyoista@postmarketos.org>
++# Co-Maintainer: Achill Gilgenast <achill@achill.org>
++maintainer="Stefan Hansson <newbyte@postmarketos.org>"
+ pkgname=phosh
+ _pkgver=0.57.0
+ pkgver=9999$_pkgver
+-pkgrel=100
++pkgrel=3
+ pkgdesc="Wayland shell for GNOME on mobile devices"
+ # armhf: blocked by gnome-shell-schemas
+ arch="all !armhf"
+@@ -82,13 +79,11 @@ subpackages="
+ 	"
+ source="https://sources.phosh.mobi/releases/phosh/phosh-${_pkgver/_/.}.tar.xz
+ 	splash-timeout-flatpak-dbus.patch
+-	oriole-suspend-inhibitor.patch
+ 	"
+ builddir="$srcdir/$pkgname-${_pkgver/_/.}"
+ somask="libphoshsearch.so"
+ # crossdirect disabled because the ARMv7 cross compiler crashes internally with LTO
+-# Local change for the Pixel 6 (r100): built for aarch64 only, crossdirect enabled again (faster)
+-options="!check" # weird test environment, idk and dont care, tests work in Alpine
++options="!check !pmb:crossdirect" # weird test environment, idk and dont care, tests work in Alpine
+ 
+ prepare() {
+ 	default_prepare
+@@ -135,5 +130,4 @@ schemas() {
+ sha512sums="
+ 51219a3295b061047765368a0f65a02b131c4b229ec03713f547595b73a98c51b99086769bf0584dd7d44b8426b21d50162e76e955fb7a37a5136cefa253fea8  phosh-0.57.0.tar.xz
+ cb4bad612e5d2dff156c6b97b460c16ab7fd48067935b616fe0b65d11c3d255f1ecd06b800c654ac9ea93bc53e823eb47134836dfdf61bb338588dab78d3b9e9  splash-timeout-flatpak-dbus.patch
+-dcbc5a4adc4ac8f96f0d7f9020330aeb49832dea2aa93a64dd63751fad02b12703ab8ecfb3e8aa98c1a9d41fa21ca36aff1f5cda841c62bd61c230cb8e507461  oriole-suspend-inhibitor.patch
+ "
+diff --git a/extra-repos/systemd/phosh/oriole-suspend-inhibitor.patch b/extra-repos/systemd/phosh/oriole-suspend-inhibitor.patch
+deleted file mode 100644
+index 1a2c514520..0000000000
+--- a/extra-repos/systemd/phosh/oriole-suspend-inhibitor.patch
++++ /dev/null
+@@ -1,128 +0,0 @@
+-From f402eed6ceb7f08f0163185414cc6cd3985c8ceb Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+-Date: Mon, 30 Nov 2026 08:26:45 +0100
+-Subject: [PATCH] screen-saver-manager: Suspend inhibitor only while the display
+- is on, at most one (Pixel 6, local)
+-MIME-Version: 1.0
+-Content-Type: text/plain; charset=UTF-8
+-Content-Transfer-Encoding: 8bit
+-
+-Every wake-up took a new logind delay inhibitor and overwrote the old one
+-(the fd stayed open). If the display stays off after a background wake-up,
+-Phosh never released it: before every sleep logind waited out
+-InhibitDelayMaxSec (5 s). Now the inhibitor is held while the display is
+-on, and there is at most one.
+----
+- src/screen-saver-manager.c | 42 ++++++++++++++++++++++++++++++++------
+- 1 file changed, 36 insertions(+), 6 deletions(-)
+-
+-diff --git a/src/screen-saver-manager.c b/src/screen-saver-manager.c
+-index 16031e1..b39381a 100644
+---- a/src/screen-saver-manager.c
+-+++ b/src/screen-saver-manager.c
+-@@ -89,6 +89,7 @@ typedef struct _PhoshScreenSaverManager
+-   guint    lock_delay_timer_id;
+-   int      inhibit_pwr_btn_fd;
+-   int      inhibit_suspend_fd;
+-+  gboolean inhibit_suspend_pending; /* local change for the Pixel 6: Inhibit call in flight */
+-   PhoshMonitor *primary_monitor;
+- 
+-   PhoshDBusLoginSession *logind_session_proxy;
+-@@ -373,6 +374,8 @@ phosh_screen_saver_manager_screen_saver_iface_init (PhoshDBusScreenSaverIface *i
+-   iface->handle_set_active = handle_set_active;
+- }
+- 
+-+static void phosh_screen_saver_manager_inhibit_suspend (PhoshScreenSaverManager *self);
+-+
+- static void
+- notify_active_changed (PhoshScreenSaverManager *self)
+- {
+-@@ -393,6 +396,10 @@ notify_active_changed (PhoshScreenSaverManager *self)
+-   if (self->active) {
+-     g_debug ("Uninhibited logind suspend handling");
+-     phosh_clear_fd (&self->inhibit_suspend_fd, NULL);
+-+  } else {
+-+    /* local change for the Pixel 6: the inhibitor is held while the display is on (lock the
+-+       screen before sleep); it is taken as soon as the display turns on, not on every wake-up */
+-+    phosh_screen_saver_manager_inhibit_suspend (self);
+-   }
+- }
+- 
+-@@ -407,7 +414,7 @@ on_inhibit_suspend_finished (GObject      *source_object,
+-   g_autoptr (GError) err = NULL;
+-   g_autoptr (GUnixFDList) fd_list = NULL;
+-   g_autoptr (GVariant) out_pipe_fd = NULL;
+--  int idx;
+-+  int idx, fd;
+- 
+-   proxy = PHOSH_DBUS_LOGIN_MANAGER (source_object);
+-   success = phosh_dbus_login_manager_call_inhibit_finish (proxy,
+-@@ -416,22 +423,34 @@ on_inhibit_suspend_finished (GObject      *source_object,
+-                                                           res,
+-                                                           &err);
+-   if (!success) {
+-+    /* abgebrochen: self ist schon freigegeben */
+-+    if (!g_error_matches (err, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+-+      PHOSH_SCREEN_SAVER_MANAGER (user_data)->inhibit_suspend_pending = FALSE;
+-     phosh_async_error_warn (err, "Failed to inhibit suspend");
+-     return;
+-   }
+- 
+--  g_return_if_fail (fd_list && g_unix_fd_list_get_length (fd_list) == 1);
+--
+-   self = PHOSH_SCREEN_SAVER_MANAGER (user_data);
+-   g_return_if_fail (PHOSH_IS_SCREEN_SAVER_MANAGER (self));
+-+  self->inhibit_suspend_pending = FALSE;
+-+
+-+  g_return_if_fail (fd_list && g_unix_fd_list_get_length (fd_list) == 1);
+- 
+-   g_variant_get (out_pipe_fd, "h", &idx);
+--  self->inhibit_suspend_fd = g_unix_fd_list_get (fd_list, idx, &err);
+--  if (self->inhibit_suspend_fd < 0) {
+-+  fd = g_unix_fd_list_get (fd_list, idx, &err);
+-+  if (fd < 0) {
+-     g_warning ("Failed to get suspend inhibit fd: %s", err->message);
+-     return;
+-   }
+- 
+-+  /* local change for the Pixel 6: display is off by now - nothing left to do before sleep */
+-+  if (self->active) {
+-+    g_debug ("Screen saver active, not inhibiting logind suspend handling");
+-+    phosh_clear_fd (&fd, NULL);
+-+    return;
+-+  }
+-+
+-+  self->inhibit_suspend_fd = fd;
+-   g_debug ("Inhibited logind suspend handling");
+- }
+- 
+-@@ -440,6 +459,14 @@ phosh_screen_saver_manager_inhibit_suspend (PhoshScreenSaverManager *self)
+- {
+-   g_return_if_fail (PHOSH_IS_SCREEN_SAVER_MANAGER (self));
+- 
+-+  /* local change for the Pixel 6: at most one inhibitor. Before, every wake-up took a new one and
+-+     overwrote the old one (fd stayed open); if the display stayed off after a background wake-up,
+-+     Phosh never released it, and logind waited out InhibitDelayMaxSec before every sleep. */
+-+  if (self->inhibit_suspend_fd >= 0 || self->inhibit_suspend_pending ||
+-+      !self->logind_manager_proxy)
+-+    return;
+-+
+-+  self->inhibit_suspend_pending = TRUE;
+-   phosh_dbus_login_manager_call_inhibit (self->logind_manager_proxy,
+-                                          "sleep",
+-                                          g_get_user_name (),
+-@@ -562,7 +589,10 @@ on_logind_prepare_for_sleep (PhoshScreenSaverManager *self,
+- 
+-     idle_manager = phosh_idle_manager_get_default ();
+-     phosh_idle_manager_reset_timers (idle_manager);
+--    phosh_screen_saver_manager_inhibit_suspend (self);
+-+    /* local change for the Pixel 6: if the display stays off after wake-up (background wake-up), no
+-+       inhibitor; when it turns on, notify_active_changed () takes it */
+-+    if (!self->active)
+-+      phosh_screen_saver_manager_inhibit_suspend (self);
+-   }
+- }
+- 
+--- 
+-2.56.1
+-
+diff --git a/temp/gnome-settings-daemon/APKBUILD b/temp/gnome-settings-daemon/APKBUILD
+deleted file mode 100644
+index d1ac8b0615..0000000000
+--- a/temp/gnome-settings-daemon/APKBUILD
++++ /dev/null
+@@ -1,90 +0,0 @@
+-# Forked from Alpine (community/gnome-settings-daemon 51.0-r0) - local change for the Pixel 6:
+-# gsd-power does not turn the display on after resume (not even on Phosh's WakeUpScreen
+-# right after it); the night light
+-# only uses GeoClue when it is on with an automatic schedule (S.1c).
+-# pkgrel >= 100 so that Alpine rebuilds of 51.0 do not replace it; on a new
+-# Alpine version (51.x) rebase this fork, otherwise the patch is lost.
+-# Contributor: Rasmus Thomsen <oss@cogitri.dev>
+-# Contributor: team/gnome <achill@achill.org>
+-maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+-pkgname=gnome-settings-daemon
+-pkgver=51.0
+-pkgrel=102
+-pkgdesc="GNOME settings daemon"
+-url="https://gitlab.gnome.org/GNOME/gnome-settings-daemon"
+-arch="all"
+-options="!check" # tests fail on builders
+-license="GPL-2.0-only AND LGPL-2.1-only"
+-depends="pulseaudio"
+-depends_dev="
+-	alsa-lib-dev
+-	colord-dev
+-	cups-dev
+-	elogind-dev
+-	geoclue-dev
+-	geocode-glib-dev>=3.26.4-r1
+-	libcanberra-dev
+-	libgweather4-dev
+-	libnotify-dev
+-	libwacom-dev
+-	modemmanager-dev
+-	networkmanager-dev
+-	pango-dev
+-	polkit-dev
+-	pulseaudio-dev
+-	upower-dev
+-	"
+-makedepends="
+-	$depends_dev
+-	coreutils
+-	gcr4-dev
+-	glib-dev
+-	gnome-desktop-dev
+-	gsettings-desktop-schemas-dev
+-	gtk+3.0-dev
+-	libxml2-utils
+-	meson
+-	"
+-checkdepends="
+-	gnome-session
+-	gnome-shell
+-	py3-dbusmock
+-	py3-gobject3
+-	umockdev-dev
+-	"
+-subpackages="
+-	$pkgname-dev
+-	$pkgname-lang
+-	$pkgname-systemd
+-	$pkgname-udev
+-	"
+-source="https://download.gnome.org/sources/gnome-settings-daemon/${pkgver%.*}/gnome-settings-daemon-$pkgver.tar.xz
+-	desktop-files.patch
+-	resume-keep-dark.patch
+-	night-light-geoclue.patch
+-	"
+-
+-build() {
+-	abuild-meson \
+-		-Db_lto=true \
+-		-Dsystemd=false \
+-		-Dsystemd-units=true \
+-		-Delogind=true \
+-		. output
+-	meson compile -C output
+-}
+-
+-check() {
+-	meson test --print-errorlogs -C output
+-}
+-
+-package() {
+-	DESTDIR="$pkgdir" meson install --no-rebuild -C output
+-}
+-
+-sha512sums="
+-4af72476435cb53298afcf051f56b29ea5a5044577c7607926b840d15a4605eb4ea76b75dd61d32000ab04b32bcbc3473269ac47c4e60b005822446f34096ec3  gnome-settings-daemon-51.0.tar.xz
+-d39388615fa253d2b062289a40fb87dd707d1401e39463274b62db44bb99d20d06a8d53879e25e00b173986f647ad33bad06c22bba34e361af7bc00c233731f1  desktop-files.patch
+-b0019561a8b6eeee2dd0719d6b3ea7e73d4fb1c3e96d52ef9632f5183c99c9af2868760ab306a61398f059f732a261c60263048e18cd34c98406aade4f3b7497  resume-keep-dark.patch
+-9ce856482959a2563dc5b8738cc8787c5458e699bedf9a7ba256578ff393de5769e34fa6c252dfe686e3e0e57410f0a201a0872a5a3bc3f5e36aedf99077e4ab  night-light-geoclue.patch
+-"
+diff --git a/temp/gnome-settings-daemon/desktop-files.patch b/temp/gnome-settings-daemon/desktop-files.patch
+deleted file mode 100644
+index 3e4941bbd2..0000000000
+--- a/temp/gnome-settings-daemon/desktop-files.patch
++++ /dev/null
+@@ -1,105 +0,0 @@
+-From 90732cdef6db316a8d9fbbcb18da85a766fef3fe Mon Sep 17 00:00:00 2001
+-From: Achill Gilgenast <achill@achill.org>
+-Date: Sun, 15 Mar 2026 11:04:47 +0100
+-Subject: [PATCH] Revert "plugins: Drop .desktop files"
+-
+-This reverts commit 242752d489b40f7cac20fc244a76eac8572cd955.
+-
+-Signed-off-by: Achill Gilgenast <achill@achill.org>
+----
+- meson.build                                   |  2 ++
+- plugins/meson.build                           | 25 +++++++++++++++++--
+- .../org.gnome.SettingsDaemon.Dummy.desktop.in |  7 ++++++
+- .../org.gnome.SettingsDaemon.Real.desktop.in  | 10 ++++++++
+- 4 files changed, 42 insertions(+), 2 deletions(-)
+- create mode 100644 plugins/org.gnome.SettingsDaemon.Dummy.desktop.in
+- create mode 100644 plugins/org.gnome.SettingsDaemon.Real.desktop.in
+-
+-diff --git a/meson.build b/meson.build
+-index 09257cd514a8..55be97809c76 100644
+---- a/meson.build
+-+++ b/meson.build
+-@@ -37,6 +37,8 @@ gsd_pkglibdir = join_paths(gsd_libdir, gsd_api_name)
+- 
+- gsd_schemadir = join_paths(gsd_datadir, 'glib-2.0', 'schemas')
+- 
+-+gsd_xdg_autostart = join_paths(gsd_sysconfdir, 'xdg', 'autostart')
+-+
+- gsd_3_0_api_name = '@0@-@1@'.format(meson.project_name(), '3.0')
+- gsd_gtk_modules_directory = join_paths(gsd_libdir, gsd_3_0_api_name, 'gtk-modules')
+- 
+-diff --git a/plugins/meson.build b/plugins/meson.build
+-index d8881029cd13..27c2a7cbfc27 100644
+---- a/plugins/meson.build
+-+++ b/plugins/meson.build
+-@@ -82,15 +82,36 @@ foreach plugin: all_plugins
+-     plugin_description = plugin[2]
+-     plugin_dbus_name='org.gnome.SettingsDaemon.@0@'.format(plugin_name_case)
+- 
+-+    desktop = 'org.gnome.SettingsDaemon.@0@.desktop'.format(plugin[1])
+-+
+-+    if disabled_plugins.contains(plugin_name)
+-+        desktop_in_file = files('org.gnome.SettingsDaemon.Dummy.desktop.in')
+-+    else
+-+        desktop_in_file = files('org.gnome.SettingsDaemon.Real.desktop.in')
+-+    endif
+-+
+-     cflags = [
+-         '-DG_LOG_DOMAIN="@0@-plugin"'.format(plugin_name),
+-         '-DPLUGIN_NAME="@0@"'.format(plugin_name),
+-         '-DPLUGIN_DBUS_NAME="@0@"'.format(plugin_dbus_name),
+-     ] + plugins_cflags
+- 
+-+    desktop = 'org.gnome.SettingsDaemon.@0@.desktop'.format(plugin[1])
+-+    desktop_conf = configuration_data()
+-+    desktop_conf.set('libexecdir', gsd_libexecdir)
+-+    desktop_conf.set('systemd_hidden', enable_systemd ? 'true' : 'false')
+-+    desktop_conf.set('pluginname', plugin_name)
+-+    desktop_conf.set('description', plugin_description)
+-+    configure_file(
+-+        input: desktop_in_file,
+-+        output: desktop,
+-+        configuration: desktop_conf,
+-+        install_dir: gsd_xdg_autostart
+-+    )
+-+
+-     if not disabled_plugins.contains(plugin_name)
+--        user_target = 'org.gnome.SettingsDaemon.@0@.target'.format(plugin_name_case)
+--        user_service = 'org.gnome.SettingsDaemon.@0@.service'.format(plugin_name_case)
+-+        user_target = 'org.gnome.SettingsDaemon.@0@.target'.format(plugin[1])
+-+        user_service = 'org.gnome.SettingsDaemon.@0@.service'.format(plugin[1])
+- 
+-         unit_conf = configuration_data()
+-         unit_conf.set('plugin_name', plugin_name)
+-diff --git a/plugins/org.gnome.SettingsDaemon.Dummy.desktop.in b/plugins/org.gnome.SettingsDaemon.Dummy.desktop.in
+-new file mode 100644
+-index 000000000000..f4cc7a278093
+---- /dev/null
+-+++ b/plugins/org.gnome.SettingsDaemon.Dummy.desktop.in
+-@@ -0,0 +1,7 @@
+-+[Desktop Entry]
+-+Type=Application
+-+Name=GNOME Settings Daemon's @pluginname@ dummy autostart file
+-+Exec=false
+-+OnlyShowIn=GNOME;
+-+NoDisplay=true
+-+Hidden=true
+-diff --git a/plugins/org.gnome.SettingsDaemon.Real.desktop.in b/plugins/org.gnome.SettingsDaemon.Real.desktop.in
+-new file mode 100644
+-index 000000000000..3034e7125550
+---- /dev/null
+-+++ b/plugins/org.gnome.SettingsDaemon.Real.desktop.in
+-@@ -0,0 +1,10 @@
+-+[Desktop Entry]
+-+Type=Application
+-+Name=@description@
+-+Exec=@libexecdir@/gsd-@pluginname@
+-+OnlyShowIn=GNOME;
+-+NoDisplay=true
+-+X-GNOME-Autostart-Phase=Initialization
+-+X-GNOME-Autostart-Notify=true
+-+X-GNOME-AutoRestart=true
+-+X-GNOME-HiddenUnderSystemd=@systemd_hidden@
+--- 
+-2.53.0
+-
+diff --git a/temp/gnome-settings-daemon/night-light-geoclue.patch b/temp/gnome-settings-daemon/night-light-geoclue.patch
+deleted file mode 100644
+index 99ece190f6..0000000000
+--- a/temp/gnome-settings-daemon/night-light-geoclue.patch
++++ /dev/null
+@@ -1,46 +0,0 @@
+-Pixel 6 (local change, not for upstream): the night light only holds a GeoClue client
+-when it is enabled and uses the automatic schedule (otherwise the Wi-Fi
+-location service wakes the phone again after every wake-up).
+-
+---- a/plugins/color/gsd-night-light.c	2026-10-17 21:17:44.336471948 +0200
+-+++ b/plugins/color/gsd-night-light.c	2026-10-17 21:17:44.371981514 +0200
+-@@ -78,6 +78,7 @@
+- static void poll_timeout_destroy (GsdNightLight *self);
+- static void poll_timeout_create (GsdNightLight *self);
+- static void night_light_recheck (GsdNightLight *self);
+-+static void check_location_settings (GsdNightLight *self);
+- 
+- G_DEFINE_TYPE (GsdNightLight, gsd_night_light, G_TYPE_OBJECT);
+- 
+-@@ -460,6 +461,9 @@
+-         GsdNightLight *self = GSD_NIGHT_LIGHT (user_data);
+-         g_debug ("settings changed");
+-         night_light_recheck (self);
+-+        if (g_strcmp0 (key, "night-light-enabled") == 0 ||
+-+            g_strcmp0 (key, "night-light-schedule-automatic") == 0)
+-+                check_location_settings (self);
+- }
+- 
+- static void
+-@@ -541,10 +545,18 @@
+- static void
+- check_location_settings (GsdNightLight *self)
+- {
+--        if (g_settings_get_boolean (self->location_settings, "enabled") && self->geoclue_enabled)
+--                start_geoclue (self);
+--        else
+-+        /* local change for the Pixel 6: GeoClue only when the night light is on with an
+-+         * automatic schedule. Otherwise GeoClue queries the Wi-Fi location
+-+         * service after every wake-up, and its connection teardown wakes the phone
+-+         * from sleep. Without GeoClue, night-light-last-coordinates apply. */
+-+        if (g_settings_get_boolean (self->location_settings, "enabled") && self->geoclue_enabled &&
+-+            g_settings_get_boolean (self->settings, "night-light-enabled") &&
+-+            g_settings_get_boolean (self->settings, "night-light-schedule-automatic")) {
+-+                if (self->cancellable == NULL)
+-+                        start_geoclue (self);
+-+        } else {
+-                 stop_geoclue (self);
+-+        }
+- }
+- 
+- void
+diff --git a/temp/gnome-settings-daemon/resume-keep-dark.patch b/temp/gnome-settings-daemon/resume-keep-dark.patch
+deleted file mode 100644
+index cb0a73fc09..0000000000
+--- a/temp/gnome-settings-daemon/resume-keep-dark.patch
++++ /dev/null
+@@ -1,59 +0,0 @@
+-Pixel 6 (local change, not for upstream): background wake-ups stay dark - gsd-power
+-does not turn the display on after resume and ignores the WakeUpScreen
+-that Phosh sends right afterwards (2 s). Input still turns it on.
+-Original behaviour: GSD_POWER_RESUME_UNBLANK=1 in the environment of gsd-power.
+-
+---- a/plugins/power/gsd-power-manager.c	2026-10-17 21:31:49.671581348 +0200
+-+++ b/plugins/power/gsd-power-manager.c	2026-10-17 21:31:49.729744314 +0200
+-@@ -195,6 +195,7 @@
+-         gboolean                 inhibit_lid_switch_taken;
+-         gint                     inhibit_suspend_fd;
+-         gboolean                 inhibit_suspend_taken;
+-+        gint64                   resume_time;
+-         guint                    inhibit_lid_switch_timer_id;
+-         gboolean                 is_virtual_machine;
+- 
+-@@ -2420,9 +2421,26 @@
+-         }
+- }
+- 
+-+/* local change for the Pixel 6: as in handle_resume_actions() - the original behaviour
+-+ * (display on after every wake-up) only with GSD_POWER_RESUME_UNBLANK=1 */
+-+static gboolean
+-+resume_unblank (void)
+-+{
+-+        return g_strcmp0 (g_getenv ("GSD_POWER_RESUME_UNBLANK"), "1") == 0;
+-+}
+-+
+- static void
+- handle_wake_up_screen (GsdPowerManager *manager)
+- {
+-+        /* local change for the Pixel 6: Phosh sends WakeUpScreen after every wake-up.
+-+         * Ignore it right afterwards so a background wake-up stays dark;
+-+         * input (power button) turns the display on via the idle monitor,
+-+         * later WakeUpScreen calls (notifications) work as before. */
+-+        if (!resume_unblank () &&
+-+            g_get_monotonic_time () - manager->resume_time < 2 * G_USEC_PER_SEC) {
+-+                g_debug ("ignoring WakeUpScreen right after resume");
+-+                return;
+-+        }
+-         update_temporary_unidle_on_ac (manager);
+- }
+- 
+-@@ -2950,8 +2968,14 @@
+- static void
+- handle_resume_actions (GsdPowerManager *manager)
+- {
+--        /* ensure we turn the panel back on after resume */
+--        enable_monitors (manager);
+-+        /* local change for the Pixel 6: do not turn the display on after resume - a
+-+         * background wake-up (Wi-Fi, alarm) should stay dark; after a press
+-+         * of the power button the input (idle monitor) turns the display on.
+-+         * GSD_POWER_RESUME_UNBLANK=1 restores the original
+-+         * behaviour. */
+-+        manager->resume_time = g_get_monotonic_time ();
+-+        if (resume_unblank ())
+-+                enable_monitors (manager);
+- 
+-         /* set up the delay again */
+-         inhibit_suspend (manager);
+-- 
+2.56.1
+

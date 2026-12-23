@@ -1,0 +1,42 @@
+--- a/APKBUILD
++++ b/APKBUILD
+@@ -1,5 +1,14 @@
+ # The group tag is just to easily find this APKBUILD by some scripts for automation
+ # group=kde-applications
++# Fork of Alpine community/plasma-camera (local change for the Pixel 6, not for upstream):
++# patch 9001 records videos from a stream in the size of the video instead of the full sensor size,
++# patch 9002 records the frames of the camera with their own times (files were broken),
++# patch 9003 uses the hardware encoder (driver gs101-mfc),
++# patch 9004 writes the rotation of videos to the file,
++# patch 9005 records sound as AAC instead of MP3,
++# patch 9006 asks PulseAudio for a larger recording buffer (videos lost sound).
++# The OpenMP values only matter for our cross build (pmbootstrap): CMake's OpenMP test fails there, and
++# Kirigami's CMake config needs OpenMP.
+ pkgname=plasma-camera
+ pkgver=26.08.3
+ pkgdesc="Camera application for Plasma Mobile"
+@@ -39,6 +48,12 @@
+ _repo_url="https://invent.kde.org/plasma-mobile/plasma-camera.git"
+ source="https://download.kde.org/stable/release-service/$pkgver/src/plasma-camera-$pkgver.tar.xz
+ 	0001-Libcamera-0.8-support.patch
++	9001-video-size-stream.patch
++	9002-record-camera-frames.patch
++	9003-hardware-encoder.patch
++	9004-video-rotation.patch
++	9005-aac.patch
++	9006-keep-the-sound.patch
+ 	"
+ 
+ build() {
+@@ -46,7 +61,10 @@
+ 		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
+ 		-DCMAKE_INSTALL_PREFIX=/usr \
+ 		-DCMAKE_INSTALL_LIBDIR=lib \
+-		-DCMAKE_CXX_STANDARD=20
++		-DCMAKE_CXX_STANDARD=20 \
++		-DOpenMP_C_FLAGS=-fopenmp -DOpenMP_CXX_FLAGS=-fopenmp \
++		-DOpenMP_C_LIB_NAMES=gomp -DOpenMP_CXX_LIB_NAMES=gomp \
++		-DOpenMP_gomp_LIBRARY=/usr/lib/libgomp.so
+ 	cmake --build build
+ }
+ 

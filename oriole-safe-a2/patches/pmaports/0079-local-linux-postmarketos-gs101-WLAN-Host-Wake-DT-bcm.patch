@@ -1,0 +1,334 @@
+From fab2bc9213acb7438f5b03d2dea459e19748f40c Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 17 Oct 2026 00:00:00 +0000
+Subject: [PATCH 079/262] local: linux-postmarketos-gs101: WLAN-Host-Wake (DT +
+ bcmdhd OOB), drm drvdata nach Anmeldung (S.1b), pkgrel 68
+
+---
+ .../0006-drm-gs101-display.patch              | 11 +++--
+ .../0008-dts-gs101-display.patch              | 22 ++++-----
+ .../testing/linux-postmarketos-gs101/APKBUILD |  8 ++--
+ .../bcmdhd-oriole.diff                        | 45 ++++++++++---------
+ 4 files changed, 47 insertions(+), 39 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch b/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
+index 8f65638053..a81ce090fe 100644
+--- a/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
++++ b/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
+@@ -2433,10 +2433,10 @@ index 000000000..88b7b35e7
+ +#endif
+ diff --git a/drivers/gpu/drm/gs101/gs101_drm_drv.c b/drivers/gpu/drm/gs101/gs101_drm_drv.c
+ new file mode 100644
+-index 000000000..00e61edb9
++index 000000000..6d6e18ae6
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_drm_drv.c
+-@@ -0,0 +1,394 @@
++@@ -0,0 +1,399 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * DRM-Treiber für die Anzeige des Google gs101 (Pixel 6), Phase 5a:
+@@ -2675,7 +2675,6 @@ index 000000000..00e61edb9
+ +	drm = __devm_drm_dev_alloc(dev, &gs101_drm_driver, sizeof(*drm), 0);
+ +	if (IS_ERR(drm))
+ +		return PTR_ERR(drm);
+-+	dev_set_drvdata(dev, drm);
+ +
+ +	ret = drmm_mode_config_init(drm);
+ +	if (ret)
+@@ -2702,6 +2701,12 @@ index 000000000..00e61edb9
+ +	ret = drm_dev_register(drm, 0);
+ +	if (ret)
+ +		goto err_unbind;
+++	/*
+++	 * Erst nach erfolgreichem Anmelden: Scheitert das Binden, gibt der
+++	 * Component-Kern das devm-drm_device frei – System-Suspend/Shutdown
+++	 * dürfen dann keinen alten Zeiger finden (Review S.1).
+++	 */
+++	dev_set_drvdata(dev, drm);
+ +
+ +	drm_client_setup(drm, NULL);
+ +	drm_info(drm, "gs101-drm angemeldet, simpledrm verdrängt\n");
+diff --git a/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch b/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
+index 1cadd7cbbf..33e82f15f0 100644
+--- a/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
++++ b/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
+@@ -36,7 +36,7 @@ index 6df720304..07b820a39 100644
+ +	};
+ +};
+ diff --git a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+-index 92fb591b3..1c2dbfa48 100644
++index 92fb591b3..51e7b044a 100644
+ --- a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+ +++ b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+ @@ -18,6 +18,7 @@
+@@ -47,7 +47,7 @@ index 92fb591b3..1c2dbfa48 100644
+  	};
+  
+  	chosen {
+-@@ -94,6 +95,29 @@ ufs_0_fixed_vcc_reg: regulator-1 {
++@@ -94,6 +95,31 @@ ufs_0_fixed_vcc_reg: regulator-1 {
+  		enable-active-high;
+  	};
+  
+@@ -66,6 +66,8 @@ index 92fb591b3..1c2dbfa48 100644
+ +	wlan {
+ +		compatible = "android,bcmdhd_wlan";
+ +		ch-num = <1>;
+++		/* S.1b: Weckleitung des Chips für den Schlaf (Android: wl_host_wake = gpa7-0) */
+++		wl_host_wake = <&gpa7 0 GPIO_ACTIVE_HIGH>;
+ +	};
+ +
+ +	/* PPS des GNSS-Chips; Name wie Android (gps.xml: /sys/devices/platform/bbd_pps) (G.1) */
+@@ -77,7 +79,7 @@ index 92fb591b3..1c2dbfa48 100644
+  	reserved-memory {
+  		cont_splash_mem: splash@fac00000 {
+  			/* size to be updated by actual board */
+-@@ -361,7 +385,7 @@ ldo16m {
++@@ -361,7 +387,7 @@ ldo16m {
+  				regulator-max-microvolt = <1300000>;
+  			};
+  
+@@ -86,7 +88,7 @@ index 92fb591b3..1c2dbfa48 100644
+  				regulator-name = "vdd085_pcie1";
+  				regulator-min-microvolt = <725000>;
+  				regulator-max-microvolt = <1300000>;
+-@@ -373,7 +397,7 @@ ldo18m {
++@@ -373,7 +399,7 @@ ldo18m {
+  				regulator-max-microvolt = <1950000>;
+  			};
+  
+@@ -95,7 +97,7 @@ index 92fb591b3..1c2dbfa48 100644
+  				regulator-name = "vdd18_pcie1";
+  				regulator-min-microvolt = <1600000>;
+  				regulator-max-microvolt = <1950000>;
+-@@ -602,18 +626,24 @@ ldo9s {
++@@ -602,18 +628,24 @@ ldo9s {
+  				regulator-name = "vdd_gnss";
+  				regulator-min-microvolt = <725000>;
+  				regulator-max-microvolt = <1300000>;
+@@ -120,7 +122,7 @@ index 92fb591b3..1c2dbfa48 100644
+  			};
+  
+  			/* ldo12s is unused */
+-@@ -808,7 +838,38 @@ rsoc@a {
++@@ -808,7 +840,38 @@ rsoc@a {
+  	};
+  };
+  
+@@ -133,7 +135,7 @@ index 92fb591b3..1c2dbfa48 100644
+ +};
+ +
+  &pinctrl_far_alive {
+-+	/* WLAN-Host-Wake, erst ab C.2/Suspend genutzt – hier nur nicht offen */
+++	/* WLAN-Host-Wake: ab S.1b Out-of-Band-Weckleitung von bcmdhd (wl_host_wake) */
+ +	wlan_host_wake: wlan-host-wake-pins {
+ +		samsung,pins = "gpa7-0";
+ +		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+@@ -159,7 +161,7 @@ index 92fb591b3..1c2dbfa48 100644
+  	key_voldown: key-voldown-pins {
+  		samsung,pins = "gpa7-3";
+  		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+-@@ -878,6 +939,74 @@ aoc2ap_irq: aoc2ap-irq {
++@@ -878,6 +941,74 @@ aoc2ap_irq: aoc2ap-irq {
+  	};
+  };
+  
+@@ -234,7 +236,7 @@ index 92fb591b3..1c2dbfa48 100644
+  &pinctrl_peric1 {
+  	ts_reset: ts-reset {
+  		samsung,pins = "gpp26-0";
+-@@ -897,6 +1026,25 @@ &serial_0 {
++@@ -897,6 +1028,25 @@ &serial_0 {
+  	status = "okay";
+  };
+  
+@@ -260,7 +262,7 @@ index 92fb591b3..1c2dbfa48 100644
+  &ufs_0 {
+  	vcc-supply = <&ufs_0_fixed_vcc_reg>;
+  
+-@@ -948,6 +1096,49 @@ usbdrd31_phy_orien_switch: endpoint {
++@@ -948,6 +1098,49 @@ usbdrd31_phy_orien_switch: endpoint {
+  	};
+  };
+  
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index ea7c5881d8..fa04681acf 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=67
++pkgrel=68
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -109,9 +109,9 @@ sha512sums="
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+ 1cd119ecb7ac5591076e34467be3db3551662e377c6c204be5d43d51864449dfb753f2416372668f04d12ecd303525a1dfdbd9eae8c742ae169cfe1e65b684fd  0004-panfrost-devfreq-gs101.patch
+ ae06db8a08157986870ec96dcbb72c4f60c96fd2dfbaf2b9ff8c9f4b0dcce2728773e0182b514a4ce95830afc282cdeed561192e71467ed567bebb1ed8ff46cc  0005-max17042-kapazitaet-oriole.patch
+-1222765a4d4212594b8a132ff061beeab3715c4c9961bd909d0e1d149ec7cb2463d3b7629d5da62bb46abb7c474bf2748ab4ae569009e82b3b4d2e959316594c  0006-drm-gs101-display.patch
++addca5bd372e7935c82003b4dfc2ce446f429a7e29ab46efb38c945c762fa7fd9ace72424d2243dd9a84d7edcef464bb8c75915cc224ab50165a2e1b93029bf9  0006-drm-gs101-display.patch
+ f1d851d8456b35fc8f69010669ac34a91f25154f4ff0bdb3ab692059fb3150d4489e284924a9a540f9f78837b862d48851d6341578a9872c369a6f404ab698ec  0007-drm-panel-samsung-s6e3fc3.patch
+-d6f2a68b174885743b75a04efa8f30c3b09c240dfa27cbca3b29ffe3d5c04258fe90a05fc220313c3cb7ecef88cef036e8b03c3c891fe55d507a7b4fc1d79ada  0008-dts-gs101-display.patch
++574979b408e38bf9545d2619743404a2710d83f6626cdbaba3bb9f1713dbf5d0b9610f2b1a99b6bf0069562a446b85f4cfec46f3980516804f91b0d299a3a859  0008-dts-gs101-display.patch
+ bbabaedb4eee22c389b1ea9e34d53960fffc5f42c12b3feeeaaa330d823250e44b3d2914afe888be92026afdc6919662cbf0b6db3ce66841d9e61aad255d5042  0009-pmdomain-gs101.patch
+ a8d696afcb204c8459371b861b88d560484996a9db1fd4536c68be18dcc984b93e28044e42eb5679d9b6ad0f7ef8c8c9b52b41a4b5da2db7bda88abf8570072f  0010-clk-gs101-cmu-dpu-pm.patch
+ c07f22c68ea08793f175986eba7406b4235aca91f6665afbe8481d74acbbedd411cc7c05bf9fa5c5e6d90acb8e605632465822b10618b424f6944b07eb2e52d8  0011-pci-gs101.patch
+@@ -121,5 +121,5 @@ c07f22c68ea08793f175986eba7406b4235aca91f6665afbe8481d74acbbedd411cc7c05bf9fa5c5
+ 8f2663d45fb2675ee079303727b6c1e4b20ca593a966488626ba57bdf6f1c592f855c769f0c32413822a5d28bbe83d2a7e4afc09ac8e34b999a4ff623a12781e  0015-rtc-s5m-s2mpg10-udr.patch
+ c5f2ba6bf3eca0b2dac2eee3ebc72d186f19a3e7ee859131eb63f97e18d4bc67eb8fad408956b5d88d9a5210069c941d318aeeaf6ba17a5bdd04ac992018092b  0016-pinctrl-gs101-s2idle-filter.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+-67058f4a2a42ece70806553a064e0e8ee7e8b57fa6d0707c3f730914306ca72d2967bcff074254f200974678d8b76fa5ebf8f7cfb3316f3f55b5aa6a276261b5  bcmdhd-oriole.diff
++e453b02a5d7e99fadad9470c63d2a92943e7e8ff28a49092a56803c7d5987e0b099145a021e50a54566532fdea6848f34a2777cd3d75a51e2543b00925ca8ca6  bcmdhd-oriole.diff
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff b/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
+index a6c4726dd0..3a717d59ae 100644
+--- a/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
++++ b/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
+@@ -1,5 +1,5 @@
+ diff --git a/Kbuild b/Kbuild
+-index 59d72d3..2fb7e82 100644
++index 59d72d3..00fa265 100644
+ --- a/Kbuild
+ +++ b/Kbuild
+ @@ -33,6 +33,13 @@ else
+@@ -16,7 +16,7 @@ index 59d72d3..2fb7e82 100644
+  # For pixel build, unset SOC related configs which are defined in DHD
+  ifneq ($(CONFIG_SOC_GOOGLE),)
+    # Find configs in DHD code with prefix "CONFIG_ARCH_"
+-@@ -65,16 +72,11 @@ else
++@@ -65,14 +72,12 @@ else
+   CONFIG_BCMDHD_CLM_PATH="\"/vendor/etc/wifi/bcmdhd_clm.blob\""
+   CONFIG_BCMDHD_MAP_PATH="\"/vendor/etc/wifi/fw_bcmbcmd.map\""
+  endif
+@@ -28,12 +28,11 @@ index 59d72d3..2fb7e82 100644
+  CONFIG_WLAIBSS=y
+  CONFIG_WL_RELMCAST=y
+ -CONFIG_BCMDHD_PREALLOC_MEMDUMP=y
+--CONFIG_BCMDHD_OOB_HOST_WAKE=y
+--CONFIG_BCMDHD_GET_OOB_STATE=y
+++# S.1b: Out-of-Band-Host-Wake (wl_host_wake = gpa7-0 im DT) wie Google
++ CONFIG_BCMDHD_OOB_HOST_WAKE=y
++ CONFIG_BCMDHD_GET_OOB_STATE=y
+  
+- DHDCFLAGS += -DCONFIG_BCMDHD=$(CONFIG_BCMDHD)
+- DHDCFLAGS += -DCONFIG_BCMDHD_PCIE=$(CONFIG_BCMDHD_PCIE)
+-@@ -85,21 +87,16 @@ DHDCFLAGS += -DCONFIG_BCMDHD_FW_PATH=$(CONFIG_BCMDHD_FW_PATH)
++@@ -85,21 +90,18 @@ DHDCFLAGS += -DCONFIG_BCMDHD_FW_PATH=$(CONFIG_BCMDHD_FW_PATH)
+  DHDCFLAGS += -DCONFIG_BCMDHD_NVRAM_PATH=$(CONFIG_BCMDHD_NVRAM_PATH)
+  DHDCFLAGS += -DCONFIG_BCMDHD_CLM_PATH=$(CONFIG_BCMDHD_CLM_PATH)
+  DHDCFLAGS += -DCONFIG_BCMDHD_MAP_PATH=$(CONFIG_BCMDHD_MAP_PATH)
+@@ -44,10 +43,11 @@ index 59d72d3..2fb7e82 100644
+  DHDCFLAGS += -DCONFIG_WLAN_REGION_CODE=$(CONFIG_WLAN_REGION_CODE)
+  DHDCFLAGS += -DCONFIG_WLAIBSS=$(CONFIG_WLAIBSS)
+  DHDCFLAGS += -DCONFIG_WL_RELMCAST=$(CONFIG_WL_RELMCAST)
+- DHDCFLAGS += -DCONFIG_DHD_SET_RANDOM_MAC_VAL=$(CONFIG_DHD_SET_RANDOM_MAC_VAL)
++-DHDCFLAGS += -DCONFIG_DHD_SET_RANDOM_MAC_VAL=$(CONFIG_DHD_SET_RANDOM_MAC_VAL)
+ -DHDCFLAGS += -DCONFIG_BCMDHD_PREALLOC_MEMDUMP=$(CONFIG_BCMDHD_PREALLOC_MEMDUMP)
+--DHDCFLAGS += -DCONFIG_BCMDHD_OOB_HOST_WAKE=$(CONFIG_BCMDHD_OOB_HOST_WAKE)
+--DHDCFLAGS += -DCONFIG_BCMDHD_GET_OOB_STATE=$(CONFIG_BCMDHD_GET_OOB_STATE)
++ DHDCFLAGS += -DCONFIG_BCMDHD_OOB_HOST_WAKE=$(CONFIG_BCMDHD_OOB_HOST_WAKE)
++ DHDCFLAGS += -DCONFIG_BCMDHD_GET_OOB_STATE=$(CONFIG_BCMDHD_GET_OOB_STATE)
+++DHDCFLAGS += -DCONFIG_DHD_SET_RANDOM_MAC_VAL=$(CONFIG_DHD_SET_RANDOM_MAC_VAL)
+  endif
+  
+  DHDCFLAGS += -DBCMUTILS_ERR_CODES -DUSE_NEW_RSPEC_DEFS
+@@ -56,7 +56,7 @@ index 59d72d3..2fb7e82 100644
+  	-DBCMDONGLEHOST -DBCMDMA32 -DBCMFILEIMAGE \
+  	-DDHDTHREAD -DSHOW_EVENTS -DWLP2P \
+  	-DWIFI_ACT_FRAME -DARP_OFFLOAD_SUPPORT \
+-@@ -112,7 +109,7 @@ DHDCFLAGS += -Wall -Werror -Wstrict-prototypes -Wno-parentheses-equality -Dlinux
++@@ -112,7 +114,7 @@ DHDCFLAGS += -Wall -Werror -Wstrict-prototypes -Wno-parentheses-equality -Dlinux
+  	-DWL_P2P_USE_RANDMAC
+  
+  DHDCFLAGS += -DOEM_ANDROID
+@@ -65,7 +65,7 @@ index 59d72d3..2fb7e82 100644
+  
+  #################
+  # Common feature
+-@@ -226,7 +223,7 @@ ifneq ($(CONFIG_BCMDHD_PCIE),)
++@@ -226,7 +228,7 @@ ifneq ($(CONFIG_BCMDHD_PCIE),)
+  # Use spin_lock_bh locks
+  	DHDCFLAGS += -DDHD_USE_SPIN_LOCK_BH
+  # Enable SSSR Dump
+@@ -74,7 +74,7 @@ index 59d72d3..2fb7e82 100644
+  # Enable FIS Dump
+  #	DHDCFLAGS += -DDHD_FIS_DUMP
+  # Enable System Debug Trace Controller, Embedded Trace Buffer
+-@@ -257,7 +254,7 @@ ifneq ($(CONFIG_SOC_GOOGLE),)
++@@ -257,7 +259,7 @@ ifneq ($(CONFIG_SOC_GOOGLE),)
+  	DHDCFLAGS += -DCLEAN_IRQ_AFFINITY_HINT
+  	DHDCFLAGS += -DIRQ_AFFINITY_BIG_CORE=4
+  	DHDCFLAGS += -DIRQ_AFFINITY_SMALL_CORE=4
+@@ -83,7 +83,7 @@ index 59d72d3..2fb7e82 100644
+  	# Tx/Rx tasklet bounds
+  	DHDCFLAGS += -DDHD_TX_CPL_BOUND=64
+  	DHDCFLAGS += -DDHD_TX_POST_BOUND=128
+-@@ -566,7 +563,7 @@ ifeq ($(CONFIG_SOC_GS201),)
++@@ -566,7 +568,7 @@ ifeq ($(CONFIG_SOC_GS201),)
+  	DHDCFLAGS += -DDHD_ALLOC_COHERENT_MEM_FROM_ATOMIC_POOL
+  endif
+  # Runtime PM feature
+@@ -92,7 +92,7 @@ index 59d72d3..2fb7e82 100644
+  
+  #AXI error logging
+  DHDCFLAGS += -DDNGL_AXI_ERROR_LOGGING
+-@@ -930,7 +927,7 @@ ifneq ($(CONFIG_SOC_GOOGLE),)
++@@ -930,7 +932,7 @@ ifneq ($(CONFIG_SOC_GOOGLE),)
+  	DHDCFLAGS += -DDHD_MODULE_INIT_FORCE_SUCCESS
+  	DHDCFLAGS += -DSUPPORT_MULTIPLE_NVRAM -DSUPPORT_MULTIPLE_CLMBLOB
+  	DHDCFLAGS += -DDHD_LB_TXP_DEFAULT_ENAB
+@@ -102,7 +102,7 @@ index 59d72d3..2fb7e82 100644
+  	# LB RXP Flow control to avoid OOM
+  	DHDCFLAGS += -DLB_RXP_STOP_THR=500 -DLB_RXP_STRT_THR=499
+ diff --git a/dhd_custom_google.c b/dhd_custom_google.c
+-index c10f23e..8b20a90 100644
++index c10f23e..a86fb05 100644
+ --- a/dhd_custom_google.c
+ +++ b/dhd_custom_google.c
+ @@ -56,7 +56,8 @@
+@@ -115,15 +115,16 @@ index c10f23e..8b20a90 100644
+  #else
+  #error "Not supported platform"
+  #endif /* CONFIG_SOC_GOOGLE */
+-@@ -96,6 +97,7 @@ extern int exynos_pcie_l1_exit(int ch_num);
+- 
++@@ -97,6 +98,8 @@ extern int exynos_pcie_l1_exit(int ch_num);
+  #ifdef EXYNOS_PCIE_DEBUG
+  extern void exynos_pcie_register_dump(int ch_num);
+-+extern int gs101_pcie_link_an(int ch_num);
+  #endif /* EXYNOS_PCIE_DEBUG */
+++/* S.1: immer gebraucht (dhd_plat_pcie_link_an), nicht nur zum Debuggen (Review S.1) */
+++extern int gs101_pcie_link_an(int ch_num);
+  #ifdef PRINT_WAKEUP_GPIO_STATUS
+  extern void exynos_pin_dbg_show(unsigned int pin, const char* str);
+-@@ -533,8 +535,9 @@ dhd_wifi_init_gpio(void)
++ #endif /* PRINT_WAKEUP_GPIO_STATUS */
++@@ -533,8 +536,9 @@ dhd_wifi_init_gpio(void)
+  
+  	wlan_reg_on = of_get_named_gpio(root_node, WIFI_WL_REG_ON_PROPNAME, 0);
+  	if (!gpio_is_valid(wlan_reg_on)) {
+@@ -135,7 +136,7 @@ index c10f23e..8b20a90 100644
+  	}
+  
+  	/* ========== WLAN_PWR_EN ============ */
+-@@ -602,6 +605,14 @@ dhd_wlan_power(int onoff)
++@@ -602,6 +606,14 @@ dhd_wlan_power(int onoff)
+  	DHD_INFO(("------------------------------------------------\n"));
+  	DHD_INFO(("%s Enter: power %s\n", __func__, onoff ? "on" : "off"));
+  
+@@ -150,7 +151,7 @@ index c10f23e..8b20a90 100644
+  	if (onoff) {
+  		if (gpio_direction_output(wlan_reg_on, 1)) {
+  			DHD_ERROR(("%s: WL_REG_ON is failed to pull up\n", __FUNCTION__));
+-@@ -631,6 +642,12 @@ dhd_wlan_power(int onoff)
++@@ -631,6 +643,12 @@ dhd_wlan_power(int onoff)
+  }
+  EXPORT_SYMBOL(dhd_wlan_power);
+  
+-- 
+2.56.1
+

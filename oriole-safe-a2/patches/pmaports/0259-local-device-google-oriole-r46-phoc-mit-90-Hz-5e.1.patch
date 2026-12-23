@@ -1,0 +1,61 @@
+From 77f5ee9adb13d202ed225f3eb11ae71913620543 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 00:00:00 +0000
+Subject: [PATCH 259/262] local: device-google-oriole: r46 phoc mit 90 Hz
+ (5e.1)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+phoc.ini: im Abschnitt [output:DSI-1] zusätzlich mode = 1080x2400@90Hz
+(Schreibweise mit „Hz“, sonst bricht phoc 0.57 mit g_assert ab).
+Braucht Kernel ab r296; der Kernel senkt das Panel nach 1,5 s ohne Bild
+auf 60 Hz ab (gs101_drm.panel_idle). Zurück auf 60 Hz: Zeile entfernen
+oder gs101_drm.nur_60hz=1 auf der Kernel-Zeile.
+
+Sichtprüfung 90 Hz und SysMMU-Übersetzung durch den Nutzer am
+2026-12-14 08:50 bestanden („flüssiger, ohne Fehler“).
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ device/testing/device-google-oriole/APKBUILD | 4 ++--
+ device/testing/device-google-oriole/phoc.ini | 4 ++++
+ 2 files changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 5194064587..a78832e71e 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=45
++pkgrel=46
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -117,7 +117,7 @@ sha512sums="
+ 7f52c3a5d477d648dca32d4aad61e62fb625598f15a1fb254975ac5f15fe94a99783517952ddf416427e494c012e466c7033245f958656ee5e27b7117f5dc8d7  deviceinfo
+ f3924765093f63ee1399775e4d9dbc8e60c9132bac233f367296d383f148ffdaa6a422a4995d549507b6634de50710bda3a0d27bb73a8ec5a7b250973af3bf23  kernel-cmdline.conf
+ a5171dc7a4221a5a63c02820bac1e372c557cee72db9f777099f67eb272595fad6019f876cb47dd1bf455eeb3a45a74f215f2e8c44a6e1bf7cf3d7d9f49d98ad  modules-initfs
+-cdfa963f52c21dc4defbce6186b1a5444a825b546226596450d25325e64d84586603b0ac800567cfef29559345eff08cf21679c35cd8acfcd23575de7ab5b9f8  phoc.ini
++db7e2191888ab264eafa962721d2926958d9fd70479858003f7e4934d530aaa59e3090057eff7d5148a4c4e483f11aa8122ac2f33ec4a20c8127718a5114d466  phoc.ini
+ 72b86434432b8107594d88ccb24fa22a53233ef81d25983f267f506c646f27d2ae6c0f7f52110395d8775da1e890ef1dcc6d75642e9b9b0b713a785f3b36eb27  90_google-oriole.gschema.override
+ f5d6570ddeb3c0e3879ec3d16bba30e1456e8a958c7f0cd7cb15e3d5dd53004466cc7667e52b812e0de7680300b865faebf88d2acffb7d4a694292019dcd5e83  90-google-oriole-suspend.conf
+ a131db05ae5d65f9cd68dcb4d809136a9af62fb5634dd936547f50ef324495aa8a5811652ef5775d221319a4b4d04665213b0fba38ae5e16d04f741b2b1874f1  90-oriole-wakeup.rules
+diff --git a/device/testing/device-google-oriole/phoc.ini b/device/testing/device-google-oriole/phoc.ini
+index 776930f148..27015ae042 100644
+--- a/device/testing/device-google-oriole/phoc.ini
++++ b/device/testing/device-google-oriole/phoc.ini
+@@ -6,3 +6,7 @@ scale = 2.5
+ 
+ [output:DSI-1]
+ scale = 2.5
++# 5e.1 (r46): 90 Hz wie Android (Kernel ab r296; der Kernel senkt das Panel
++# nach 1,5 s ohne Bild auf 60 Hz ab, Schalter gs101_drm.panel_idle).
++# Zurück auf 60 Hz: Zeile entfernen oder gs101_drm.nur_60hz=1 auf der Kernel-Zeile.
++mode = 1080x2400@90Hz
+-- 
+2.56.1
+

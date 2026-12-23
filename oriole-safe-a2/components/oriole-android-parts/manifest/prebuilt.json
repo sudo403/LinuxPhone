@@ -1,0 +1,95 @@
+{
+  "comment": "Our own helper programs for the Android packages, built by tools/build-prebuilt.sh from the public sources. The hashes are those of the reference build (NDK r27c 27.2.12479018, clang 23.1.5); other compilers give working programs with other hashes.",
+  "sources": {
+    "oriole-camera": {
+      "url": "https://github.com/Rocho-EL-Locho/oriole-camera",
+      "tag": "v1.0.0"
+    },
+    "oriole-fingerprint": {
+      "url": "https://github.com/Rocho-EL-Locho/oriole-fingerprint",
+      "tag": "v1.0.0"
+    },
+    "oriole-gnss": {
+      "url": "https://github.com/Rocho-EL-Locho/oriole-gnss",
+      "tag": "v1.0.0"
+    },
+    "oriole-audio": {
+      "url": "https://github.com/Rocho-EL-Locho/oriole-audio",
+      "tag": "v1.0.0"
+    },
+    "oriole-modem": {
+      "url": "https://github.com/Rocho-EL-Locho/oriole-modem",
+      "tag": "v1.0.0"
+    }
+  },
+  "toolchain": {
+    "ndk": "r27c (27.2.12479018)",
+    "host_clang": "23.1.5"
+  },
+  "archive": {
+    "url": "https://github.com/Rocho-EL-Locho/oriole-android-parts/releases/download/v1.0.0/oriole-android-parts-prebuilt-1.0.0.tar.gz",
+    "sha256": "64fa1d23e32de6428937239640e2e6191e05c211d9a04be61aa3c22a23acc404"
+  },
+  "files": {
+    "gcam-ae-service": {
+      "sha256": "1ba6a5230edefa56a9f3b9e9b811c3abbe09b35bd515675f85e7469bb74934ae",
+      "source": "oriole-camera src/gcam-ae-service.c"
+    },
+    "pdaf-service": {
+      "sha256": "1c8413728ef5c415ff7dfd07a9ce5148113f061fc6803ffaa3fa8e112df92cd6",
+      "source": "oriole-camera src/pdaf-service.c"
+    },
+    "pdaf-stubs/libEGL.so": {
+      "sha256": "79032b06342f789012fcc22c761ee270e1cd60b2257a4b9bd5256c0d38b17b9d",
+      "source": "oriole-camera tools/stubs.sh"
+    },
+    "pdaf-stubs/libGLESv2.so": {
+      "sha256": "d96f4336639d75b4c8a78d0f0b6a1a281ea64fcfc226e6abbf1ceed9b098cbad",
+      "source": "oriole-camera tools/stubs.sh"
+    },
+    "pdaf-stubs/libnativewindow.so": {
+      "sha256": "c38e379aa2340ba3588c5edb4dae518b867293a77e76118e398b82def2099b1b",
+      "source": "oriole-camera tools/stubs.sh"
+    },
+    "pdaf-stubs/libsync.so": {
+      "sha256": "36e7edd398f418e53df8f785251d0d5b9ec82612f06f389e2747d89cf758884c",
+      "source": "oriole-camera tools/stubs.sh"
+    },
+    "fp-bridge": {
+      "sha256": "405ef291d0714a2728f587ba957ec87f29b326b51d2d4931511cab3935c3e7a3",
+      "source": "oriole-fingerprint tools/fp-bridge.c"
+    },
+    "libfpprop.so": {
+      "sha256": "cee3477c21fb54b7906fa9d45fea3db88e230875b70983ba21b38557f0291ff0",
+      "source": "oriole-fingerprint tools/libfpprop.c"
+    },
+    "gnss-bridge": {
+      "sha256": "367f135bc58a5d6053668ca5b7ee21bb45fc31f63904bb2999ab45942a203187",
+      "source": "oriole-gnss tools/gnss-bridge/gnss-bridge.c"
+    },
+    "fake-sensorservice": {
+      "sha256": "b843586f9822a95951586ec0e8b727b7ad532ce0a10d304b708466b0dbb6474b",
+      "source": "oriole-gnss tools/gnss-bridge/fake-sensorservice.c"
+    },
+    "preload-exec": {
+      "sha256": "79238ee695f27d29b2aecd94976349096259c0d4703324b646181ba7c4897e7d",
+      "source": "oriole-gnss tools/gnss-bridge/preload-exec.c"
+    },
+    "libgnss-shim.so": {
+      "sha256": "0a1a4cb6fc485b91530999f3f1e4bd7418b4e2baa075ccbfac6fe2ed72157601",
+      "source": "oriole-gnss tools/gnss-bridge/gnss-shim.c"
+    },
+    "waves": {
+      "sha256": "97449518bd80408d2d5a64ff5967cd41e96d610fea6214f53ba53621da752184",
+      "source": "oriole-audio tools/waves/waves.c"
+    },
+    "fvsam": {
+      "sha256": "f2334528cc345c84430899a5b086adc936e02812dc621a6cb4765b3abbb815a7",
+      "source": "oriole-audio tools/voice/fvsam.c"
+    },
+    "libprop.so": {
+      "sha256": "0eb3e6399eadc835fa36a6e8832c628daddcd8adc21d2248a5c4bfa3f1f83c55",
+      "source": "oriole-modem tools/libprop.c"
+    }
+  }
+}

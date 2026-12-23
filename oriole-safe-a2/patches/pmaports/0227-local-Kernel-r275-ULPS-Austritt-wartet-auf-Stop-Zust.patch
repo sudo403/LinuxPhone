@@ -1,0 +1,188 @@
+From c64cfe80ca46c7c8eb495c6ac6c83720588e0722 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 00:00:00 +0000
+Subject: [PATCH 227/262] =?UTF-8?q?local:=20Kernel=20r275=20(ULPS-Austritt?=
+ =?UTF-8?q?=20wartet=20auf=20Stop-Zustand=20aller=20Lanes)=20=E2=80=93=20e?=
+ =?UTF-8?q?rst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...160-gs101-ulps-austritt-stop-zustand.patch | 132 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 135 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0160-gs101-ulps-austritt-stop-zustand.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0160-gs101-ulps-austritt-stop-zustand.patch b/device/testing/linux-postmarketos-gs101/0160-gs101-ulps-austritt-stop-zustand.patch
+new file mode 100644
+index 0000000000..6cd085c449
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0160-gs101-ulps-austritt-stop-zustand.patch
+@@ -0,0 +1,132 @@
++From 749c88d9758f5f28ac8b6fabe76546ed0044c721 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Fri, 27 Nov 2026 09:38:49 +0100
++Subject: [PATCH] drm/gs101: ULPS-Austritt wartet auf den Stop-Zustand aller
++ Lanes
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++In 2–5 % der Austritte ging nur die Taktlane in ULPS; die Datenlanes standen
++danach im Stop-Zustand, übernahmen die Anforderung aber nie (DPHY_STATUS 0x20f,
++r274). Vor der ULPS-Anforderung jetzt auf STOPSTATE von Takt- und Datenlanes
++warten (höchstens 2 ms). Abweichung von der CAL, die hier nicht wartet; dort
++liegen mehr Zugriffe dazwischen. KUnit: Modell meldet den Stop-Zustand bereiter
++Datenlanes, neuer Test für die Reihenfolge.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/gpu/drm/gs101/gs101_dsim_seq.c      | 13 ++++++++
++ drivers/gpu/drm/gs101/gs101_dsim_seq_test.c | 36 +++++++++++++++++++--
++ drivers/gpu/drm/gs101/gs101_regs.h          |  1 +
++ 3 files changed, 48 insertions(+), 2 deletions(-)
++
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim_seq.c b/drivers/gpu/drm/gs101/gs101_dsim_seq.c
++index 2f35934ff..c88dc95d6 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim_seq.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim_seq.c
++@@ -344,6 +344,19 @@ int gs101_dsim_ulps_exit_seq(bool sysreg, struct gs101_seq_op *ops, size_t max)
++ 
++ 	if (ret)
++ 		return ret;
+++	/*
+++	 * Abweichung von der CAL (2026-11-27): Erst warten, bis Takt- und alle
+++	 * Datenlanes nach der D-PHY-Init im Stop-Zustand stehen. In 2–5 % der
+++	 * Austritte ging sonst nur die Taktlane in ULPS; die Datenlanes standen
+++	 * danach im Stop-Zustand, übernahmen die Anforderung aber nie
+++	 * (DPHY_STATUS zuletzt 0x20f, r274). Die Anforderung kam offenbar, bevor
+++	 * die Datenlanes bereit waren; in Androids CAL liegen an dieser Stelle
+++	 * mehr Zugriffe und Protokollaufrufe dazwischen. Der Warteschritt
+++	 * verlangt nur, was der ULPS-Eintritt ohnehin voraussetzt.
+++	 */
+++	seq_poll(&s, GS101_RG_DSIM, DSIM_DPHY_STATUS,
+++		 DPHY_STATUS_STOPSTATE_DAT | DPHY_STATUS_STOPSTATE_CLK,
+++		 DPHY_STATUS_STOPSTATE_DAT | DPHY_STATUS_STOPSTATE_CLK);
++ 	seq_ulps_request(&s, true);
++ 	seq_ulps_wait_enter(&s);
++ 	seq_ulps_exit_request(&s, true);
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c b/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c
++index 9fee34c19..bbbaf1a1a 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c
++@@ -85,8 +85,14 @@ static void model_hw(struct gs101_model *m)
++ 	else
++ 		dphy[DPHY_PLL_STAT0 / 4] &= ~PLL_STAT0_LOCK;
++ 	model_ready(&dphy[DPHY_MC_GNR_CON0 / 4], lock);
++-	for (l = 0; l < DPHY_LANES; l++)
+++	for (l = 0; l < DPHY_LANES; l++) {
++ 		model_ready(&dphy[DPHY_MD_GNR_CON0(l) / 4], lock);
+++		/* bereite Datenlane steht im Stop-Zustand (LP-11) */
+++		if (dphy[DPHY_MD_GNR_CON0(l) / 4] & GNR_CON0_PHY_READY)
+++			dsim[DSIM_DPHY_STATUS / 4] |= FIELD_PREP(DPHY_STATUS_STOPSTATE_DAT, BIT(l));
+++		else
+++			dsim[DSIM_DPHY_STATUS / 4] &= ~FIELD_PREP(DPHY_STATUS_STOPSTATE_DAT, BIT(l));
+++	}
++ 	if (dsim[DSIM_CLK_CTRL / 4] & CLK_CTRL_TX_REQUEST_HSCLK)
++ 		dsim[DSIM_DPHY_STATUS / 4] &= ~DPHY_STATUS_STOPSTATE_CLK;
++ 	else
++@@ -548,7 +554,8 @@ static void gs101_test_ulps_exit_is_init(struct kunit *test)
++ 			continue;
++ 		if (exit[i].kind == GS101_OP_DELAY ||
++ 		    (exit[i].region == GS101_RG_DSIM && exit[i].kind == GS101_OP_POLL &&
++-		     exit[i].off == DSIM_DPHY_STATUS && (exit[i].mask & DPHY_STATUS_ULPS_CLK)))
+++		     exit[i].off == DSIM_DPHY_STATUS &&
+++		     (exit[i].mask & (DPHY_STATUS_ULPS_CLK | DPHY_STATUS_STOPSTATE_DAT))))
++ 			continue;
++ 		KUNIT_ASSERT_LT(test, j, ni);
++ 		KUNIT_EXPECT_EQ_MSG(test, memcmp(&exit[i], &init[j], sizeof(*init)), 0,
++@@ -558,6 +565,30 @@ static void gs101_test_ulps_exit_is_init(struct kunit *test)
++ 	KUNIT_EXPECT_EQ(test, j, ni);
++ }
++ 
+++/*
+++ * Austritt (2026-11-27): Vor der ULPS-Anforderung wartet der Ablauf, bis Takt- und
+++ * alle Datenlanes im Stop-Zustand stehen (sonst ging in 2–5 % nur die Taktlane in ULPS).
+++ */
+++static void gs101_test_ulps_exit_wartet_auf_stop(struct kunit *test)
+++{
+++	const u32 stop = DPHY_STATUS_STOPSTATE_DAT | DPHY_STATUS_STOPSTATE_CLK;
+++	struct gs101_seq_op *ops;
+++	int n = ulps_build(test, false, true, &ops);
+++	int i, warten = -1, anfordern = -1;
+++
+++	for (i = 0; i < n; i++) {
+++		if (warten < 0 && ops[i].region == GS101_RG_DSIM && ops[i].kind == GS101_OP_POLL &&
+++		    ops[i].off == DSIM_DPHY_STATUS && ops[i].mask == stop && ops[i].val == stop)
+++			warten = i;
+++		if (anfordern < 0 && ops[i].region == GS101_RG_DSIM && ops[i].kind == GS101_OP_RMW &&
+++		    ops[i].off == DSIM_ESCMODE && (ops[i].val & ESCMODE_TX_ULPS_DATA))
+++			anfordern = i;
+++	}
+++	KUNIT_EXPECT_GE(test, warten, 0);
+++	KUNIT_EXPECT_GE(test, anfordern, 0);
+++	KUNIT_EXPECT_LT(test, warten, anfordern);
+++}
+++
++ /* zu kleiner Puffer: Fehler statt Überlauf */
++ static void gs101_test_overflow(struct kunit *test)
++ {
++@@ -583,6 +614,7 @@ static struct kunit_case gs101_dsim_seq_cases[] = {
++ 	KUNIT_CASE(gs101_test_ulps_enter),
++ 	KUNIT_CASE(gs101_test_ulps_exit),
++ 	KUNIT_CASE(gs101_test_ulps_exit_is_init),
+++	KUNIT_CASE(gs101_test_ulps_exit_wartet_auf_stop),
++ 	KUNIT_CASE(gs101_test_overflow),
++ 	{ }
++ };
++diff --git a/drivers/gpu/drm/gs101/gs101_regs.h b/drivers/gpu/drm/gs101/gs101_regs.h
++index 7499b9528..fd72807d1 100644
++--- a/drivers/gpu/drm/gs101/gs101_regs.h
+++++ b/drivers/gpu/drm/gs101/gs101_regs.h
++@@ -96,6 +96,7 @@
++ #define  DPHY_STATUS_ULPS_CLK		BIT(9)	/* Hibernation: Taktlane im ULPS */
++ #define  DPHY_STATUS_STOPSTATE_CLK	BIT(8)
++ #define  DPHY_STATUS_ULPS_DAT		GENMASK(7, 4)	/* je Datenlane: im ULPS */
+++#define  DPHY_STATUS_STOPSTATE_DAT	GENMASK(3, 0)	/* je Datenlane: Stop-Zustand (LP-11) */
++ #define DSIM_CLK_CTRL			0x0020
++ #define  CLK_CTRL_CLOCK_SEL		BIT(26)	/* 1 = Wort-Takt, 0 = OSC */
++ #define  CLK_CTRL_NONCONT_CLOCK_LANE	BIT(25)
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 0e6c3a197b..418e69dc33 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=274
++pkgrel=275
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -195,6 +195,7 @@ source="
+ 	0157-gs101-nscode-decon-rettung.patch
+ 	0158-gs101-pctrlsel-protokoll.patch
+ 	0159-gs101-seq-zuletzt-gelesen.patch
++	0160-gs101-ulps-austritt-stop-zustand.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -402,6 +403,7 @@ b66552481771fa44670f08ae9e7aa4341ded56a3dac475e6c3c0312ffb3c70751a83c15ce3bfd6ae
+ 109fcbbd82892f4e9f94fb7a3700c3080dcca202d86021b4922189675f407ddb7ce91c39082f88888bff3569432aeb40de808d5ad692c9644a10fba3c0bc4770  0157-gs101-nscode-decon-rettung.patch
+ 68270bab352895bd80eaedb58491d7e81c5daedfa84ae119d27dcf5d5e9551fe36eae2d8cfb2f04d166d98eef0162f3c54201584d38e81fbaac09ae8d9f101ac  0158-gs101-pctrlsel-protokoll.patch
+ 6f63fa828111de99b0d2d965a304fd654f90e039688ccbb61e4c576bcf4805eb7a9cbc4b67aead0adfd9eabe8f288f470a2fbf824a0a9f035e7a55aa402e360e  0159-gs101-seq-zuletzt-gelesen.patch
++3c54e280a4df294a96282bf53e7008e090b712d8acea93a99ca88841a66955796d74137f047b8f8b2b672b2ed6e42e63c7f9016aa21c1e8128f167b07f04ca40  0160-gs101-ulps-austritt-stop-zustand.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

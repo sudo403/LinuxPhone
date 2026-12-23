@@ -1,0 +1,58 @@
+From 837c40ea0924df215ebb7501f42a6230da55e745 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 00:00:00 +0000
+Subject: [PATCH 254/262] =?UTF-8?q?local:=20device-google-oriole:=20r44=20?=
+ =?UTF-8?q?SysMMU=20der=20Anzeige=20mit=20=C3=9Cbersetzung=20(samsung=5Fio?=
+ =?UTF-8?q?mmu.durchlass=3D0)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+5e.3: Die Kernel-Zeile schaltet die SysMMU der Anzeige von Durchlass auf
+Übersetzung wie bei Android (ab Kernel r293). Fremde Puffer gehen damit
+direkt an die Anzeige statt über swiotlb. Notschalter: Zeile entfernen
+(Kernel-Vorgabe Durchlass); der Parameter wirkt nur auf der Kernel-Zeile.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ device/testing/device-google-oriole/APKBUILD            | 4 ++--
+ device/testing/device-google-oriole/kernel-cmdline.conf | 4 ++++
+ 2 files changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 9f2fbe4230..b7beb60d76 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=43
++pkgrel=44
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -115,7 +115,7 @@ package() {
+ 
+ sha512sums="
+ 7f52c3a5d477d648dca32d4aad61e62fb625598f15a1fb254975ac5f15fe94a99783517952ddf416427e494c012e466c7033245f958656ee5e27b7117f5dc8d7  deviceinfo
+-9e30e44f02da819ba08e2bd737c329bfc8d168189157dec85d3fbf60c5193dc804fa7cac56240ff1122422fff988827bfe332914f6069196b61dbaf03ede77fa  kernel-cmdline.conf
++f3924765093f63ee1399775e4d9dbc8e60c9132bac233f367296d383f148ffdaa6a422a4995d549507b6634de50710bda3a0d27bb73a8ec5a7b250973af3bf23  kernel-cmdline.conf
+ a5171dc7a4221a5a63c02820bac1e372c557cee72db9f777099f67eb272595fad6019f876cb47dd1bf455eeb3a45a74f215f2e8c44a6e1bf7cf3d7d9f49d98ad  modules-initfs
+ cdfa963f52c21dc4defbce6186b1a5444a825b546226596450d25325e64d84586603b0ac800567cfef29559345eff08cf21679c35cd8acfcd23575de7ab5b9f8  phoc.ini
+ 72b86434432b8107594d88ccb24fa22a53233ef81d25983f267f506c646f27d2ae6c0f7f52110395d8775da1e890ef1dcc6d75642e9b9b0b713a785f3b36eb27  90_google-oriole.gschema.override
+diff --git a/device/testing/device-google-oriole/kernel-cmdline.conf b/device/testing/device-google-oriole/kernel-cmdline.conf
+index eeb0e09571..5d69dcdaf9 100644
+--- a/device/testing/device-google-oriole/kernel-cmdline.conf
++++ b/device/testing/device-google-oriole/kernel-cmdline.conf
+@@ -25,3 +25,7 @@ exynos_pmu.gs101_sicd_betrieb=1
+ # RAM-Abnahme ab Kernel r281; spart bei Display an ~20–60 mA). Notschalter: diese Zeile entfernen
+ # bzw. zur Laufzeit 0 in /sys/module/gs101_drm/parameters/hibernation.
+ gs101_drm.hibernation=1
++# 5e.3 (r44): SysMMU der Anzeige mit Übersetzung wie Android (ab Kernel r293; Direktausgabe
++# fremder Puffer statt swiotlb). Notschalter: Zeile entfernen (Kernel-Vorgabe Durchlass) –
++# Parameter nur auf der Kernel-Zeile wirksam.
++samsung_iommu.durchlass=0
+-- 
+2.56.1
+

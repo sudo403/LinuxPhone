@@ -1,0 +1,209 @@
+From 42980c3a1b5e8b7efa91807bafb0b5fe6908993d Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 00:00:00 +0000
+Subject: [PATCH 191/262] =?UTF-8?q?local:=20Kernel=20r247=20(=3D=20r246=20?=
+ =?UTF-8?q?+=20debugfs-Zugriff=20auf=20die=20PMIC-Leistungsmesser)=20?=
+ =?UTF-8?q?=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0134-mfd-sec-acpm-meter-debugfs.patch     | 153 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 156 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0134-mfd-sec-acpm-meter-debugfs.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0134-mfd-sec-acpm-meter-debugfs.patch b/device/testing/linux-postmarketos-gs101/0134-mfd-sec-acpm-meter-debugfs.patch
+new file mode 100644
+index 0000000000..301b66931a
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0134-mfd-sec-acpm-meter-debugfs.patch
+@@ -0,0 +1,153 @@
++From f7b9a19c891cad9d34b9feeeb3b580acf79691bd Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 23 Nov 2026 23:30:08 +0100
++Subject: [PATCH] mfd: sec-acpm: debugfs-Zugriff auf die
++ Leistungsmesser-Register von S2MPG10/S2MPG11 (lokal)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Lokal für das Pixel 6, nicht für upstream. Grundlage für ein
++Userspace-Werkzeug nach Androids ODPM (Verbrauch je Schiene, auch über
++den Schlaf).
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++---
++ drivers/mfd/sec-acpm.c | 100 +++++++++++++++++++++++++++++++++++++++++
++ 1 file changed, 100 insertions(+)
++
++diff --git a/drivers/mfd/sec-acpm.c b/drivers/mfd/sec-acpm.c
++index d11fbf5b9..0780d3459 100644
++--- a/drivers/mfd/sec-acpm.c
+++++ b/drivers/mfd/sec-acpm.c
++@@ -8,6 +8,7 @@
++ 
++ #include <linux/array_size.h>
++ #include <linux/bitops.h>
+++#include <linux/debugfs.h>
++ #include <linux/device.h>
++ #include <linux/firmware/samsung/exynos-acpm-protocol.h>
++ #include <linux/mfd/samsung/core.h>
++@@ -20,6 +21,8 @@
++ #include <linux/pm.h>
++ #include <linux/property.h>
++ #include <linux/regmap.h>
+++#include <linux/seq_file.h>
+++#include <linux/uaccess.h>
++ #include "sec-core.h"
++ 
++ #define ACPM_ADDR_BITS       8
++@@ -474,6 +477,102 @@ static struct regmap *sec_pmic_acpm_regmap_init(struct device *dev,
++ 	return regmap;
++ }
++ 
+++/*
+++ * Lokal (Pixel 6): Zugriff auf die Leistungsmesser-Register (Regmap "meter")
+++ * von S2MPG10/S2MPG11 über debugfs, damit ein Userspace-Werkzeug Androids
+++ * ODPM-Ablauf (drivers/iio/power/odpm.c, s2mpg1x-meter.h) nachvollziehen und
+++ * den Verbrauch je Schiene messen kann – auch über den Schlaf, die
+++ * Akkumulatoren laufen im PMIC weiter.
+++ *   /sys/kernel/debug/gs101-meter/<Gerät>:
+++ *     schreiben "r <adr> <n>"  wählt den Lesebereich (hex), lesen liefert n Bytes
+++ *     schreiben "w <adr> <wert>" schreibt ein Register
+++ * Gelesen wird am Zwischenspeicher vorbei (selbstlöschende Bits, Messdaten).
+++ */
+++struct gs101_meter_dbg {
+++	struct regmap *map;
+++	struct mutex lock;
+++	unsigned int adr, n;
+++};
+++
+++static struct dentry *gs101_meter_dbg_dir;
+++
+++static int gs101_meter_dbg_show(struct seq_file *s, void *unused)
+++{
+++	struct gs101_meter_dbg *d = s->private;
+++	unsigned int i, v;
+++	int ret = 0;
+++
+++	mutex_lock(&d->lock);
+++	regcache_cache_bypass(d->map, true);
+++	for (i = 0; i < d->n; i++) {
+++		ret = regmap_read(d->map, d->adr + i, &v);
+++		if (ret)
+++			break;
+++		seq_printf(s, "%02x%c", v, i + 1 == d->n ? '\n' : ' ');
+++	}
+++	regcache_cache_bypass(d->map, false);
+++	mutex_unlock(&d->lock);
+++	return ret;
+++}
+++
+++static int gs101_meter_dbg_open(struct inode *inode, struct file *file)
+++{
+++	return single_open(file, gs101_meter_dbg_show, inode->i_private);
+++}
+++
+++static ssize_t gs101_meter_dbg_write(struct file *file, const char __user *ubuf,
+++				     size_t len, loff_t *ppos)
+++{
+++	struct gs101_meter_dbg *d = ((struct seq_file *)file->private_data)->private;
+++	unsigned int a, b;
+++	char buf[32], c;
+++	int ret = 0;
+++
+++	if (len >= sizeof(buf))
+++		return -EINVAL;
+++	if (copy_from_user(buf, ubuf, len))
+++		return -EFAULT;
+++	buf[len] = 0;
+++	if (sscanf(buf, "%c %x %x", &c, &a, &b) != 3)
+++		return -EINVAL;
+++
+++	mutex_lock(&d->lock);
+++	if (c == 'r' && b >= 1 && b <= 64) {
+++		d->adr = a;
+++		d->n = b;
+++	} else if (c == 'w' && b <= 0xff) {
+++		ret = regmap_write(d->map, a, b);
+++	} else {
+++		ret = -EINVAL;
+++	}
+++	mutex_unlock(&d->lock);
+++	return ret ? ret : len;
+++}
+++
+++static const struct file_operations gs101_meter_dbg_fops = {
+++	.owner = THIS_MODULE,
+++	.open = gs101_meter_dbg_open,
+++	.read = seq_read,
+++	.write = gs101_meter_dbg_write,
+++	.llseek = seq_lseek,
+++	.release = single_release,
+++};
+++
+++static void gs101_meter_dbg_add(struct device *dev, struct regmap *map)
+++{
+++	struct gs101_meter_dbg *d = devm_kzalloc(dev, sizeof(*d), GFP_KERNEL);
+++
+++	if (!d)
+++		return;
+++	d->map = map;
+++	d->n = 1;
+++	mutex_init(&d->lock);
+++	if (!gs101_meter_dbg_dir)
+++		gs101_meter_dbg_dir = debugfs_create_dir("gs101-meter", NULL);
+++	debugfs_create_file(dev_name(dev), 0600, gs101_meter_dbg_dir, d,
+++			    &gs101_meter_dbg_fops);
+++}
+++
++ static int sec_pmic_acpm_probe(struct platform_device *pdev)
++ {
++ 	struct regmap *regmap_common, *regmap_pmic, *regmap;
++@@ -524,6 +623,7 @@ static int sec_pmic_acpm_probe(struct platform_device *pdev)
++ 					   pdata->regmap_cfg_meter, true);
++ 	if (IS_ERR(regmap))
++ 		return PTR_ERR(regmap);
+++	gs101_meter_dbg_add(dev, regmap);
++ 
++ 	ret = sec_pmic_probe(dev, pdata->device_type, irq, regmap_pmic, NULL);
++ 	if (ret)
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index aa8c607258..234e5b56c4 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=246
++pkgrel=247
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -169,6 +169,7 @@ source="
+ 	0131-gs101-hsi0-pll-usb-wie-android.patch
+ 	0132-clk-gs101-pll-usb-nicht-schalten.patch
+ 	0133-pmdomain-gs101-hsi0-schienen.patch
++	0134-mfd-sec-acpm-meter-debugfs.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -350,6 +351,7 @@ c451ff5a1e02427627010252a767073d76f7415910453ea651d9d22b474db74dd98ddba3c8d050db
+ 734def151357c9e51f94524de681f5dff8bb4782b5fd2662edda0929901028a2022df33804de9442b6cbdae870c5c29e2b3702b58e753e77dd4b52108b29d7c9  0131-gs101-hsi0-pll-usb-wie-android.patch
+ d8cec4c8fbe5c188d12c58e69ca9fa2fe2f3d2d0d3c9a30986653533782030b56d38709a3320e82c2d8665299b9c247e1f46f690fca7f381d9702424898c3a56  0132-clk-gs101-pll-usb-nicht-schalten.patch
+ b423d54aae5f56deff75296a019be3da61a3044d782fa3840e3fd3107a15c7adaad4125e34bc678e70a59216d691fa5a5204b3cdae781e61d3b0c59a6a94524e  0133-pmdomain-gs101-hsi0-schienen.patch
++aa091f992b28786b7c893cd4475a0ac51f3cfb4376a5d24f1f58d875d49e5f85427b9bc4c58f9fc0fc40cf01cdddcb4b729ba86b6e4d96dfbb70857fff6add3c  0134-mfd-sec-acpm-meter-debugfs.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

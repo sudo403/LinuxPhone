@@ -1,0 +1,71 @@
+--- a/APKBUILD
++++ b/APKBUILD
+@@ -1,3 +1,5 @@
++# Fork of Alpine main/mesa: Mali-G78 (gs101) for panfrost, local change for the Pixel 6
++# local change for the Pixel 6: clang/libclc/spirv in the main makedepends, because pmbootstrap does not read makedepends from case blocks
+ # Contributor: David Heidelberg <david@ixit.cz>
+ pkgname=mesa
+ pkgver=26.3.2
+@@ -26,6 +28,9 @@
+ 	"
+ makedepends="
+ 	$depends_dev
++	clang$_llvmver-dev
++	libclc-dev
++	spirv-llvm-translator-dev
+ 	binutils
+ 	bison
+ 	cbindgen
+@@ -49,6 +54,7 @@
+ 	py3-cparser
+ 	py3-mako
+ 	py3-packaging
++	py3-ply
+ 	py3-yaml
+ 	python3
+ 	venus-protocol
+@@ -74,6 +80,7 @@
+ 	rustc-hash-$_rustc_hash_version.tar.gz::https://static.crates.io/crates/rustc-hash/rustc-hash-$_rustc_hash_version.crate
+ 	23575.patch
+ 	riscv64-tls.patch
++	9001-panfrost-mali-g78-gs101.patch
+ 	"
+ builddir="$srcdir/mesa-${pkgver/_/-}"
+ options="!check" # TODO
+@@ -117,7 +124,8 @@
+ 		"
+ 	;;
+ aarch64)
+-	_vulkan_drivers="$_vulkan_drivers,asahi,broadcom,freedreno,imagination,intel,nouveau,panfrost,virtio"
++	# local change for the Pixel 6: without nouveau (NVK needs Rust, crossdirect has no rustc)
++	_vulkan_drivers="$_vulkan_drivers,asahi,broadcom,freedreno,imagination,intel,panfrost,virtio"
+ 	subpackages="
+ 		$subpackages
+ 		$pkgname-vulkan-asahi:_vulkan
+@@ -125,7 +133,6 @@
+ 		$pkgname-vulkan-freedreno:_vulkan
+ 		$pkgname-vulkan-imagination:_vulkan
+ 		$pkgname-vulkan-intel:_vulkan
+-		$pkgname-vulkan-nouveau:_vulkan
+ 		$pkgname-vulkan-panfrost:_vulkan
+ 		$pkgname-vulkan-virtio:_vulkan
+ 		"
+@@ -154,7 +161,7 @@
+ esac
+ 
+ case "$CARCH" in
+-armv7|aarch64|x86|x86_64|loongarch64)
++armv7|x86|x86_64|loongarch64)
+ 	_rusticl=true
+ 	makedepends="
+ 		$makedepends
+@@ -169,7 +176,8 @@
+ 		$pkgname-rusticl
+ 		"
+ 	;;
+-armhf)
++armhf|aarch64)
++	# local change for the Pixel 6, aarch64: without rusticl (no rustc with crossdirect)
+ 	# still requires clc for panfrost (https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/32720)
+ 	makedepends="
+ 		$makedepends

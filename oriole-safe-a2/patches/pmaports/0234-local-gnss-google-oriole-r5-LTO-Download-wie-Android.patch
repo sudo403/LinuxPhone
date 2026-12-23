@@ -1,0 +1,121 @@
+From ecb9e61a84931be8a81bfb489599865eb41cd4d9 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 00:00:00 +0000
+Subject: [PATCH 234/262] =?UTF-8?q?local:=20gnss-google-oriole=20r5=20(LTO?=
+ =?UTF-8?q?-Download=20wie=20Androids=20PSDS:=20Schlafsperre=20=E2=89=A4?=
+ =?UTF-8?q?=2060=20s,=20Backoff=205=20min=20=E2=80=A6=204=20h)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ device/testing/gnss-google-oriole/APKBUILD    |  6 ++--
+ .../gnss-google-oriole/gnss-oriole-lto        | 36 +++++++++++++++----
+ .../gnss-oriole-lto.service                   |  9 +++++
+ 3 files changed, 41 insertions(+), 10 deletions(-)
+
+diff --git a/device/testing/gnss-google-oriole/APKBUILD b/device/testing/gnss-google-oriole/APKBUILD
+index cb3959415b..3410cc8cf4 100644
+--- a/device/testing/gnss-google-oriole/APKBUILD
++++ b/device/testing/gnss-google-oriole/APKBUILD
+@@ -4,7 +4,7 @@
+ # Quelle der Dateien: tools/gnss-oriole/ und scripts/export-gnss.sh im Pixel6-Repo.
+ pkgname=gnss-google-oriole
+ pkgver=1
+-pkgrel=4
++pkgrel=5
+ pkgdesc="GPS des Pixel 6 (Broadcom-Kette, bei Bedarf, privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+@@ -50,10 +50,10 @@ d9f3b0582faeeecba482b26a3cc4d332a17d412a8d293c33d02af4c4d38f3f5c7648eac97ba02444
+ beab64f8acd36679cf6207452715ad20dc486bdb9de217f74d870461b8b40dfc4e9f86926650d8afb4ed9cda70c710ec737d1095f092b274d0668c2206e4c925  logdw_empfaenger.py
+ 69e75fb50986660e1791b648b239d6f5b24df43e50ccf3e7c926e7d52b75821a1b99bfa50192420896c2de38c61a8967a8fc01a6aebe234f353cec7a54e53dff  gnss-oriole-start
+ 5489741cceab682e33545a635f1de618ba27131a8a14943fe1eb492b0902a8ae58f53d89d36c343274057c4459c00a99e06e1d5dbedae06b0a24da0e81843cde  gnss-oriole-kette
+-f79e3d2cd9a0567c62c1a95c6e128f441e712bfed6a3071f9d9f3f73b38e68f8bc6ed29c1b5a9b80f163e0d956d278bdb43eafb895cd2a62d2a55f92c2ca3c3e  gnss-oriole-lto
++d9709d1f3193025a3d111853ed59c66b4a2f1ce496d09dc239584e91ff52325ded920a430034015199d33d687825cb521b25dc3a9bee0f511c09fd2a6b0e1dd9  gnss-oriole-lto
+ 7d8ecaabbc03fdb9c097d8d3801e72ba8571ff9df3356b0af8180d5da197f5075320fb8832831933afd6005b69e1961a7a92f60abbad4747c784f6673c3749e0  gnss-oriole.socket
+ 3fd73f5579f1721aff7fdf224e53c3abfc3dad3902de40049a80b900713b4f1b51d1c191fdda8c9c314866690baf958965071505bacb8037f0469b3df2e0226d  gnss-oriole.service
+-ec4918aea9b5b0c818be3f28adfc0a87353cd334a1a74c56545535400ecc274e5a3d8d56e6ebe62eb8f4e6db1877ffcf36bf0658cf4cedbefd9d54d881d050e9  gnss-oriole-lto.service
++d47cd1113233f13d21cc6a639011ef6e11a0edec75d2bed67f3fd049713ed7524ce1ac482ae11062f87d054fc4c4b257e3956515e5382bcfba7ee6af0b8f4c52  gnss-oriole-lto.service
+ 78dfd94cc154395aae565018b63498f0ee85b3edb42ac74cb08f0b576f2b5eb0d539fbf55397099b9bcd27b06239f279de097e379a072af96a994be0f576a9d0  gnss-oriole-lto.timer
+ 712bd2ebdc7cd91b91b15f4649cc669b9999d34f7a391941fed54a6012711ffaecec2fa3061d2b3463f7d7d80c6bf87b6520de7fea695add3a6226a3ed31f069  90-oriole-gnss.conf
+ 97865309d92cd19eca64dfdbeba9c78afc1b6d602fe1fe2b1dc1a8e4426d9d47effe4a6b7b3ff0fcf9ec6fa03e4934563a5106159cc2bc634efa853125ffc7b2  gnss-oriole.tmpfiles
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole-lto b/device/testing/gnss-google-oriole/gnss-oriole-lto
+index 4c04c382fe..24ece7a338 100755
+--- a/device/testing/gnss-google-oriole/gnss-oriole-lto
++++ b/device/testing/gnss-google-oriole/gnss-oriole-lto
+@@ -2,19 +2,41 @@
+ # gnss-oriole-lto – lädt die Broadcom-LTO-Datei (Bahnvorhersage, 4 Tage gültig).
+ # Nur über HTTPS mit Zertifikatsprüfung (python3/ssl, ca-certificates): die Datei
+ # geht an den root-gpsd (proprietärer Parser); busybox-wget prüft keine Zertifikate.
++#
++# S.2.3 (r5) wie Androids GnssLocationProvider.handleDownloadPsdsData: der Download läuft
++# unter einer Schlafsperre (Wakelock-Ersatz, logind „sleep“/block; der Einschlafdienst
++# wartet sie ab), höchstens 60 s (DOWNLOAD_PSDS_DATA_TIMEOUT_MS). Nach dem Aufwachen aus
++# deep ist das Netz oft noch nicht bereit (DHCP neu, DNS „Try again“) – innerhalb der 60 s
++# erneut versuchen. Scheitert es, wiederholt systemd den Dienst ohne Sperre nach 5 min,
++# mit doppeltem Abstand bis 4 h (mPsdsBackOff, gnss-oriole-lto.service).
++if [ -z "$GNSS_ORIOLE_LTO_SPERRE" ]; then
++	export GNSS_ORIOLE_LTO_SPERRE=1
++	exec systemd-inhibit --what=sleep --mode=block --who=gnss-oriole-lto \
++		--why="GPS: LTO-Bahndaten laden" timeout 60 "$0" "$@"
++fi
+ D=${GNSS_ORIOLE_DATEN:-/var/lib/gnss-oriole}
+ URL=https://gllto2.glpals.com/4day/v5/latest/lto2.dat
+ rm -f "$D/lto2.dat.neu"
+ python3 - "$URL" "$D/lto2.dat.neu" <<'PY' || { rm -f "$D/lto2.dat.neu"; echo "gnss-oriole-lto: Download fehlgeschlagen" >&2; exit 1; }
+-import shutil, ssl, sys, urllib.request
++import shutil, ssl, sys, time, urllib.error, urllib.request
+ # Der Server lehnt den Python-Standard-User-Agent ab (403)
+ anfrage = urllib.request.Request(sys.argv[1], headers={'User-Agent': 'gnss-oriole-lto/1'})
+-try:
+-    with urllib.request.urlopen(anfrage, context=ssl.create_default_context(), timeout=60) as r, \
+-            open(sys.argv[2], 'wb') as f:
+-        shutil.copyfileobj(r, f)
+-except Exception as fehler:
+-    sys.exit('gnss-oriole-lto: %s' % fehler)
++ende = time.monotonic() + 55	# innerhalb der 60 s von timeout(1)
++while True:
++    try:
++        with urllib.request.urlopen(anfrage, context=ssl.create_default_context(),
++                                    timeout=max(5, ende - time.monotonic())) as r, \
++                open(sys.argv[2], 'wb') as f:
++            shutil.copyfileobj(r, f)
++        break
++    except urllib.error.HTTPError as fehler:
++        sys.exit('gnss-oriole-lto: %s' % fehler)	# Server antwortet: kein Netzproblem
++    except Exception as fehler:
++        # Netz (noch) nicht bereit: Namensauflösung, Verbindung, Zeitüberschreitung
++        if time.monotonic() + 3 > ende:
++            sys.exit('gnss-oriole-lto: %s' % fehler)
++        print('gnss-oriole-lto: %s, neuer Versuch in 3 s' % fehler, file=sys.stderr)
++        time.sleep(3)
+ PY
+ GR=$(stat -c %s "$D/lto2.dat.neu")
+ if [ "$GR" -le 50000 ]; then
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole-lto.service b/device/testing/gnss-google-oriole/gnss-oriole-lto.service
+index 69513e2051..ffa7fe3ef9 100644
+--- a/device/testing/gnss-google-oriole/gnss-oriole-lto.service
++++ b/device/testing/gnss-google-oriole/gnss-oriole-lto.service
+@@ -2,7 +2,16 @@
+ Description=GPS: LTO-Bahndaten laden
+ Wants=network-online.target
+ After=network-online.target
++# Wiederholungen nicht begrenzen (Androids PSDS-Backoff kennt kein Ende)
++StartLimitIntervalSec=0
+ 
+ [Service]
+ Type=oneshot
+ ExecStart=/usr/lib/gnss-oriole/gnss-oriole-lto
++# S.2.3 (r5) wie Androids mPsdsBackOff (ExponentialBackOff 5 min … 4 h): nach einem Fehlschlag
++# neuer Versuch nach 5 min, Abstand etwa verdoppelt bis 4 h. Die Zeit läuft wie bei Androids
++# Handler.postDelayed nur im Wachzustand (CLOCK_MONOTONIC), weckt also nicht.
++Restart=on-failure
++RestartSec=5min
++RestartSteps=6
++RestartMaxDelaySec=4h
+-- 
+2.56.1
+

@@ -1,0 +1,55 @@
+From f12ffa95b7d594f9a3d62f134e1e1818954e4c54 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 11 Nov 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?pmdomain:=20samsung:=20gs101:=20DRCG=5FEN=20und?=
+ =?UTF-8?q?=20MEMCLK=20der=20Dom=C3=A4nen=20wie=20Androids=20lpm=5Finit=20?=
+ =?UTF-8?q?(S.3,=20Versuch)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ drivers/pmdomain/samsung/exynos-pm-domains.c | 21 +++++++++++++++++++-
+ 1 file changed, 20 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/pmdomain/samsung/exynos-pm-domains.c b/drivers/pmdomain/samsung/exynos-pm-domains.c
+index 6dbb92e87..8d4e7a42e 100644
+--- a/drivers/pmdomain/samsung/exynos-pm-domains.c
++++ b/drivers/pmdomain/samsung/exynos-pm-domains.c
+@@ -206,6 +206,24 @@ static int exynos_pd_cal_init(struct exynos_pm_domain *pd)
+ 	return 0;
+ }
+ 
++/*
++ * Android schreibt beim Start (pmucal_lpm_init) in jedem SYSREG_<Domäne>
++ * BUS_COMPONENT_DRCG_EN (+0x104) = 0xffffffff und MEMCLK (+0x108) Bit 0 = 0;
++ * das Sichern/Zurückschreiben erhält diese Werte. Linux führt lpm_init nicht
++ * aus, der Bootloader hinterlässt 0 bzw. 1. Deshalb hier die Android-Werte
++ * in den gesicherten Stand eintragen – nach dem nächsten An gelten sie.
++ */
++static u32 exynos_pd_cal_lpm(u32 pa, u32 val)
++{
++	switch (pa & 0xfffff) {
++	case 0x20104:
++		return 0xffffffff;
++	case 0x20108:
++		return val & ~BIT(0);
++	}
++	return val;
++}
++
+ /* Vor dem Aus (Domäne an): wie pmucal_rae_save_seq() */
+ static void exynos_pd_cal_save(struct exynos_pm_domain *pd)
+ {
+@@ -219,7 +237,8 @@ static void exynos_pd_cal_save(struct exynos_pm_domain *pd)
+ 
+ 		if (op->type != GS101_CAL_SAVE_RESTORE)
+ 			continue;
+-		pd->cal_saved[i] = readl(exynos_pd_cal_va(pd, op->pa)) & op->mask;
++		pd->cal_saved[i] = exynos_pd_cal_lpm(op->pa,
++				readl(exynos_pd_cal_va(pd, op->pa)) & op->mask);
+ 		pd->cal_need_restore[i] = true;
+ 	}
+ }

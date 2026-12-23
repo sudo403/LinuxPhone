@@ -1,0 +1,10 @@
+[Unit]
+Description=Pixel 6: charging display
+
+[Service]
+Type=exec
+# keeps the generator's decision even after daemon-reload
+ExecStartPre=/bin/touch /run/oriole-charging-mode
+ExecStart=/usr/lib/oriole-system/oriole-charging-mode
+Restart=on-failure
+RestartSec=2

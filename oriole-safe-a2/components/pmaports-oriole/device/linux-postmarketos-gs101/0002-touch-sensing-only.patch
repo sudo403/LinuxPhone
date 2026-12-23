@@ -1,0 +1,212 @@
+--- a/drivers/input/touchscreen/fts_spi/fts.h
++++ b/drivers/input/touchscreen/fts_spi/fts.h
+@@ -69,7 +69,7 @@
+ #define PRE_SAVED_METHOD
+ 
+ /*#define FW_H_FILE*/
+-#define FTS_FW_UPDATE
++/* Normal input only. No automatic flash or factory tests. */
+ #define FW_UPDATE_ON_PROBE
+ #ifdef FW_H_FILE
+ #define FW_SIZE_NAME myArray_size
+@@ -82,7 +82,6 @@
+ #define LIMITS_ARRAY_NAME myArray2
+ #endif
+ 
+-#define FTS_DEBUG_FS
+ 
+ #define DEBUG
+ 
+--- a/drivers/input/touchscreen/fts_spi/fts.c
++++ b/drivers/input/touchscreen/fts_spi/fts.c
+@@ -2290,7 +2290,7 @@
+ 
+ static DEVICE_ATTR(cmd_fifo, (S_IRUGO | S_IWUSR | S_IWGRP), fts_cmdfifo_show,
+ 		   NULL);
+-static struct attribute *fts_attr_group[] = {
++static struct attribute *fts_attr_group[] __maybe_unused = {
+ 	&dev_attr_fwupdate.attr,
+ 	&dev_attr_appid.attr,
+ 	&dev_attr_mode_active.attr,
+@@ -4408,7 +4408,7 @@
+ 	return retval;
+ }
+ 
+-static const struct proc_ops fts_selftest_ops = {
++static const struct proc_ops fts_selftest_ops __maybe_unused = {
+ 	.proc_read = fts_selftest_read,
+ 	.proc_write = fts_selftest_write,
+ };
+@@ -4473,7 +4473,7 @@
+ 	return single_release(inode, file);
+ }
+ 
+-static const struct proc_ops fts_datadump_ops = {
++static const struct proc_ops fts_datadump_ops __maybe_unused = {
+ 	.proc_open = fts_datadump_open,
+ 	.proc_read = seq_read,
+ 	.proc_lseek = seq_lseek,
+@@ -4501,7 +4501,7 @@
+ 		return cnt;
+ }
+ 
+-static const struct proc_ops fts_fw_version_ops = {
++static const struct proc_ops fts_fw_version_ops __maybe_unused = {
+ 	.proc_read = fts_fw_version_read,
+ };
+ 
+@@ -4536,7 +4536,7 @@
+ 		return cnt;
+ }
+ 
+-static const struct proc_ops fts_lockdown_info_ops = {
++static const struct proc_ops fts_lockdown_info_ops __maybe_unused = {
+ 	.proc_read = fts_lockdown_info_read,
+ };
+ 
+@@ -4851,7 +4851,7 @@
+ 	u16 bus_type;
+ 	bool ohne_panel = false;
+ 	bool panel_spaeter = false;
+-	bool proc_ok = false;
++	/* No raw proc channel. */
+ 
+ 	/*
+ 	 * Panel follower: without a registered panel, probe again later
+@@ -5143,71 +5143,15 @@
+ 		goto ProbeErrorExit_7;
+ 	}
+ #endif
+-	error = fts_get_lockdown_info(info->lockdown_info, info);
+-
++	/* Do not log device-specific lockdown bytes or update panel NVM. */
++	error = fts_init_sensing(info);
+ 	if (error < OK)
+-		logError(1, "%s can't get lockdown info", tag);
+-	else {
+-		logError(
+-			1,
+-			"%s Lockdown:0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x,0x%02x\n",
+-			tag, info->lockdown_info[0], info->lockdown_info[1],
+-			info->lockdown_info[2], info->lockdown_info[3],
+-			info->lockdown_info[4], info->lockdown_info[5],
+-			info->lockdown_info[6], info->lockdown_info[7]);
+-		info->lockdown_is_ok = true;
+-	}
+-	info->tp_selftest_proc =
+-		proc_create(FTS_TP_SELFTEST_NAME, 0644, NULL, &fts_selftest_ops);
+-
+-#ifdef FTS_FW_UPDATE
+-#ifdef FW_UPDATE_ON_PROBE
+-	logError(1, "%s FW Update and Sensing Initialization: \n", tag);
+-	error = fts_fw_update(info, NULL, 0);
+-	if (error < OK) {
+-		logError(1,
+-			 "%s Cannot execute fw upgrade the device ERROR %08X\n",
+-			 tag, error);
+-		error = -ENODEV;
+ 		goto ProbeErrorExit_7;
+-	}
+-#else
+-	logError(0, "%s SET Auto Fw Update: \n", tag);
+-	info->fwu_workqueue = alloc_workqueue(
+-		FTS_FWU_QUEUE_NAME, WQ_UNBOUND | WQ_HIGHPRI | WQ_CPU_INTENSIVE, 1);
+-	if (!info->fwu_workqueue) {
+-		logError(1, "%s ERROR: Cannot create fwu work thread\n", tag);
+-		goto ProbeErrorExit_7;
+-	}
+-	INIT_DELAYED_WORK(&info->fwu_work, fts_fw_update_auto);
+-#endif
+-#else
+-	error = fts_init_sensing(info);
+-	if (error < OK) {
+-		logError(
+-			1,
+-			"%s Cannot initialize the hardware device ERROR %08X\n",
+-			tag, error);
+-	}
+-#endif
+ 	info->sensor_scan = true;
+ 
+ 	logError(0, "%s SET Device File Nodes: \n", tag);
+ 	/* sysfs stuff */
+-	info->attrs.attrs = fts_attr_group;
+-	error = sysfs_create_group(&client->dev.kobj, &info->attrs);
+-	if (error) {
+-		logError(1, "%s ERROR: Cannot create sysfs structure!\n", tag);
+-		error = -ENODEV;
+-		goto ProbeErrorExit_7;
+-	}
+-
+-	error = fts_proc_init();
+-	if (error < OK)
+-		logError(1, "%s Error: can not create /proc file! \n", tag);
+-	else
+-		proc_ok = true;
+-
++	/* No maintenance group or raw commands. */
+ 	device_init_wakeup(&client->dev, 1);
+ 
+ #ifdef FTS_DEBUG_FS
+@@ -5239,17 +5183,6 @@
+ 			"%s Error: Failed to create ellipse_data sysfs group!\n",
+ 			tag);
+ 	}
+-	info->tp_lockdown_info_proc = proc_create(FTS_TP_LOCKDOWN_INFO_NAME, 0444,
+-						  NULL, &fts_lockdown_info_ops);
+-	info->tp_data_dump_proc =
+-		proc_create(FTS_TP_DATA_DUMP_NAME, 0444, NULL, &fts_datadump_ops);
+-	info->tp_fw_version_proc =
+-		proc_create(FTS_TP_FW_VERSION_NAME, 0444, NULL, &fts_fw_version_ops);
+-
+-#ifndef FW_UPDATE_ON_PROBE
+-	queue_delayed_work(info->fwu_workqueue, &info->fwu_work,
+-			   msecs_to_jiffies(EXP_FN_WORK_DELAY_MS));
+-#endif
+ 	/*
+ 	 * Display coupling last: if the panel is already prepared,
+ 	 * drm_panel_add_follower() calls panel_prepared right away - the
+@@ -5285,9 +5218,6 @@
+ 	info->debugfs = NULL;
+ #endif
+ 	device_init_wakeup(&client->dev, 0);
+-	if (proc_ok)
+-		fts_proc_remove();
+-	sysfs_remove_group(&client->dev.kobj, &info->attrs);
+ 	if (info->tp_lockdown_info_proc)
+ 		remove_proc_entry(FTS_TP_LOCKDOWN_INFO_NAME, NULL);
+ 	if (info->tp_data_dump_proc)
+@@ -5306,7 +5236,7 @@
+ 		remove_proc_entry(FTS_TP_SELFTEST_NAME, NULL);
+ 	info->tp_selftest_proc = NULL;
+ 	/*
+-	 * fts_fw_update() already requests the IRQ via fts_init_sensing():
++	 * fts_init_sensing() requests the IRQ:
+ 	 * tear it down before freeing info, otherwise a later IRQ hits
+ 	 * freed memory.
+ 	 */
+@@ -5389,7 +5319,6 @@
+ 	if (!info->immer_an)
+ 		drm_panel_remove_follower(&info->panel_follower);
+ 
+-	fts_proc_remove();
+ 	if (info->tp_lockdown_info_proc)
+ 		remove_proc_entry(FTS_TP_LOCKDOWN_INFO_NAME, NULL);
+ 	if (info->tp_selftest_proc)
+@@ -5404,7 +5333,6 @@
+ 	info->tp_fw_version_proc = NULL;
+ 
+ 	/* sysfs stuff */
+-	sysfs_remove_group(&client->dev.kobj, &info->attrs);
+ 	/* remove interrupt and event handlers */
+ 	fts_interrupt_uninstall(info);
+ 	/* no IRQ thread anymore: discard pending sleep/wake work */
+@@ -5420,8 +5348,6 @@
+ 	destroy_workqueue(info->fwu_workqueue);
+ #endif
+ 	device_destroy(info->fts_tp_class, DCHIP_ID_0);
+-	if (info->debugfs)
+-		debugfs_remove(info->debugfs);
+ 
+ 	fts_enable_reg(info, false);
+ 	fts_get_reg(info, false);

@@ -1,0 +1,1 @@
+postmarketos-base postmarketos-base-systemd postmarketos-ui-phosh postmarketos-base-nftables postmarketos-base-env postmarketos-base-mesa mesa-dri-gallium mesa-vulkan-panfrost linux-firmware-none openssh build-base gdb strace iw wireless-regdb bluez bluez-deprecated networkmanager-wifi wpa_supplicant bash util-linux e2fsprogs cryptsetup sudo-rs

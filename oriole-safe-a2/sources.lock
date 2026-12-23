@@ -1,0 +1,22 @@
+{
+  "bcmdhd-gs101": "fecace473f446620fde4786d2c2341e4d42e68f0",
+  "cpif-gs101": "77ad5bc2e668fedf652e307efbb2243c5fc136e3",
+  "libcamera-gs101": "ab711b0e391b2da9ef38ec9b1c6540f6baa51c79",
+  "linux-gs101": "1916756d14ca0433edbd45919662d26247eba5d9",
+  "oriole-android-parts": "7c49729c17dac70f00fdfa52b0e3499d0a30d4c8",
+  "oriole-audio": "8c9440e7e467e3f02f030ffda1604b4ce81b02f1",
+  "oriole-camera": "4487855626c8d8a0f8742c0b3e6eae9e9922be99",
+  "oriole-fde": "f54a20e3d06eb6f0f20cc94ac7853df12c4f0d4e",
+  "oriole-fingerprint": "a9f024ee5be8c195e6f7f49d712d5eb2ef585302",
+  "oriole-gnss": "70900db756eabecc87140248dc88e4a3b0a5ce7a",
+  "oriole-modem": "0b71893c2b28856db697f350f0d46c9434c64a43",
+  "oriole-phosh": "faccbb5002efeb43e0e77710493a80560178757d",
+  "oriole-plasma": "d503f28f8247bd0488632de91a85c2951cb827d5",
+  "oriole-sensors": "4e53050fa3102900038eed01f84a44ef9245af8b",
+  "oriole-system": "fc4b3c73f53936a614325743343b4ebcb16c518b",
+  "plasma-mobile-back-gesture": "a2e2e7c9c050f0ffb09497ef1c5a68690e0a7d07",
+  "pmaports": "f4fe4e6ddd764538766b83458b2c5ceffff698c1",
+  "pmaports-oriole": "30b31c699acf55573a23a49271c9f06e0367d001",
+  "pmbootstrap": "c062aa7662b709139815d37ebbb5a0b35e23dc66",
+  "port": "ff523c1437d8649a3a1feb090233b46a1d229d9b"
+}

@@ -1,0 +1,44 @@
+From 987d5c5ffd3f7eaee19d34dfa436a77d60e4cefc Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: linux-postmarketos-gs101 r329 (Speichertakt-Regler
+ wartet ohne Grenze auf den ACPM-Takt)
+
+---
+ device/testing/linux-postmarketos-gs101/APKBUILD | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index f52edd7f1f..0a84ab34ea 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -3,7 +3,7 @@
+ maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3.9
+-pkgrel=328
++pkgrel=329
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -36,7 +36,7 @@ makedepends="
+ # bcmdhd-gs101 and Google's cpif (modem) from cpif-gs101, each with our changes.
+ _config="config-$_flavor.$arch"
+ # tag of linux-gs101 the code comes from (pkgrel can be higher for packaging changes)
+-_tag="7.3.9-r327"
++_tag="7.3.9-r329"
+ _bcmdhd_ver="1.0"
+ _cpif_ver="1.0"
+ source="
+@@ -102,7 +102,7 @@ package() {
+ }
+ 
+ sha512sums="
+-d3fbf80a2f0b15529e3785ae12308757110a8c4e7be98c0c3dacea4d9d8d3615a770857a6bdf0cd3f7bf9d4c8256ec5d16e519e5847f851ffd824faf081e4fc5  linux-gs101-7.3.9-r327.tar.gz
++435750aaf3aedebe9218c69b34be60540cd88f0f8811bc0225c4635d33b844001691e403b53d97d5256cab8b6af939d531f75440aab621af2751830b3ff82a6b  linux-gs101-7.3.9-r329.tar.gz
+ 06d4d49edbbc602a3be760b6e15891e8657bebce8d67253f89c1230b1ad45e2ba107887566cfee122c449d38d17e2838ab670bb20959616938ce929968cdcff6  bcmdhd-gs101-1.0.tar.gz
+ b1487743c25dfca6e37b9d1bdf1eb3a08cb4a467a0aaa9ecba68bf9373f1c4af1191e5665c3cd84329e8bf854e58e84c84b36088b7ea0090bdb7a941a88b5f87  cpif-gs101-1.0.tar.gz
+ 42a2055945c4c2ce2deffdc5926f0e4056507297eecc6a076cbb3c0429492f5948909301c942aac449617f113d326705e1badc1643372dfe317ce0786f9cf1dc  config-postmarketos-gs101.aarch64
+-- 
+2.56.1
+

@@ -1,0 +1,214 @@
+From c1bd4cbb4bb3d2b7e35c6b31f18580a489a427c7 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: finger-google-oriole r5: Vibration wie Android beim
+ Entsperren, bei fremdem Finger und je Anlernschritt
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/finger-google-oriole/APKBUILD  |  8 +-
+ device/testing/finger-google-oriole/haptik.py | 93 +++++++++++++++++++
+ .../finger-google-oriole/oriole-finger        | 21 ++++-
+ 3 files changed, 115 insertions(+), 7 deletions(-)
+ create mode 100755 device/testing/finger-google-oriole/haptik.py
+
+diff --git a/device/testing/finger-google-oriole/APKBUILD b/device/testing/finger-google-oriole/APKBUILD
+index 6df54fdc6f..5581aceaa1 100644
+--- a/device/testing/finger-google-oriole/APKBUILD
++++ b/device/testing/finger-google-oriole/APKBUILD
+@@ -3,7 +3,7 @@
+ # Schnittstelle von fprintd. Nicht veröffentlichen. Quelle: tools/fingerabdruck/ und scripts/export-finger.sh.
+ pkgname=finger-google-oriole
+ pkgver=1
+-pkgrel=4
++pkgrel=5
+ pkgdesc="Fingerabdrucksensor des Pixel 6 (privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+@@ -18,6 +18,7 @@ source="
+ 	dummy.pol
+ 	oriole-finger
+ 	freigabe.py
++	haptik.py
+ 	speicher.py
+ 	logdw.py
+ 	fp-umgebung
+@@ -35,7 +36,7 @@ package() {
+ 	local l="$pkgdir"/usr/lib/oriole/finger s="$pkgdir"/usr/lib/systemd/system
+ 	mkdir -p "$l" "$s"/multi-user.target.wants
+ 	tar -xzf "$srcdir"/android-finger-root.tar.gz -C "$l" --no-same-owner
+-	for f in oriole-finger oriole-finger-punkt freigabe.py speicher.py logdw.py fp-umgebung fp-speicher; do
++	for f in oriole-finger oriole-finger-punkt freigabe.py haptik.py speicher.py logdw.py fp-umgebung fp-speicher; do
+ 		install -Dm755 "$srcdir"/$f "$l"/$f
+ 	done
+ 	install -Dm644 "$srcdir"/dummy.pol "$l"/dummy.pol
+@@ -58,8 +59,9 @@ package() {
+ sha512sums="
+ 77cddd7799c7f28bcb4c1776c43d2c43614107741e4240c69a46804040a1925783846ac31995e9980658610f181a4cf19465f8de881b74f57b00529101ec00a2  android-finger-root.tar.gz
+ 345b3b245337cd610d5113ca79038d68a87f5d1a04115f968cca675313b1ff2021748918218c178159b16e523328a2b40abbe3d03cf8fd28c264e4ec7dbd0edb  dummy.pol
+-9028752f153efe293214079a8746a9594c3bb3066552ed9fa8d174747509845c601c1d60daeee2d6e681a2fd10357435a03809a42cd54e3750fbf210c1377cd0  oriole-finger
++295ae2635d978b74070abf1d35c86b0846f3d078362579fd4ecf01334c9cb447b41fa2a3336c70ced7e1a5959b8b1cea693b1ef1696e8224bd3b2c10e4922112  oriole-finger
+ e8cc6c6dea6173f1a7adfd0c838516eb682b98db436e80afb5dcf4380eb69180931a7b12047517efd3375104be1f6307a17fc2ccea3e05f728c923099ab78ef1  freigabe.py
++55df68ce5226b4794b369451464fe244948ddb659a6e6a27a01b6cccb68efef902a9de57ea072a04b0cd2cb1b6aa16155be6c91a8511ec3c625c3e82c86c7196  haptik.py
+ 94d96eacdf13fbd28861d73060d24db45ed25b02be88932c560429a6741cc1730d9bcd6eb9b9fce78d14d7566e5441a0c0ea09f9d8f625d656e8ee955041e2d2  speicher.py
+ 53c6890115233e10c4f6dc0420b90fcc69758735978a1008e28ff266ee49db353e7713101c84efdce2eb8c8291bb070476781c2f2388fca20606544b4a353bd9  logdw.py
+ 5c41bc737e39f6f083178a60bda817fccb49a5647528724ce3d8807565364bfab3a932609d95e0ce3394bca9140189071ffd309b54022e8255e6499af9fb0abc  fp-umgebung
+diff --git a/device/testing/finger-google-oriole/haptik.py b/device/testing/finger-google-oriole/haptik.py
+new file mode 100755
+index 0000000000..adc2fcbd0e
+--- /dev/null
++++ b/device/testing/finger-google-oriole/haptik.py
+@@ -0,0 +1,93 @@
++#!/usr/bin/python3 -I
++"""haptik.py – Vibration zum Fingerabdruck wie Android 17 auf dem Pixel 6.
++
++  haptik.py entsperrt | fremd | schritt      zum Ausprobieren (root)
++
++Aus dem Stock-Abbild gelesen: SystemUI spielt beim Entsperren per Biometrie MSDLToken.UNLOCK und bei einem fremden
++Finger MSDLToken.FAILURE (msdl, MSDLRepositoryImpl), die Einstellungen je Anlernschritt EFFECT_CLICK
++(UdfpsEnrollProgressBarDrawable). Beim bloßen Auflegen vibriert Android nur mit TalkBack.
++Stärken wie Pixels Vibrations-HAL (cs40l25), siehe docs/bedienung/2026-12-14-zurueck-geste.md.
++"""
++import math, struct, sys
++
++VIB = "/sys/class/leds/vibrator"
++KAL = "/var/lib/oriole/haptik.cal"	# Werkskalibrierung des Motors (persist, kopiert vom Gerätepaket)
++KLICK, TICK, FOLGE = 2, 9, 65534	# Wellenform-Plätze; 65534 = zusammengesetzte Folge (CS40L2X_INDEX_PBQ)
++
++
++def f32(x):
++	return struct.unpack("<f", struct.pack("<f", x))[0]
++
++
++def bereiche():
++	b = {"v_click": (5, 95), "v_tick": (5, 100)}
++	try:
++		with open(KAL) as f:
++			for z in f:
++				k, _, w = z.partition(":")
++				if k.strip() in b:
++					b[k.strip()] = tuple(int(x) for x in w.split())
++	except (OSError, ValueError):
++		pass
++	return b
++
++
++def laut(platz, staerke):
++	"""Vibrator::intensityToVolLevel"""
++	u, o = bereiche()["v_tick" if platz == TICK else "v_click"]
++	return math.floor(f32(staerke * (o - u)) + 0.5) + u
++
++
++def folge(*teile):
++	"""(Platz, Stärke) und Pausen in ms → Text für cp_trigger_queue"""
++	return ",".join(f"{t[0]}.{laut(*t)}" if isinstance(t, tuple) else str(t) for t in teile)
++
++
++# Name → (Text der Folge oder None, Platz, cp_dig_scale, Dauer in ms bis zum Abschalten)
++def muster():
++	klick = laut(KLICK, f32(0.7 * 0.7))	# EFFECT_CLICK, Stärke MEDIUM
++	return {
++		"entsperrt": (folge((TICK, 1.0), 52, (KLICK, 1.0)), FOLGE, 0, 130),
++		"fremd": (folge((KLICK, 1.0), 114, (KLICK, 1.0), 114, (KLICK, 1.0)), FOLGE, 0, 320),
++		"schritt": (None, KLICK, math.floor(f32(-20 * math.log10(klick / 100) * 8) + 0.5), 60),
++	}
++
++
++def schreib(datei, wert):
++	with open(f"{VIB}/{datei}", "w") as f:
++		f.write(str(wert))
++
++
++def spielen(name, spaeter):
++	"""spaeter(ms, funktion) ruft nach der Wirkdauer zum Aufräumen auf"""
++	text, platz, stufe, ms = muster()[name]
++	try:
++		with open(f"{VIB}/device/dig_scale") as f:
++			vorher = f.read().strip()
++		schreib("device/dig_scale", 0)
++		if text:
++			schreib("device/cp_trigger_queue", text)
++		schreib("device/cp_trigger_index", platz)
++		schreib("device/cp_dig_scale", stufe)
++		schreib("brightness", 1)
++	except OSError as e:
++		print("Haptik:", e, file=sys.stderr, flush=True)
++		return
++
++	def aus():
++		try:
++			schreib("brightness", 0)
++			schreib("device/cp_trigger_index", 0)
++			schreib("device/dig_scale", vorher)
++		except OSError as e:
++			print("Haptik:", e, file=sys.stderr, flush=True)
++		return False
++	spaeter(ms, aus)
++
++
++if __name__ == "__main__":
++	import time
++	if len(sys.argv) != 2 or sys.argv[1] not in muster():
++		sys.exit(__doc__)
++	print(muster()[sys.argv[1]])
++	spielen(sys.argv[1], lambda ms, f: (time.sleep(ms / 1000), f()))
+diff --git a/device/testing/finger-google-oriole/oriole-finger b/device/testing/finger-google-oriole/oriole-finger
+index 410b2c677c..714422708b 100755
+--- a/device/testing/finger-google-oriole/oriole-finger
++++ b/device/testing/finger-google-oriole/oriole-finger
+@@ -54,9 +54,15 @@ SCHLECHT = {2: "enroll-finger-not-centered", 3: "enroll-retry-scan", 4: "enroll-
+ 	    6: "enroll-swipe-too-short", 9: "enroll-retry-scan", 10: "enroll-retry-scan", 11: "enroll-remove-and-retry",
+ 	    13: "enroll-swipe-too-short"}
+ 
+-s = importlib.util.spec_from_file_location("freigabe", ORT + "/freigabe.py")
+-freigabe = importlib.util.module_from_spec(s)
+-s.loader.exec_module(freigabe)
++
++def modul(name):
++	s = importlib.util.spec_from_file_location(name, f"{ORT}/{name}.py")
++	m = importlib.util.module_from_spec(s)
++	s.loader.exec_module(m)
++	return m
++
++
++freigabe, haptik = modul("freigabe"), modul("haptik")
+ 
+ 
+ def log(*a):
+@@ -261,6 +267,7 @@ class Dienst:
+ 				self.fertig()
+ 		elif art == "angelernt":
+ 			nr, rest = int(w[0]), int(w[1])
++			self.vibrieren("schritt")
+ 			if rest:
+ 				self.melde("EnrollStatus", "enroll-stage-passed", False)
+ 				return
+@@ -270,11 +277,14 @@ class Dienst:
+ 			self.fertig()
+ 		elif art == "erkannt":
+ 			f = self.finger.get(w[0], {})
+-			self.melde("VerifyStatus", "verify-match" if f.get("nutzer") == self.nutzer else "verify-no-match", True)
++			treffer = f.get("nutzer") == self.nutzer
++			self.melde("VerifyStatus", "verify-match" if treffer else "verify-no-match", True)
++			self.vibrieren("entsperrt" if treffer else "fremd")
+ 			self.fertig()
+ 		elif art == "fremd":
+ 			# der Androiddienst sucht weiter; fprintd erwartet nach jedem Ergebnis einen neuen Start
+ 			self.melde("VerifyStatus", "verify-no-match", True)
++			self.vibrieren("fremd")
+ 		elif art.startswith("gesperrt") and art != "gesperrt-aufgehoben":
+ 			# zu viele Fehlversuche: PAM soll aufgeben statt sofort neu zu beginnen, jetzt gilt die PIN
+ 			self.melde("VerifyStatus", "verify-unknown-error", True)
+@@ -312,6 +322,9 @@ class Dienst:
+ 			freigabe.einrichten(GEHEIM)
+ 			return freigabe.freigabe(GEHEIM, wert)
+ 
++	def vibrieren(self, name):
++		haptik.spielen(name, lambda ms, f: GLib.timeout_add(ms, f))
++
+ 	def entsperrt(self):
+ 		"""Nach zu vielen Fehlversuchen gilt wie bei Android erst wieder die PIN; sie wurde gerade eingegeben."""
+ 		if not self.finger:
+-- 
+2.56.1
+

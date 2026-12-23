@@ -1,0 +1,6 @@
+[Unit]
+Description=Inhibited unsafe boot helper
+RefuseManualStart=yes
+[Service]
+Type=oneshot
+ExecStart=/bin/false

@@ -1,0 +1,136 @@
+From f2695dfb6415a86774899580451494f31bceda8a Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 00:00:00 +0000
+Subject: [PATCH 187/262] =?UTF-8?q?local:=20Kernel=20r243=20(=3D=20r242=20?=
+ =?UTF-8?q?+=20PLL=5FUSB=20nach=20dem=20Einschalten=20von=20HSI0=20wie=20A?=
+ =?UTF-8?q?ndroid)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0131-gs101-hsi0-pll-usb-wie-android.patch | 80 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 83 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0131-gs101-hsi0-pll-usb-wie-android.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0131-gs101-hsi0-pll-usb-wie-android.patch b/device/testing/linux-postmarketos-gs101/0131-gs101-hsi0-pll-usb-wie-android.patch
+new file mode 100644
+index 0000000000..76bfc9dd7c
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0131-gs101-hsi0-pll-usb-wie-android.patch
+@@ -0,0 +1,80 @@
++From 18e4184ddae0f322e54712319209a4982e5c12d5 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 23 Nov 2026 19:39:47 +0100
++Subject: [PATCH] pmdomain/clk: gs101: PLL_USB nach dem Einschalten von HSI0
++ wie Android herstellen (lokal)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Lokal für das Pixel 6, nicht für upstream. exynos-pd schreibt PLL_CON3
++eingeschaltet zurück und wartet auf den Lock, bevor der Mux folgt; die
++PLL-Register stehen nicht mehr im Runtime-Sichern von CMU_HSI0.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++---
++ drivers/clk/samsung/clk-gs101.c              | 14 ++++++++------
++ drivers/pmdomain/samsung/exynos-pm-domains.c | 15 +++++++++++++++
++ 2 files changed, 23 insertions(+), 6 deletions(-)
++
++diff --git a/drivers/clk/samsung/clk-gs101.c b/drivers/clk/samsung/clk-gs101.c
++index 30d7b492c..329244b8a 100644
++--- a/drivers/clk/samsung/clk-gs101.c
+++++ b/drivers/clk/samsung/clk-gs101.c
++@@ -2321,12 +2321,14 @@ static const struct samsung_cmu_info dpu_cmu_info __initconst = {
++ #define QUEUE_CTRL_REG_BLK_HSI0_CMU_HSI0						0x3c00
++ 
++ static const unsigned long hsi0_clk_regs[] __initconst = {
++-	PLL_LOCKTIME_PLL_USB,
++-	PLL_CON0_PLL_USB,
++-	PLL_CON1_PLL_USB,
++-	PLL_CON2_PLL_USB,
++-	PLL_CON3_PLL_USB,
++-	PLL_CON4_PLL_USB,
+++	/*
+++	 * Lokal (Pixel 6, S.2.3): PLL_USB (LOCKTIME, CON0–CON4) steht nicht in
+++	 * dieser Liste. Nach einem Aus der Domäne HSI0 stellt exynos-pd die PLL
+++	 * in Androids Reihenfolge wieder her (einschalten, Lock abwarten, dann
+++	 * der Mux; Liste hsi0_save). Das Runtime-Resume der CMU schriebe sonst
+++	 * gleich danach den Zustand "PLL aus" darüber. Ohne Aus der Domäne
+++	 * behalten die Register ihren Wert.
+++	 */
++ 	PLL_CON0_MUX_CLKCMU_HSI0_ALT_USER,
++ 	PLL_CON1_MUX_CLKCMU_HSI0_ALT_USER,
++ 	PLL_CON0_MUX_CLKCMU_HSI0_BUS_USER,
++diff --git a/drivers/pmdomain/samsung/exynos-pm-domains.c b/drivers/pmdomain/samsung/exynos-pm-domains.c
++index 0c00d1ac6..daff03aa5 100644
++--- a/drivers/pmdomain/samsung/exynos-pm-domains.c
+++++ b/drivers/pmdomain/samsung/exynos-pm-domains.c
++@@ -76,6 +76,7 @@ struct gs101_pd_cal {
++ #include "exynos-pd-gs101-cal.h"
++ 
++ #define GS101_CAL_WAIT_US	5000	/* wie pmucal_rae_wait() */
+++#define GS101_HSI0_PLL_CON3_PLL_USB	0x1100014c
++ 
++ struct exynos_pd_cal_page {
++ 	phys_addr_t pa;
++@@ -377,6 +378,20 @@ static int exynos_pd_cal_restore(struct exynos_pm_domain *pd)
++ 			if (!pd->cal_need_restore[i])
++ 				break;
++ 			pd->cal_need_restore[i] = false;
+++			/*
+++			 * HSI0: PLL_USB immer eingeschaltet zurückschreiben.
+++			 * Androids Liste setzt das voraus (dort ist die PLL
+++			 * beim Sichern an): PLL_CON3 schreiben, auf den Lock
+++			 * warten, erst dann den Mux (PLL_CON0) auf die PLL.
+++			 * Bei uns schaltet der Taktrahmen die unbenutzte PLL
+++			 * vor dem Aus der Domäne ab; so zurückgeschrieben
+++			 * (Mux auf die stehende PLL, Einschalten erst später
+++			 * durch clk_enable) verriegelte sie nach dem
+++			 * Wiedereinschalten nie (r241/r242: PLL_CON3
+++			 * 0x80640206, "Could not lock PLL fout_usb_pll").
+++			 */
+++			if (pd->hsi0 && op->pa == GS101_HSI0_PLL_CON3_PLL_USB)
+++				pd->cal_saved[i] |= BIT(31);
++ 			if (op->mask == U32_MAX)
++ 				writel(pd->cal_saved[i], va);
++ 			else
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index d23c011336..e36ae36d31 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=242
++pkgrel=243
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -166,6 +166,7 @@ source="
+ 	0128-usb-dwc3-gs101-glue-gesperrt-bis-kern-gebunden.patch
+ 	0129-pmdomain-gs101-hsi0-schalten.patch
+ 	0130-pmdomain-gs101-hsi0-debugfs-live.patch
++	0131-gs101-hsi0-pll-usb-wie-android.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -344,6 +345,7 @@ f006cbc9d48c01b79dde105e543ec8b85cdcfd40931e6985abfc5d7df1860613103b137803b75e1e
+ 92c68e672ccdbfd5f6bb458df3f6fe1258a87b88d278095c3c8d28a0d128e7614f4f07bc769e6197cd2df1ca7948d81eeacf42cea86b22ba0db2466be38d9739  0128-usb-dwc3-gs101-glue-gesperrt-bis-kern-gebunden.patch
+ b529853235afcf59f5eaf36f56bd0ad2258ead4a7af83f9defe9fa8d48fabb6f9275c2d9694dcd51cccf6a025dc73c5d185a85073f2af5e9da6321167d20c8fa  0129-pmdomain-gs101-hsi0-schalten.patch
+ c451ff5a1e02427627010252a767073d76f7415910453ea651d9d22b474db74dd98ddba3c8d050db31273afd59efc32900bfe6e650c2e99bb69679255bb005a3  0130-pmdomain-gs101-hsi0-debugfs-live.patch
++734def151357c9e51f94524de681f5dff8bb4782b5fd2662edda0929901028a2022df33804de9442b6cbdae870c5c29e2b3702b58e753e77dd4b52108b29d7c9  0131-gs101-hsi0-pll-usb-wie-android.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

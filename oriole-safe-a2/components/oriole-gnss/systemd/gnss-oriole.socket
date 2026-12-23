@@ -1,0 +1,12 @@
+[Unit]
+Description=GPS (Broadcom chain) on demand - NMEA socket for GeoClue
+
+[Socket]
+ListenStream=/run/gnss-share.sock
+# Only GeoClue (checks the app permission) and root may read the position
+SocketMode=0660
+SocketGroup=geoclue
+Accept=no
+
+[Install]
+WantedBy=sockets.target

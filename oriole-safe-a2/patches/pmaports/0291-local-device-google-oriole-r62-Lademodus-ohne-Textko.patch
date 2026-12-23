@@ -1,0 +1,80 @@
+From 06798d59531c797e9901e6bb6b6607cb1dc829fe Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH 291/293] local: device-google-oriole r62: Lademodus ohne
+ Textkonsole, SSH erreichbar
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/device-google-oriole/APKBUILD            | 6 +++---
+ device/testing/device-google-oriole/oriole-lademodus    | 9 +++++++++
+ device/testing/device-google-oriole/oriole-laden.target | 2 +-
+ 3 files changed, 13 insertions(+), 4 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 2002555570..5416571444 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=61
++pkgrel=62
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -249,9 +249,9 @@ cbeddd7a1c4ef01e8337645873dd800588232ad0a579db45ac7f8f30544f250f8fee5f4b451042ac
+ 8ac31cdad54d8a3bf29ef29807f3d8a359d91b381a52d5cb2e7b42b75e1644fc83f86170ec89ee2599df0332fae31f7a4666decfaa77cfb0f9102d0203dc16f1  zurueck-kwin-main.js
+ 9665f730a6ab51306c0bea3fc980103279b2bd24077ed02d8a60c4511b50b0d1c22480370ef287df0a08eac774107f8f493e3c0423f87d77466fb0fe53db81d8  oriole-haptik-kal
+ e43700f2f9025a806550852d974460ecc45657201a7874214b116c6aa859666d42f269f66627c40345f87b6fe6cac722b8f072c0d19cd01ba197a7a315d9ca3a  oriole-haptik-kal.service
+-b31cd0445f3fac8529d910974441c8575228247aac196a5869f7de10030ea6a800d58e0be3c962d34395efc0d84161458512dd739116e127af8e5e19b6efd408  oriole-lademodus
++d1ef8c8c13fa1cb679efa54b439196e934dec1f37e3c585fdbf70c555f0c989c6b478e0b0fe8ac2c2ee7e703462b92065812a2e11ba03a30403652c0a90a690b  oriole-lademodus
+ 04a0312ea7137800719c504d615ff73a9449bc684284ff90913da00cae9a28874287961403b2f2e96b1e601a2fe9d128d55bd42a60e80d222f5b64cdf892bf95  oriole-lademodus-generator
+-4c4caad4976d40044ff4c3451761386daa8760d29fb7fbe1e414cdd2e8cb1c6ba81da33797787da14a65d8b40c94c70cb5919ef6c2c42de58fb88d4057305973  oriole-laden.target
++0b508f02055ce3c9bb2aece9ff15ca1f213ffc646d0502691a1252518d8fbe5051669e385dbe19705455eb1845d5ed045765d8355b308df7cc6aa1e2ba6c50bd  oriole-laden.target
+ 697ec0fcca687d07bc1500297f04b495016bb162d953aa1ad1d81681d59c9344cd40034d889c8a8aa14408022e7d6f9b26ed59ce2502abaca7a7dc21d6426c2d  oriole-laden.service
+ d2d6f6766004c2687629e16f4bfd38989482533e1f1e18841dca9ce1895392efde3e10355f8a78382f65441fb7568b74964eb4282d205f23744cf056fce56ad5  oriole-zeit
+ 9a4b81325ae30866dc0d835949cfb9643a59ecaa7893cd98651ad293f931712a5b4f21162bacbee0ad2f63ef1ff5cfd0f87844b4be02076a98549b43fe181878  oriole-zeit.service
+diff --git a/device/testing/device-google-oriole/oriole-lademodus b/device/testing/device-google-oriole/oriole-lademodus
+index 9e45b8fa2a..dd7d1459ba 100644
+--- a/device/testing/device-google-oriole/oriole-lademodus
++++ b/device/testing/device-google-oriole/oriole-lademodus
+@@ -30,6 +30,7 @@ LICHT = "/sys/class/backlight/s6e3fc3/brightness"
+ FB = "/sys/class/graphics/fb0/"
+ KERNE = (1, 2, 3, 5, 6, 7)
+ EINSCHALTTASTE, EVIOCGRAB = 116, 0x40044590
++KDSETMODE, KD_GRAPHICS = 0x4B3A, 1
+ ANZEIGE, HALTEN, KABEL_AB, KABEL_AB_ANZEIGE, HELL = 12, 2, 10, 3, 250
+ PROBE, ENDE = "/var/lib/oriole-lademodus-probe", "/run/oriole-lademodus-ende"
+ 
+@@ -105,6 +106,14 @@ class Anzeige:
+         self.b, self.h = (int(x) for x in lesen(FB + "virtual_size", "1080,2400").split(","))
+         self.zeile = int(lesen(FB + "stride", str(self.b * 4)))
+         self.an, self.zuletzt = None, None
++        # Die Textkonsole malt sonst beim Einschalten über das Bild und schiebt es beim Scrollen mit (Nutzer 2026-12-17).
++        # Bleibt so bis zur Oberfläche, damit „Das Handy startet …“ stehen bleibt.
++        try:
++            fd = os.open("/dev/tty0", os.O_RDWR | os.O_NOCTTY)
++            fcntl.ioctl(fd, KDSETMODE, KD_GRAPHICS)
++            os.close(fd)
++        except OSError as e:
++            print("Textkonsole:", e, flush=True)
+ 
+     def zeigen(self, *was):
+         if was != self.zuletzt or not self.an:
+diff --git a/device/testing/device-google-oriole/oriole-laden.target b/device/testing/device-google-oriole/oriole-laden.target
+index 12ce9fed01..156d2ea7cf 100644
+--- a/device/testing/device-google-oriole/oriole-laden.target
++++ b/device/testing/device-google-oriole/oriole-laden.target
+@@ -3,6 +3,6 @@ Description=Pixel 6: ausgeschaltet am Kabel, nur Ladeanzeige
+ Requires=basic.target
+ After=basic.target
+ # SSH über USB und die Rettungsdienste wie beim normalen Start; den Start als gelungen melden (A/B-Merker)
+-Wants=oriole-laden.service sshd.service unudhcpd@usb0.service oriole-mark-boot-successful.service oriole-testboot.service kaltstart-rettung.service
++Wants=oriole-laden.service systemd-user-sessions.service sshd.service unudhcpd@usb0.service oriole-mark-boot-successful.service oriole-testboot.service kaltstart-rettung.service
+ Conflicts=rescue.service rescue.target
+ AllowIsolate=yes
+-- 
+2.56.1
+

@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 02:59:11 +0100
+Subject: [PATCH] Record videos with their rotation
+
+QVideoFrame::setRotation() only changes how a frame is shown. The recorder
+takes the rotation from the format of the frame, so videos taken upright lay
+on their side in every player.
+
+Wrap the images of the camera in a buffer whose format has the rotation. It
+is that of the start of the video. Videos of the front camera are not
+mirrored: many players only know the rotation, and Android does the same.
+
+Local change for the Pixel 6.
+---
+ src/plasmacameramanager.cpp | 52 +++++++++++++++++++++++++++++++++++--
+ src/plasmacameramanager.h   |  5 +++-
+ 2 files changed, 54 insertions(+), 3 deletions(-)
+
+diff --git a/src/plasmacameramanager.cpp b/src/plasmacameramanager.cpp
+index a87e493..6c909ba 100644
+--- a/src/plasmacameramanager.cpp
++++ b/src/plasmacameramanager.cpp
+@@ -2,6 +2,7 @@
+ // SPDX-FileCopyrightText: 2025 Devin Lin <devin@kde.org>
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include <QAbstractVideoBuffer>
+ #include <QSize>
+ 
+ #include "camerasettings.h"
+@@ -11,6 +12,48 @@
+ #include <exiv2/exiv2.hpp>
+ #include <memory>
+ 
++namespace
++{
++
++/*!
++ * An image of the camera for the recorder. QVideoFrame::setRotation() only
++ * changes how a frame is shown, the recorder writes the rotation of the format
++ * to the file.
++ */
++class RecordingBuffer : public QAbstractVideoBuffer
++{
++public:
++    RecordingBuffer(const QImage &image, QtVideo::Rotation rotation)
++        : m_image(image)
++        , m_format(image.size(), QVideoFrameFormat::pixelFormatFromImageFormat(image.format()))
++    {
++        m_format.setRotation(rotation);
++    }
++
++    MapData map(QVideoFrame::MapMode mode) override
++    {
++        MapData data;
++        if (mode == QVideoFrame::ReadOnly) {
++            data.planeCount = 1;
++            data.bytesPerLine[0] = static_cast<int>(m_image.bytesPerLine());
++            data.data[0] = const_cast<uchar *>(m_image.constBits());
++            data.dataSize[0] = static_cast<int>(m_image.sizeInBytes());
++        }
++        return data;
++    }
++
++    QVideoFrameFormat format() const override
++    {
++        return m_format;
++    }
++
++private:
++    const QImage m_image;
++    QVideoFrameFormat m_format;
++};
++
++}
++
+ PlasmaCameraManager::PlasmaCameraManager(QObject *parent)
+     : QObject(parent)
+ {
+@@ -176,6 +219,9 @@ void PlasmaCameraManager::startRecordingVideo()
+     m_videoStartTimestamp.reset();
+     m_nextVideoFrameTime = 0;
+ 
++    // The device may turn while recording, the video keeps the orientation of its start
++    m_videoRotation = static_cast<QtVideo::Rotation>((qRound(outputOrientationDegrees() / 90) * 90) % 360);
++
+     // Set the correct rotation metadata prior to recording
+     QMediaMetaData metaData;
+     metaData.insert(QMediaMetaData::Orientation, outputOrientationDegrees());
+@@ -575,8 +621,10 @@ void PlasmaCameraManager::recordVideoFrame(const QImage &image, qint64 timestamp
+     }
+     m_nextVideoFrameTime = qMax(m_nextVideoFrameTime + frameLength, time);
+ 
+-    // The encoder keeps a reference to the frame, so each one needs its own object
+-    QVideoFrame frame = createVideoFrame(image);
++    // The encoder keeps a reference to the frame, so each one needs its own object.
++    // Videos are not mirrored: many players only know the rotation.
++    const bool supported = QVideoFrameFormat::pixelFormatFromImageFormat(image.format()) != QVideoFrameFormat::Format_Invalid;
++    QVideoFrame frame(std::make_unique<RecordingBuffer>(supported ? image : image.convertToFormat(QImage::Format_RGBX8888), m_videoRotation));
+     frame.setStartTime(time);
+     frame.setEndTime(time + frameLength);
+ 
+diff --git a/src/plasmacameramanager.h b/src/plasmacameramanager.h
+index 97035bb..291eb59 100644
+--- a/src/plasmacameramanager.h
++++ b/src/plasmacameramanager.h
+@@ -258,7 +258,7 @@ private:
+     int captureImageInternal();
+ 
+     /*!
+-     * Turn an image of the camera into a frame with the right orientation.
++     * Turn an image of the camera into a frame for the viewfinder with the right orientation.
+      */
+     QVideoFrame createVideoFrame(const QImage &image) const;
+ 
+@@ -319,4 +319,7 @@ private:
+     // Times in microseconds: the first frame of the video, and the earliest time in the video for the next one
+     std::optional<qint64> m_videoStartTimestamp;
+     qint64 m_nextVideoFrameTime = 0;
++
++    // Rotation that players apply to the video
++    QtVideo::Rotation m_videoRotation = QtVideo::Rotation::None;
+ };
+-- 
+2.56.1
+

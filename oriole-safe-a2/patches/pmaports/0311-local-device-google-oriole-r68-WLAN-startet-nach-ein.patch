@@ -1,0 +1,510 @@
+From a01e5da6ef3de6e7c5362999e8c408d50bd403f3 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH 311/311] local: device-google-oriole r68: WLAN startet nach einem
+ Treiberabsturz oder dauerhaft scheiternden Verbindungen selbst neu wie
+ Android
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/device-google-oriole/APKBUILD  |  12 +-
+ .../device-google-oriole/oriole-wlan-heilung  | 412 ++++++++++++++++++
+ .../oriole-wlan-heilung.service               |  25 ++
+ 3 files changed, 448 insertions(+), 1 deletion(-)
+ create mode 100755 device/testing/device-google-oriole/oriole-wlan-heilung
+ create mode 100644 device/testing/device-google-oriole/oriole-wlan-heilung.service
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 9ca8c22d36..e6ba2acdb0 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=67
++pkgrel=68
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -85,6 +85,8 @@ source="
+ 	tuned-ppd-oriole.conf
+ 	tuned-ppd.conf
+ 	oriole-sparsam.conf
++	oriole-wlan-heilung
++	oriole-wlan-heilung.service
+ "
+ 
+ build() {
+@@ -128,6 +130,12 @@ package() {
+ 	# erscheint – kein modules-load.d (lief vor dem PCIe-Controller, Init scheiterte)
+ 	install -Dm644 "$srcdir"/90-oriole-wlan.conf \
+ 		"$pkgdir"/usr/lib/NetworkManager/conf.d/90-oriole-wlan.conf
++	# WLAN nach einem Absturz der Firmware oder dauerhaft scheiternden Verbindungen neu starten wie Android
++	install -Dm755 "$srcdir"/oriole-wlan-heilung "$pkgdir"/usr/lib/oriole/oriole-wlan-heilung
++	install -Dm644 "$srcdir"/oriole-wlan-heilung.service \
++		"$pkgdir"/usr/lib/systemd/system/oriole-wlan-heilung.service
++	ln -s ../oriole-wlan-heilung.service \
++		"$pkgdir"/usr/lib/systemd/system/multi-user.target.wants/oriole-wlan-heilung.service
+ 	# Audio (Phase E.2): AoC-Firmware laden, Lautsprecher-DSP und Mixer setzen
+ 	install -Dm755 "$srcdir"/oriole-audio "$pkgdir"/usr/libexec/oriole-audio
+ 	install -Dm644 "$srcdir"/oriole-audio.service \
+@@ -275,4 +283,6 @@ abef3e850b66e38fc3bc9bc319472f11a783c9519e2af148e49a802fdc33a58e593fa7515682e754
+ 6357a4c342bf69fb9506aeb31f4c75f17b78bb06d1b61ab6d2e6c7443ee7fd53dc24a8a07aa42d800d7eb7689a1511d83d64f906e44777ceef47d00e64339a9b  tuned-ppd-oriole.conf
+ 3735cd3b6db07754f176e01047be66626de7b8d595e0c223a9a0b64c80f26c2b55850ab94328cf75795251b34085cfac310cf6c7e770e6032acc9e9ba373530c  tuned-ppd.conf
+ 8d32d3bda54ec7c3926d8376eb5411a0ace515582c25e69b21c9cc37a5471afa407a129b9e1de63a0784adb60afbd4879b6987b17cd1534126da4c28a8ce7652  oriole-sparsam.conf
++e5d0da22becb9d8740d2116fe6cec33a799a6bf120ae823ee7d81feaa5396f22e9156c72362fe69d57a64a58192ba5b5881ac697caca34d20742c0153a9b01d9  oriole-wlan-heilung
++813c06fba0a1ea92c1214ab9109964cc5ab53b47399b12b660357b67d8cec8a3b95918ed6116cd6c05ff9c65f18cd69bf6f3fda4df6ec94f0fd9a08d026fe2c5  oriole-wlan-heilung.service
+ "
+diff --git a/device/testing/device-google-oriole/oriole-wlan-heilung b/device/testing/device-google-oriole/oriole-wlan-heilung
+new file mode 100755
+index 0000000000..a8c277a9db
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-wlan-heilung
+@@ -0,0 +1,412 @@
++#!/usr/bin/python3
++# oriole-wlan-heilung – Pixel 6: WLAN nach einem Treiber- oder Verbindungsfehler neu starten, wie Android
++#
++# bcmdhd räumt nach einem Absturz der Firmware, einem Link-Abbruch oder einer Zeitüberschreitung nicht selbst auf.
++# Es merkt sich nur, dass der Chip beim nächsten Einschalten stromlos gemacht werden muss, und meldet „HANG“
++# (nl80211, Vendor-Ereignis 0x001018/33). Unter Android startet das Framework daraufhin WLAN neu, hier dieser Dienst.
++#
++# Vorlage (AOSP, packages/modules/Wifi und hardware/broadcom/wlan):
++#   SetRestartHandler → SelfRecovery.onSubsystemRestart → ActiveModeWarden.recoveryRestartWifi:
++#     WLAN aus, 2 s warten (config_wifi_framework_recovery_timeout_delay), WLAN an; ohne Obergrenze
++#   Start misslingt: höchstens zwei weitere Versuche je Stunde (config_wifiMaxNativeFailureSelfRecoveryPerHour)
++#   WifiLastResortWatchdog: Scheitern alle bekannten Netze in Reichweite je siebenmal und war eines davon schon
++#     einmal verbunden, startet WLAN neu (vorher TRIGGER_SSR: Chip wirklich stromlos). Danach erst wieder nach einer
++#     gelungenen Verbindung oder, frühestens nach 2 h, bei einem neuen Netz.
++#
++# „Aus“ und „an“ ist hier die Eigenschaft Managed in NetworkManager: baut wpa_supplicant und die Schnittstelle ab
++# (dhd_stop) und wieder auf (dhd_open), ohne den WLAN-Schalter des Nutzers anzufassen.
++#
++# Proben am Gerät, WLAN ist danach einige Sekunden weg:
++#   oriole-wlan-heilung probe	nur die Meldung, die Firmware läuft weiter
++#   oriole-wlan-heilung absturz	die Firmware stürzt wirklich ab
++# Notschalter: systemctl disable --now oriole-wlan-heilung
++import ctypes
++import fcntl
++import os
++import socket
++import struct
++import sys
++import time
++
++WLAN = 'wlan0'
++MARKE = '/run/oriole-wlan-heilung'	# besteht, solange NetworkManager das WLAN abgegeben hat
++
++WARTEN = 2			# s zwischen aus und an
++STARTVERSUCHE_JE_STUNDE = 2
++FEHLERGRENZE = 7
++SPERRE_NEUES_NETZ = 2 * 3600
++FRIST_AUS = 10
++FRIST_AN = 30			# dhd_open lädt die Firmware und wiederholt selbst bis zu fünfmal
++
++# NMDeviceState, NMDeviceStateReason
++VORBEREITUNG, AKTIV, GESCHEITERT = 40, 100, 120
++# Anmeldung (8–11) und Adresse (5, 15–17). Wie bei Android zählen nicht: falsches Passwort (7), Netz nicht gefunden (53)
++ZAEHLT = {5, 8, 9, 10, 11, 15, 16, 17}
++
++
++def melde(text):
++	print(text, flush=True)
++
++
++def boot_zeit():
++	return time.clock_gettime(time.CLOCK_BOOTTIME)
++
++
++# --- nl80211 -------------------------------------------------------------------------------------------------------
++
++NETLINK_GENERIC, SOL_NETLINK, NETLINK_ADD_MEMBERSHIP = 16, 270, 1
++NLMSG_ERROR, NLM_F_REQUEST, NLM_F_ACK = 2, 1, 4
++GENL_ID_CTRL, CTRL_CMD_GETFAMILY = 16, 3
++CTRL_ATTR_FAMILY_ID, CTRL_ATTR_FAMILY_NAME, CTRL_ATTR_MCAST_GROUPS = 1, 2, 7
++NL80211_CMD_VENDOR = 103
++ATTR_IFINDEX, ATTR_VENDOR_ID, ATTR_VENDOR_SUBCMD, ATTR_VENDOR_DATA = 3, 195, 196, 197
++OUI_BRCM, BRCM_VENDOR_EVENT_HANGED = 0x001018, 33
++OUI_GOOGLE, WIFI_SUBCMD_TRIGGER_SSR = 0x001A11, 0x2160
++
++
++def attribute(daten):
++	"""Netlink-Attribute als {Typ: Inhalt}; ein abgeschnittenes Ende wird verworfen."""
++	werte, i = {}, 0
++	while i + 4 <= len(daten):
++		laenge, typ = struct.unpack_from('=HH', daten, i)
++		if laenge < 4 or i + laenge > len(daten):
++			break
++		werte[typ & 0x3fff] = daten[i + 4:i + laenge]
++		i += (laenge + 3) & ~3
++	return werte
++
++
++def attribut(typ, inhalt):
++	return struct.pack('=HH', len(inhalt) + 4, typ) + inhalt + b'\0' * (-len(inhalt) % 4)
++
++
++def nachrichten(daten):
++	"""(Typ, Inhalt) je Netlink-Nachricht"""
++	i = 0
++	while i + 16 <= len(daten):
++		laenge, typ = struct.unpack_from('=IH', daten, i)
++		if laenge < 16 or i + laenge > len(daten):
++			break
++		yield typ, daten[i + 16:i + laenge]
++		i += (laenge + 3) & ~3
++
++
++def ist_hang(inhalt):
++	"""Meldet diese nl80211-Nachricht (ab genlmsghdr) den Absturz?"""
++	if len(inhalt) < 4 or inhalt[0] != NL80211_CMD_VENDOR:
++		return False
++	a = attribute(inhalt[4:])
++	return (a.get(ATTR_VENDOR_ID) == struct.pack('=I', OUI_BRCM) and
++		a.get(ATTR_VENDOR_SUBCMD) == struct.pack('=I', BRCM_VENDOR_EVENT_HANGED))
++
++
++class Nl80211:
++	def __init__(self):
++		self.s = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW | socket.SOCK_CLOEXEC, NETLINK_GENERIC)
++		self.s.bind((0, 0))
++		self.s.settimeout(5)
++		a = attribute(self.frage(GENL_ID_CTRL, CTRL_CMD_GETFAMILY, attribut(CTRL_ATTR_FAMILY_NAME, b'nl80211\0'))[4:])
++		self.familie = struct.unpack('=H', a[CTRL_ATTR_FAMILY_ID])[0]
++		self.gruppen = {}
++		for g in attribute(a[CTRL_ATTR_MCAST_GROUPS]).values():
++			g = attribute(g)
++			self.gruppen[g[1].rstrip(b'\0').decode()] = struct.unpack('=I', g[2])[0]
++
++	def frage(self, typ, befehl, daten, flags=0):
++		inhalt = struct.pack('=BBH', befehl, 1, 0) + daten
++		self.s.send(struct.pack('=IHHII', 16 + len(inhalt), typ, NLM_F_REQUEST | flags, 1, 0) + inhalt)
++		for t, antwort in nachrichten(self.s.recv(65536)):
++			if t != NLMSG_ERROR:
++				return antwort
++			fehler = -struct.unpack_from('=i', antwort)[0]
++			if fehler:
++				raise OSError(fehler, os.strerror(fehler))
++		return b''
++
++	def lauschen(self):
++		self.s.setsockopt(SOL_NETLINK, NETLINK_ADD_MEMBERSHIP, self.gruppen['vendor'])
++		self.s.setblocking(False)
++
++	def hang_gelesen(self):
++		"""Alles Anstehende lesen; True, wenn die Absturzmeldung dabei war"""
++		gefunden = False
++		while True:
++			try:
++				daten = self.s.recv(65536)
++			except BlockingIOError:
++				return gefunden
++			except OSError as e:	# ENOBUFS: Meldungen verloren, der Rest kommt weiter
++				melde(f'nl80211: {e}')
++				return gefunden
++			for typ, inhalt in nachrichten(daten):
++				gefunden |= typ == self.familie and ist_hang(inhalt)
++
++
++def chip_aus_vormerken():
++	"""Wie die HAL (wifi_trigger_subsystem_restart): Beim nächsten Aus/An wird der Chip stromlos."""
++	try:
++		nl = Nl80211()
++		nl.frage(nl.familie, NL80211_CMD_VENDOR,
++			 attribut(ATTR_IFINDEX, struct.pack('=I', socket.if_nametoindex(WLAN))) +
++			 attribut(ATTR_VENDOR_ID, struct.pack('=I', OUI_GOOGLE)) +
++			 attribut(ATTR_VENDOR_SUBCMD, struct.pack('=I', WIFI_SUBCMD_TRIGGER_SSR)) +
++			 attribut(ATTR_VENDOR_DATA, b''), NLM_F_ACK)
++	except OSError as e:
++		melde(f'TRIGGER_SSR: {e}')
++
++
++# --- Schnittstelle -------------------------------------------------------------------------------------------------
++
++def oben():
++	try:
++		with open(f'/sys/class/net/{WLAN}/flags') as f:
++			return bool(int(f.read(), 16) & 1)
++	except (OSError, ValueError):
++		return False
++
++
++def herunterfahren():
++	SIOCGIFFLAGS, SIOCSIFFLAGS = 0x8913, 0x8914
++	with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
++		name = WLAN.encode()
++		flags = struct.unpack_from('16sH', fcntl.ioctl(s, SIOCGIFFLAGS, struct.pack('16sH14x', name, 0)))[1]
++		fcntl.ioctl(s, SIOCSIFFLAGS, struct.pack('16sH14x', name, flags & ~1))
++
++
++# Googles Testbefehle mit HANG_REASON_DONGLE_TRAP
++PROBEN = {'probe': b'TEST_FORCE_HANG 0x8002', 'absturz': b'MAKE_HANG 0x8002'}
++
++
++def privatbefehl(befehl):
++	"""Androids Privatbefehle an bcmdhd (wie wlan-schlafmodus)"""
++	puffer = ctypes.create_string_buffer(befehl, 64)
++	priv = ctypes.create_string_buffer(struct.pack('=Qii', ctypes.addressof(puffer), len(befehl) + 1, 64), 16)
++	with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
++		fcntl.ioctl(s, 0x89F1, struct.pack('16sQ16x', WLAN.encode(), ctypes.addressof(priv)))
++
++
++# --- Androids WifiLastResortWatchdog -------------------------------------------------------------------------------
++
++class Waechter:
++	def __init__(self):
++		self.fehler = {}	# Verbindungsprofil → gescheiterte Versuche seit der letzten Verbindung
++		self.gesperrt_seit = None
++		self.bekannt = set()
++
++	def verbunden(self):
++		self.fehler.clear()
++		self.gesperrt_seit = None
++
++	def netze(self, sichtbar, jetzt):
++		"""Bekannte Netze in Reichweite; ein neues hebt die Sperre nach 2 h auf"""
++		neu = set(sichtbar) - self.bekannt
++		self.bekannt = set(sichtbar)
++		if neu and self.gesperrt_seit is not None and jetzt - self.gesperrt_seit >= SPERRE_NEUES_NETZ:
++			self.verbunden()
++
++	def gescheitert(self, netz, sichtbar, schon_verbunden, jetzt):
++		"""True = jetzt neu starten. schon_verbunden(netz): war das Netz je verbunden?"""
++		self.fehler[netz] = self.fehler.get(netz, 0) + 1
++		self.netze(set(sichtbar) | {netz}, jetzt)
++		if self.gesperrt_seit is not None:
++			return False
++		if any(self.fehler.get(n, 0) < FEHLERGRENZE for n in self.bekannt):
++			return False
++		if not any(schon_verbunden(n) for n in self.bekannt):
++			return False
++		self.gesperrt_seit = jetzt
++		return True
++
++
++class Startversuche:
++	"""Misslungene Starts: höchstens zwei neue Versuche in einer Stunde"""
++	def __init__(self):
++		self.zeiten = []
++
++	def noch_einer(self, jetzt):
++		self.zeiten = [t for t in self.zeiten if jetzt - t <= 3600]
++		if len(self.zeiten) >= STARTVERSUCHE_JE_STUNDE:
++			return False
++		self.zeiten.append(jetzt)
++		return True
++
++
++# --- Dienst --------------------------------------------------------------------------------------------------------
++
++NM = 'org.freedesktop.NetworkManager'
++NM_PFAD = '/org/freedesktop/NetworkManager'
++
++
++class Dienst:
++	def __init__(self, gio, glib, bus, nl):
++		self.Gio, self.GLib, self.bus, self.nl = gio, glib, bus, nl
++		self.waechter = Waechter()
++		self.starts = Startversuche()
++		self.netz = None	# Profil des laufenden Verbindungsversuchs
++		self.ablauf = None	# laufender Neustart
++		self.hang = False	# HANG während des Neustarts
++		self.sperre = None	# Schlafsperre (Dateideskriptor)
++
++		signal = lambda name, rueckruf, arg0=None, schnittstelle=f'{NM}.Device': bus.signal_subscribe(
++			NM, schnittstelle, name, None, arg0, gio.DBusSignalFlags.NONE, rueckruf)
++		signal('StateChanged', self.zustand)
++		signal('PropertiesChanged', self.eigenschaften, f'{NM}.Device', 'org.freedesktop.DBus.Properties')
++		glib.io_add_watch(nl.s.fileno(), glib.PRIORITY_DEFAULT, glib.IOCondition.IN, self.netlink)
++		if os.path.exists(MARKE):	# Dienst mitten im Neustart gestorben
++			self.neustart('unterbrochener Neustart')
++
++	def aufruf(self, pfad, schnittstelle, methode, args=None, ziel=NM, frist=5000):
++		return self.bus.call_sync(ziel, pfad, schnittstelle, methode, args, None,
++					  self.Gio.DBusCallFlags.NONE, frist, None).unpack()
++
++	def lies(self, pfad, schnittstelle, name):
++		return self.aufruf(pfad, 'org.freedesktop.DBus.Properties', 'Get',
++				   self.GLib.Variant('(ss)', (schnittstelle, name)))[0]
++
++	def geraet(self):
++		return self.aufruf(NM_PFAD, NM, 'GetDeviceByIpIface', self.GLib.Variant('(s)', (WLAN,)))[0]
++
++	def verwaltet(self, wert):
++		# NetworkManager antwortet beim Einschalten erst, wenn dhd_open fertig ist
++		self.aufruf(self.geraet(), 'org.freedesktop.DBus.Properties', 'Set',
++			    self.GLib.Variant('(ssv)', (f'{NM}.Device', 'Managed', self.GLib.Variant('b', wert))),
++			    frist=FRIST_AN * 1000)
++
++	def schon_verbunden(self, profil):
++		try:
++			return self.aufruf(profil, f'{NM}.Settings.Connection',
++					   'GetSettings')[0]['connection'].get('timestamp', 0) > 0
++		except self.GLib.Error:
++			return False
++
++	# Ereignisse
++
++	def netlink(self, fd, bedingung):
++		if self.nl.hang_gelesen():
++			self.hang = True
++			self.neustart('Treiber meldet HANG')
++		return True
++
++	def zustand(self, bus, absender, pfad, schnittstelle, signal, args):
++		neu, alt, grund = args.unpack()
++		try:
++			if pfad != self.geraet():
++				return
++			if neu == VORBEREITUNG:
++				aktiv = self.lies(pfad, f'{NM}.Device', 'ActiveConnection')
++				self.netz = self.lies(aktiv, f'{NM}.Connection.Active', 'Connection') if aktiv != '/' else None
++			elif neu == AKTIV:
++				self.waechter.verbunden()
++			elif neu == GESCHEITERT and alt != AKTIV and grund in ZAEHLT and self.netz and not self.ablauf:
++				sichtbar = self.lies(pfad, f'{NM}.Device', 'AvailableConnections')
++				if self.waechter.gescheitert(self.netz, sichtbar, self.schon_verbunden, boot_zeit()):
++					self.neustart(f'alle Netze in Reichweite scheitern (zuletzt Grund {grund})', stromlos=True)
++		except self.GLib.Error as e:	# Gerät oder Profil inzwischen weg
++			melde(f'NetworkManager: {e.message}')
++
++	def eigenschaften(self, bus, absender, pfad, schnittstelle, signal, args):
++		if self.waechter.gesperrt_seit is None:
++			return
++		neu = args.unpack()[1].get('AvailableConnections')
++		try:
++			if neu is not None and pfad == self.geraet():
++				self.waechter.netze(neu, boot_zeit())
++		except self.GLib.Error:
++			pass
++
++	# Neustart: ein Generator, der zwischen den Schritten Wartezeiten in Sekunden liefert
++
++	def neustart(self, grund, stromlos=False):
++		if self.ablauf:
++			return
++		melde(f'WLAN neu starten: {grund}')
++		self.ablauf = self.schritte(stromlos)
++		self.weiter()
++
++	def weiter(self):
++		try:
++			self.GLib.timeout_add(int(next(self.ablauf) * 1000), self.weiter)
++		except StopIteration:
++			self.ablauf = None
++		except (self.GLib.Error, OSError) as e:
++			melde(f'Neustart abgebrochen: {e}')
++			self.ablauf = None
++		if not self.ablauf:
++			self.schlafsperre(False)
++		return False
++
++	def schritte(self, stromlos):
++		# wie Androids shouldEnableSta: vom Nutzer abgeschaltetes oder abgegebenes WLAN bleibt aus
++		if not self.lies(NM_PFAD, NM, 'WirelessEnabled'):
++			melde('WLAN ist abgeschaltet, nichts zu tun')
++			return
++		if not os.path.exists(MARKE) and not self.lies(self.geraet(), f'{NM}.Device', 'Managed'):
++			melde('NetworkManager verwaltet das WLAN nicht, nichts zu tun')
++			return
++		self.schlafsperre(True)
++		while True:
++			if stromlos:
++				chip_aus_vormerken()
++			open(MARKE, 'w').close()
++			try:
++				self.verwaltet(False)
++				yield from self.warte_auf(False, FRIST_AUS)
++				if oben():
++					herunterfahren()
++			except (self.GLib.Error, OSError) as e:	# trotzdem weiter: sonst bliebe das WLAN abgegeben
++				melde(f'Ausschalten: {e}')
++			yield WARTEN
++			self.hang = False
++			try:
++				self.verwaltet(True)
++			except self.GLib.Error as e:
++				melde(f'Einschalten: {e.message}')
++			os.unlink(MARKE)
++			yield from self.warte_auf(True, FRIST_AN)
++			if oben() and not self.hang:
++				melde('WLAN läuft wieder')
++				return
++			if not self.lies(NM_PFAD, NM, 'WirelessEnabled'):
++				melde('WLAN inzwischen abgeschaltet')
++				return
++			if not self.starts.noch_einer(boot_zeit()):
++				melde('WLAN startet nicht, aufgegeben (WLAN von Hand aus- und einschalten)')
++				return
++			melde('WLAN startet nicht, neuer Versuch')
++			stromlos = True
++
++	def warte_auf(self, soll, frist):
++		beginn = time.monotonic()
++		while oben() != soll and time.monotonic() - beginn < frist:
++			yield 0.2
++
++	def schlafsperre(self, an):
++		if self.sperre is not None:
++			os.close(self.sperre)
++			self.sperre = None
++		if not an:
++			return
++		try:
++			_, deskriptoren = self.bus.call_with_unix_fd_list_sync(
++				'org.freedesktop.login1', '/org/freedesktop/login1', 'org.freedesktop.login1.Manager', 'Inhibit',
++				self.GLib.Variant('(ssss)', ('sleep', 'oriole-wlan-heilung', 'WLAN startet neu', 'block')),
++				None, self.Gio.DBusCallFlags.NONE, 5000, None, None)
++			self.sperre = deskriptoren.get(0)
++		except self.GLib.Error as e:	# logind schließt gerade einen Schlaf ab; der Neustart geht auch so
++			melde(f'ohne Schlafsperre: {e.message}')
++
++
++def main():
++	if len(sys.argv) > 1:
++		return privatbefehl(PROBEN[sys.argv[1]])
++	from gi.repository import Gio, GLib
++	nl = Nl80211()
++	nl.lauschen()
++	dienst = Dienst(Gio, GLib, Gio.bus_get_sync(Gio.BusType.SYSTEM, None), nl)
++	melde('bereit')
++	GLib.MainLoop().run()
++	return dienst
++
++
++if __name__ == '__main__':
++	main()
+diff --git a/device/testing/device-google-oriole/oriole-wlan-heilung.service b/device/testing/device-google-oriole/oriole-wlan-heilung.service
+new file mode 100644
+index 0000000000..4a5f9e4778
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-wlan-heilung.service
+@@ -0,0 +1,25 @@
++[Unit]
++Description=Pixel 6: WLAN nach einem Absturz neu starten
++After=NetworkManager.service dbus.socket
++
++[Service]
++ExecStart=/usr/lib/oriole/oriole-wlan-heilung
++Restart=on-failure
++RestartSec=10
++
++ProtectSystem=strict
++ProtectHome=true
++PrivateTmp=true
++ProtectKernelModules=true
++ProtectKernelTunables=true
++ProtectControlGroups=true
++# Marke /run/oriole-wlan-heilung
++ReadWritePaths=/run
++NoNewPrivileges=true
++CapabilityBoundingSet=CAP_NET_ADMIN
++RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET
++RestrictRealtime=true
++DevicePolicy=closed
++
++[Install]
++WantedBy=multi-user.target
+-- 
+2.56.1
+

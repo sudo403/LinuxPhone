@@ -1,0 +1,155 @@
+From 2143a4b96db3464549793be181f7b57046a17fd3 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: powerdevil 6.8.4-r100 (Bildschirm bleibt nach
+ abgebrochenem Schlaf aus)
+
+---
+ ...splay-off-when-a-suspend-was-aborted.patch | 42 +++++++++
+ temp/powerdevil/APKBUILD                      | 85 +++++++++++++++++++
+ 2 files changed, 127 insertions(+)
+ create mode 100644 temp/powerdevil/0001-dpms-keep-the-display-off-when-a-suspend-was-aborted.patch
+ create mode 100644 temp/powerdevil/APKBUILD
+
+diff --git a/temp/powerdevil/0001-dpms-keep-the-display-off-when-a-suspend-was-aborted.patch b/temp/powerdevil/0001-dpms-keep-the-display-off-when-a-suspend-was-aborted.patch
+new file mode 100644
+index 0000000000..17ed984a57
+--- /dev/null
++++ b/temp/powerdevil/0001-dpms-keep-the-display-off-when-a-suspend-was-aborted.patch
+@@ -0,0 +1,42 @@
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Subject: [PATCH] dpms: keep the display off when a suspend was aborted
++
++When no wakeup source counted, the suspend was aborted before the system slept (for example a wakeup
++pending in firmware). Nothing woke the device, so keep the display as it was before suspend and treat
++the resume as a dark wakeup, like Android, where only user activity turns the screen on. Before, every
++aborted suspend turned the display on (local change for the Pixel 6, not for upstream).
++---
++diff --git a/daemon/actions/bundled/dpms.cpp b/daemon/actions/bundled/dpms.cpp
++index 2b8ec6e..c239307 100644
++--- a/daemon/actions/bundled/dpms.cpp
+++++ b/daemon/actions/bundled/dpms.cpp
++@@ -241,6 +241,14 @@ void DPMS::onResumeFromSuspend()
++     m_isAboutToSuspend = false;
++     const auto wakeupType = core()->suspendController()->lastWakeupType();
++ 
+++    // No wakeup source counted: the suspend was aborted before the system slept (e.g. a
+++    // wakeup pending in firmware). Nothing woke the device, so the display stays as it was
+++    // before suspend, like on Android, where only user activity turns the screen on.
+++    if (core()->suspendController()->wakeupDevices().isEmpty()) {
+++        qCDebug(POWERDEVIL) << "No wakeup source, suspend was aborted: not turning on display";
+++        return;
+++    }
+++
++     // for the following wakeup types, HandleButtonEvents::onIdleTimeout() will automatically
++     // put the device back to sleep again if:
++     // a) no user interaction is observed or,
++diff --git a/daemon/actions/bundled/handlebuttonevents.cpp b/daemon/actions/bundled/handlebuttonevents.cpp
++index 8bf62f9..07a147f 100644
++--- a/daemon/actions/bundled/handlebuttonevents.cpp
+++++ b/daemon/actions/bundled/handlebuttonevents.cpp
++@@ -275,8 +275,9 @@ void HandleButtonEvents::onResumeFromSuspend()
++ {
++     // We start with type of resume, if we find we don't like we ask it to suspend directly.
++     const auto wakeupType = core()->suspendController()->lastWakeupType();
+++    // an aborted suspend (no wakeup source) is a dark wakeup as well, see DPMS::onResumeFromSuspend()
++     if (wakeupType & SuspendController::WakeupSource::Network || wakeupType & SuspendController::WakeupSource::Telephony
++-        || wakeupType & SuspendController::WakeupSource::Timer) {
+++        || wakeupType & SuspendController::WakeupSource::Timer || core()->suspendController()->wakeupDevices().isEmpty()) {
++         qCDebug(POWERDEVIL) << "HandleButtonEvents wakeupType" << wakeupType << "waiting for user input now";
++         // drop the timeouts of a previous dark wakeup, KIdleTime would reuse the one that already fired
++         unregisterIdleTimeouts();
+diff --git a/temp/powerdevil/APKBUILD b/temp/powerdevil/APKBUILD
+new file mode 100644
+index 0000000000..06995ec714
+--- /dev/null
++++ b/temp/powerdevil/APKBUILD
+@@ -0,0 +1,85 @@
++# The group tag is just to easily find this APKBUILD by some scripts for automation
++# group=kde-plasma
++# Fork of Alpine community/powerdevil (local change for the Pixel 6, not for upstream):
++# patch 0001 keeps the display off when a suspend was aborted (no wakeup source counted), like Android.
++# Contributor: team/kde <bribbers@disroot.org>
++maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
++pkgname=powerdevil
++pkgver=6.8.4
++pkgrel=100
++pkgdesc="Manages the power consumption settings of a Plasma Shell"
++# armhf blocked by qt6-qtdeclarative -> ki18n
++arch="all !armhf"
++url="https://kde.org/plasma-desktop/"
++license="GPL-2.0-or-later AND LGPL-2.0-or-later AND (LGPL-2.1-only OR LGPL-3.0-only)"
++depends="upower"
++depends_dev="
++	bluez-qt-dev
++	ddcutil-dev
++	eudev-dev
++	kauth-dev
++	kcmutils-dev
++	kconfig-dev
++	kcrash-dev
++	kdbusaddons-dev
++	kglobalaccel-dev
++	ki18n-dev
++	kidletime-dev
++	kio-dev
++	kirigami-dev
++	kitemmodels-dev
++	knotifications-dev
++	knotifyconfig-dev
++	kwayland-dev
++	libkscreen-dev
++	networkmanager-qt-dev
++	plasma-activities-dev
++	plasma-workspace-dev
++	qt6-qtbase-dev
++	solid-dev
++	"
++makedepends="$depends_dev
++	extra-cmake-modules
++	kdoctools-dev
++	libcap-utils
++	samurai
++	"
++checkdepends="bash"
++
++case "$pkgver" in
++	*.*.9*) _rel=unstable;;
++	*) _rel=stable;;
++esac
++
++subpackages="
++	$pkgname-systemd
++	$pkgname-dev
++	$pkgname-libs
++	$pkgname-doc
++	$pkgname-lang
++	"
++_repo_url="https://invent.kde.org/plasma/powerdevil.git"
++source="https://download.kde.org/$_rel/plasma/$pkgver/powerdevil-$pkgver.tar.xz
++	0001-dpms-keep-the-display-off-when-a-suspend-was-aborted.patch
++	"
++
++build() {
++	cmake -B build -G Ninja \
++		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
++		-DCMAKE_INSTALL_PREFIX=/usr \
++		-DCMAKE_INSTALL_LIBDIR=lib
++	cmake --build build
++}
++
++check() {
++	ctest --test-dir build -E "migrateconfig_test(1_default_configs_can_suspend_to_ram|2_activities|2a_activities_no_double_migration|3_profiles|4_profiles_more)|batteryitemtest"
++}
++
++package() {
++	DESTDIR="$pkgdir" cmake --install build
++}
++
++sha512sums="
++16f7a6bc23abea6e01a9ab5f5e70f19e268d7d37903be381371a002c45afe8b1231dbfc5958ada8c5a86a782540e204ec5c7d8569b226833a5a08e0d3661209b  powerdevil-6.8.4.tar.xz
++228e02c21256364263d225529721d7a2d4cbabb7990efda83685121f867094ce0a8be5cab4551f2fa964be7be992aacac73413e377dca0938f768fe73ac67edd  0001-dpms-keep-the-display-off-when-a-suspend-was-aborted.patch
++"
+-- 
+2.56.1
+

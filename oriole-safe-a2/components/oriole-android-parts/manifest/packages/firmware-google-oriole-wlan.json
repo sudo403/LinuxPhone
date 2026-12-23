@@ -1,0 +1,19 @@
+{
+  "name": "firmware-google-oriole-wlan",
+  "pkgver": "20.101.91",
+  "pkgrel": 0,
+  "pkgdesc": "Google Pixel 6: BCM4389 Wi-Fi firmware, NVRAM and CLM (stock, private)",
+  "url": "https://developers.google.com/android/images",
+  "arch": "aarch64",
+  "license": "proprietary",
+  "depends": [],
+  "provides": [],
+  "replaces": [],
+  "entries": [
+    {"path": "usr/lib/firmware/bcmdhd.cal", "copy": "vendor:/firmware/bcmdhd.cal", "mode": "644", "sha256": "b369f94cf7b8c8534c3e955bcca4c7297043c12b0759ee1dffc66133c350da4f"},
+    {"path": "usr/lib/firmware/bcmdhd.cal_ROW", "copy": "vendor:/firmware/bcmdhd.cal_ROW", "mode": "644", "sha256": "e61a7b10d47eaa888738b1f8a41599459a68aab434d927e3be67694e88395867"},
+    {"path": "usr/lib/firmware/bcmdhd_clm.blob", "copy": "vendor:/firmware/bcmdhd_clm.blob", "mode": "644", "sha256": "70b790397a3d6b952821d2459e19ae9c0e69a7f61392204e4e6dd7378fa0abf1"},
+    {"path": "usr/lib/firmware/bcmdhd_clm.blob_ROW", "copy": "vendor:/firmware/bcmdhd_clm.blob_ROW", "mode": "644", "sha256": "e19979f8cf745617262b04f534afd75ac05225ccece2a545b6cd96236fd43466"},
+    {"path": "usr/lib/firmware/fw_bcmdhd.bin", "copy": "vendor:/firmware/fw_bcmdhd.bin", "mode": "644", "sha256": "3a6dbf5a726304f83e154ff1b265a06c77d669506eb5c784fd864f10bdda6533"}
+  ]
+}

@@ -1,0 +1,32 @@
+From 7e8cf7315854055e910914da662b53b145ca4567 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: oriole-fde 0.1.2 (PIN nur aus Ziffern,
+ Notfall-Passwort nie an den Titan)
+
+---
+ device/testing/oriole-fde/APKBUILD | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/device/testing/oriole-fde/APKBUILD b/device/testing/oriole-fde/APKBUILD
+index ead326cba1..75b4f4930a 100644
+--- a/device/testing/oriole-fde/APKBUILD
++++ b/device/testing/oriole-fde/APKBUILD
+@@ -1,6 +1,6 @@
+ # Disk encryption of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-fde
+ pkgname=oriole-fde
+-pkgver=0.1.1
++pkgver=0.1.2
+ pkgrel=0
+ pkgdesc="Google Pixel 6: disk encryption like Android (UFS inline encryption, PIN protected by the Titan M2)"
+ url="https://github.com/Rocho-EL-Locho/oriole-fde"
+@@ -21,5 +21,5 @@ package() {
+ }
+ 
+ sha512sums="
+-7c1691dd3e96345ea70affd8f72ff431ec4d3aa29c3ada3a15de58bccbae8099a3abad4ae1ba7043ade8dd7a0ebaa37d6a2fd1d4f6306977538ef873ab81cb22  oriole-fde-0.1.1.tar.gz
++01ca5971e0d059bd3df6bcffd1cc5bdd6451b4754fa91a20bc33bfde3e1f10f7848266010fd580b918b7b9d4702965c6df813fa12326bc189120ab54d9fc48e2  oriole-fde-0.1.2.tar.gz
+ "
+-- 
+2.56.1
+

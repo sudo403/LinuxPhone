@@ -1,0 +1,366 @@
+From 8f890ab23215c9cbc75da79bf665a619d8994efa Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 12 Nov 2026 00:00:00 +0000
+Subject: [PATCH 153/262] =?UTF-8?q?local:=20Kernel=20r198=20(=3D=20r197=20?=
+ =?UTF-8?q?+=20Taschenlampe:=20Treiber=20leds-lm3644,=20DT,=20CONFIG=5FLED?=
+ =?UTF-8?q?S=5FLM3644=3Dm)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0101-leds-lm3644-taschenlampe.patch       | 288 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   6 +-
+ .../config-postmarketos-gs101.aarch64         |   1 +
+ 3 files changed, 293 insertions(+), 2 deletions(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0101-leds-lm3644-taschenlampe.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0101-leds-lm3644-taschenlampe.patch b/device/testing/linux-postmarketos-gs101/0101-leds-lm3644-taschenlampe.patch
+new file mode 100644
+index 0000000000..b16cf55a9f
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0101-leds-lm3644-taschenlampe.patch
+@@ -0,0 +1,288 @@
++From 89dc7d2c29e99431b35fca7e9b7a7bf089f543c1 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 12 Nov 2026 21:25:56 +0100
++Subject: [PATCH] leds: lm3644: Taschenlampe (Torch) des LM3644/LM3644TT als
++ LED-Klasse; DT oriole (lokal)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Pixel 6: LM3644TT an hsi2c_7 @0x63, HWEN gpp23-6. Von Hand geprüft:
++Kennung 0x04, beide Ausgänge bestückt, Bildhelligkeit der Rückkamera folgt
++dem Stromcode. LED white:torch, Stufen 1…64 (bis 178 mA je Ausgang =
++Reset-Vorgabe des Chips); im Ruhezustand HWEN Low.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../exynos/google/gs101-oriole-camera.dtsi    |  19 ++
++ drivers/leds/Kconfig                          |   8 +
++ drivers/leds/Makefile                         |   1 +
++ drivers/leds/leds-lm3644.c                    | 187 ++++++++++++++++++
++ 4 files changed, 215 insertions(+)
++ create mode 100644 drivers/leds/leds-lm3644.c
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index 9712785e7..ae4b7c85c 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -12,6 +12,7 @@
++  *  - 4 Lanes @24 MHz -> link-frequency 360 MHz (imx355 rechnet das aus ext_clk).
++  */
++ 
+++#include <dt-bindings/leds/common.h>
++ #include <dt-bindings/media/video-interfaces.h>
++ 
++ / {
++@@ -115,6 +116,24 @@ slg51000_ldo6: ldo6 {
++ 			};
++ 		};
++ 	};
+++
+++	/*
+++	 * Taschenlampe: LM3644TT, HWEN gpp23-6 (STROBE gpp27-0 ungenutzt).
+++	 * Beide Ausgänge sind bestückt (einzeln gemessen). Obergrenze je
+++	 * Ausgang = Reset-Vorgabe des Chips (Code 0x3f, 178 mA); Androids
+++	 * Stufen sind nicht ermittelt.
+++	 */
+++	flash-led@63 {
+++		compatible = "ti,lm3644";
+++		reg = <0x63>;
+++		enable-gpios = <&gpp23 6 GPIO_ACTIVE_HIGH>;
+++
+++		led {
+++			function = LED_FUNCTION_TORCH;
+++			color = <LED_COLOR_ID_WHITE>;
+++			led-max-microamp = <180000>;
+++		};
+++	};
++ };
++ 
++ &hsi2c_2 {
++diff --git a/drivers/leds/Kconfig b/drivers/leds/Kconfig
++index d0d318223..ef0267a02 100644
++--- a/drivers/leds/Kconfig
+++++ b/drivers/leds/Kconfig
++@@ -285,6 +285,14 @@ config LEDS_LM3642
++ 	  converter plus 1.5A constant current driver for a high-current
++ 	  white LED.
++ 
+++config LEDS_LM3644
+++	tristate "TI LM3644 Taschenlampe (lokal, Pixel 6)"
+++	depends on LEDS_CLASS && I2C
+++	select REGMAP_I2C
+++	help
+++	  Dauerlicht (Torch) des zweikanaligen LED-Blitztreibers LM3644 bzw.
+++	  LM3644TT als LED-Klasse. Blitzbetrieb ist nicht umgesetzt.
+++
++ config LEDS_LM3692X
++ 	tristate "LED support for LM3692x Chips"
++ 	depends on LEDS_CLASS && I2C && OF
++diff --git a/drivers/leds/Makefile b/drivers/leds/Makefile
++index a68244bd5..4896403d3 100644
++--- a/drivers/leds/Makefile
+++++ b/drivers/leds/Makefile
++@@ -45,6 +45,7 @@ obj-$(CONFIG_LEDS_LM3533)		+= leds-lm3533.o
++ obj-$(CONFIG_LEDS_LM355x)		+= leds-lm355x.o
++ obj-$(CONFIG_LEDS_LM36274)		+= leds-lm36274.o
++ obj-$(CONFIG_LEDS_LM3642)		+= leds-lm3642.o
+++obj-$(CONFIG_LEDS_LM3644)		+= leds-lm3644.o
++ obj-$(CONFIG_LEDS_LM3692X)		+= leds-lm3692x.o
++ obj-$(CONFIG_LEDS_LM3697)		+= leds-lm3697.o
++ obj-$(CONFIG_LEDS_LOCOMO)		+= leds-locomo.o
++diff --git a/drivers/leds/leds-lm3644.c b/drivers/leds/leds-lm3644.c
++new file mode 100644
++index 000000000..c22f423d7
++--- /dev/null
+++++ b/drivers/leds/leds-lm3644.c
++@@ -0,0 +1,187 @@
+++// SPDX-License-Identifier: GPL-2.0
+++/*
+++ * TI LM3644/LM3644TT – zweikanaliger LED-Blitztreiber, hier nur Dauerlicht
+++ * (Torch) als LED-Klasse. Lokal für das Pixel 6 (Taschenlampe).
+++ *
+++ * Beide Ausgänge leuchten mit demselben Strom (LED2 folgt LED1). Im
+++ * Ruhezustand liegt HWEN auf Low, der Chip verliert dabei seine Register;
+++ * sie werden bei jedem Einschalten neu geschrieben.
+++ */
+++#include <linux/delay.h>
+++#include <linux/gpio/consumer.h>
+++#include <linux/i2c.h>
+++#include <linux/leds.h>
+++#include <linux/module.h>
+++#include <linux/mutex.h>
+++#include <linux/property.h>
+++#include <linux/regmap.h>
+++
+++#define LM3644_REG_ENABLE	0x01
+++#define LM3644_ENABLE_LED1	BIT(0)
+++#define LM3644_ENABLE_LED2	BIT(1)
+++#define LM3644_ENABLE_TORCH	(2 << 2)
+++#define LM3644_ENABLE_TX	BIT(7)		/* Reset-Vorgabe, bleibt gesetzt */
+++#define LM3644_REG_TORCH1	0x05
+++#define LM3644_TORCH_LED2_WIE_1	BIT(7)
+++#define LM3644_TORCH_CODE_MAX	0x7f
+++#define LM3644_REG_FLAGS1	0x0a
+++#define LM3644_REG_FLAGS2	0x0b
+++#define LM3644_REG_ID		0x0c
+++#define LM3644_ID_MASK		0x3f
+++#define LM3644_ID_LM3644	0x02
+++#define LM3644_ID_LM3644TT	0x04
+++
+++struct lm3644 {
+++	struct device *dev;
+++	struct regmap *regmap;
+++	struct gpio_desc *enable;
+++	struct led_classdev cdev;
+++	struct mutex lock;	/* Einschalten und Register */
+++	bool an;
+++};
+++
+++static const struct regmap_config lm3644_regmap = {
+++	.reg_bits = 8,
+++	.val_bits = 8,
+++	.max_register = 0x0d,
+++};
+++
+++static int lm3644_ein(struct lm3644 *chip)
+++{
+++	if (chip->an)
+++		return 0;
+++	gpiod_set_value_cansleep(chip->enable, 1);
+++	/* Datenblatt: I²C frühestens 0,5 ms nach HWEN */
+++	usleep_range(1000, 2000);
+++	chip->an = true;
+++	return 0;
+++}
+++
+++static void lm3644_aus(struct lm3644 *chip)
+++{
+++	gpiod_set_value_cansleep(chip->enable, 0);
+++	chip->an = false;
+++}
+++
+++static int lm3644_set(struct led_classdev *cdev, enum led_brightness wert)
+++{
+++	struct lm3644 *chip = container_of(cdev, struct lm3644, cdev);
+++	unsigned int f1 = 0, f2 = 0;
+++	int ret;
+++
+++	mutex_lock(&chip->lock);
+++	if (!wert) {
+++		ret = chip->an ? regmap_write(chip->regmap, LM3644_REG_ENABLE,
+++					      LM3644_ENABLE_TX) : 0;
+++		lm3644_aus(chip);
+++		goto out;
+++	}
+++
+++	lm3644_ein(chip);
+++	/* Helligkeit 1…max entspricht den Stromcodes 0…max-1 */
+++	ret = regmap_write(chip->regmap, LM3644_REG_TORCH1,
+++			   LM3644_TORCH_LED2_WIE_1 | (wert - 1));
+++	if (!ret)
+++		ret = regmap_write(chip->regmap, LM3644_REG_ENABLE,
+++				   LM3644_ENABLE_TX | LM3644_ENABLE_TORCH |
+++				   LM3644_ENABLE_LED1 | LM3644_ENABLE_LED2);
+++	if (ret) {
+++		lm3644_aus(chip);
+++		goto out;
+++	}
+++	regmap_read(chip->regmap, LM3644_REG_FLAGS1, &f1);
+++	regmap_read(chip->regmap, LM3644_REG_FLAGS2, &f2);
+++	if (f1 || f2)
+++		dev_warn(chip->dev, "Fehlermerker 0x%02x 0x%02x\n", f1, f2);
+++out:
+++	mutex_unlock(&chip->lock);
+++	return ret;
+++}
+++
+++static int lm3644_probe(struct i2c_client *client)
+++{
+++	struct device *dev = &client->dev;
+++	struct led_init_data init = {};
+++	struct fwnode_handle *led;
+++	struct lm3644 *chip;
+++	unsigned int id, schritt;
+++	u32 max_ua = 0;
+++	int ret;
+++
+++	chip = devm_kzalloc(dev, sizeof(*chip), GFP_KERNEL);
+++	if (!chip)
+++		return -ENOMEM;
+++	chip->dev = dev;
+++	ret = devm_mutex_init(dev, &chip->lock);
+++	if (ret)
+++		return ret;
+++
+++	chip->regmap = devm_regmap_init_i2c(client, &lm3644_regmap);
+++	if (IS_ERR(chip->regmap))
+++		return PTR_ERR(chip->regmap);
+++
+++	chip->enable = devm_gpiod_get(dev, "enable", GPIOD_OUT_LOW);
+++	if (IS_ERR(chip->enable))
+++		return dev_err_probe(dev, PTR_ERR(chip->enable),
+++				     "enable-gpios fehlt\n");
+++
+++	lm3644_ein(chip);
+++	ret = regmap_read(chip->regmap, LM3644_REG_ID, &id);
+++	lm3644_aus(chip);
+++	if (ret)
+++		return dev_err_probe(dev, ret, "Chip antwortet nicht\n");
+++	id &= LM3644_ID_MASK;
+++	if (id != LM3644_ID_LM3644 && id != LM3644_ID_LM3644TT)
+++		return dev_err_probe(dev, -ENODEV, "unbekannte Kennung 0x%02x\n",
+++				     id);
+++	/* Torch-Strom je Ausgang: LM3644 1,4 mA/Schritt, LM3644TT 2,8 mA */
+++	schritt = id == LM3644_ID_LM3644TT ? 2800 : 1400;
+++
+++	led = device_get_named_child_node(dev, "led");
+++	if (!led)
+++		return dev_err_probe(dev, -ENODEV, "Knoten led fehlt\n");
+++	fwnode_property_read_u32(led, "led-max-microamp", &max_ua);
+++
+++	chip->cdev.max_brightness = LM3644_TORCH_CODE_MAX + 1;
+++	if (max_ua) {
+++		/* I = Code × Schritt + 0,7 × Schritt (Datenblatt) */
+++		unsigned int code = max_ua > schritt ?
+++				    (max_ua - schritt * 7 / 10) / schritt : 0;
+++
+++		chip->cdev.max_brightness =
+++			min(code, (unsigned int)LM3644_TORCH_CODE_MAX) + 1;
+++	}
+++	chip->cdev.brightness_set_blocking = lm3644_set;
+++	chip->cdev.flags = LED_CORE_SUSPENDRESUME;
+++
+++	init.fwnode = led;
+++	init.devicename = "lm3644";
+++	init.default_label = "torch";
+++	ret = devm_led_classdev_register_ext(dev, &chip->cdev, &init);
+++	fwnode_handle_put(led);
+++	if (ret)
+++		return dev_err_probe(dev, ret, "LED nicht angemeldet\n");
+++
+++	dev_info(dev, "Kennung 0x%02x, Torch bis Stufe %u (%u µA je Ausgang)\n",
+++		 id, chip->cdev.max_brightness,
+++		 (chip->cdev.max_brightness - 1) * schritt + schritt * 7 / 10);
+++	return 0;
+++}
+++
+++static const struct of_device_id lm3644_of_match[] = {
+++	{ .compatible = "ti,lm3644" },
+++	{ }
+++};
+++MODULE_DEVICE_TABLE(of, lm3644_of_match);
+++
+++static struct i2c_driver lm3644_driver = {
+++	.driver = {
+++		.name = "leds-lm3644",
+++		.of_match_table = lm3644_of_match,
+++	},
+++	.probe = lm3644_probe,
+++};
+++module_i2c_driver(lm3644_driver);
+++
+++MODULE_DESCRIPTION("TI LM3644 Taschenlampe (Torch) als LED-Klasse");
+++MODULE_LICENSE("GPL");
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 4f762335a1..bdd499615d 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=197
++pkgrel=198
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -136,6 +136,7 @@ source="
+ 	0098-panfrost-gs101-stufe-nur-an.patch
+ 	0099-regulator-core-aufraeumen-nach-deep.patch
+ 	0100-clk-gs101-shared1-div4-eltern.patch
++	0101-leds-lm3644-taschenlampe.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -185,7 +186,7 @@ package() {
+ 
+ sha512sums="
+ 10dde8872a1d917254bd713ac3aba7fd288cb4d6ae0c2475b7eb33a055826e67dbe9939e0c38822118d6a62a1761e2b40fcf13a83afd25bde1a58ffd3c772320  linux-postmarketos-gs101-e8f42849a581ea8e915ad0f10c25951e696dc6b5.tar.gz
+-615bd05f73cb8956c8860cf73e94f2f12f86a2fcac71967760b256e5141b587246e236671c9680e3d976a4249cd46d1b31ddd85a0624d69902e9766a5571972a  config-postmarketos-gs101.aarch64
++fe3dc884496ef96889b809e95d76ba14866482559ce144140785c064fc0e64f000d74ac9e1fe3703ded03200852dcbe9af7f75f303f80858a1cf1ccff0e8a7e5  config-postmarketos-gs101.aarch64
+ 638480308b5bd515a216218b6d034ad4fc834a645e8ca0c834cde6364315a0c0dd594092e71b13b799d4cfd754d9ff4ae80fce548d7d48e1a9108140f4b6298d  0001-drm-panfrost-add-Mali-G78.patch
+ 6b5aad02af7f041d992708f2d87f1b77f0bd36302f9f2bafc3ab9140ab8905fc1454f932d521a25decf3c15ef3912712a25a4af8f6ca56b967fb46e85668a9d8  0002-drm-sysfb-cache-sync.patch
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+@@ -284,6 +285,7 @@ a83fb00a072b1838aec322e6acdff7839ee5918a010f37e182ff290aab8cea009542af8da0c53f9c
+ 9a9806e143c6b1d20a9a63e8e83989228682394bfe8374097304bbe27428429b4acf7a90883780c547441d075de95cd6efdec53d06406328084fa677d1a2f4e4  0098-panfrost-gs101-stufe-nur-an.patch
+ 01cfc8a8c246d98b0cd63f6ab07de62bcf03a395fdf897cfbf410bf7712aac8be7ecb046035a08306202a1cb0d5a768a9127a11063e069b12e3f218f7137e441  0099-regulator-core-aufraeumen-nach-deep.patch
+ 68b5177123bb595e1bbf7e67d9582266c7a95bf3fc800cc31c4f196bc5affe912ba899507740b0bcedffef78d9a60c8bc5a5dbbb7a4077849a4094ddb01c17d6  0100-clk-gs101-shared1-div4-eltern.patch
++c730ab54d2d3dd1d40f3e51b2bf2388412f4054aa8b0756bfe1f5060892be54ca1543913d696de849f57b7758be7b5906506ec473bed2b55396e711778409b81  0101-leds-lm3644-taschenlampe.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64 b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+index b9094e54c4..1912d3fe8a 100644
+--- a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
++++ b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+@@ -5476,6 +5476,7 @@ CONFIG_LEDS_CLASS_MULTICOLOR=m
+ # CONFIG_LEDS_LM3530 is not set
+ # CONFIG_LEDS_LM3532 is not set
+ # CONFIG_LEDS_LM3642 is not set
++CONFIG_LEDS_LM3644=m
+ CONFIG_LEDS_LM3692X=m
+ CONFIG_LEDS_PCA9532=m
+ # CONFIG_LEDS_PCA9532_GPIO is not set
+-- 
+2.56.1
+

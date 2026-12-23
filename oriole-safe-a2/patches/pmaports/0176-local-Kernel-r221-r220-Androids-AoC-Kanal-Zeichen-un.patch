@@ -1,0 +1,2174 @@
+From 182bf7cbfba92e1c8204ad13167456fd2654aded Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 00:00:00 +0000
+Subject: [PATCH 176/262] local: Kernel r221 (= r220 + Androids AoC-Kanal-,
+ Zeichen- und Steuertreiber)
+
+---
+ ...0114-aoc-kanal-zeichen-steuertreiber.patch | 2124 +++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |    4 +-
+ 2 files changed, 2127 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0114-aoc-kanal-zeichen-steuertreiber.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0114-aoc-kanal-zeichen-steuertreiber.patch b/device/testing/linux-postmarketos-gs101/0114-aoc-kanal-zeichen-steuertreiber.patch
+new file mode 100644
+index 0000000000..d5240331bf
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0114-aoc-kanal-zeichen-steuertreiber.patch
+@@ -0,0 +1,2124 @@
++From f45c43ac18f8174564f6d94f451cc77894091dcb Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 21 Nov 2026 19:39:17 +0100
++Subject: [PATCH] =?UTF-8?q?soc:=20google:=20aoc:=20Androids=20Kanal-,=20Ze?=
++ =?UTF-8?q?ichen-=20und=20Steuertreiber=20=C3=BCbernehmen=20(lokal)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Aus Googles AoC-Treiber. aoc_channel_dev schickt dem USF-Dienst vor jedem
++Systemschlaf AOCC_CMD_SUSPEND_PREPARE und danach AOCC_CMD_WAKEUP_COMPELTE –
++die einzige Schlafmeldung des Android-Kernels an den AoC auf gs101 – und
++stellt die Kanäle für Sensor-HAL, CHRE und aocd bereit.
++
++Abweichungen von Google: sched_set_fifo() statt des nicht exportierten
++sched_setscheduler(); im Lesepfad des Kanaltreibers wird die Nachricht
++unter der Sperre ausgehängt (doppelte Freigabe bei zwei Lesern).
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/soc/google/aoc/Makefile          |   5 +
++ drivers/soc/google/aoc/aoc_channel_dev.c | 954 +++++++++++++++++++++++
++ drivers/soc/google/aoc/aoc_char_dev.c    | 371 +++++++++
++ drivers/soc/google/aoc/aoc_control_dev.c | 735 +++++++++++++++++
++ 4 files changed, 2065 insertions(+)
++ create mode 100644 drivers/soc/google/aoc/aoc_channel_dev.c
++ create mode 100644 drivers/soc/google/aoc/aoc_char_dev.c
++ create mode 100644 drivers/soc/google/aoc/aoc_control_dev.c
++
++diff --git a/drivers/soc/google/aoc/Makefile b/drivers/soc/google/aoc/Makefile
++index 3eeca4669..ee85cc56d 100644
++--- a/drivers/soc/google/aoc/Makefile
+++++ b/drivers/soc/google/aoc/Makefile
++@@ -3,3 +3,8 @@ ccflags-y += -I$(src)
++ obj-$(CONFIG_WC_MBOX)		+= mailbox-wc.o
++ obj-$(CONFIG_AOC_DRIVER)	+= aoc_core.o
++ aoc_core-objs := aoc.o aoc_ipc_core.o aoc_firmware.o aoc_service_core.o aoc_v1.o
+++# Lokal (S.2.3): Androids Geräte- und Steuertreiber unverändert. aoc_channel_dev
+++# meldet dem USF-Dienst jeden Systemschlaf (SUSPEND_PREPARE/WAKEUP_COMPLETE) und
+++# stellt die Kanäle /dev/acd-* bereit, aoc_char_dev die Zeichengeräte (u. a.
+++# acd-debug), aoc_control_dev die Statistik unter …/control/.
+++obj-$(CONFIG_AOC_DRIVER)	+= aoc_channel_dev.o aoc_char_dev.o aoc_control_dev.o
++diff --git a/drivers/soc/google/aoc/aoc_channel_dev.c b/drivers/soc/google/aoc/aoc_channel_dev.c
++new file mode 100644
++index 000000000..a64d3d098
++--- /dev/null
+++++ b/drivers/soc/google/aoc/aoc_channel_dev.c
++@@ -0,0 +1,954 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/* Copyright 2019 Google LLC. All Rights Reserved.
+++ *
+++ * Channelized character IPC device interface for AoC services
+++ * AOCC - AoC Channelized Comms
+++ */
+++
+++#define pr_fmt(fmt) "aoc_chan: " fmt
+++
+++#include <linux/fs.h>
+++#include <linux/kref.h>
+++#include <linux/kthread.h>
+++#include <linux/list.h>
+++#include <linux/module.h>
+++#include <linux/moduleparam.h>
+++#include <linux/mutex.h>
+++#include <linux/poll.h>
+++#include <linux/slab.h>
+++#include <linux/uaccess.h>
+++#include <linux/workqueue.h>
+++#include <uapi/linux/sched/types.h>
+++
+++#include "aoc.h"
+++#include "uapi/aoc_channel_dev.h"
+++
+++#define AOCC_CHARDEV_NAME "aoc_chan"
+++
+++static int aocc_major = -1;
+++static int aocc_major_dev;
+++static unsigned int aocc_next_minor; /* protected by aocc_devices_lock */
+++static struct class *aocc_class;
+++static long received_msg_count = 0;
+++static long sent_msg_count = 0;
+++
+++module_param(received_msg_count, long, S_IRUGO);
+++module_param(sent_msg_count, long, S_IRUGO);
+++
+++struct chan_prvdata {
+++	struct wakeup_source *user_wakelock;
+++	struct task_struct *demux_task;
+++};
+++
+++struct aocc_device_entry {
+++	struct device *aocc_device;
+++	struct aoc_service_dev *service;
+++	struct list_head list;
+++	struct kref refcount;
+++	int sh_mem_doorbell_count;
+++	bool sh_mem_doorbell_available;
+++	struct work_struct sh_mem_doorbell_work;
+++};
+++
+++static LIST_HEAD(aocc_devices_list);
+++static DEFINE_MUTEX(aocc_devices_lock);
+++static DEFINE_MUTEX(aocc_write_lock);
+++static DEFINE_MUTEX(s_open_files_lock);
+++
+++#define AOCC_MAX_MSG_SIZE 1024
+++
+++static atomic_t channel_index_counter = ATOMIC_INIT(1);
+++
+++static u32 aocc_max_pending_msgs;
+++static u32 aocc_block_channel_threshold;
+++
+++/* Driver methods */
+++static int aocc_probe(struct aoc_service_dev *dev);
+++static int aocc_remove(struct aoc_service_dev *dev);
+++
+++static const char * const channel_service_names[] = {
+++	"com.google.usf",
+++	"com.google.usf.non_wake_up",
+++	"com.google.chre",
+++	"com.google.chre.non_wake_up",
+++	"com.google.bt",
+++	"com.google.bt.non_wake_up",
+++	"usf_sh_mem_doorbell",
+++	NULL,
+++};
+++
+++static struct aoc_driver aoc_chan_driver = {
+++	.drv = {
+++		.name = "aoc_chan",
+++	},
+++	.service_names = channel_service_names,
+++	.probe = aocc_probe,
+++	.remove = aocc_remove,
+++};
+++
+++/* Message definitions. */
+++/* TODO: These should be synchronized with EFW source. b/140593553 */
+++/*
+++ * Maximum channel index for a 31-bit channel index value. It's set at half of
+++ * the actual maximum to avoid a race condition where two threads could pass the
+++ * maximum channel index check and then each allocate and increment the channel
+++ * index and push it over the maximum 31-bit value.
+++ */
+++#define AOCC_MAX_CHANNEL_INDEX ((1 << 30) - 1)
+++struct aoc_channel_message {
+++	uint32_t channel_index : 31;
+++	uint32_t non_wake_up : 1;
+++	char payload[AOCC_MAX_MSG_SIZE - sizeof(uint32_t)];
+++} __attribute__((packed));
+++
+++struct aoc_message_node {
+++	struct list_head msg_list;
+++	size_t msg_size;
+++	union {
+++		char msg_buffer[AOCC_MAX_MSG_SIZE];
+++		struct aoc_channel_message msg;
+++	};
+++};
+++
+++enum aoc_cmd_code {
+++	AOCC_CMD_OPEN_CHANNEL = 0,
+++	AOCC_CMD_CLOSE_CHANNEL,
+++	AOCC_CMD_BLOCK_CHANNEL,
+++	AOCC_CMD_UNBLOCK_CHANNEL,
+++	AOCC_CMD_SUSPEND_PREPARE,
+++	AOCC_CMD_WAKEUP_COMPELTE
+++};
+++
+++struct aocc_channel_control_msg {
+++	int channel_index; /* Should always be 0 for CMD messages */
+++	int command_code;
+++	int channel_to_modify;
+++} __packed;
+++
+++struct file_prvdata {
+++	struct aocc_device_entry *aocc_device_entry;
+++	int channel_index;
+++	wait_queue_head_t read_queue;
+++	struct list_head open_files_list;
+++	struct list_head pending_aoc_messages;
+++	struct mutex pending_msg_lock;
+++	atomic_t pending_msg_count;
+++	bool is_channel_blocked;
+++	int prev_sh_mem_doorbell_count;
+++	bool sh_mem_doorbell_enabled;
+++};
+++
+++/* Globals */
+++/* TODO(b/141396548): Move these to drv_data. */
+++static LIST_HEAD(s_open_files);
+++
+++/* Shared memory transport doorbell globals. */
+++/* TODO (b/184637825): Use mailbox device for AoC shared memory transport. */
+++static struct aoc_service_dev *sh_mem_doorbell_service_dev;
+++static struct aocc_device_entry* sh_mem_doorbell_channel_device;
+++
+++/* Message related services */
+++static int aocc_send_cmd_msg(aoc_service *service_id, enum aoc_cmd_code code,
+++			      int channel_to_modify);
+++
+++static int aocc_demux_kthread(void *data)
+++{
+++	ssize_t retval = 0;
+++	int rc = 0;
+++	struct aoc_service_dev *service = (struct aoc_service_dev *)data;
+++	struct chan_prvdata *service_prvdata = service->prvdata;
+++
+++	dev_info(&(service->dev), "Demux handler started!");
+++
+++	while (!kthread_should_stop()) {
+++		int handler_found = 0;
+++		int channel = 0;
+++		bool take_wake_lock = false;
+++		struct file_prvdata *entry;
+++		struct aoc_message_node *node =
+++			kmalloc(sizeof(struct aoc_message_node), GFP_KERNEL);
+++
+++		INIT_LIST_HEAD(&node->msg_list);
+++
+++		/* Attempt to read from the service, and block if we can't. */
+++		retval = aoc_service_read(service, node->msg_buffer,
+++					  AOCC_MAX_MSG_SIZE, true);
+++
+++		if (retval < 0 || retval < sizeof(int)) {
+++			pr_err_ratelimited("Read failed with %ld", retval);
+++			kfree(node);
+++
+++			if (retval == -ENODEV) {
+++				/*
+++				 * ENODEV indicates that the device is going
+++				 * away (most likely due to a firmware crash).
+++				 * At this point it is a race between the
+++				 * kthread and aocc_remove(), so we need to be
+++				 * careful to not miss the thread_stop event.
+++				 * By setting ourselves as INTERRUPTIBLE, that
+++				 * window is closed since a kthread_stop() will
+++				 * set this thread back to runnable before
+++				 * schedule is allowed to block.
+++				 */
+++
+++				set_current_state(TASK_INTERRUPTIBLE);
+++				if (!kthread_should_stop())
+++					schedule();
+++
+++				set_current_state(TASK_RUNNING);
+++			}
+++
+++			continue;
+++		}
+++
+++		received_msg_count++;
+++		node->msg_size = retval;
+++		channel = node->msg.channel_index;
+++
+++		/* Find the open file with the correct matching ID. */
+++		mutex_lock(&s_open_files_lock);
+++		list_for_each_entry(entry, &s_open_files, open_files_list) {
+++			if (channel == entry->channel_index) {
+++				handler_found = 1;
+++				if (!node->msg.non_wake_up &&
+++				    (strcmp(dev_name(&service->dev),"com.google.usf") == 0 ||
+++				     strcmp(dev_name(&service->dev),"com.google.chre") == 0 ||
+++				     strcmp(dev_name(&service->dev),"com.google.bt") == 0)) {
+++					take_wake_lock = true;
+++				}
+++
+++				if (atomic_read(&entry->pending_msg_count) >
+++				    aocc_max_pending_msgs) {
+++					pr_err_ratelimited(
+++						"Too many pending messages on channel %d.  More than %d allocated",
+++						channel, aocc_max_pending_msgs);
+++					kfree(node);
+++					break;
+++				}
+++
+++				/* append message to the list of messages. */
+++				mutex_lock(&entry->pending_msg_lock);
+++				list_add_tail(&node->msg_list,
+++					      &entry->pending_aoc_messages);
+++				atomic_inc(&entry->pending_msg_count);
+++				if (atomic_read(&entry->pending_msg_count) >
+++				    aocc_block_channel_threshold &&
+++				    !entry->is_channel_blocked) {
+++					rc = aocc_send_cmd_msg(service,
+++						AOCC_CMD_BLOCK_CHANNEL, channel);
+++					if (rc >= 0)
+++						entry->is_channel_blocked = true;
+++				}
+++				mutex_unlock(&entry->pending_msg_lock);
+++
+++				/* wake up anyone blocked on reading */
+++				wake_up(&entry->read_queue);
+++				break;
+++			}
+++		}
+++		mutex_unlock(&s_open_files_lock);
+++
+++		/*
+++		 * If the message is "waking", take wakelock to allow userspace to dequeue
+++                 * the message.
+++		 */
+++		if (take_wake_lock) {
+++			pm_wakeup_ws_event(service_prvdata->user_wakelock, 200, true);
+++		}
+++
+++		if (!handler_found) {
+++			pr_warn_ratelimited("Could not find handler for channel %d",
+++					    channel);
+++			/* Notifies AOC the channel is closed. */
+++			aocc_send_cmd_msg(service, AOCC_CMD_CLOSE_CHANNEL, channel);
+++			kfree(node);
+++			continue;
+++		}
+++	}
+++
+++	return 0;
+++}
+++
+++static void sh_mem_doorbell_service_handler(struct aoc_service_dev *dev)
+++{
+++	struct aocc_device_entry *aocc_device =
+++		(struct aocc_device_entry*) dev->prvdata;
+++	schedule_work(&(aocc_device->sh_mem_doorbell_work));
+++}
+++
+++static void aocc_sh_mem_handle_doorbell(struct work_struct *work)
+++{
+++	struct file_prvdata *entry;
+++	struct aocc_device_entry *aocc_device =
+++		container_of(work, struct aocc_device_entry, sh_mem_doorbell_work);
+++
+++	/* One more doorbell. */
+++	aocc_device->sh_mem_doorbell_count++;
+++
+++	/*
+++	 * Wake up all read queue waiters that have the shared memory transport
+++	 * doorbell enabled.
+++	 */
+++	mutex_lock(&s_open_files_lock);
+++	list_for_each_entry(entry, &s_open_files, open_files_list) {
+++		if (entry->sh_mem_doorbell_enabled) {
+++			wake_up(&entry->read_queue);
+++		}
+++	}
+++	mutex_unlock(&s_open_files_lock);
+++}
+++
+++static int aocc_send_cmd_msg(aoc_service *service_id, enum aoc_cmd_code code,
+++			      int channel_to_modify)
+++{
+++	struct aocc_channel_control_msg msg;
+++	int ret;
+++
+++	msg.channel_index = 0;
+++	msg.command_code = code;
+++	msg.channel_to_modify = channel_to_modify;
+++
+++	mutex_lock(&aocc_write_lock);
+++	ret = aoc_service_write(service_id, (char *)&msg, sizeof(msg), false);
+++	mutex_unlock(&aocc_write_lock);
+++	return ret;
+++}
+++
+++/* File methods */
+++static int aocc_open(struct inode *inode, struct file *file);
+++static int aocc_release(struct inode *inode, struct file *file);
+++static ssize_t aocc_read(struct file *file, char __user *buf, size_t count,
+++			 loff_t *off);
+++static ssize_t aocc_write(struct file *file, const char __user *buf,
+++			  size_t count, loff_t *off);
+++static unsigned int aocc_poll(struct file *file, poll_table *wait);
+++static long aocc_unlocked_ioctl(struct file *file, unsigned int cmd,
+++				unsigned long arg);
+++
+++static const struct file_operations fops = {
+++	.open = aocc_open,
+++	.release = aocc_release,
+++	.read = aocc_read,
+++	.write = aocc_write,
+++	.poll = aocc_poll,
+++	.unlocked_ioctl = aocc_unlocked_ioctl,
+++
+++	.owner = THIS_MODULE,
+++};
+++
+++static void aocc_device_entry_release(struct kref *ref)
+++{
+++	kfree(container_of(ref, struct aocc_device_entry, refcount));
+++}
+++
+++/*
+++ * Caller must hold aocc_devices_lock.
+++ */
+++static struct aocc_device_entry *aocc_device_entry_for_inode(struct inode *inode)
+++{
+++	struct aocc_device_entry *entry;
+++
+++	list_for_each_entry(entry, &aocc_devices_list, list) {
+++		/* entries with service->dead == true can't be in aocc_devices_list */
+++		if (entry->aocc_device->devt == inode->i_rdev)
+++			return entry;
+++	}
+++
+++	return NULL;
+++}
+++
+++static char *aocc_devnode(const struct device *dev, umode_t *mode)
+++{
+++	if (!mode || !dev)
+++		return NULL;
+++
+++	if (dev->devt == aocc_major_dev)
+++		*mode = 0666;
+++
+++	return NULL;
+++}
+++
+++static int create_character_device(struct aoc_service_dev *dev)
+++{
+++	int rc = 0;
+++	struct aocc_device_entry *new_entry;
+++
+++	new_entry = kmalloc(sizeof(*new_entry), GFP_KERNEL);
+++	if (!new_entry) {
+++		rc = -ENOMEM;
+++		goto err_kmalloc;
+++	}
+++
+++	mutex_lock(&aocc_devices_lock);
+++	new_entry->aocc_device = device_create(aocc_class, &dev->dev,
+++					       MKDEV(aocc_major, aocc_next_minor), NULL,
+++					       "acd-%s", dev_name(&dev->dev));
+++	if (IS_ERR(new_entry->aocc_device)) {
+++		pr_err("device_create failed: %ld\n", PTR_ERR(new_entry->aocc_device));
+++		rc = PTR_ERR(new_entry->aocc_device);
+++		goto err_device_create;
+++	}
+++	get_device(&dev->dev);
+++	new_entry->service = dev;
+++	aocc_next_minor++;
+++	kref_init(&new_entry->refcount);
+++	list_add(&new_entry->list, &aocc_devices_list);
+++	mutex_unlock(&aocc_devices_lock);
+++	return 0;
+++
+++err_device_create:
+++	mutex_unlock(&aocc_devices_lock);
+++	kfree(new_entry);
+++err_kmalloc:
+++	return rc;
+++}
+++
+++static int aocc_open(struct inode *inode, struct file *file)
+++{
+++	int rc = 0;
+++	struct file_prvdata *prvdata;
+++	struct aocc_device_entry *entry;
+++
+++	pr_debug("attempt to open major:%d minor:%d\n", MAJOR(inode->i_rdev),
+++		 MINOR(inode->i_rdev));
+++
+++	prvdata = kmalloc(sizeof(struct file_prvdata), GFP_KERNEL);
+++	if (!prvdata) {
+++		rc = -ENOMEM;
+++		goto err_kmalloc;
+++	}
+++	mutex_init(&prvdata->pending_msg_lock);
+++	prvdata->prev_sh_mem_doorbell_count = 0;
+++	prvdata->sh_mem_doorbell_enabled = false;
+++
+++	mutex_lock(&aocc_devices_lock);
+++	entry = aocc_device_entry_for_inode(inode);
+++	if (!entry) {
+++		rc = -ENODEV;
+++		mutex_unlock(&aocc_devices_lock);
+++		goto err_aocc_device_entry;
+++	}
+++
+++	/* Check if our simple allocation scheme has overflowed */
+++	if (atomic_read(&channel_index_counter) >= AOCC_MAX_CHANNEL_INDEX) {
+++		pr_err("Too many channels have been opened.");
+++		rc = -EMFILE;
+++		mutex_unlock(&aocc_devices_lock);
+++		goto err_channel_index_counter;
+++	}
+++
+++	kref_get(&entry->refcount);
+++	get_device(&entry->service->dev);
+++	prvdata->aocc_device_entry = entry;
+++	file->private_data = prvdata;
+++	mutex_unlock(&aocc_devices_lock);
+++
+++	/* Allocate a unique index to represent this open file. */
+++	prvdata->channel_index = atomic_inc_return(&channel_index_counter);
+++	dev_info(&(entry->service->dev), "New client with channel ID %d", prvdata->channel_index);
+++
+++	/* Start a new empty message list for this channel's message queue. */
+++	INIT_LIST_HEAD(&prvdata->pending_aoc_messages);
+++	atomic_set(&prvdata->pending_msg_count, 0);
+++
+++	init_waitqueue_head(&prvdata->read_queue);
+++
+++	/* Add this item to the open files list for the dispatcher thread. */
+++	mutex_lock(&s_open_files_lock);
+++	INIT_LIST_HEAD(&prvdata->open_files_list);
+++	list_add(&prvdata->open_files_list, &s_open_files);
+++	mutex_unlock(&s_open_files_lock);
+++
+++	/*Send a message to AOC to register a new channel. */
+++	rc = aocc_send_cmd_msg(prvdata->aocc_device_entry->service,
+++			  AOCC_CMD_OPEN_CHANNEL, prvdata->channel_index);
+++	if (rc < 0) {
+++		pr_err("send AOCC_CMD_OPEN_CHANNEL fail %d", rc);
+++		goto err_send_cmd_msg;
+++	}
+++
+++	return 0;
+++
+++err_send_cmd_msg:
+++	mutex_lock(&s_open_files_lock);
+++	list_del(&prvdata->open_files_list);
+++	mutex_unlock(&s_open_files_lock);
+++
+++	mutex_lock(&aocc_devices_lock);
+++	put_device(&entry->service->dev);
+++	kref_put(&entry->refcount, aocc_device_entry_release);
+++	mutex_unlock(&aocc_devices_lock);
+++err_channel_index_counter:
+++err_aocc_device_entry:
+++	kfree(prvdata);
+++err_kmalloc:
+++	return rc;
+++}
+++
+++static int aocc_release(struct inode *inode, struct file *file)
+++{
+++	struct file_prvdata *private = file->private_data;
+++	struct aoc_message_node *entry;
+++	struct aoc_message_node *temp;
+++	int scrapped = 0;
+++	bool aocc_device_dead;
+++
+++	if (!private)
+++		return -ENODEV;
+++
+++	mutex_lock(&aocc_devices_lock);
+++	aocc_device_dead = private->aocc_device_entry->service->dead;
+++	mutex_unlock(&aocc_devices_lock);
+++
+++	/*Remove this file from from the list of active channels. */
+++	mutex_lock(&s_open_files_lock);
+++	list_del(&private->open_files_list);
+++	mutex_unlock(&s_open_files_lock);
+++
+++	/*Clear all pending messages. */
+++	mutex_lock(&private->pending_msg_lock);
+++	list_for_each_entry_safe(entry, temp, &private->pending_aoc_messages,
+++				 msg_list) {
+++		kfree(entry);
+++		scrapped++;
+++		atomic_dec(&private->pending_msg_count);
+++	}
+++	mutex_unlock(&private->pending_msg_lock);
+++
+++	if (!aocc_device_dead) {
+++		/*Send a message to AOC to close the channel. */
+++		aocc_send_cmd_msg(private->aocc_device_entry->service, AOCC_CMD_CLOSE_CHANNEL,
+++				  private->channel_index);
+++	}
+++
+++	if (scrapped)
+++		pr_warn("Destroyed channel %d with %d unread messages",
+++			private->channel_index, scrapped);
+++	else
+++		pr_debug("Destroyed channel %d with no unread messages",
+++			 private->channel_index);
+++
+++	put_device(&private->aocc_device_entry->service->dev);
+++	kref_put(&private->aocc_device_entry->refcount, aocc_device_entry_release);
+++	mutex_destroy(&private->pending_msg_lock);
+++	kfree(private);
+++	file->private_data = NULL;
+++
+++	return 0;
+++}
+++
+++static bool aocc_are_messages_pending(struct file_prvdata *private)
+++{
+++	bool retval = !!atomic_read(&private->pending_msg_count);
+++	return retval;
+++}
+++
+++static ssize_t aocc_read(struct file *file, char __user *buf, size_t count,
+++			 loff_t *off)
+++{
+++	struct file_prvdata *private = file->private_data;
+++	struct aoc_message_node *node = NULL;
+++	ssize_t retval = 0;
+++	bool aocc_device_dead;
+++	int rc = 0;
+++
+++	mutex_lock(&aocc_devices_lock);
+++	aocc_device_dead = private->aocc_device_entry->service->dead;
+++	mutex_unlock(&aocc_devices_lock);
+++
+++	if (aocc_device_dead)
+++		return -ESHUTDOWN;
+++
+++	/*Block while there are no messages pending. */
+++	while (!aocc_are_messages_pending(private)) {
+++		if (file->f_flags & O_NONBLOCK) {
+++			return -EAGAIN;
+++		}
+++
+++		retval = wait_event_interruptible(
+++			private->read_queue,
+++			aocc_are_messages_pending(private));
+++
+++		if (retval == -ERESTARTSYS) {
+++			/* If the wait was interrupted, we are probably
+++			 * being killed. Quit.
+++			 */
+++			return -EINTR;
+++		}
+++	}
+++
+++	/* pop pending message from the list. */
+++	mutex_lock(&private->pending_msg_lock);
+++	node = list_first_entry_or_null(&private->pending_aoc_messages,
+++					struct aoc_message_node, msg_list);
+++	/*
+++	 * Lokal: gleich hier aushängen. Google hängt erst nach dem
+++	 * copy_to_user aus; zwei gleichzeitige Leser derselben Datei
+++	 * bekämen sonst denselben Knoten und gäben ihn doppelt frei.
+++	 */
+++	if (node) {
+++		list_del(&node->msg_list);
+++		atomic_dec(&private->pending_msg_count);
+++	}
+++	mutex_unlock(&private->pending_msg_lock);
+++
+++	if (!node) {
+++		pr_err("No messages available.");
+++		return retval;
+++	}
+++
+++	/* is message too big to fit into read buffer? */
+++	if (count < (node->msg_size - sizeof(int))) {
+++		pr_err("Message size %zu bytes, read size %zu", node->msg_size,
+++		       count);
+++		node->msg_size = count + sizeof(int);
+++	}
+++
+++	/* copy message payload to userspace, minus the channel ID */
+++	retval = copy_to_user(buf, node->msg.payload, node->msg_size - sizeof(uint32_t));
+++
+++	/* copy_to_user returns bytes that couldn't be copied */
+++	retval = node->msg_size - retval;
+++
+++	mutex_lock(&private->pending_msg_lock);
+++	if (atomic_read(&private->pending_msg_count) <
+++	    aocc_block_channel_threshold && private->is_channel_blocked) {
+++		rc = aocc_send_cmd_msg(private->aocc_device_entry->service,
+++				       AOCC_CMD_UNBLOCK_CHANNEL, private->channel_index);
+++		if (rc >= 0)
+++			private->is_channel_blocked = false;
+++	}
+++	mutex_unlock(&private->pending_msg_lock);
+++
+++	kfree(node);
+++
+++	return retval;
+++}
+++
+++static ssize_t aocc_write(struct file *file, const char __user *buf,
+++			  size_t count, loff_t *off)
+++{
+++	struct file_prvdata *private = file->private_data;
+++	char *buffer;
+++	size_t leftover;
+++	ssize_t retval = 0;
+++	bool should_block = ((file->f_flags & O_NONBLOCK) == 0);
+++	bool aocc_device_dead;
+++
+++	if (!private)
+++		return -ENODEV;
+++
+++	buffer = kmalloc(count + sizeof(int), GFP_KERNEL);
+++	if (!buffer)
+++		return -ENOMEM;
+++
+++	mutex_lock(&aocc_devices_lock);
+++	aocc_device_dead = private->aocc_device_entry->service->dead;
+++	mutex_unlock(&aocc_devices_lock);
+++
+++	if (aocc_device_dead) {
+++		retval = -ESHUTDOWN;
+++		goto err_aocc_device_dead;
+++	}
+++
+++	/*Prepend the appropriate channel index to the message. */
+++	((int *)buffer)[0] = private->channel_index;
+++
+++	leftover = copy_from_user(buffer + sizeof(int), buf, count);
+++	if (leftover == 0) {
+++		mutex_lock(&aocc_write_lock);
+++		retval = aoc_service_write(private->aocc_device_entry->service, buffer,
+++					   count + sizeof(int), should_block);
+++		mutex_unlock(&aocc_write_lock);
+++		if (retval > 0)
+++			sent_msg_count++;
+++	} else {
+++		retval = -ENOMEM;
+++	}
+++
+++err_aocc_device_dead:
+++	if (retval < 0 && retval != -EAGAIN) {
+++		pr_err("Write failed for channel %d with code %zd\n", private->channel_index, retval);
+++	}
+++
+++	kfree(buffer);
+++	return retval;
+++}
+++
+++static unsigned int aocc_poll(struct file *file, poll_table *wait)
+++{
+++	unsigned int mask = 0;
+++	struct file_prvdata *private = file->private_data;
+++	bool aocc_device_dead;
+++
+++	mutex_lock(&aocc_devices_lock);
+++	aocc_device_dead = private->aocc_device_entry->service->dead;
+++	mutex_unlock(&aocc_devices_lock);
+++
+++	if (aocc_device_dead)
+++		return mask | POLLIN | POLLRDNORM | POLLOUT | POLLWRNORM;
+++
+++	poll_wait(file, &private->read_queue, wait);
+++
+++	if (aocc_are_messages_pending(private)) {
+++		mask |= POLLIN | POLLRDNORM;
+++	}
+++
+++	/*
+++	 * If the shared memory doorbell is enabled and the doorbell has been
+++	 * rung, indicate that data may be read.
+++	 */
+++	if (private->sh_mem_doorbell_enabled &&
+++	    (private->prev_sh_mem_doorbell_count != private->aocc_device_entry->sh_mem_doorbell_count)) {
+++		mask |= POLLIN | POLLRDNORM;
+++		private->prev_sh_mem_doorbell_count = private->aocc_device_entry->sh_mem_doorbell_count;
+++	}
+++
+++	return mask;
+++}
+++
+++static long aocc_unlocked_ioctl(struct file *file, unsigned int cmd,
+++				unsigned long arg)
+++{
+++	struct file_prvdata *private = file->private_data;
+++	long rv = 0;
+++
+++	switch (cmd) {
+++	case AOCC_IOCTL_ENABLE_SH_MEM_DOORBELL:
+++		if (!private->aocc_device_entry->sh_mem_doorbell_available) {
+++			rv = -ENOSYS;
+++			break;
+++		}
+++		private->sh_mem_doorbell_enabled = true;
+++	break;
+++
+++	default:
+++		/*
+++		 * ioctl(2) The specified request does not apply to the kind of
+++		 * object that the file descriptor fd references
+++		 */
+++		pr_err("Received IOCTL with invalid ID (%d) returning ENOTTY",
+++		       cmd);
+++		rv = -ENOTTY;
+++		break;
+++	}
+++
+++	return rv;
+++}
+++
+++static void aocc_sh_mem_doorbell_probe(struct aoc_service_dev *dev)
+++{
+++	/* Get the shared memory doorbell service device. */
+++	if (strcmp(dev_name(&dev->dev), "usf_sh_mem_doorbell") == 0) {
+++		sh_mem_doorbell_service_dev = dev;
+++	}
+++
+++	/* Use the first channel device with the shared memory doorbell. */
+++	sh_mem_doorbell_channel_device =
+++		list_entry(aocc_devices_list.next, struct aocc_device_entry, list);
+++
+++	/*
+++	 * If both a shared memory doorbell service device and a channel device
+++	 * are available, initialize the shared memory doorbell.
+++	 */
+++	if ((sh_mem_doorbell_channel_device != NULL) &&
+++	    (sh_mem_doorbell_service_dev != NULL)) {
+++		/* Install the shared memory doorbell service handler. */
+++		sh_mem_doorbell_service_dev->handler =
+++			sh_mem_doorbell_service_handler;
+++		sh_mem_doorbell_service_dev->prvdata = sh_mem_doorbell_channel_device;
+++
+++		/* Initialize the shared memory transport doorbell work task. */
+++		INIT_WORK(&(sh_mem_doorbell_channel_device->sh_mem_doorbell_work),
+++			  aocc_sh_mem_handle_doorbell);
+++
+++		/*
+++		 * Initialize the shared memory doorbell count and mark the
+++		 * doorbell as available.
+++		 */
+++		sh_mem_doorbell_channel_device->sh_mem_doorbell_count = 0;
+++		sh_mem_doorbell_channel_device->sh_mem_doorbell_available = true;
+++	}
+++}
+++
+++static int aocc_probe(struct aoc_service_dev *dev)
+++{
+++	struct chan_prvdata *prvdata;
+++	int ret = 0;
+++
+++	pr_notice("probe service with name %s\n", dev_name(&dev->dev));
+++
+++	prvdata = devm_kzalloc(&dev->dev, sizeof(*prvdata), GFP_KERNEL);
+++	if (!prvdata)
+++		return -ENOMEM;
+++
+++	aocc_max_pending_msgs = dt_property(dev->dev.parent->of_node, "channel-max-pending-msgs");
+++	if (aocc_max_pending_msgs == DT_PROPERTY_NOT_FOUND) {
+++		dev_err(&dev->dev, "AOC DT missing property channel-max-pending-msgs");
+++		return -EINVAL;
+++	}
+++	aocc_block_channel_threshold = dt_property(dev->dev.parent->of_node,
+++						"block-channel-threshold");
+++	if (aocc_block_channel_threshold == DT_PROPERTY_NOT_FOUND) {
+++		dev_err(&dev->dev, "AOC DT missing property block_channel_threshold");
+++		return -EINVAL;
+++	}
+++
+++	if (strcmp(dev_name(&dev->dev), "usf_sh_mem_doorbell") != 0) {
+++		ret = create_character_device(dev);
+++		if (ret)
+++			return ret;
+++		prvdata->user_wakelock = wakeup_source_register(&dev->dev, dev_name(&dev->dev));
+++		dev->prvdata = prvdata;
+++		prvdata->demux_task =  kthread_run(&aocc_demux_kthread, dev, dev_name(&dev->dev));
+++		/*
+++		 * Lokal: sched_setscheduler() ist in Mainline nicht für
+++		 * Module exportiert; sched_set_fifo() gibt dem Faden
+++		 * ebenfalls SCHED_FIFO (Priorität 50 statt Androids 10).
+++		 */
+++		if (IS_ERR(prvdata->demux_task))
+++			ret = PTR_ERR(prvdata->demux_task);
+++		else
+++			sched_set_fifo(prvdata->demux_task);
+++	}
+++
+++	aocc_sh_mem_doorbell_probe(dev);
+++
+++	return ret;
+++}
+++
+++static int aocc_remove(struct aoc_service_dev *dev)
+++{
+++	struct aocc_device_entry *entry;
+++	struct aocc_device_entry *tmp;
+++	struct chan_prvdata *prvdata;
+++
+++	/* Uninstall the shared memory doorbell service. */
+++	if (dev == sh_mem_doorbell_service_dev) {
+++		sh_mem_doorbell_service_dev->handler = NULL;
+++		sh_mem_doorbell_service_dev = NULL;
+++	} else {
+++		prvdata = dev->prvdata;
+++		kthread_stop(prvdata->demux_task);
+++		if (prvdata->user_wakelock) {
+++			wakeup_source_unregister(prvdata->user_wakelock);
+++			prvdata->user_wakelock = NULL;
+++		}
+++	}
+++
+++	mutex_lock(&aocc_devices_lock);
+++	list_for_each_entry_safe(entry, tmp, &aocc_devices_list, list) {
+++		if (entry->aocc_device->parent == &dev->dev) {
+++			pr_debug("remove service with name %s\n",
+++				 dev_name(&dev->dev));
+++
+++			/* Disable shared memory transport doorbell. */
+++			if (entry == sh_mem_doorbell_channel_device) {
+++				sh_mem_doorbell_channel_device = NULL;
+++			}
+++			entry->sh_mem_doorbell_available = false;
+++
+++			list_del_init(&entry->list);
+++			put_device(&entry->service->dev);
+++			device_destroy(aocc_class, entry->aocc_device->devt);
+++			kref_put(&entry->refcount, aocc_device_entry_release);
+++			break;
+++		}
+++	}
+++	aocc_next_minor = 0;
+++	mutex_unlock(&aocc_devices_lock);
+++
+++	return 0;
+++}
+++
+++static void cleanup_resources(void)
+++{
+++	aoc_driver_unregister(&aoc_chan_driver);
+++
+++	if (aocc_class) {
+++		class_destroy(aocc_class);
+++		aocc_class = NULL;
+++	}
+++
+++	if (aocc_major >= 0) {
+++		unregister_chrdev(aocc_major, AOCC_CHARDEV_NAME);
+++		aocc_major = -1;
+++	}
+++}
+++
+++static int aocc_prepare(struct device *dev)
+++{
+++	struct device *parent = dev->parent;
+++	struct aoc_service_dev *service = container_of(parent, struct aoc_service_dev, dev);
+++	int rc;
+++
+++	if (strcmp(dev_name(&service->dev), "com.google.usf") != 0)
+++		return 0;
+++
+++	rc = aocc_send_cmd_msg(service, AOCC_CMD_SUSPEND_PREPARE, 0);
+++	if (rc < 0)
+++		dev_err(dev, "failed to send suspend message: %d\n", rc);
+++
+++	return 0;
+++}
+++
+++static void aocc_complete(struct device *dev)
+++{
+++	struct device *parent = dev->parent;
+++	struct aoc_service_dev *service = container_of(parent, struct aoc_service_dev, dev);
+++	int rc;
+++
+++	if (strcmp(dev_name(&service->dev), "com.google.usf") != 0)
+++		return;
+++
+++	rc = aocc_send_cmd_msg(service, AOCC_CMD_WAKEUP_COMPELTE, 0);
+++	if (rc < 0)
+++		dev_err(dev, "failed to send resume message: %d\n", rc);
+++}
+++
+++static const struct dev_pm_ops aocc_pm_ops = {
+++	.prepare = aocc_prepare,
+++	.complete = aocc_complete,
+++};
+++
+++static int __init aocc_init(void)
+++{
+++	pr_debug("driver init\n");
+++
+++	aocc_major = register_chrdev(0, AOCC_CHARDEV_NAME, &fops);
+++	if (aocc_major < 0) {
+++		pr_err("Failed to register character major number\n");
+++		goto fail;
+++	}
+++
+++	aocc_major_dev = MKDEV(aocc_major, 0);
+++
+++	aocc_class = class_create(AOCC_CHARDEV_NAME);
+++	if (!aocc_class) {
+++		pr_err("Failed to create class\n");
+++		goto fail;
+++	}
+++
+++	aocc_class->devnode = aocc_devnode;
+++	aocc_class->pm = &aocc_pm_ops;
+++
+++	aoc_driver_register(&aoc_chan_driver);
+++
+++	return 0;
+++
+++fail:
+++	cleanup_resources();
+++	return -1;
+++}
+++
+++static void __exit aocc_exit(void)
+++{
+++	pr_debug("driver exit\n");
+++
+++	cleanup_resources();
+++}
+++
+++module_init(aocc_init);
+++module_exit(aocc_exit);
+++
+++MODULE_LICENSE("GPL v2");
++diff --git a/drivers/soc/google/aoc/aoc_char_dev.c b/drivers/soc/google/aoc/aoc_char_dev.c
++new file mode 100644
++index 000000000..977cb35d7
++--- /dev/null
+++++ b/drivers/soc/google/aoc/aoc_char_dev.c
++@@ -0,0 +1,371 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/* Copyright 2019 Google LLC. All Rights Reserved.
+++ *
+++ * Character device interface for AoC services
+++ * ACD - AoC Character Device
+++ */
+++
+++#define pr_fmt(fmt) "aoc_char: " fmt
+++
+++#include <linux/fs.h>
+++#include <linux/kref.h>
+++#include <linux/list.h>
+++#include <linux/module.h>
+++#include <linux/mutex.h>
+++#include <linux/poll.h>
+++#include <linux/slab.h>
+++#include <linux/uaccess.h>
+++
+++#include "aoc.h"
+++#include "aoc_ipc_core.h"
+++
+++#define ACD_CHARDEV_NAME "aoc_char"
+++
+++static int acd_major = -1;
+++static int acd_major_dev;
+++static unsigned int acd_next_minor; /* protected by acd_devices_lock */
+++static struct class *acd_class;
+++
+++struct acd_device_entry {
+++	struct device *acd_device;
+++	struct aoc_service_dev *service;
+++	bool opened;
+++	struct list_head list;
+++	struct kref refcount;
+++};
+++
+++static LIST_HEAD(acd_devices_list); /* protected by acd_devices_lock */
+++static DEFINE_MUTEX(acd_devices_lock);
+++
+++/* Driver methods */
+++static int acd_probe(struct aoc_service_dev *dev);
+++static int acd_remove(struct aoc_service_dev *dev);
+++
+++static struct aoc_driver aoc_char_driver = {
+++	.drv = {
+++			.name = "aoc_char",
+++		},
+++	.probe = acd_probe,
+++	.remove = acd_remove,
+++};
+++
+++/* File methods */
+++static int acd_open(struct inode *inode, struct file *file);
+++static int acd_release(struct inode *inode, struct file *file);
+++static long acd_unlocked_ioctl(struct file *file, unsigned int cmd,
+++			       unsigned long arg);
+++static ssize_t acd_read(struct file *file, char __user *buf, size_t count,
+++			loff_t *off);
+++static ssize_t acd_write(struct file *file, const char __user *buf,
+++			 size_t count, loff_t *off);
+++static unsigned int acd_poll(struct file *file, poll_table *wait);
+++
+++static const struct file_operations fops = {
+++	.open = acd_open,
+++	.release = acd_release,
+++	.unlocked_ioctl = acd_unlocked_ioctl,
+++	.read = acd_read,
+++	.write = acd_write,
+++	.poll = acd_poll,
+++
+++	.owner = THIS_MODULE,
+++};
+++
+++static void acd_device_entry_release(struct kref *ref)
+++{
+++	kfree(container_of(ref, struct acd_device_entry, refcount));
+++}
+++
+++/*
+++ * Caller must hold acd_devices_lock.
+++ */
+++static struct acd_device_entry *acd_device_entry_for_inode(struct inode *inode)
+++{
+++	struct acd_device_entry *entry;
+++
+++	list_for_each_entry(entry, &acd_devices_list, list) {
+++		/* entries with service->dead == true can't be in acd_devices_list */
+++		if (entry->acd_device->devt == inode->i_rdev)
+++			return entry;
+++	}
+++
+++	return NULL;
+++}
+++
+++static char *acd_devnode(const struct device *dev, umode_t *mode)
+++{
+++	if (!mode || !dev)
+++		return NULL;
+++
+++	if (MAJOR(dev->devt) == acd_major)
+++		*mode = 0666;
+++
+++	return kasprintf(GFP_KERNEL, "%s", dev_name(dev));
+++}
+++
+++static int create_character_device(struct aoc_service_dev *dev)
+++{
+++	int rc = 0;
+++	struct acd_device_entry *new_entry;
+++
+++	new_entry = kmalloc(sizeof(*new_entry), GFP_KERNEL);
+++	if (!new_entry) {
+++		rc = -ENOMEM;
+++		goto err_kmalloc;
+++	}
+++
+++	mutex_lock(&acd_devices_lock);
+++	new_entry->acd_device = device_create(acd_class, &dev->dev,
+++					      MKDEV(acd_major, acd_next_minor), NULL,
+++					      "acd-%s", dev_name(&dev->dev));
+++	if (IS_ERR(new_entry->acd_device)) {
+++		pr_err("device_create failed: %ld\n", PTR_ERR(new_entry->acd_device));
+++		rc = PTR_ERR(new_entry->acd_device);
+++		goto err_device_create;
+++	}
+++	get_device(&dev->dev);
+++	new_entry->service = dev;
+++	acd_next_minor++;
+++	new_entry->opened = false;
+++	kref_init(&new_entry->refcount);
+++	list_add(&new_entry->list, &acd_devices_list);
+++	mutex_unlock(&acd_devices_lock);
+++	return 0;
+++
+++err_device_create:
+++	mutex_unlock(&acd_devices_lock);
+++	kfree(new_entry);
+++err_kmalloc:
+++	return rc;
+++}
+++
+++static int acd_open(struct inode *inode, struct file *file)
+++{
+++	int rc = 0;
+++	struct acd_device_entry *entry;
+++
+++	pr_debug("attempt to open major:%d minor:%d\n", MAJOR(inode->i_rdev),
+++		 MINOR(inode->i_rdev));
+++
+++	mutex_lock(&acd_devices_lock);
+++	entry = acd_device_entry_for_inode(inode);
+++	if (!entry) {
+++		rc = -ENODEV;
+++		goto err_acd_device_entry;
+++	}
+++
+++	if (entry->opened) {
+++		rc = -EBUSY;
+++		goto err_open;
+++	}
+++
+++	kref_get(&entry->refcount);
+++	get_device(&entry->service->dev);
+++	entry->opened = true;
+++	file->private_data = entry;
+++	mutex_unlock(&acd_devices_lock);
+++	return 0;
+++
+++err_open:
+++err_acd_device_entry:
+++	mutex_unlock(&acd_devices_lock);
+++	return rc;
+++}
+++
+++static int acd_release(struct inode *inode, struct file *file)
+++{
+++	struct acd_device_entry *entry = file->private_data;
+++
+++	if (!entry)
+++		return -ENODEV;
+++
+++	entry->opened = false;
+++	put_device(&entry->service->dev);
+++	kref_put(&entry->refcount, acd_device_entry_release);
+++	file->private_data = NULL;
+++
+++	return 0;
+++}
+++
+++static long acd_unlocked_ioctl(struct file *file, unsigned int cmd,
+++			       unsigned long arg)
+++{
+++	/*
+++	 * struct file_prvdata *private = file->private_data;
+++	 *
+++	 * if (!private)
+++	 *	return -ENODEV;
+++	 */
+++
+++	return -EINVAL;
+++}
+++
+++static ssize_t acd_read(struct file *file, char __user *buf, size_t count,
+++			loff_t *off)
+++{
+++	struct acd_device_entry *entry = file->private_data;
+++	char *buffer;
+++	size_t leftover;
+++	ssize_t retval = 0;
+++	bool should_block = ((file->f_flags & O_NONBLOCK) == 0);
+++
+++	if (!entry)
+++		return -ENODEV;
+++
+++	buffer = kmalloc(count, GFP_KERNEL);
+++	if (!buffer)
+++		return -ENOMEM;
+++
+++	retval =
+++		aoc_service_read(entry->service, buffer, count, should_block);
+++	if (retval >= 0) {
+++		leftover = copy_to_user(buf, buffer, retval);
+++		retval = retval - leftover;
+++	}
+++
+++	kfree(buffer);
+++	return retval;
+++}
+++
+++static ssize_t acd_write(struct file *file, const char __user *buf,
+++			 size_t count, loff_t *off)
+++{
+++	struct acd_device_entry *entry = file->private_data;
+++	bool should_block = ((file->f_flags & O_NONBLOCK) == 0);
+++	char *buffer;
+++	size_t leftover;
+++	ssize_t retval = 0;
+++
+++	if (!entry)
+++		return -ENODEV;
+++
+++	buffer = kmalloc(count, GFP_KERNEL);
+++	if (!buffer)
+++		return -ENOMEM;
+++
+++	leftover = copy_from_user(buffer, buf, count);
+++	if (leftover == 0) {
+++		retval = aoc_service_write(entry->service, buffer, count,
+++					   should_block);
+++	} else {
+++		retval = -ENOMEM;
+++	}
+++
+++	kfree(buffer);
+++	return retval;
+++}
+++
+++static unsigned int acd_poll(struct file *file, poll_table *wait)
+++{
+++	unsigned int mask = 0;
+++	struct acd_device_entry *entry = file->private_data;
+++	struct aoc_service_dev *service;
+++	bool acd_device_dead;
+++
+++	acd_device_dead = entry->service->dead;
+++
+++	if (acd_device_dead)
+++		return mask | POLLIN | POLLRDNORM | POLLOUT | POLLWRNORM;
+++
+++	service = entry->service;
+++	poll_wait(file, aoc_service_get_read_queue(service), wait);
+++	poll_wait(file, aoc_service_get_write_queue(service), wait);
+++	aoc_service_set_read_blocked(service);
+++	aoc_service_set_write_blocked(service);
+++	if (aoc_service_can_read(service))
+++		mask |= POLLIN | POLLRDNORM;
+++	if (aoc_service_can_write(service))
+++		mask |= POLLOUT | POLLWRNORM;
+++
+++	return mask;
+++}
+++
+++static int acd_probe(struct aoc_service_dev *dev)
+++{
+++	int ret;
+++
+++	pr_debug("probe service with name %s\n", dev_name(&dev->dev));
+++	ret = create_character_device(dev);
+++
+++	return ret;
+++}
+++
+++static int acd_remove(struct aoc_service_dev *dev)
+++{
+++	struct acd_device_entry *entry;
+++	struct acd_device_entry *tmp;
+++
+++	mutex_lock(&acd_devices_lock);
+++	list_for_each_entry_safe(entry, tmp, &acd_devices_list, list) {
+++		if (entry->acd_device->parent == &dev->dev) {
+++			pr_debug("remove service with name %s\n",
+++				 dev_name(&dev->dev));
+++
+++			list_del_init(&entry->list);
+++			put_device(&entry->service->dev);
+++			device_destroy(acd_class, entry->acd_device->devt);
+++			kref_put(&entry->refcount, acd_device_entry_release);
+++			break;
+++		}
+++	}
+++	acd_next_minor = 0;
+++	mutex_unlock(&acd_devices_lock);
+++
+++	return 0;
+++}
+++
+++static void cleanup_resources(void)
+++{
+++	aoc_driver_unregister(&aoc_char_driver);
+++
+++	if (acd_class) {
+++		class_destroy(acd_class);
+++		acd_class = NULL;
+++	}
+++
+++	if (acd_major >= 0) {
+++		unregister_chrdev(acd_major, ACD_CHARDEV_NAME);
+++		acd_major = -1;
+++	}
+++}
+++
+++static int __init acd_init(void)
+++{
+++	pr_debug("driver init\n");
+++
+++	acd_major = register_chrdev(0, ACD_CHARDEV_NAME, &fops);
+++	if (acd_major < 0) {
+++		pr_err("Failed to register character major number\n");
+++		goto fail;
+++	}
+++
+++	acd_major_dev = MKDEV(acd_major, 0);
+++
+++	acd_class = class_create(ACD_CHARDEV_NAME);
+++	if (!acd_class) {
+++		pr_err("Failed to create class\n");
+++		goto fail;
+++	}
+++
+++	acd_class->devnode = acd_devnode;
+++
+++	aoc_driver_register(&aoc_char_driver);
+++
+++	return 0;
+++
+++fail:
+++	cleanup_resources();
+++	return -1;
+++}
+++
+++static void __exit acd_exit(void)
+++{
+++	pr_debug("driver exit\n");
+++
+++	cleanup_resources();
+++}
+++
+++module_init(acd_init);
+++module_exit(acd_exit);
+++
+++MODULE_LICENSE("GPL v2");
++diff --git a/drivers/soc/google/aoc/aoc_control_dev.c b/drivers/soc/google/aoc/aoc_control_dev.c
++new file mode 100644
++index 000000000..1d65cccc6
++--- /dev/null
+++++ b/drivers/soc/google/aoc/aoc_control_dev.c
++@@ -0,0 +1,735 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/* Copyright 2020 Google LLC. All Rights Reserved.
+++ *
+++ * Interface to the AoC control service
+++ */
+++
+++#define pr_fmt(fmt) "aoc_control: " fmt
+++
+++#include <linux/delay.h>
+++#include <linux/device.h>
+++#include <linux/jiffies.h>
+++#include <linux/kernel.h>
+++#include <linux/kthread.h>
+++#include <linux/module.h>
+++#include <linux/slab.h>
+++#include <linux/types.h>
+++
+++#include "aoc.h"
+++#include "aoc-interface.h"
+++
+++#define AOC_CONTROL_NAME "aoc_stats"
+++#define AOC_SERVICE_NAME "control"
+++#define STAT_READ_TIMEOUT 1000
+++
+++static int aoc_control_prepare(struct device *dev);
+++static void aoc_control_complete(struct device *dev);
+++
+++struct aoc_stat {
+++	char name[8];
+++	u8 type;
+++};
+++
+++struct stats_prvdata {
+++	/* Exclusive access to the channel for attribute transactions */
+++	struct mutex lock;
+++	struct work_struct discovery_work;
+++	struct aoc_service_dev *service;
+++	struct aoc_stat *discovered_stats;
+++	int total_stats;
+++	long service_timeout;
+++	u8 memory_vote_core_id;
+++};
+++
+++const static struct dev_pm_ops aoc_control_pm_ops = {
+++	.prepare = aoc_control_prepare,
+++	.complete = aoc_control_complete,
+++};
+++
+++static bool notify_on_state_transition;
+++
+++/* Driver methods */
+++
+++/*
+++ * Convenience method to send a write/read combination to the AoC.
+++ * Returns # of bytes returned, or negative codes for errors.
+++ */
+++static ssize_t read_attribute(struct stats_prvdata *prvdata, void *in_cmd,
+++			      size_t in_size, void *out_cmd, size_t out_size)
+++{
+++	struct aoc_service_dev *service = prvdata->service;
+++	ssize_t ret;
+++
+++	ret = mutex_lock_interruptible(&prvdata->lock);
+++	if (ret != 0)
+++		return ret;
+++
+++	if (aoc_service_flush_read_data(service))
+++		pr_err("Previous response left in channel\n");
+++
+++	ret = aoc_service_write_timeout(service, in_cmd, in_size, prvdata->service_timeout);
+++	if (ret < 0)
+++		goto out;
+++
+++	ret = aoc_service_read_timeout(service, out_cmd, out_size, prvdata->service_timeout);
+++
+++out:
+++	mutex_unlock(&prvdata->lock);
+++	return ret;
+++}
+++
+++static const char * const service_names[] = {
+++	AOC_SERVICE_NAME,
+++	NULL,
+++};
+++
+++static ssize_t read_core_build_info(int core, struct device *dev, char *buf)
+++{
+++	struct stats_prvdata *prvdata = dev_get_drvdata(dev);
+++	struct CMD_SYS_VERSION_GET version_get = { 0 };
+++	int ret;
+++
+++	AocCmdHdrSet(&version_get.parent.parent, CMD_SYS_VERSION_GET_ID,
+++		     sizeof(version_get));
+++
+++	version_get.parent.core = core;
+++
+++	ret = read_attribute(prvdata, &version_get, sizeof(version_get),
+++			     &version_get, sizeof(version_get));
+++
+++	if (ret < 0)
+++		return ret;
+++
+++	if (strnlen(version_get.version, sizeof(version_get.version)) ==
+++	    sizeof(version_get.version))
+++		dev_err(dev, "invalid version string returned\n");
+++
+++	if (strnlen(version_get.link_time, sizeof(version_get.link_time)) ==
+++	    sizeof(version_get.link_time))
+++		dev_err(dev, "invalid link time string returned\n");
+++
+++	ret = scnprintf(buf, PAGE_SIZE, "Build Hash: %.64s\nLink Time: %.64s\n",
+++			version_get.version, version_get.link_time);
+++
+++	return ret;
+++}
+++
+++static ssize_t a32_build_info_show(struct device *dev,
+++				   struct device_attribute *attr, char *buf)
+++{
+++	return read_core_build_info(1, dev, buf);
+++}
+++
+++static DEVICE_ATTR_RO(a32_build_info);
+++
+++static ssize_t f1_build_info_show(struct device *dev,
+++				  struct device_attribute *attr, char *buf)
+++{
+++	return read_core_build_info(2, dev, buf);
+++}
+++
+++static DEVICE_ATTR_RO(f1_build_info);
+++
+++static ssize_t hf_build_info_show(struct device *dev,
+++				  struct device_attribute *attr, char *buf)
+++{
+++	return read_core_build_info(3, dev, buf);
+++}
+++
+++static DEVICE_ATTR_RO(hf_build_info);
+++
+++static ssize_t memory_exception_show(struct device *dev,
+++				     struct device_attribute *attr, char *buf)
+++{
+++	struct stats_prvdata *prvdata = dev_get_drvdata(dev);
+++	struct CMD_GET_MEMORY_EXCEPTION_DATA_COUNT get_count_cmd;
+++	struct CMD_GET_MEMORY_EXCEPTION_DATA get_data_cmd;
+++	u32 total_count;
+++	u32 i;
+++	u32 bytes_written;
+++	int ret;
+++
+++	AocCmdHdrSet(&get_count_cmd.parent, CMD_GET_MEMORY_EXCEPTION_DATA_COUNT_ID,
+++		     sizeof(get_count_cmd));
+++
+++	ret = read_attribute(prvdata, &get_count_cmd, sizeof(get_count_cmd),
+++			     &get_count_cmd, sizeof(get_count_cmd));
+++
+++	if (ret < 0)
+++		return ret;
+++
+++	total_count = get_count_cmd.num_memory_exception;
+++	if (total_count > 16) {
+++		total_count = 16;
+++	}
+++	bytes_written = 0;
+++	for (i = 0; i < total_count; i++) {
+++		AocCmdHdrSet(&get_data_cmd.parent, CMD_GET_MEMORY_EXCEPTION_DATA_ID,
+++			     sizeof(get_data_cmd));
+++		get_data_cmd.log_index = i;
+++		get_data_cmd.valid = false;
+++		ret = read_attribute(prvdata, &get_data_cmd, sizeof(get_data_cmd),
+++				     &get_data_cmd, sizeof(get_data_cmd));
+++		if (ret < 0)
+++			return ret;
+++
+++		if (get_data_cmd.valid) {
+++			bytes_written += scnprintf(buf + bytes_written, PAGE_SIZE - bytes_written,
+++					    "index = %u, id = %u, return_address = 0x%x, fault_address = 0x%x, task_name = %s\n",
+++					    i, get_data_cmd.id, get_data_cmd.return_address,
+++					    get_data_cmd.fault_address, get_data_cmd.task_name);
+++		}
+++	}
+++
+++	return bytes_written;
+++}
+++
+++static DEVICE_ATTR_RO(memory_exception);
+++
+++static ssize_t memory_votes_stats(struct device *dev,
+++	struct device_attribute *attr, char *buf)
+++{
+++	struct stats_prvdata *prvdata = dev_get_drvdata(dev);
+++	struct CMD_GET_MEMORY_VOTES_DATA_COUNT get_count_cmd;
+++	struct CMD_GET_MEMORY_VOTES_DATA get_data_cmd;
+++	u32 total_count;
+++	u32 i;
+++	u32 bytes_written;
+++	int ret;
+++	const char* core_names[] = {"A32", "FF1", "HF0", "HF1"};
+++
+++	if (prvdata->memory_vote_core_id < 1 ||
+++		prvdata->memory_vote_core_id > 4)
+++		return -EINVAL;
+++
+++	AocCmdHdrSet(&get_count_cmd.parent, CMD_GET_MEMORY_VOTES_DATA_COUNT_ID,
+++		sizeof(get_count_cmd));
+++
+++	ret = read_attribute(prvdata, &get_count_cmd, sizeof(get_count_cmd),
+++		&get_count_cmd, sizeof(get_count_cmd));
+++
+++	if (ret < 0)
+++		return ret;
+++
+++	total_count = get_count_cmd.num_of_clients;
+++
+++	bytes_written = 0;
+++
+++	bytes_written += scnprintf(buf + bytes_written, PAGE_SIZE - bytes_written,
+++				"\nCore %s:\n", core_names[prvdata->memory_vote_core_id - 1]);
+++	for (i = 0; i < total_count; i++) {
+++		AocCmdHdrSet(&get_data_cmd.parent, CMD_GET_MEMORY_VOTES_DATA_ID, sizeof(get_data_cmd));
+++		get_data_cmd.app_id = i;
+++		get_data_cmd.valid = false;
+++		get_data_cmd.core_id = prvdata->memory_vote_core_id;
+++
+++		ret = read_attribute(prvdata, &get_data_cmd, sizeof(get_data_cmd),
+++			&get_data_cmd, sizeof(get_data_cmd));
+++
+++		if (ret < 0)
+++			return ret;
+++
+++		if (get_data_cmd.valid) {
+++			bytes_written += scnprintf(buf + bytes_written, PAGE_SIZE - bytes_written,
+++				"App %2hhu, votes Curr/Tot/ON %5u / %5u / %5u Last %10llu us, Dur %10llu us\n",
+++				get_data_cmd.app_id,
+++				get_data_cmd.votes,
+++				get_data_cmd.total_votes,
+++				get_data_cmd.on_votes,
+++				get_data_cmd.last_on_time_ns / 1000ULL,
+++				get_data_cmd.total_time_us);
+++		}
+++	}
+++
+++	return bytes_written;
+++}
+++
+++#define DECLARE_MEMORY_VOTES(memory_votes_name, id)                            \
+++	static ssize_t memory_votes_name##_show(                               \
+++		struct device *dev, struct device_attribute *attr, char *buf)  \
+++	{                                                                      \
+++		struct stats_prvdata *prvdata = dev_get_drvdata(dev);          \
+++		prvdata->memory_vote_core_id = id;                             \
+++		return memory_votes_stats(dev, attr, buf);                     \
+++	}                                                                      \
+++	static DEVICE_ATTR_RO(memory_votes_name)
+++
+++DECLARE_MEMORY_VOTES(memory_votes_a32, 1);
+++DECLARE_MEMORY_VOTES(memory_votes_ff1, 2);
+++
+++/* Driver methods */
+++
+++/*
+++ * Convenience method to send a write to the AoC.
+++ * Returns negative codes for errors.
+++ */
+++static ssize_t write_attribute(struct stats_prvdata *prvdata, void *in_cmd,
+++			      size_t in_size)
+++{
+++	struct aoc_service_dev *service = prvdata->service;
+++	ssize_t ret;
+++
+++	ret = mutex_lock_interruptible(&prvdata->lock);
+++	if (ret != 0)
+++		return ret;
+++
+++	if (aoc_service_flush_read_data(service))
+++		pr_err("Previous response left in channel\n");
+++
+++	ret = aoc_service_write_timeout(service, in_cmd, in_size, prvdata->service_timeout);
+++
+++	mutex_unlock(&prvdata->lock);
+++	return ret;
+++}
+++
+++static ssize_t udfps_set_clock_source_store(struct device *dev,
+++				     struct device_attribute *attr, const char *buf, size_t count)
+++{
+++	struct stats_prvdata *prvdata = dev_get_drvdata(dev);
+++	struct CMD_UDFPS_SET_CLOCK_SOURCE clock_src = { 0 };
+++	uint8_t type;
+++	int ret;
+++
+++	AocCmdHdrSet(&clock_src.parent, CMD_UDFPS_SET_CLOCK_SOURCE_ID,
+++		     sizeof(clock_src));
+++	ret = kstrtou8(buf, 10, &type);
+++	if (ret < 0)
+++		return ret;
+++	if (type < SOURCE_TOT)
+++		clock_src.clock_source = type;
+++        else
+++		dev_err(dev, "Invalid input parameter = %d\n", type);
+++
+++	ret = write_attribute(prvdata, &clock_src, sizeof(clock_src));
+++
+++	if (ret < 0) {
+++		dev_err(dev, "udfps freq start ret = %d\n", ret);
+++        }
+++
+++	return ret;
+++}
+++
+++static DEVICE_ATTR_WO(udfps_set_clock_source);
+++
+++static ssize_t udfps_get_clock_frequency(uint8_t clk_src, struct device *dev, char *buf)
+++{
+++	struct stats_prvdata *prvdata = dev_get_drvdata(dev);
+++	struct CMD_UDFPS_GET_CLOCK_FREQUENCY get_freq_cmd = { 0 };
+++	int ret;
+++
+++	AocCmdHdrSet(&get_freq_cmd.parent, CMD_UDFPS_GET_CLOCK_FREQUENCY_ID,
+++		     sizeof(get_freq_cmd));
+++
+++	get_freq_cmd.clock_source = clk_src;
+++	ret = read_attribute(prvdata, &get_freq_cmd, sizeof(get_freq_cmd),
+++			     &get_freq_cmd, sizeof(get_freq_cmd));
+++
+++	if (ret < 0)
+++		return ret;
+++
+++	return scnprintf(buf, PAGE_SIZE, "%u\n", get_freq_cmd.clock_freq_in_u32);
+++}
+++
+++static ssize_t udfps_get_osc_freq_show(struct device *dev,
+++				       struct device_attribute *attr, char *buf)
+++{
+++	return udfps_get_clock_frequency(SOURCE_OSC, dev, buf);
+++}
+++
+++static DEVICE_ATTR_RO(udfps_get_osc_freq);
+++
+++static ssize_t udfps_get_disp_freq_show(struct device *dev,
+++					struct device_attribute *attr, char *buf)
+++{
+++	return udfps_get_clock_frequency(SOURCE_DISP, dev, buf);
+++}
+++
+++static DEVICE_ATTR_RO(udfps_get_disp_freq);
+++
+++static ssize_t read_timed_stat(struct device *dev, char *buf, int index)
+++{
+++	struct stats_prvdata *prvdata = dev_get_drvdata(dev);
+++	struct CMD_SYS_STATS_TIMED_GET get_stat = { 0 };
+++	int ret;
+++
+++	AocCmdHdrSet(&get_stat.parent.parent, CMD_SYS_STATS_TIMED_GET_ID,
+++		     sizeof(get_stat));
+++	get_stat.index = index;
+++
+++	ret = read_attribute(prvdata, &get_stat, sizeof(get_stat), &get_stat,
+++			     sizeof(get_stat));
+++
+++	/* Partial response */
+++	if (ret >= 0 && ret < sizeof(get_stat))
+++		ret = -EIO;
+++
+++	if (ret < 0)
+++		goto out;
+++
+++	ret = scnprintf(buf, PAGE_SIZE,
+++		"Counter: %llu\nCumulative time: %llu\nTime last entered: %llu\nTime last exited: %llu\n",
+++		le64_to_cpu(get_stat.timed.counter),
+++		le64_to_cpu(get_stat.timed.cumulative_time),
+++		le64_to_cpu(get_stat.timed.timestamp_enter_last),
+++		le64_to_cpu(get_stat.timed.timestamp_exit_last));
+++
+++out:
+++	return ret;
+++}
+++
+++static ssize_t read_data_stat(struct device *dev, char *buf, int index)
+++{
+++	struct stats_prvdata *prvdata = dev_get_drvdata(dev);
+++	struct CMD_SYS_STATS_DATA_GET get_stat = { 0 };
+++	int ret;
+++
+++	AocCmdHdrSet(&get_stat.parent.parent, CMD_SYS_STATS_DATA_GET_ID,
+++		     sizeof(get_stat));
+++	get_stat.index = index;
+++
+++	ret = read_attribute(prvdata, &get_stat, sizeof(get_stat), &get_stat,
+++			     sizeof(get_stat));
+++
+++	/* Partial response */
+++	if (ret >= 0 && ret < sizeof(get_stat))
+++		ret = -EIO;
+++
+++	if (ret < 0)
+++		goto out;
+++
+++	ret = scnprintf(buf, PAGE_SIZE,
+++			"Counter: %llu\nFailed: %llu\nTx: %llu\nRx: %llu\n",
+++			le64_to_cpu(get_stat.transfer.counter),
+++			le64_to_cpu(get_stat.transfer.counter_failed),
+++			le64_to_cpu(get_stat.transfer.transfer_tx),
+++			le64_to_cpu(get_stat.transfer.transfer_rx));
+++
+++out:
+++	return ret;
+++}
+++
+++static ssize_t read_stat_by_name(struct device *dev, char *buf,
+++				 const char *name)
+++{
+++	struct stats_prvdata *prvdata = dev_get_drvdata(dev);
+++	int i;
+++
+++	if (!prvdata)
+++		return 0;
+++
+++	for (i = 0; i < prvdata->total_stats; i++) {
+++		if (strcmp(name, prvdata->discovered_stats[i].name))
+++			continue;
+++
+++		switch (prvdata->discovered_stats[i].type) {
+++		case 0:
+++			dev_dbg(dev, "Reading timed stat %d (%s)\n", i, name);
+++			return read_timed_stat(dev, buf, i);
+++		case 1:
+++			dev_dbg(dev, "Reading transfer stat %d (%s)\n", i,
+++				name);
+++			return read_data_stat(dev, buf, i);
+++		default:
+++			dev_err(dev, "Unknown stats type %d\n",
+++				prvdata->discovered_stats[i].type);
+++			return 0;
+++		}
+++	}
+++
+++	dev_err(dev, "failed to find stat with name %s\n", name);
+++	return 0;
+++}
+++
+++static int aoc_control_prepare(struct device *dev)
+++{
+++	if (notify_on_state_transition) {
+++				struct stats_prvdata *prvdata = dev_get_drvdata(dev);
+++		struct CMD_AP_STATE_TRANSITION cmd;
+++		int ret;
+++
+++		AocCmdNoAckHdrSet(&cmd.parent, CMD_AP_STATE_TRANSITION_ID, sizeof(cmd));
+++		cmd.transition = 0;
+++
+++		ret = write_attribute(prvdata, &cmd, sizeof(cmd));
+++		if (ret < 0)
+++			dev_err(dev, "notifying AoC of entering deep sleep ret = %d\n", ret);
+++
+++		return ret;
+++	}
+++
+++	return 0;
+++}
+++
+++static void aoc_control_complete(struct device *dev)
+++{
+++	if (notify_on_state_transition) {
+++		struct stats_prvdata *prvdata = dev_get_drvdata(dev);
+++		struct CMD_AP_STATE_TRANSITION cmd;
+++		int ret;
+++
+++		AocCmdNoAckHdrSet(&cmd.parent, CMD_AP_STATE_TRANSITION_ID, sizeof(cmd));
+++		cmd.transition = 1;
+++
+++		ret = write_attribute(prvdata, &cmd, sizeof(cmd));
+++
+++		if (ret < 0)
+++			dev_err(dev, "notifying AoC of exiting deep sleep ret = %d\n", ret);
+++	}
+++}
+++
+++#define DECLARE_STAT(stat_name, sysfs_name)                                    \
+++	static ssize_t sysfs_name##_show(                                      \
+++		struct device *dev, struct device_attribute *attr, char *buf)  \
+++	{                                                                      \
+++		return read_stat_by_name(dev, buf, stat_name);                 \
+++	}                                                                      \
+++	static DEVICE_ATTR_RO(sysfs_name)
+++
+++DECLARE_STAT("A3-WFI", a32_wfi);
+++DECLARE_STAT("A3-RET", a32_retention);
+++DECLARE_STAT("A3-DWN", a32_off);
+++DECLARE_STAT("F1-WFI", ff1_wfi);
+++DECLARE_STAT("F1-RET", ff1_retention);
+++DECLARE_STAT("F1-DWN", ff1_off);
+++DECLARE_STAT("H0-WFI", hf0_wfi);
+++DECLARE_STAT("H0-RET", hf0_retention);
+++DECLARE_STAT("H0-DWN", hf0_off);
+++DECLARE_STAT("H1-WFI", hf1_wfi);
+++DECLARE_STAT("H1-RET", hf1_retention);
+++DECLARE_STAT("H1-DWN", hf1_off);
+++DECLARE_STAT("AC-MON", monitor_mode);
+++DECLARE_STAT("I2C0", i2c0);
+++DECLARE_STAT("I2C1", i2c1);
+++DECLARE_STAT("I2C2", i2c2);
+++DECLARE_STAT("I2C3", i2c3);
+++DECLARE_STAT("I2C4", i2c4);
+++DECLARE_STAT("SPI0", spi0);
+++DECLARE_STAT("SPI1", spi1);
+++DECLARE_STAT("I3C0", i3c0);
+++DECLARE_STAT("PDM", pdm);
+++DECLARE_STAT("PDM-SW", pdm_16khz);
+++DECLARE_STAT("TDM", tdm);
+++DECLARE_STAT("MIF_UP", mif_up);
+++DECLARE_STAT("SLC_UP", slc_up);
+++DECLARE_STAT("SLEEP", sleep);
+++DECLARE_STAT("SICD", sicd);
+++DECLARE_STAT("V_NOM", voltage_nominal);
+++DECLARE_STAT("V_UD", voltage_underdrive);
+++DECLARE_STAT("V_SUD", voltage_super_underdrive);
+++DECLARE_STAT("V_UUD", voltage_ultra_underdrive);
+++DECLARE_STAT("RING_W", ring_buffer_wakeup);
+++DECLARE_STAT("HOST_W", host_ipc_wakeup);
+++DECLARE_STAT("USF_W", usf_wakeup);
+++DECLARE_STAT("AUD_W", audio_wakeup);
+++DECLARE_STAT("LOG_W", logging_wakeup);
+++DECLARE_STAT("WORD_W", hotword_wakeup);
+++
+++static struct attribute *aoc_stats_attrs[] = {
+++	&dev_attr_a32_build_info.attr,
+++	&dev_attr_f1_build_info.attr,
+++	&dev_attr_hf_build_info.attr,
+++	&dev_attr_a32_wfi.attr,
+++	&dev_attr_a32_retention.attr,
+++	&dev_attr_a32_off.attr,
+++	&dev_attr_ff1_wfi.attr,
+++	&dev_attr_ff1_retention.attr,
+++	&dev_attr_ff1_off.attr,
+++	&dev_attr_hf0_wfi.attr,
+++	&dev_attr_hf0_retention.attr,
+++	&dev_attr_hf0_off.attr,
+++	&dev_attr_hf1_wfi.attr,
+++	&dev_attr_hf1_retention.attr,
+++	&dev_attr_hf1_off.attr,
+++	&dev_attr_monitor_mode.attr,
+++	&dev_attr_i2c0.attr,
+++	&dev_attr_i2c1.attr,
+++	&dev_attr_i2c2.attr,
+++	&dev_attr_i2c3.attr,
+++	&dev_attr_i2c4.attr,
+++	&dev_attr_spi0.attr,
+++	&dev_attr_spi1.attr,
+++	&dev_attr_i3c0.attr,
+++	&dev_attr_pdm.attr,
+++	&dev_attr_pdm_16khz.attr,
+++	&dev_attr_tdm.attr,
+++	&dev_attr_mif_up.attr,
+++	&dev_attr_slc_up.attr,
+++	&dev_attr_sleep.attr,
+++	&dev_attr_sicd.attr,
+++	&dev_attr_voltage_nominal.attr,
+++	&dev_attr_voltage_underdrive.attr,
+++	&dev_attr_voltage_super_underdrive.attr,
+++	&dev_attr_voltage_ultra_underdrive.attr,
+++	&dev_attr_ring_buffer_wakeup.attr,
+++	&dev_attr_host_ipc_wakeup.attr,
+++	&dev_attr_usf_wakeup.attr,
+++	&dev_attr_audio_wakeup.attr,
+++	&dev_attr_logging_wakeup.attr,
+++	&dev_attr_hotword_wakeup.attr,
+++	&dev_attr_memory_exception.attr,
+++	&dev_attr_memory_votes_a32.attr,
+++	&dev_attr_memory_votes_ff1.attr,
+++	NULL
+++};
+++
+++ATTRIBUTE_GROUPS(aoc_stats);
+++
+++static struct attribute *aoc_control_attrs[] = {
+++	&dev_attr_udfps_set_clock_source.attr,
+++	&dev_attr_udfps_get_osc_freq.attr,
+++	&dev_attr_udfps_get_disp_freq.attr,
+++	NULL
+++};
+++
+++ATTRIBUTE_GROUPS(aoc_control);
+++
+++static int aoc_control_map_handler(u32 handle, phys_addr_t p, size_t size,
+++				    bool mapped, void *ctx)
+++{
+++	struct device *dev = ctx;
+++	struct stats_prvdata *prvdata = dev_get_drvdata(dev);
+++	struct CMD_MEM_MAP_REGION mem_map_region = { 0 };
+++	int ret;
+++
+++	AocCmdHdrSet(&mem_map_region.parent.parent, CMD_MEM_MAP_REGION_ID,
+++		     sizeof(mem_map_region));
+++
+++	mem_map_region.handle = handle;
+++	mem_map_region.base = (u32)p;
+++	mem_map_region.size = size;
+++	mem_map_region.mapped = mapped;
+++
+++	ret = read_attribute(prvdata, &mem_map_region, sizeof(mem_map_region),
+++			     &mem_map_region, sizeof(mem_map_region));
+++
+++	if (ret < 0)
+++		pr_notice("CMD_MEM_MAP_REGION_ID returned %d\n", ret);
+++
+++	return ret;
+++}
+++
+++static void discovery_workitem(struct work_struct *work)
+++{
+++	struct stats_prvdata *prvdata =
+++		container_of(work, struct stats_prvdata, discovery_work);
+++	struct CMD_SYS_STATS_TOT cmd_total;
+++	struct device *dev = &prvdata->service->dev;
+++	struct aoc_stat *stats;
+++	int i, ret;
+++
+++	dev_dbg(dev, "started the discovery thread\n");
+++
+++	AocCmdHdrSet(&cmd_total.parent.parent, CMD_SYS_STATS_TOT_ID,
+++		     sizeof(cmd_total));
+++
+++	ret = read_attribute(prvdata, &cmd_total, sizeof(cmd_total), &cmd_total,
+++			     sizeof(cmd_total));
+++
+++	if (ret < sizeof(cmd_total)) {
+++		dev_err(dev, "failed to read the number of statistics: %d\n", ret);
+++		goto out;
+++	}
+++
+++	if (cmd_total.tot > 256 || cmd_total.tot < 0) {
+++		dev_err(dev, "invalid number of statistics %d\n",
+++			cmd_total.tot);
+++		goto out;
+++	}
+++
+++	stats = devm_kcalloc(dev, cmd_total.tot, sizeof(struct aoc_stat),
+++			     GFP_KERNEL | __GFP_ZERO);
+++	if (!stats)
+++		goto out;
+++
+++	prvdata->total_stats = cmd_total.tot;
+++	dev_dbg(dev, "Returned %d, %d stats", ret, prvdata->total_stats);
+++
+++	for (i = 0; i < prvdata->total_stats; i++) {
+++		struct CMD_SYS_STATS_INFO_GET cmd_info;
+++
+++		memset(&cmd_info, 0, sizeof(cmd_info));
+++		AocCmdHdrSet(&cmd_info.parent.parent, CMD_SYS_STATS_INFO_GET_ID,
+++			     sizeof(cmd_info));
+++		cmd_info.index = i;
+++
+++		ret = read_attribute(prvdata, &cmd_info, sizeof(cmd_info),
+++				     &cmd_info, sizeof(cmd_info));
+++		if (ret == sizeof(cmd_info)) {
+++			stats[i].type = cmd_info.info.type;
+++			memcpy(stats[i].name, cmd_info.info.name,
+++			       STATS_ENTRY_LEN);
+++			dev_dbg(dev, "stat %d name %s type %d\n", i,
+++				stats[i].name, stats[i].type);
+++		} else {
+++			dev_err(dev, "failed to read stat %d info: %d\n", i,
+++				ret);
+++		}
+++	}
+++
+++	prvdata->discovered_stats = stats;
+++	ret = device_add_groups(&prvdata->service->dev, aoc_stats_groups);
+++
+++	aoc_set_map_handler(prvdata->service, aoc_control_map_handler, dev);
+++out:
+++	return;
+++}
+++
+++static int aoc_control_probe(struct aoc_service_dev *sd)
+++{
+++	struct device *dev = &sd->dev;
+++	struct stats_prvdata *prvdata;
+++	int ret;
+++
+++	pr_debug("probe service with name %s\n", dev_name(dev));
+++
+++	prvdata = devm_kzalloc(dev, sizeof(*prvdata), GFP_KERNEL);
+++	prvdata->service = sd;
+++	prvdata->service_timeout = msecs_to_jiffies(STAT_READ_TIMEOUT);
+++	mutex_init(&prvdata->lock);
+++	prvdata->memory_vote_core_id = 1;
+++
+++	notify_on_state_transition = of_property_read_bool(dev->parent->of_node,
+++							"notify-on-state-transition");
+++
+++	INIT_WORK(&prvdata->discovery_work, discovery_workitem);
+++	dev_set_drvdata(dev, prvdata);
+++
+++	ret = device_add_groups(dev, aoc_control_groups);
+++	if (ret)
+++		dev_err(dev, "Failed to add device groups\n");
+++
+++	schedule_work(&prvdata->discovery_work);
+++
+++	return 0;
+++}
+++
+++static int aoc_control_remove(struct aoc_service_dev *sd)
+++{
+++	struct device *dev = &sd->dev;
+++	struct stats_prvdata *prvdata = dev_get_drvdata(dev);
+++
+++	pr_debug("remove service with name %s\n", dev_name(dev));
+++
+++	cancel_work_sync(&prvdata->discovery_work);
+++
+++	device_remove_groups(dev, aoc_stats_groups);
+++	device_remove_groups(dev, aoc_control_groups);
+++
+++	aoc_remove_map_handler(prvdata->service);
+++
+++	return 0;
+++}
+++
+++static struct aoc_driver aoc_control_driver = {
+++	.drv = {
+++			.name = AOC_CONTROL_NAME,
+++			.pm = &aoc_control_pm_ops,
+++		},
+++	.service_names = service_names,
+++	.probe = aoc_control_probe,
+++	.remove = aoc_control_remove,
+++};
+++
+++module_aoc_driver(aoc_control_driver);
+++
+++MODULE_LICENSE("GPL v2");
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 84208b5d7c..aa84ea651b 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=220
++pkgrel=221
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -149,6 +149,7 @@ source="
+ 	0111-dts-gs101-acpm-dump-dss-kopf-reserviert.patch
+ 	0112-pmdomain-gs101-eh-domaene.patch
+ 	0113-dts-gs101-aoc-sensor-versorgung.patch
++	0114-aoc-kanal-zeichen-steuertreiber.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -310,6 +311,7 @@ c58215ab2e2caea5fd887e8c6f9275c659c7c3532cb3d68f46f835f660f09e314c501ddca49a3e1e
+ 9cc5048512543235ee68c9af7b2cb97d6a0164cd1a273c28de09f85f6b31b57d7346f56e5587a18a706bba567046eeca098ffb95d0a9749a792bb32132cf0033  0111-dts-gs101-acpm-dump-dss-kopf-reserviert.patch
+ 511b2c814240ddbf5ea1be58dbe34fb6ef8e2ca4ba0d2d61a4e96328cfc2479630e82e4599d4c8bdfab34507071a7c5f6913745161e698750c130b39f3861f63  0112-pmdomain-gs101-eh-domaene.patch
+ 0a27be3df8112ba6f4d958e25b0ffe5ce4c8395d64776a0fff613ab5786550715cf538a237db03ef550636ba098bc26ebd1543f4185dab46d877ee21837aeb3b  0113-dts-gs101-aoc-sensor-versorgung.patch
++70007f34094cea05fba3dfb46e2f4cbb59e2fefe83cc8e189719cefe15dfe7120f38ed0db17b45b218a87b021fd41bc8114db5e627e0ab786f267e60966c880e  0114-aoc-kanal-zeichen-steuertreiber.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

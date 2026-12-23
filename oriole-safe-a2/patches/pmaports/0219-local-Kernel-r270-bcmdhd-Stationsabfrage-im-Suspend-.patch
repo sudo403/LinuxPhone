@@ -1,0 +1,229 @@
+From 9f821e6195cecee74b38cb36f5c64cc91125b171 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 00:00:00 +0000
+Subject: [PATCH 219/262] =?UTF-8?q?local:=20Kernel=20r270=20(bcmdhd:=20Sta?=
+ =?UTF-8?q?tionsabfrage=20im=20Suspend-Modus=20ohne=20Busweckung)=20?=
+ =?UTF-8?q?=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ .../bcmdhd-oriole.diff                        | 143 +++++++++++++++++-
+ 2 files changed, 140 insertions(+), 7 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index b53fe46d74..8a2578fe2b 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=269
++pkgrel=270
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -395,5 +395,5 @@ c0175bffdc619c25598fbcd1ec25d2fa8ac182786bab4ae26469b69f20f15d7cc9f993ff4ba26ec4
+ f74006a05d4fd26803b5306fa3fe4d8c28e761b7a51514ebe1dc30cdf8a5541b78e6fcb31ae90b59967f67be71a24d691c3bc2c7c03d2fb62768fbaac121269d  0154-gs101-drm-ulps-folgen-probe.patch
+ f3b2328b4cf9f8aa4de5e12a147b4b49eba001e9d9a97bda25af82d69b500aec6c079da9832b1926c19b6bfa1d74c7f479946c1b2fe07b1c09251b65c9ee2612  0155-gs101-befunde-durchsicht.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+-e2dce1f43e7f81e80c618ac6bf5ec8efd269acdd87efaea4ed3d889e0f4e9243d80ebcb58603d72e47bb646d39fa15d0d2f642a460725d79c0d6302752fae8fa  bcmdhd-oriole.diff
++bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff b/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
+index 74357eea77..3f90d235cd 100644
+--- a/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
++++ b/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
+@@ -391,7 +391,7 @@ index 0000000..80bf274
+ +
+ +#endif /* _PMOS_COMPAT_H_ */
+ diff --git a/wl_cfg80211.c b/wl_cfg80211.c
+-index f8971bc..2932275 100644
++index f8971bc..949a922 100644
+ --- a/wl_cfg80211.c
+ +++ b/wl_cfg80211.c
+ @@ -1321,8 +1321,11 @@ static const u32 __wl_cipher_suites[] = {
+@@ -406,7 +406,124 @@ index f8971bc..2932275 100644
+  #endif /* WL_GCMP */
+  };
+  
+-@@ -10550,7 +10553,9 @@ wl_cfg80211_mgmt_tx(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
++@@ -8454,6 +8457,71 @@ fail:
++ }
++ 
++ #undef IF_COUNTERS_PARAM_CONTAINER_LEN_MAX
+++
+++/*
+++ * Pixel 6 (S.2.3, lokal): NetworkManager fragt die verbundene Station alle
+++ * 6 s ab (periodic_update, nl80211 GET/DUMP_STATION). Jede Abfrage weckt über
+++ * dhd_wl_ioctl den PCIe-Bus und sperrt so den Systemleerlauf SICD. Android
+++ * stellt RSSI-Abfragen bei Display aus ein (ClientModeImpl.handleScreenStateChanged
+++ * → enableRssiPolling(false)); NetworkManager hat dafür keine Einstellung.
+++ * Gleiche Wirkung hier: Solange der Suspend-Modus gilt (SETSUSPENDMODE 1, setzt
+++ * oriole-einschlafen bei Display aus; dhd->early_suspended), beantwortet der
+++ * Treiber Abfragen für die zuletzt abgefragte verbundene Station aus dieser
+++ * letzten Antwort, ohne den Bus zu wecken. Bewusste Abweichung (Ort: Treiber
+++ * statt Abfrager). Kopiert werden nur die Skalarfelder, die get_station füllt.
+++ */
+++static void
+++wl_sta_cache_copy(struct station_info *dst, const struct station_info *src)
+++{
+++	dst->filled = src->filled;
+++	dst->connected_time = src->connected_time;
+++	dst->inactive_time = src->inactive_time;
+++	dst->rx_bytes = src->rx_bytes;
+++	dst->tx_bytes = src->tx_bytes;
+++	dst->signal = src->signal;
+++	dst->chains = src->chains;
+++	(void)memcpy_s(dst->chain_signal, sizeof(dst->chain_signal),
+++		src->chain_signal, sizeof(src->chain_signal));
+++	dst->txrate = src->txrate;
+++	dst->rxrate = src->rxrate;
+++	dst->rx_packets = src->rx_packets;
+++	dst->tx_packets = src->tx_packets;
+++	dst->tx_retries = src->tx_retries;
+++	dst->tx_failed = src->tx_failed;
+++	dst->rx_dropped_misc = src->rx_dropped_misc;
+++}
+++
+++static bool
+++wl_sta_cache_usable(struct bcm_cfg80211 *cfg, struct net_device *dev)
+++{
+++	dhd_pub_t *dhd = (dhd_pub_t *)(cfg->pub);
+++
+++	return dhd && dhd->early_suspended && cfg->sta_cache_valid &&
+++		cfg->sta_cache_dev == dev && wl_get_drv_status(cfg, CONNECTED, dev);
+++}
+++
+++static bool
+++wl_sta_cache_hit(struct bcm_cfg80211 *cfg, struct net_device *dev, const u8 *mac,
+++	struct station_info *sinfo)
+++{
+++	if (!wl_sta_cache_usable(cfg, dev) ||
+++	    memcmp(mac, cfg->sta_cache_mac, ETHER_ADDR_LEN) != 0)
+++		return FALSE;
+++	wl_sta_cache_copy(sinfo, &cfg->sta_cache);
+++	return TRUE;
+++}
+++
+++static void
+++wl_sta_cache_store(struct bcm_cfg80211 *cfg, struct net_device *dev, const u8 *mac,
+++	const struct station_info *sinfo)
+++{
+++	bzero(&cfg->sta_cache, sizeof(cfg->sta_cache));
+++	wl_sta_cache_copy(&cfg->sta_cache, sinfo);
+++	(void)memcpy_s(cfg->sta_cache_mac, ETHER_ADDR_LEN, mac, ETHER_ADDR_LEN);
+++	cfg->sta_cache_dev = dev;
+++	cfg->sta_cache_valid = TRUE;
+++}
+++
++ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 16, 0))
++ static s32
++ wl_cfg80211_get_station(struct wiphy *wiphy, struct wireless_dev *wdev,
++@@ -8485,6 +8553,7 @@ wl_cfg80211_get_station(struct wiphy *wiphy, struct net_device *dev,
++ 	wl_rate_info_t *rates = NULL;
++ #endif /* WL_RATE_INFO */
++ 	u8 *curmacp = NULL;
+++	bool sta_cache_ok = FALSE;	/* Pixel 6 (S.2.3) */
++ 
++ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 0, 0)) || defined(WL_COMPAT_WIRELESS)
++ 	s8 eabuf[ETHER_ADDR_STR_LEN];
++@@ -8498,6 +8567,9 @@ wl_cfg80211_get_station(struct wiphy *wiphy, struct net_device *dev,
++ 	s32 ifidx = DHD_BAD_IF;
++ 
++ 	RETURN_EIO_IF_NOT_UP(cfg);
+++	/* Pixel 6 (S.2.3): Display aus – letzte Antwort, Bus nicht wecken */
+++	if (wl_sta_cache_hit(cfg, dev, mac, sinfo))
+++		return 0;
++ 
++ 	if (cfg80211_to_wl_iftype(dev->ieee80211_ptr->iftype, &wl_iftype, &wl_mode) < 0) {
++ 		return -EINVAL;
++@@ -8751,6 +8823,7 @@ wl_cfg80211_get_station(struct wiphy *wiphy, struct net_device *dev,
++ 					STA_INFO_BIT(INFO_RX_DROP_MISC) |
++ 					STA_INFO_BIT(INFO_TX_PACKETS) |
++ 					STA_INFO_BIT(INFO_TX_FAILED));
+++			sta_cache_ok = (err == 0);	/* Pixel 6 (S.2.3): vollständige Antwort */
++ get_station_err:
++ 			if (err && (err != -ENODATA)) {
++ 				/* Disconnect due to zero BSSID or error to get RSSI */
++@@ -8813,6 +8886,8 @@ get_station_err:
++ 			WL_ERR(("Invalid device mode %d\n", wl_get_mode_by_netdev(cfg, dev)));
++ 	}
++ error:
+++	if (sta_cache_ok && !err && wl_iftype == WL_IF_TYPE_STA)
+++		wl_sta_cache_store(cfg, dev, mac, sinfo);	/* Pixel 6 (S.2.3) */
++ 	if (buf) {
++ 		MFREE(cfg->osh, buf, WLC_IOCTL_MEDLEN);
++ 	}
++@@ -8836,7 +8911,8 @@ wl_cfg80211_dump_station(struct wiphy *wiphy, struct wireless_dev *wdev,
++ 
++ 	WL_DBG(("%s: enter, idx=%d\n", __FUNCTION__, idx));
++ 
++-	if (idx == 0) {
+++	/* Pixel 6 (S.2.3): Display aus – Liste der letzten Abfrage, Bus nicht wecken */
+++	if (idx == 0 && !wl_sta_cache_usable(cfg, ndev)) {
++ 		assoc_maclist->count = MAX_NUM_OF_ASSOCIATED_DEV;
++ 		err = wldev_ioctl_get(ndev, WLC_GET_ASSOCLIST,
++ 			assoc_maclist, sizeof(cfg->assoclist));
++@@ -10550,7 +10626,9 @@ wl_cfg80211_mgmt_tx(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
+  	struct net_device *dev = NULL;
+  	s32 err = BCME_OK;
+  	s32 bssidx = 0;
+@@ -416,7 +533,7 @@ index f8971bc..2932275 100644
+  	bool ack = false;
+  	s8 eabuf[ETHER_ADDR_STR_LEN];
+  
+-@@ -10598,11 +10603,15 @@ wl_cfg80211_mgmt_tx(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
++@@ -10598,11 +10676,15 @@ wl_cfg80211_mgmt_tx(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
+  			return -EFAULT;
+  		}
+  	}
+@@ -432,7 +549,7 @@ index f8971bc..2932275 100644
+  	mgmt = (const struct ieee80211_mgmt *)buf;
+  	if (ieee80211_is_mgmt(mgmt->frame_control)) {
+  		if (ieee80211_is_probe_resp(mgmt->frame_control)) {
+-@@ -10742,6 +10751,16 @@ exit:
++@@ -10742,6 +10824,16 @@ exit:
+  	return err;
+  }
+  
+@@ -449,7 +566,7 @@ index f8971bc..2932275 100644
+  #if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0))
+  static void
+  wl_cfg80211_mgmt_frame_register(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
+-@@ -11439,9 +11458,17 @@ static struct cfg80211_ops wl_cfg80211_ops = {
++@@ -11439,9 +11531,17 @@ static struct cfg80211_ops wl_cfg80211_ops = {
+  	.set_pmksa = wl_cfg80211_set_pmksa,
+  	.del_pmksa = wl_cfg80211_del_pmksa,
+  	.flush_pmksa = wl_cfg80211_flush_pmksa,
+@@ -467,6 +584,22 @@ index f8971bc..2932275 100644
+  #if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0))
+  	.mgmt_frame_register = wl_cfg80211_mgmt_frame_register,
+  #endif /* LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0) */
++diff --git a/wl_cfg80211.h b/wl_cfg80211.h
++index d3a7578..a97ef3e 100644
++--- a/wl_cfg80211.h
+++++ b/wl_cfg80211.h
++@@ -2190,6 +2190,11 @@ struct bcm_cfg80211 {
++ 	wl_ctx_tsinfo_t tsinfo;
++ 	struct wl_pmk_list *spmk_info_list;	/* single pmk info list */
++ 	struct bcm_assoclist assoclist;
+++	/* Pixel 6 (S.2.3): letzte Stationsabfrage für den Suspend-Modus (wl_sta_cache_*) */
+++	struct net_device *sta_cache_dev;
+++	u8 sta_cache_mac[ETH_ALEN];
+++	bool sta_cache_valid;
+++	struct station_info sta_cache;
++ 	chanspec_t acs_chspec;	/* Selected chanspec in case of ACS */
++ 	u32 join_iovar_ver;
++ 	struct delayed_work ap_work;     /* AP linkup timeout handler */
+ diff --git a/wl_cfgscan.c b/wl_cfgscan.c
+ index 7270715..a7976f7 100644
+ --- a/wl_cfgscan.c
+-- 
+2.56.1
+

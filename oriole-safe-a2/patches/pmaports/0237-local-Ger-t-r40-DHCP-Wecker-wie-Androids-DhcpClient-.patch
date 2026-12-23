@@ -1,0 +1,127 @@
+From 2c51bf64a487a08362df0838df5258f3c326ad3d Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 00:00:00 +0000
+Subject: [PATCH 237/262] =?UTF-8?q?local:=20Ger=C3=A4t=20r40=20(DHCP-Wecke?=
+ =?UTF-8?q?r=20wie=20Androids=20DhcpClient:=201/2,=207/8,=20Ablauf)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Vor jedem Schlaf ein CLOCK_BOOTTIME_ALARM-Wecker auf den nächsten Lease-
+Zeitpunkt; NetworkManager rechnet mit CLOCK_BOOTTIME, weckt aber nicht.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ device/testing/device-google-oriole/APKBUILD  |  4 +-
+ .../testing/device-google-oriole/einschlafen  | 50 ++++++++++++++++++-
+ 2 files changed, 51 insertions(+), 3 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 7aae7a204e..a92d9f7031 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=39
++pkgrel=40
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -121,7 +121,7 @@ a131db05ae5d65f9cd68dcb4d809136a9af62fb5634dd936547f50ef324495aa8a5811652ef5775d
+ 548c40253bcdf738ce47463ccbcab2d315e8f4f15e21422609f218caa9303e4809985c4aa0aa65619db51ddfe6296ddae48746cbbeb6112e060dbbd77a186585  oriole-s2idle.sleep
+ 72896263a087cbdd940b552628ac21df87419261fec61be847bc08d78a063db74dbdf57a957446a5643e3c5a4c1047c0ed7ad9f4fa1fbb92a9f86eae20af222d  oriole-s2idle.conf
+ 92ba55bcbc394f5a2de166849a791df26fb02c7f9fee49c7ae44be9e9b1a4155ff892674f71daf24a438e72478cd6725006b405c6861a50d8f24da24e9cc2d23  wlan-schlafmodus
+-528145f44356d8908f6c01bef523856fba077e33e170dc2b27719a1413177e6ca02e06a4961c6cbe6c9c3a8003224f4af788f4f2f93326100cfd2fcc64d14c3e  einschlafen
++b8bd61ca1bc2ad2226b84abda22ad1d5200a6bd566a7c293a1cb1727762d8c18db201af3daf08da6253b27742934de7b9a6af1910bed311195bc36631fe4518b  einschlafen
+ 8119d55475330c9c1685cca4d57b8cb89e1be2f3ab2a4a36f2fab9f48d2622d368f2d8c1fc0b3d897b95495989696fc27889eb5b7c7bcff3eddcb19afbe30c38  oriole-einschlafen.service
+ e0dd4bb2afa043d6695e19cc14dac3b7288675872284aa444ecce87e81c63098f98bc3468b811172e0a86cae70fe9535ce07ef98b2299e93f9a4d9fc5e0f73d7  oriole-mark-boot-successful
+ b202857bc330e79f45e80ec06f4c3779369e2bcb58061c8e2452a457a6179afffab2f1ff3107603c803ec9f1e90332260f3db03f0ddee2b69ce01a4a1092d90d  oriole-mark-boot-successful.service
+diff --git a/device/testing/device-google-oriole/einschlafen b/device/testing/device-google-oriole/einschlafen
+index 94253ab9d0..dc56a7c738 100644
+--- a/device/testing/device-google-oriole/einschlafen
++++ b/device/testing/device-google-oriole/einschlafen
+@@ -21,6 +21,14 @@
+ # Einstellungen in /etc/oriole-s2idle.conf (0 = aus), Notschalter:
+ #   systemctl mask --now oriole-einschlafen.service
+ #
++# DHCP-Lease (Gerät r40) wie Androids DhcpClient.scheduleLeaseTimers: Wecker zum Erneuern
++# bei 1/2, zum Rebind bei 7/8 und zum Ende der Lease (WakeupMessage = AlarmManager
++# ELAPSED_REALTIME_WAKEUP). NetworkManager rechnet mit CLOCK_BOOTTIME, weckt aber nicht;
++# im deep lief die Lease ab (3 h), nach dem Aufwachen begann DHCP neu, die Adresse konnte
++# wechseln. Vor jedem Schlaf stellt der Dienst einen CLOCK_BOOTTIME_ALARM-Wecker auf den
++# nächsten dieser Zeitpunkte; nach dem Wecken ist NMs Zeitgeber abgelaufen, NM erneuert,
++# und die WLAN-Pakete halten das Handy so lange wach (Aktivitätsprüfung).
++#
+ # Außerdem (S.2.3, Gerät r35) wie Androids ClientModeImpl.handleScreenStateChanged:
+ # WLAN-Suspend-Modus des Treibers (SETSUSPENDMODE: Paketfilter, DTIM-Sparen,
+ # ARP-Offload) folgt dem Display – an, solange das Display aus ist, auch zwischen
+@@ -43,6 +51,7 @@ SCHLAFMODUS = '/usr/lib/oriole/wlan-schlafmodus'
+ SIOCGIFADDR = 0x8915
+ AUFGEWACHT = '/run/oriole-aufgewacht'
+ TAKT = 2
++CLOCK_BOOTTIME_ALARM = 9	# linux/time.h; Wecker, der das System aus dem Schlaf holt
+ ANLAUF = 120		# s nach dem Start: nie (Phosh startet, Display-Zustand unklar)
+ # Gerät r39: nach einer angenommenen Schlafanforderung so lange keine neue, bis der
+ # Schlaf-Hook läuft oder aufgewacht wurde. logind wartet vorher auf Verzögerungssperren
+@@ -160,6 +169,43 @@ def wlan_schlafmodus(soll, ist):
+ 	return soll
+ 
+ 
++_dhcp_wecker = None
++
++
++def dhcp_weckzeit():
++	# Sekunden bis zum nächsten Lease-Zeitpunkt wie Androids DhcpClient (1/2, 7/8, Ende),
++	# None ohne Lease oder wenn alle vorbei sind
++	r = subprocess.run(['nmcli', '-t', '-f', 'DHCP4', 'device', 'show', 'wlan0'],
++			   capture_output=True, text=True)
++	werte = {}
++	for zeile in r.stdout.splitlines():
++		schluessel, _, wert = zeile.partition(':')[2].partition(' = ')
++		werte[schluessel.strip()] = wert.strip()
++	try:
++		dauer, ende = int(werte['dhcp_lease_time']), int(werte['expiry'])
++	except (KeyError, ValueError):
++		return None
++	jetzt = time.time()
++	for zeitpunkt in (ende - dauer / 2, ende - dauer / 8, ende):
++		if zeitpunkt > jetzt + 10:
++			return zeitpunkt - jetzt
++	return None
++
++
++def dhcp_wecker_stellen():
++	# vor jedem Schlaf neu: ohne WLAN-Verbindung aus; liefert die Sekunden (None = aus)
++	global _dhcp_wecker
++	sekunden = dhcp_weckzeit() if wlan_verbunden() else None
++	try:
++		if _dhcp_wecker is None:
++			_dhcp_wecker = os.timerfd_create(CLOCK_BOOTTIME_ALARM, flags=os.TFD_CLOEXEC)
++		os.timerfd_settime(_dhcp_wecker, initial=sekunden or 0)
++	except OSError as fehler:
++		print(f'DHCP-Wecker nicht gestellt: {fehler}', flush=True)
++		return None
++	return sekunden
++
++
+ def bus(*argumente):
+ 	r = subprocess.run(['busctl', '--json=short', *argumente], capture_output=True, text=True)
+ 	return json.loads(r.stdout)['data'] if r.returncode == 0 else None
+@@ -285,8 +331,10 @@ def main():
+ 				gemeldet = hemmer
+ 			continue
+ 		gemeldet = None
++		wecker = dhcp_wecker_stellen()
+ 		print(f'schlafe ein (Display seit {jetzt - aus_seit:.0f} s aus, im letzten Takt Kern '
+-		      f'höchstens {kern} %, WLAN-Pakete {pakete})', flush=True)
++		      f'höchstens {kern} %, WLAN-Pakete {pakete}'
++		      + (f', DHCP-Wecker in {wecker / 60:.0f} min' if wecker else '') + ')', flush=True)
+ 		r = subprocess.run(['systemctl', 'suspend'], capture_output=True, text=True)
+ 		# Bis der Schlaf beginnt, vergehen einige Sekunden (Verzögerungssperren); bis dahin
+ 		# keine neue Anforderung. Danach erkennt die Wachmarke das Aufwachen (auch nach
+-- 
+2.56.1
+

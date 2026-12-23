@@ -1,0 +1,150 @@
+From b85528abd05fb9753f6e0107eb2adff150492473 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 11 Nov 2026 00:00:00 +0000
+Subject: [PATCH 145/262] =?UTF-8?q?local:=20Kernel=20r180=20(DT:=20CS35L41?=
+ =?UTF-8?q?-Interrupt-Ausgang=20GPIO2=20in=20Mainline-Schreibweise,=20akti?=
+ =?UTF-8?q?v=20High)=20=E2=80=93=20IRQ-Dauerfeuer=20und=20cs35l41=5Firq-Me?=
+ =?UTF-8?q?ldungsflut=20weg=20(E.2)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0089-dts-oriole-cs35l41-gpio2-irq.patch   | 93 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 96 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0089-dts-oriole-cs35l41-gpio2-irq.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0089-dts-oriole-cs35l41-gpio2-irq.patch b/device/testing/linux-postmarketos-gs101/0089-dts-oriole-cs35l41-gpio2-irq.patch
+new file mode 100644
+index 0000000000..27e61facc4
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0089-dts-oriole-cs35l41-gpio2-irq.patch
+@@ -0,0 +1,93 @@
++From 6bb1392ee19ca8bd813cdb564e5f30cfbf998fbd Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Wed, 11 Nov 2026 13:28:55 +0100
++Subject: [PATCH] arm64: dts: oriole: CS35L41-Interrupt-Ausgang (GPIO2) in
++ Mainline-Schreibweise, aktiv High (E.2)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Die Audio-DT hatte Androids Unterknoten cirrus,gpio-config2 übernommen
++(gpio-src-select 0x5, gpio-output-enable). Der Mainline-Treiber liest
++cirrus,gpio2-src-select und cirrus,gpio2-output-enable; GPIO2 blieb dadurch
++Eingang, die Interrupt-Leitung hing in der Luft und las dauerhaft aktiv
++(Pegel Low eingetragen). Folge: ~550 Interrupts/s je Verstärker ohne
++anstehendes Statusbit, beim Probe die Flut "pm_runtime_resume_and_get failed
++in cs35l41_irq: -13", die Verstärker schliefen nie ein, und nach 200000
++Fehlauslösungen schaltete der Kernel beide Interrupts ab ("nobody cared").
++
++Wert 5 = Push-Pull, aktiv High (wie Googles Treiber ihn auswertet), daher
++auch der Interrupt-Typ LEVEL_HIGH.
++
++Lokal für das Pixel 6, nicht für upstream.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../dts/exynos/google/gs101-oriole-audio.dtsi | 30 ++++++++++++-------
++ 1 file changed, 20 insertions(+), 10 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-audio.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-audio.dtsi
++index 23e1f3a55..60e888f12 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-audio.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-audio.dtsi
++@@ -954,7 +954,7 @@ cs35l41_l: cs35l41@0 {
++ 		reg = <0>;
++ 		spi-max-frequency = <25000000>;
++ 		interrupt-parent = <&gpa6>;
++-		interrupts = <3 IRQ_TYPE_LEVEL_LOW>;
+++		interrupts = <3 IRQ_TYPE_LEVEL_HIGH>;
++ 		reset-gpios = <&gpp16 3 0>;
++ 		VA-supply = <&s2mpg11_bucka>;
++ 		VP-supply = <&V_SYS_dummy>;
++@@ -962,10 +962,15 @@ cs35l41_l: cs35l41@0 {
++ 		cirrus,boost-ind-nanohenry = <1000>;
++ 		cirrus,boost-cap-microfarad = <30>;
++ 		cirrus,asp-sdout-hiz = <3>;
++-		cirrus,gpio-config2 {
++-			cirrus,gpio-src-select = <0x5>;
++-			cirrus,gpio-output-enable;
++-		};
+++		/*
+++		 * GPIO2 = Interrupt-Ausgang, Push-Pull, aktiv High (Android:
+++		 * Unterknoten cirrus,gpio-config2 mit gpio-src-select 0x5 und
+++		 * gpio-output-enable; Mainline liest die flachen Eigenschaften).
+++		 * Ohne sie bleibt GPIO2 Eingang, die Leitung hängt in der Luft
+++		 * und der Pegel-Interrupt feuert dauernd.
+++		 */
+++		cirrus,gpio2-src-select = <5>;
+++		cirrus,gpio2-output-enable;
++ 	};
++ 
++ 	cs35l41_r: cs35l41@1 {
++@@ -974,7 +979,7 @@ cs35l41_r: cs35l41@1 {
++ 		reg = <1>;
++ 		spi-max-frequency = <25000000>;
++ 		interrupt-parent = <&gpa9>;
++-		interrupts = <6 IRQ_TYPE_LEVEL_LOW>;
+++		interrupts = <6 IRQ_TYPE_LEVEL_HIGH>;
++ 		reset-gpios = <&gpp23 7 0>;
++ 		VA-supply = <&s2mpg11_bucka>;
++ 		VP-supply = <&V_SYS_dummy>;
++@@ -983,9 +988,14 @@ cs35l41_r: cs35l41@1 {
++ 		cirrus,boost-cap-microfarad = <30>;
++ 		cirrus,asp-sdout-hiz = <3>;
++ 		cirrus,right-channel-amp;
++-		cirrus,gpio-config2 {
++-			cirrus,gpio-src-select = <0x5>;
++-			cirrus,gpio-output-enable;
++-		};
+++		/*
+++		 * GPIO2 = Interrupt-Ausgang, Push-Pull, aktiv High (Android:
+++		 * Unterknoten cirrus,gpio-config2 mit gpio-src-select 0x5 und
+++		 * gpio-output-enable; Mainline liest die flachen Eigenschaften).
+++		 * Ohne sie bleibt GPIO2 Eingang, die Leitung hängt in der Luft
+++		 * und der Pegel-Interrupt feuert dauernd.
+++		 */
+++		cirrus,gpio2-src-select = <5>;
+++		cirrus,gpio2-output-enable;
++ 	};
++ };
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 93b88b7f8a..79d085bc37 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=179
++pkgrel=180
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -124,6 +124,7 @@ source="
+ 	0086-pmdomain-core-stay-off.patch
+ 	0087-ufs-exynos-gs101-peerdeviceid.patch
+ 	0088-pci-gs101-bus1-link-aus.patch
++	0089-dts-oriole-cs35l41-gpio2-irq.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -260,6 +261,7 @@ aa6afad2572f422e4d5ec5a236e242b219e2d31ca9a4a0f0de7234166847162f4526e20311e60675
+ 178cc08a7cb98199438aa2006d28c577d6ca7066572ef4d08f6faa86d9ca52210efc16f5097ffd82f84ef5403554a42be929faa4e38903180b724374211b3ee4  0086-pmdomain-core-stay-off.patch
+ 0d66947648138f666ca07c84347057f7123db1bc77d3f72ce241d7a81f58dbd6003425251a26ca4095092ff096d42f99219256dcd0b6b1848092845c5791edd6  0087-ufs-exynos-gs101-peerdeviceid.patch
+ 45a759bee2947246338a3b86c742ed8e9de1be70e53fc2800466b15b299679026350a682914828bacb1b9c8d7208e737f7b068dc6644924c3896b5d73312a9e5  0088-pci-gs101-bus1-link-aus.patch
++302c6255bfe1929a255486d18ec57e8610723ab6dd8f6ee78d5b88a63fd22c57bd4a80e056a9ca552e1c3580c44fbb6fea0a9705b0fdeb4bd6a65b1d7dab057e  0089-dts-oriole-cs35l41-gpio2-irq.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

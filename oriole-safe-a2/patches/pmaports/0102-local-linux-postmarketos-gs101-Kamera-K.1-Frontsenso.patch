@@ -1,0 +1,1116 @@
+From ed2bde495dc4a8735b56a7cf1840724ce8f9a5d3 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 19 Oct 2026 00:00:00 +0000
+Subject: [PATCH 102/262] local: linux-postmarketos-gs101: Kamera K.1
+ Frontsensor IMX355 (Patches 0022-0032), pkgrel 110
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Lebenszeichen-Versuch Sony IMX355 an hsi2c_2 + Kamera-PMIC SLG51000.
+Stand r110: imx355 probt vollstaendig (ldo1 avdd + ldo7 dvdd = Androids
+ldo_dummy + dovdd), SLG51000 per Kaltstart entlatcht und autogeladen
+(of_match), MCLK-Kette + Pad bestaetigt (24,576 MHz, gpp5-0 gemuxt) –
+Sensor gibt aber weiter -6 beim Chip-ID-Lesen. Naechster Verdacht:
+MCLK physisch / Sensor-Timing.
+---
+ .../0022-dts-gs101-camera-imx355.patch        | 127 ++++++++++++
+ .../0023-gpio-s2mpg11-camera-pmic.patch       | 191 ++++++++++++++++++
+ .../0024-imx355-24576-mclk.patch              |  66 ++++++
+ .../0025-slg51000-powerup-seq.patch           | 114 +++++++++++
+ .../0026-imx355-powerup-order.patch           |  66 ++++++
+ .../0027-imx355-mclk-pinctrl.patch            |  55 +++++
+ .../0028-imx355-mclk-hsi2c-mux.patch          |  47 +++++
+ .../0029-clk-gs101-cis-clk1-dftmux-on.patch   |  77 +++++++
+ .../0030-imx355-dvdd-ldo-dummy.patch          |  75 +++++++
+ .../0031-slg51000-autoload-of-match.patch     |  40 ++++
+ .../0032-imx355-dvdd-ldo7.patch               |  58 ++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  26 ++-
+ .../config-postmarketos-gs101.aarch64         |   6 +-
+ 13 files changed, 944 insertions(+), 4 deletions(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0022-dts-gs101-camera-imx355.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0023-gpio-s2mpg11-camera-pmic.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0024-imx355-24576-mclk.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0025-slg51000-powerup-seq.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0026-imx355-powerup-order.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0027-imx355-mclk-pinctrl.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0028-imx355-mclk-hsi2c-mux.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0029-clk-gs101-cis-clk1-dftmux-on.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0030-imx355-dvdd-ldo-dummy.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0031-slg51000-autoload-of-match.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0032-imx355-dvdd-ldo7.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0022-dts-gs101-camera-imx355.patch b/device/testing/linux-postmarketos-gs101/0022-dts-gs101-camera-imx355.patch
+new file mode 100644
+index 0000000000..2a8a4d1853
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0022-dts-gs101-camera-imx355.patch
+@@ -0,0 +1,127 @@
++From 669d8e1332e43d8f3e594f64436c0aeaa1a9710b Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 19 Oct 2026 19:34:55 +0200
++Subject: [PATCH] =?UTF-8?q?arm64:=20dts:=20gs101-oriole:=20Kamera=20K.1=20?=
++ =?UTF-8?q?=E2=80=93=20IMX355=20Frontsensor=20(Chip-ID)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Frontsensor Sony IMX355 an hsi2c_2 (0x1a) fuer Lebenszeichen-Test:
++MCLK CLK_GOUT_CMU_CIS_CLK1 (CMU_TOP, 24 MHz), Reset gpp4-2, avdd aus
++Kamera-PMIC SLG51000 (hsi2c_7 @0x75, mainline slg51000-regulator),
++dvdd/dovdd als Fixed-Platzhalter. usi2/usi7 auf I2C. Endpoint 4 Lanes
++360 MHz. Noch kein CSIS/Streaming (K.2). Lokal, nicht upstream.
++
++Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
++---
++ .../exynos/google/gs101-oriole-camera.dtsi    | 87 +++++++++++++++++++
++ .../boot/dts/exynos/google/gs101-oriole.dts   |  1 +
++ 2 files changed, 88 insertions(+)
++ create mode 100644 arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++new file mode 100644
++index 000000000..de1c89688
++--- /dev/null
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -0,0 +1,87 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * Kamera K.1 (lokal, postmarketOS): Frontsensor Sony IMX355 – Lebenszeichen.
+++ * Ziel: Mainline-imx355 probt und liest die Chip-ID (0x0355) ueber hsi2c_2.
+++ * Nur Energie + MCLK + I2C; CSIS/Streaming erst K.2.
+++ *
+++ * Annahmen (K.1, im Test zu bestaetigen):
+++ *  - dvdd/dovdd sind always-on System-Rails (Android verdrahtet nur ldo1 + Dummy)
+++ *    -> hier als regulator-fixed Platzhalter.
+++ *  - SLG51000-CS wird vom Bootloader/HW gehalten (Mainline hat keinen s2mpg11-gpio
+++ *    fuer die dlg,cs-Leitung) -> erst ohne cs-gpio versuchen.
+++ *  - 4 Lanes @24 MHz -> link-frequency 360 MHz (imx355 rechnet das aus ext_clk).
+++ */
+++
+++/ {
+++	cam_dvdd: regulator-cam-dvdd {
+++		compatible = "regulator-fixed";
+++		regulator-name = "cam_dvdd_1v2";
+++		regulator-min-microvolt = <1200000>;
+++		regulator-max-microvolt = <1200000>;
+++		regulator-always-on;
+++	};
+++
+++	cam_dovdd: regulator-cam-dovdd {
+++		compatible = "regulator-fixed";
+++		regulator-name = "cam_dovdd_1v8";
+++		regulator-min-microvolt = <1800000>;
+++		regulator-max-microvolt = <1800000>;
+++		regulator-always-on;
+++	};
+++};
+++
+++/* USI2 -> I2C fuer den Frontsensor */
+++&usi2 {
+++	samsung,mode = <USI_MODE_I2C>;
+++	status = "okay";
+++};
+++
+++/* USI7 -> I2C fuer den Kamera-PMIC */
+++&usi7 {
+++	samsung,mode = <USI_MODE_I2C>;
+++	status = "okay";
+++};
+++
+++&hsi2c_7 {
+++	clock-frequency = <370000>;
+++	status = "okay";
+++
+++	slg51000: pmic@75 {
+++		compatible = "dlg,slg51000";
+++		reg = <0x75>;
+++
+++		regulators {
+++			slg51000_ldo1: ldo1 {
+++				regulator-name = "cam_ldo1_2v8";
+++				regulator-min-microvolt = <2800000>;
+++				regulator-max-microvolt = <2900000>;
+++			};
+++		};
+++	};
+++};
+++
+++&hsi2c_2 {
+++	clock-frequency = <400000>;
+++	status = "okay";
+++
+++	imx355: sensor@1a {
+++		compatible = "sony,imx355";
+++		reg = <0x1a>;
+++		clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK1>;
+++		assigned-clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK1>;
+++		assigned-clock-rates = <24000000>;
+++		reset-gpios = <&gpp4 2 GPIO_ACTIVE_HIGH>;
+++		avdd-supply = <&slg51000_ldo1>;
+++		dvdd-supply = <&cam_dvdd>;
+++		dovdd-supply = <&cam_dovdd>;
+++		pinctrl-names = "default";
+++		pinctrl-0 = <&sensor_mclk2_fn>;
+++
+++		port {
+++			imx355_ep: endpoint {
+++				data-lanes = <1 2 3 4>;
+++				link-frequencies = /bits/ 64 <360000000>;
+++			};
+++		};
+++	};
+++};
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
++index 77f8883ad..5efa4390e 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
++@@ -99,3 +99,4 @@ panel@0 {
++ };
++ 
++ #include "gs101-oriole-audio.dtsi"
+++#include "gs101-oriole-camera.dtsi"
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0023-gpio-s2mpg11-camera-pmic.patch b/device/testing/linux-postmarketos-gs101/0023-gpio-s2mpg11-camera-pmic.patch
+new file mode 100644
+index 0000000000..5157653c89
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0023-gpio-s2mpg11-camera-pmic.patch
+@@ -0,0 +1,191 @@
++From 8eb664f6f42ec57ba4ebc2aaf8bce917623ecbd9 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 19 Oct 2026 20:12:19 +0200
++Subject: [PATCH] gpio: s2mpg11 + DT: Kamera-PMIC SLG51000 einschalten (K.1b)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Minimaler gpio-regmap-Treiber fuer die GPIOs des Sub-PMIC S2MPG11
++(GPIO_CTRL1/2/3 = input/output/output-enable, regmap_pmic ueber
++dev_get_drvdata(parent)). DT: Label s2mpg11 an pmic-2, GPIO-Kindknoten
++s2mpg11_gpio, und dlg,cs-gpios = <&s2mpg11_gpio 0> am SLG51000 – ohne diese
++bleibt der Kamera-PMIC stromlos (I2C -110). Config GPIO_S2MPG11. Lokal.
++
++Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
++---
++ .../exynos/google/gs101-oriole-camera.dtsi    | 36 +++++++++++
++ .../dts/exynos/google/gs101-pixel-common.dtsi |  2 +-
++ drivers/gpio/Kconfig                          |  9 +++
++ drivers/gpio/Makefile                         |  1 +
++ drivers/gpio/gpio-s2mpg11.c                   | 59 +++++++++++++++++++
++ 5 files changed, 106 insertions(+), 1 deletion(-)
++ create mode 100644 drivers/gpio/gpio-s2mpg11.c
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index de1c89688..601898c24 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -30,6 +30,39 @@ cam_dovdd: regulator-cam-dovdd {
++ 	};
++ };
++ 
+++/* s2mpg11-GPIO-Controller (K.1b): treibt u. a. die SLG51000-CS-Leitung.
+++ * Kindknoten unter dem Sub-PMIC pmic-2 (Label s2mpg11), bindet an den
+++ * minimalen gpio-s2mpg11-Treiber (gpio-regmap). */
+++&s2mpg11 {
+++	s2mpg11_gpio: gpio {
+++		compatible = "samsung,s2mpg11-gpio";
+++		gpio-controller;
+++		#gpio-cells = <2>;
+++
+++		/* SLG51000 braucht neben CS (gpio0, Treiber) auch die Power-up-/
+++		 * Buck-/Buckboost-Enable-Leitungen high (Android: pu=4, buck=3,
+++		 * bb=1). Mainline-slg51000 treibt nur CS -> die drei als Boot-Hog. */
+++		slg51000_pu_hog {
+++			gpio-hog;
+++			gpios = <4 GPIO_ACTIVE_HIGH>;
+++			output-high;
+++			line-name = "slg51000-pu";
+++		};
+++		slg51000_buck_hog {
+++			gpio-hog;
+++			gpios = <3 GPIO_ACTIVE_HIGH>;
+++			output-high;
+++			line-name = "slg51000-buck";
+++		};
+++		slg51000_bb_hog {
+++			gpio-hog;
+++			gpios = <1 GPIO_ACTIVE_HIGH>;
+++			output-high;
+++			line-name = "slg51000-bb";
+++		};
+++	};
+++};
+++
++ /* USI2 -> I2C fuer den Frontsensor */
++ &usi2 {
++ 	samsung,mode = <USI_MODE_I2C>;
++@@ -49,6 +82,9 @@ &hsi2c_7 {
++ 	slg51000: pmic@75 {
++ 		compatible = "dlg,slg51000";
++ 		reg = <0x75>;
+++		/* CS-/Enable-Leitung am Sub-PMIC s2mpg11 (K.1b) – ohne diese bleibt
+++		 * der Chip stromlos und antwortet nicht auf I2C (-110). */
+++		dlg,cs-gpios = <&s2mpg11_gpio 0 GPIO_ACTIVE_HIGH>;
++ 
++ 		regulators {
++ 			slg51000_ldo1: ldo1 {
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++index 8d6e9da24..ccbb64c3a 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++@@ -458,7 +458,7 @@ ldo27m {
++ 		};
++ 	};
++ 
++-	pmic-2 {
+++	s2mpg11: pmic-2 {
++ 		compatible = "samsung,s2mpg11-pmic";
++ 		interrupts-extended = <&gpa0 7 IRQ_TYPE_LEVEL_LOW>;
++ 		pinctrl-names = "default";
++diff --git a/drivers/gpio/Kconfig b/drivers/gpio/Kconfig
++index a48586bb8..689ec81e5 100644
++--- a/drivers/gpio/Kconfig
+++++ b/drivers/gpio/Kconfig
++@@ -1605,6 +1605,15 @@ config GPIO_MAX77759
++ 	  This driver can also be built as a module. If so, the module will be
++ 	  called gpio-max77759.
++ 
+++config GPIO_S2MPG11
+++	tristate "Samsung S2MPG11 PMIC GPIO support"
+++	depends on MFD_SEC_CORE
+++	select GPIO_REGMAP
+++	help
+++	  GPIO driver for the Samsung S2MPG11 sub-PMIC on Google Tensor gs101,
+++	  used e.g. for the SLG51000 camera PMIC chip-select line (minimal,
+++	  via gpio-regmap). Local (postmarketOS/pixel6), not upstream.
+++
++ config GPIO_NCT6694
++ 	tristate "Nuvoton NCT6694 GPIO controller support"
++ 	depends on MFD_NCT6694
++diff --git a/drivers/gpio/Makefile b/drivers/gpio/Makefile
++index dc9e6d643..6c1b948bd 100644
++--- a/drivers/gpio/Makefile
+++++ b/drivers/gpio/Makefile
++@@ -17,6 +17,7 @@ obj-$(CONFIG_GPIO_KUNIT)	+= gpiolib-kunit.o
++ 
++ # Device drivers. Generally keep list sorted alphabetically
++ obj-$(CONFIG_GPIO_REGMAP)	+= gpio-regmap.o
+++obj-$(CONFIG_GPIO_S2MPG11)	+= gpio-s2mpg11.o
++ obj-$(CONFIG_GPIO_GENERIC)	+= gpio-generic.o
++ 
++ # directly supported by gpio-generic
++diff --git a/drivers/gpio/gpio-s2mpg11.c b/drivers/gpio/gpio-s2mpg11.c
++new file mode 100644
++index 000000000..84bb4796c
++--- /dev/null
+++++ b/drivers/gpio/gpio-s2mpg11.c
++@@ -0,0 +1,59 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * GPIO-Treiber fuer den Samsung S2MPG11 Sub-PMIC (Google Tensor gs101),
+++ * minimal ueber gpio-regmap. Wird u. a. fuer die CS-/Enable-Leitung des
+++ * Kamera-PMIC SLG51000 gebraucht (Kamera K.1b). Lokal (postmarketOS/pixel6),
+++ * NICHT upstream.
+++ *
+++ * Register (S2MPG11 PMIC-Block, je ein Bit pro GPIO, Bit = GPIO-Nummer):
+++ *   GPIO_CTRL1  input data
+++ *   GPIO_CTRL2  output data
+++ *   GPIO_CTRL3  output enable (1 = Ausgang)
+++ * S2MPG11 hat GPIO0..5 (6 Stueck).
+++ */
+++#include <linux/gpio/regmap.h>
+++#include <linux/mfd/samsung/core.h>
+++#include <linux/mfd/samsung/s2mpg11.h>
+++#include <linux/mod_devicetable.h>
+++#include <linux/module.h>
+++#include <linux/platform_device.h>
+++#include <linux/regmap.h>
+++
+++#define S2MPG11_GPIO_NGPIO	6
+++
+++static int s2mpg11_gpio_probe(struct platform_device *pdev)
+++{
+++	struct sec_pmic_dev *iodev = dev_get_drvdata(pdev->dev.parent);
+++	struct gpio_regmap_config config = { };
+++
+++	if (!iodev || !iodev->regmap_pmic)
+++		return -ENODEV;
+++
+++	config.parent = &pdev->dev;
+++	config.regmap = iodev->regmap_pmic;
+++	config.ngpio = S2MPG11_GPIO_NGPIO;
+++	config.ngpio_per_reg = 8;
+++	config.reg_dat_base = S2MPG11_PMIC_GPIO_CTRL1;		/* input data */
+++	config.reg_set_base = S2MPG11_PMIC_GPIO_CTRL2;		/* output data */
+++	config.reg_dir_out_base = S2MPG11_PMIC_GPIO_CTRL3;	/* 1 = output */
+++
+++	return PTR_ERR_OR_ZERO(devm_gpio_regmap_register(&pdev->dev, &config));
+++}
+++
+++static const struct of_device_id s2mpg11_gpio_of_match[] = {
+++	{ .compatible = "samsung,s2mpg11-gpio" },
+++	{ }
+++};
+++MODULE_DEVICE_TABLE(of, s2mpg11_gpio_of_match);
+++
+++static struct platform_driver s2mpg11_gpio_driver = {
+++	.driver = {
+++		.name = "s2mpg11-gpio",
+++		.of_match_table = s2mpg11_gpio_of_match,
+++	},
+++	.probe = s2mpg11_gpio_probe,
+++};
+++module_platform_driver(s2mpg11_gpio_driver);
+++
+++MODULE_DESCRIPTION("Samsung S2MPG11 PMIC GPIO driver (minimal, gpio-regmap)");
+++MODULE_LICENSE("GPL");
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0024-imx355-24576-mclk.patch b/device/testing/linux-postmarketos-gs101/0024-imx355-24576-mclk.patch
+new file mode 100644
+index 0000000000..b8ea372f0d
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0024-imx355-24576-mclk.patch
+@@ -0,0 +1,66 @@
++From 44a6ae89242860afa317db9b3d95aeca5798c1a0 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 19 Oct 2026 20:29:19 +0200
++Subject: [PATCH] =?UTF-8?q?media:=20imx355=20+=20dts:=2024.576=20MHz=20MCL?=
++ =?UTF-8?q?K=20(gs101=20oscclk)=20=E2=80=93=20Kamera=20K.1c?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++gs101-oscclk ist 24.576 MHz; 24.0 ist daraus nicht erzeugbar. imx355-
++clk_params um 24576000-Eintrag ergaenzt (link_freq 368.64 MHz, 4 Lanes),
++DTSI link-frequencies entsprechend. Damit probt der Frontsensor (Chip-ID).
++Lokal, nicht upstream.
++
++Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
++---
++ .../arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi | 6 ++++--
++ drivers/media/i2c/imx355.c                                | 8 ++++++++
++ 2 files changed, 12 insertions(+), 2 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index 601898c24..152298ae3 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -106,7 +106,9 @@ imx355: sensor@1a {
++ 		clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK1>;
++ 		assigned-clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK1>;
++ 		assigned-clock-rates = <24000000>;
++-		reset-gpios = <&gpp4 2 GPIO_ACTIVE_HIGH>;
+++		/* XCLR ist aktiv-low (physisch HIGH = Betrieb); Mainline-imx355
+++		 * gibt per gpiod_set_value(reset,0) frei -> ACTIVE_LOW noetig. */
+++		reset-gpios = <&gpp4 2 GPIO_ACTIVE_LOW>;
++ 		avdd-supply = <&slg51000_ldo1>;
++ 		dvdd-supply = <&cam_dvdd>;
++ 		dovdd-supply = <&cam_dovdd>;
++@@ -116,7 +118,7 @@ imx355: sensor@1a {
++ 		port {
++ 			imx355_ep: endpoint {
++ 				data-lanes = <1 2 3 4>;
++-				link-frequencies = /bits/ 64 <360000000>;
+++				link-frequencies = /bits/ 64 <368640000>;
++ 			};
++ 		};
++ 	};
++diff --git a/drivers/media/i2c/imx355.c b/drivers/media/i2c/imx355.c
++index 8eb8588cb..4a92cfbfb 100644
++--- a/drivers/media/i2c/imx355.c
+++++ b/drivers/media/i2c/imx355.c
++@@ -148,6 +148,14 @@ static const struct imx355_clk_params imx355_clk_params[] = {
++ 		.pll_op_mpy = { 60, 111 },
++ 		.pll_op_prediv = { 2, 3 }
++ 	},
+++	{
+++		/* gs101 oscclk = 24.576 MHz (24.0 ist aus diesem Oszillator
+++		 * nicht erzeugbar); link_freq skaliert entsprechend. */
+++		.ext_clk = 24576000,
+++		.extclk_freq = 0x1893,
+++		.pll_op_mpy = { 60, 111 },
+++		.pll_op_prediv = { 2, 3 }
+++	},
++ };
++ 
++ struct imx355_hwcfg {
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0025-slg51000-powerup-seq.patch b/device/testing/linux-postmarketos-gs101/0025-slg51000-powerup-seq.patch
+new file mode 100644
+index 0000000000..709b27d3bc
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0025-slg51000-powerup-seq.patch
+@@ -0,0 +1,114 @@
++From d46b1d0c8332ebf235a43feded19ee81390f12e5 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 19 Oct 2026 21:11:46 +0200
++Subject: [PATCH] =?UTF-8?q?regulator:=20slg51000=20sequenzierter=20Power-u?=
++ =?UTF-8?q?p=20pu->bb->buck->cs=20(REA)=20=E2=80=93=20Kamera=20K.1f?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++REA aus Googles slg51000-core.c: Chip wird pu->bb->buck (je 2ms) -> cs (10ms)
++sequenziert eingeschaltet; gleichzeitiges Enable (GPIO-Hogs) latcht ihn.
++Mainline-slg51000 um pu/bb/buck-GPIOs erweitert; DT: Hogs raus, dlg,pu/bb/buck-
++gpios an den SLG51000. Lokal.
++
++Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
++---
++ .../exynos/google/gs101-oriole-camera.dtsi    | 32 ++++---------------
++ drivers/regulator/slg51000-regulator.c        | 23 +++++++++++++
++ 2 files changed, 30 insertions(+), 25 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index 152298ae3..27affbf84 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -38,28 +38,6 @@ s2mpg11_gpio: gpio {
++ 		compatible = "samsung,s2mpg11-gpio";
++ 		gpio-controller;
++ 		#gpio-cells = <2>;
++-
++-		/* SLG51000 braucht neben CS (gpio0, Treiber) auch die Power-up-/
++-		 * Buck-/Buckboost-Enable-Leitungen high (Android: pu=4, buck=3,
++-		 * bb=1). Mainline-slg51000 treibt nur CS -> die drei als Boot-Hog. */
++-		slg51000_pu_hog {
++-			gpio-hog;
++-			gpios = <4 GPIO_ACTIVE_HIGH>;
++-			output-high;
++-			line-name = "slg51000-pu";
++-		};
++-		slg51000_buck_hog {
++-			gpio-hog;
++-			gpios = <3 GPIO_ACTIVE_HIGH>;
++-			output-high;
++-			line-name = "slg51000-buck";
++-		};
++-		slg51000_bb_hog {
++-			gpio-hog;
++-			gpios = <1 GPIO_ACTIVE_HIGH>;
++-			output-high;
++-			line-name = "slg51000-bb";
++-		};
++ 	};
++ };
++ 
++@@ -82,9 +60,13 @@ &hsi2c_7 {
++ 	slg51000: pmic@75 {
++ 		compatible = "dlg,slg51000";
++ 		reg = <0x75>;
++-		/* CS-/Enable-Leitung am Sub-PMIC s2mpg11 (K.1b) – ohne diese bleibt
++-		 * der Chip stromlos und antwortet nicht auf I2C (-110). */
++-		dlg,cs-gpios = <&s2mpg11_gpio 0 GPIO_ACTIVE_HIGH>;
+++		/* Enable-Leitungen am Sub-PMIC s2mpg11 (Android-Werte). Der Treiber
+++		 * fährt sie sequenziert hoch: pu -> bb -> buck (je 2 ms) -> cs (10 ms).
+++		 * Ungeordnetes/gleichzeitiges Enable latcht den SLG51000. */
+++		dlg,pu-gpios   = <&s2mpg11_gpio 4 GPIO_ACTIVE_HIGH>;
+++		dlg,buck-gpios = <&s2mpg11_gpio 3 GPIO_ACTIVE_HIGH>;
+++		dlg,bb-gpios   = <&s2mpg11_gpio 1 GPIO_ACTIVE_HIGH>;
+++		dlg,cs-gpios   = <&s2mpg11_gpio 0 GPIO_ACTIVE_HIGH>;
++ 
++ 		regulators {
++ 			slg51000_ldo1: ldo1 {
++diff --git a/drivers/regulator/slg51000-regulator.c b/drivers/regulator/slg51000-regulator.c
++index d682764cd..564f6dd48 100644
++--- a/drivers/regulator/slg51000-regulator.c
+++++ b/drivers/regulator/slg51000-regulator.c
++@@ -13,6 +13,7 @@
++ #include <linux/irq.h>
++ #include <linux/module.h>
++ #include <linux/of.h>
+++#include <linux/array_size.h>
++ #include <linux/regmap.h>
++ #include <linux/regulator/driver.h>
++ #include <linux/regulator/machine.h>
++@@ -446,6 +447,28 @@ static int slg51000_i2c_probe(struct i2c_client *client)
++ 	if (!chip)
++ 		return -ENOMEM;
++ 
+++	/*
+++	 * REA (Google slg51000-core): sequenzierter Power-up
+++	 * pu -> bb -> buck (je 2 ms) VOR cs; gleichzeitiges/ungeordnetes
+++	 * Enable (z. B. GPIO-Hogs) latcht den SLG51000.
+++	 */
+++	{
+++		static const char * const slg_pwr_seq[] = {
+++			"dlg,pu", "dlg,bb", "dlg,buck"
+++		};
+++		struct gpio_desc *g;
+++		int i;
+++
+++		for (i = 0; i < ARRAY_SIZE(slg_pwr_seq); i++) {
+++			g = devm_gpiod_get_optional(dev, slg_pwr_seq[i],
+++						    GPIOD_OUT_HIGH);
+++			if (IS_ERR(g))
+++				return PTR_ERR(g);
+++			if (g)
+++				usleep_range(2000, 2020);
+++		}
+++	}
+++
++ 	cs_gpiod = devm_gpiod_get_optional(dev, "dlg,cs",
++ 					   GPIOD_OUT_HIGH |
++ 						GPIOD_FLAGS_BIT_NONEXCLUSIVE);
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0026-imx355-powerup-order.patch b/device/testing/linux-postmarketos-gs101/0026-imx355-powerup-order.patch
+new file mode 100644
+index 0000000000..6b97625d04
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0026-imx355-powerup-order.patch
+@@ -0,0 +1,66 @@
++From 637719893c130eae58f0a82c884c01f3e5b53a20 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 19 Oct 2026 21:18:45 +0200
++Subject: [PATCH] =?UTF-8?q?media:=20imx355=20power=5Fon=20in=20Android-Rei?=
++ =?UTF-8?q?henfolge=20Regler->MCLK->Reset=20(REA)=20=E2=80=93=20K.1g?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Android-LWIS oriole: Regler -> mclk -> reset (je ~1ms, 10ms nach Reset).
++Mainline hatte clk VOR den Reglern (Takt vor Versorgung) -> Sensor
++intermittierend -6 beim Chip-ID-Lesen. Reihenfolge angeglichen. Lokal.
++
++Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
++---
++ drivers/media/i2c/imx355.c | 24 ++++++++++++++++--------
++ 1 file changed, 16 insertions(+), 8 deletions(-)
++
++diff --git a/drivers/media/i2c/imx355.c b/drivers/media/i2c/imx355.c
++index 4a92cfbfb..e941f3101 100644
++--- a/drivers/media/i2c/imx355.c
+++++ b/drivers/media/i2c/imx355.c
++@@ -1008,15 +1008,23 @@ static int imx355_power_on(struct device *dev)
++ 	struct imx355 *imx355 = to_imx355(sd);
++ 	int ret;
++ 
++-	ret = clk_prepare_enable(imx355->clk);
++-	if (ret)
++-		return dev_err_probe(dev, ret, "failed to enable clocks");
++-
+++	/*
+++	 * REA (Android LWIS oriole): Regler zuerst, DANN MCLK, dann Reset –
+++	 * je ~1 ms Settling, 10 ms nach Reset. Mainline hatte MCLK vor den
+++	 * Reglern (Takt vor Versorgung), was den Sensor grenzwertig/
+++	 * intermittierend machte (-6 beim Chip-ID-Lesen).
+++	 */
++ 	ret = regulator_bulk_enable(ARRAY_SIZE(imx355_supplies),
++ 				    imx355->supplies);
+++	if (ret)
+++		return dev_err_probe(dev, ret, "failed to enable regulators");
+++
+++	usleep_range(1000, 2000);
+++
+++	ret = clk_prepare_enable(imx355->clk);
++ 	if (ret) {
++-		dev_err_probe(dev, ret, "failed to enable regulators");
++-		goto error_disable_clocks;
+++		dev_err_probe(dev, ret, "failed to enable clocks");
+++		goto error_disable_regulators;
++ 	}
++ 
++ 	usleep_range(1000, 2000);
++@@ -1025,8 +1033,8 @@ static int imx355_power_on(struct device *dev)
++ 
++ 	return 0;
++ 
++-error_disable_clocks:
++-	clk_disable_unprepare(imx355->clk);
+++error_disable_regulators:
+++	regulator_bulk_disable(ARRAY_SIZE(imx355_supplies), imx355->supplies);
++ 	return ret;
++ }
++ 
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0027-imx355-mclk-pinctrl.patch b/device/testing/linux-postmarketos-gs101/0027-imx355-mclk-pinctrl.patch
+new file mode 100644
+index 0000000000..6977d91ab5
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0027-imx355-mclk-pinctrl.patch
+@@ -0,0 +1,55 @@
++From 9d3402e1fb3b431cf6eea7692d63cbf2a48777be Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 19 Oct 2026 21:33:31 +0200
++Subject: [PATCH] =?UTF-8?q?media:=20imx355=20MCLK-Pad=20explizit=20muxen?=
++ =?UTF-8?q?=20(pinctrl=20im=20power=5Fon)=20=E2=80=93=20K.1h?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++MCLK-Pad gpp5-0 blieb MUX UNCLAIMED (Mainline-imx355 managt pinctrl nicht,
++Kern-default-State greift nicht) -> kein MCLK am Sensor -> deterministisch -6.
++pinctrl_pm_select_default_state() im power_on aktiviert die MCLK-Funktion. Lokal.
++
++Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
++---
++ drivers/media/i2c/imx355.c | 9 +++++++++
++ 1 file changed, 9 insertions(+)
++
++diff --git a/drivers/media/i2c/imx355.c b/drivers/media/i2c/imx355.c
++index e941f3101..ea9cdb859 100644
++--- a/drivers/media/i2c/imx355.c
+++++ b/drivers/media/i2c/imx355.c
++@@ -4,6 +4,7 @@
++ #include <linux/acpi.h>
++ #include <linux/clk.h>
++ #include <linux/delay.h>
+++#include <linux/pinctrl/consumer.h>
++ #include <linux/gpio/consumer.h>
++ #include <linux/i2c.h>
++ #include <linux/module.h>
++@@ -994,6 +995,7 @@ static int imx355_power_off(struct device *dev)
++ 	struct imx355 *imx355 = to_imx355(sd);
++ 
++ 	gpiod_set_value_cansleep(imx355->reset_gpio, 1);
+++	pinctrl_pm_select_sleep_state(dev);
++ 
++ 	regulator_bulk_disable(ARRAY_SIZE(imx355_supplies), imx355->supplies);
++ 	clk_disable_unprepare(imx355->clk);
++@@ -1027,6 +1029,13 @@ static int imx355_power_on(struct device *dev)
++ 		goto error_disable_regulators;
++ 	}
++ 
+++	/*
+++	 * MCLK-Pad explizit auf die Takt-Funktion muxen (der Mainline-
+++	 * Treiber managt pinctrl sonst nicht; der Kern-default-State
+++	 * greift hier nicht -> Pad bleibt unclaimed, kein MCLK, -6).
+++	 */
+++	pinctrl_pm_select_default_state(dev);
+++
++ 	usleep_range(1000, 2000);
++ 	gpiod_set_value_cansleep(imx355->reset_gpio, 0);
++ 	usleep_range(10000, 11000);
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0028-imx355-mclk-hsi2c-mux.patch b/device/testing/linux-postmarketos-gs101/0028-imx355-mclk-hsi2c-mux.patch
+new file mode 100644
+index 0000000000..a0cb14037c
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0028-imx355-mclk-hsi2c-mux.patch
+@@ -0,0 +1,47 @@
++From e7b5ae61fd824cabdde861a0e881b2dcf45978a0 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 19 Oct 2026 21:42:12 +0200
++Subject: [PATCH] =?UTF-8?q?arm64:=20dts:=20imx355=20MCLK-Pad=20am=20hsi2c?=
++ =?UTF-8?q?=5F2-Controller=20muxen=20=E2=80=93=20K.1i?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++imx355-eigener pinctrl-default greift nicht (Pad gpp5-0 blieb UNCLAIMED).
++MCLK-Pad (FUNC_2) am immer-aktiven hsi2c_2-Controller mit-muxen, pinctrl aus
++dem imx355-Knoten entfernt. Test, ob der Sensor dann Takt bekommt. Lokal.
++
++Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
++---
++ .../arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi | 8 ++++++--
++ 1 file changed, 6 insertions(+), 2 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index 27affbf84..d0f5c42fe 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -81,6 +81,11 @@ slg51000_ldo1: ldo1 {
++ &hsi2c_2 {
++ 	clock-frequency = <400000>;
++ 	status = "okay";
+++	/* MCLK-Pad gpp5-0 (FUNC_2) hier mit-muxen: Der Mainline-imx355 wendet
+++	 * seinen eigenen pinctrl-default-State nicht an (Pad blieb UNCLAIMED).
+++	 * Am i2c-Controller (immer aktiv) wird der Pad zuverlaessig gemuxt. */
+++	pinctrl-names = "default";
+++	pinctrl-0 = <&hsi2c2_bus &sensor_mclk2_fn>;
++ 
++ 	imx355: sensor@1a {
++ 		compatible = "sony,imx355";
++@@ -94,8 +99,7 @@ imx355: sensor@1a {
++ 		avdd-supply = <&slg51000_ldo1>;
++ 		dvdd-supply = <&cam_dvdd>;
++ 		dovdd-supply = <&cam_dovdd>;
++-		pinctrl-names = "default";
++-		pinctrl-0 = <&sensor_mclk2_fn>;
+++		/* MCLK-Pad wird am hsi2c_2-Controller gemuxt (s.o.) */
++ 
++ 		port {
++ 			imx355_ep: endpoint {
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0029-clk-gs101-cis-clk1-dftmux-on.patch b/device/testing/linux-postmarketos-gs101/0029-clk-gs101-cis-clk1-dftmux-on.patch
+new file mode 100644
+index 0000000000..b900f8613e
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0029-clk-gs101-cis-clk1-dftmux-on.patch
+@@ -0,0 +1,77 @@
++From 492fdc044b62c890521ff5602f824ed563e8f5b6 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 19 Oct 2026 22:36:38 +0200
++Subject: [PATCH] =?UTF-8?q?clk:=20gs101=20CIS=5FCLK1=20Ketten-Gate=20+=20D?=
++ =?UTF-8?q?FTMUX-Pad-Gate=20force-on=20(Kamera-MCLK)=20=E2=80=93=20K.1j?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++MCLK zur Frontkamera: beim cmu_top_init force-on von gout_cmu_cis_clk1
++(0x2038 Bit21, Ketten-Gate) UND DMYQCH_CON_DFTMUX_CMU_QCH_CIS_CLK1
++(0x3008 Bit0 ENABLE + Bit2 IGNORE_FORCE_PM_EN, Pad-Gate; Bits aus REA
++cmucal-sfr.c). Mainline modelliert diese Gates nicht; der imx355 zaehlt den
++Kette-Gate laut Race nicht hoch -> ohne das kein Takt am Sensor-Pad. Lokal.
++
++Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/clk/samsung/clk-gs101.c | 27 ++++++++++++++++++++++++++-
++ 1 file changed, 26 insertions(+), 1 deletion(-)
++
++diff --git a/drivers/clk/samsung/clk-gs101.c b/drivers/clk/samsung/clk-gs101.c
++index 6a340cb42..39e6d5ab6 100644
++--- a/drivers/clk/samsung/clk-gs101.c
+++++ b/drivers/clk/samsung/clk-gs101.c
++@@ -7,6 +7,7 @@
++  */
++ 
++ #include <linux/clk-provider.h>
+++#include <linux/of_address.h>
++ #include <linux/of.h>
++ #include <linux/platform_device.h>
++ #include <linux/pm_runtime.h>
++@@ -1293,7 +1294,7 @@ static const struct samsung_gate_clock top_gate_clks[] __initconst = {
++ 	GATE(CLK_GOUT_CMU_CIS_CLK0, "gout_cmu_cis_clk0", "mout_cmu_cis_clk0",
++ 	     CLK_CON_GAT_GATE_CLKCMU_CIS_CLK0, 21, 0, 0),
++ 	GATE(CLK_GOUT_CMU_CIS_CLK1, "gout_cmu_cis_clk1", "mout_cmu_cis_clk1",
++-	     CLK_CON_GAT_GATE_CLKCMU_CIS_CLK1, 21, 0, 0),
+++	     CLK_CON_GAT_GATE_CLKCMU_CIS_CLK1, 21, CLK_IS_CRITICAL, 0),
++ 	GATE(CLK_GOUT_CMU_CIS_CLK2, "gout_cmu_cis_clk2", "mout_cmu_cis_clk2",
++ 	     CLK_CON_GAT_GATE_CLKCMU_CIS_CLK2, 21, 0, 0),
++ 	GATE(CLK_GOUT_CMU_CIS_CLK3, "gout_cmu_cis_clk3", "mout_cmu_cis_clk3",
++@@ -1445,7 +1446,31 @@ static const struct samsung_cmu_info top_cmu_info __initconst = {
++ 
++ static void __init gs101_cmu_top_init(struct device_node *np)
++ {
+++	void __iomem *base;
+++
++ 	exynos_arm64_register_cmu(NULL, np, &top_cmu_info);
+++
+++	/*
+++	 * Lokal (Pixel 6, Kamera): Der DFTMUX-QCH-Pad-Gate fuer CIS_CLK1
+++	 * (Sensor-MCLK der Frontkamera) ist in Mainline nicht als Takt
+++	 * modelliert und bleibt daher aus -> trotz gemuxtem Pad kein
+++	 * Taktsignal (Sensor -6). Hier force-on: ENABLE (Bit 0) +
+++	 * IGNORE_FORCE_PM_EN (Bit 2) im DMYQCH_CON_DFTMUX_CMU_QCH_CIS_CLK1
+++	 * (CMU_TOP + 0x3008). Google schaltet diesen Gate als
+++	 * GATE_DFTMUX_CMU_CIS_CLK1.
+++	 */
+++	base = of_iomap(np, 0);
+++	if (base) {
+++		/* gout_cmu_cis_clk1 (0x2038 Bit21) force-on: der imx355 zaehlt
+++		 * den Gate laut Race nicht hoch; ganze CIS_CLK1-Kette an. */
+++		pr_info("gs101clk CAM pre: mux(0x1014)=%08x div(0x1814)=%08x gate(0x2038)=%08x dftmux(0x3008)=%08x\n",
+++			readl(base + 0x1014), readl(base + 0x1814), readl(base + 0x2038), readl(base + 0x3008));
+++		writel(readl(base + 0x2038) | (1 << 21), base + 0x2038);
+++		writel(readl(base + 0x3008) | 0x5, base + 0x3008);
+++		pr_info("gs101clk CAM post: gate(0x2038)=%08x dftmux(0x3008)=%08x\n",
+++			readl(base + 0x2038), readl(base + 0x3008));
+++		iounmap(base);
+++	}
++ }
++ 
++ /* Register CMU_TOP early, as it's a dependency for other early domains */
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0030-imx355-dvdd-ldo-dummy.patch b/device/testing/linux-postmarketos-gs101/0030-imx355-dvdd-ldo-dummy.patch
+new file mode 100644
+index 0000000000..4273748b8e
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0030-imx355-dvdd-ldo-dummy.patch
+@@ -0,0 +1,75 @@
++From fab7d8318911c7fc536bf20228efcee6a8268567 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 19 Oct 2026 22:58:49 +0200
++Subject: [PATCH] arm64: dts: imx355 dvdd an echte SLG51000-ldo_dummy-Schiene
++ (Kamera K.1m)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Android powert den Frontsensor mit ldo1 (2,8 V avdd) + ldo_dummy
++(1,2 V) – beide reale SLG51000-Schienen. Bisher war dvdd nur ein
++virtueller regulator-fixed-Platzhalter, die Schiene ging physisch nie
++an -> kein I2C-ACK (-6). Jetzt dvdd = slg51000_ldo_dummy.
++---
++ .../exynos/google/gs101-oriole-camera.dtsi    | 24 ++++++++++---------
++ 1 file changed, 13 insertions(+), 11 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index d0f5c42fe..375b301b7 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -5,22 +5,14 @@
++  * Nur Energie + MCLK + I2C; CSIS/Streaming erst K.2.
++  *
++  * Annahmen (K.1, im Test zu bestaetigen):
++- *  - dvdd/dovdd sind always-on System-Rails (Android verdrahtet nur ldo1 + Dummy)
++- *    -> hier als regulator-fixed Platzhalter.
+++ *  - avdd=ldo1 (2,8 V), dvdd=ldo_dummy (1,2 V) – BEIDE reale SLG51000-Schienen
+++ *    (Android-Front: ldo1 + ldo_dummy). dovdd=board-always-on 1,8 V (Platzhalter).
++  *  - SLG51000-CS wird vom Bootloader/HW gehalten (Mainline hat keinen s2mpg11-gpio
++  *    fuer die dlg,cs-Leitung) -> erst ohne cs-gpio versuchen.
++  *  - 4 Lanes @24 MHz -> link-frequency 360 MHz (imx355 rechnet das aus ext_clk).
++  */
++ 
++ / {
++-	cam_dvdd: regulator-cam-dvdd {
++-		compatible = "regulator-fixed";
++-		regulator-name = "cam_dvdd_1v2";
++-		regulator-min-microvolt = <1200000>;
++-		regulator-max-microvolt = <1200000>;
++-		regulator-always-on;
++-	};
++-
++ 	cam_dovdd: regulator-cam-dovdd {
++ 		compatible = "regulator-fixed";
++ 		regulator-name = "cam_dovdd_1v8";
++@@ -74,6 +66,16 @@ slg51000_ldo1: ldo1 {
++ 				regulator-min-microvolt = <2800000>;
++ 				regulator-max-microvolt = <2900000>;
++ 			};
+++
+++			/* Zweite reale Schiene des Frontsensors (Android: ldo1 +
+++			 * ldo_dummy). Versorgt imx355-dvdd (Digital-Core). Ohne sie
+++			 * bleibt die Schiene physisch aus -> kein I2C-ACK (-6).
+++			 * Treiber-Basis 1,2 V (= imx355 dvdd). */
+++			slg51000_ldo_dummy: ldo_dummy {
+++				regulator-name = "cam_ldo_dummy_1v2";
+++				regulator-min-microvolt = <1200000>;
+++				regulator-max-microvolt = <1200000>;
+++			};
++ 		};
++ 	};
++ };
++@@ -97,7 +99,7 @@ imx355: sensor@1a {
++ 		 * gibt per gpiod_set_value(reset,0) frei -> ACTIVE_LOW noetig. */
++ 		reset-gpios = <&gpp4 2 GPIO_ACTIVE_LOW>;
++ 		avdd-supply = <&slg51000_ldo1>;
++-		dvdd-supply = <&cam_dvdd>;
+++		dvdd-supply = <&slg51000_ldo_dummy>;
++ 		dovdd-supply = <&cam_dovdd>;
++ 		/* MCLK-Pad wird am hsi2c_2-Controller gemuxt (s.o.) */
++ 
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0031-slg51000-autoload-of-match.patch b/device/testing/linux-postmarketos-gs101/0031-slg51000-autoload-of-match.patch
+new file mode 100644
+index 0000000000..cf6ecab8e5
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0031-slg51000-autoload-of-match.patch
+@@ -0,0 +1,40 @@
++From 78db9744d275c2eefe765307eea18ea4ae4dd2f7 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 19 Oct 2026 23:11:04 +0200
++Subject: [PATCH] regulator: slg51000 of_match_table fuer Autoload (Kamera
++ K.1n)
++
++Ohne of:-Modalias lud udev das Modul beim Auftauchen des DT-Knotens nie
++-> slg51000 probte beim Boot gar nicht, imx355 blieb ewig deferred
++(wartet auf ldo_dummy). of_device_id + MODULE_DEVICE_TABLE(of).
++---
++ drivers/regulator/slg51000-regulator.c | 10 ++++++++++
++ 1 file changed, 10 insertions(+)
++
++diff --git a/drivers/regulator/slg51000-regulator.c b/drivers/regulator/slg51000-regulator.c
++index 564f6dd48..49fd39eb5 100644
++--- a/drivers/regulator/slg51000-regulator.c
+++++ b/drivers/regulator/slg51000-regulator.c
++@@ -525,9 +525,19 @@ static const struct i2c_device_id slg51000_i2c_id[] = {
++ };
++ MODULE_DEVICE_TABLE(i2c, slg51000_i2c_id);
++ 
+++/* Lokal (Pixel 6, Kamera): DT-Match, damit udev das Modul beim Auftauchen
+++ * des DT-Knotens automatisch laedt (ohne of:-Modalias wurde es nie
+++ * autogeladen -> imx355 blieb ewig deferred). */
+++static const struct of_device_id slg51000_of_match[] = {
+++	{ .compatible = "dlg,slg51000" },
+++	{ }
+++};
+++MODULE_DEVICE_TABLE(of, slg51000_of_match);
+++
++ static struct i2c_driver slg51000_regulator_driver = {
++ 	.driver = {
++ 		.name = "slg51000-regulator",
+++		.of_match_table = slg51000_of_match,
++ 		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
++ 	},
++ 	.probe = slg51000_i2c_probe,
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0032-imx355-dvdd-ldo7.patch b/device/testing/linux-postmarketos-gs101/0032-imx355-dvdd-ldo7.patch
+new file mode 100644
+index 0000000000..30028404ac
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0032-imx355-dvdd-ldo7.patch
+@@ -0,0 +1,58 @@
++From 168f38ba056e246e38e85172b66ceedb7523e930 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 19 Oct 2026 23:27:35 +0200
++Subject: [PATCH] arm64: dts: imx355 dvdd auf slg51000-ldo7 statt ldo_dummy
++ (Kamera K.1o)
++
++Androids ldo_dummy ist nur ein Alias fuer ldo7 (gleiches VSEL-Register
++0x3100, 1,2 V). Der Mainline-slg51000 kennt ldo7 (ldo1-7), aber kein
++ldo_dummy -> Regler wurde nie registriert, imx355 deferred ewig. dvdd
++jetzt auf das echte ldo7.
++---
++ .../dts/exynos/google/gs101-oriole-camera.dtsi   | 16 ++++++++--------
++ 1 file changed, 8 insertions(+), 8 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index 375b301b7..2e6d5b76e 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -5,7 +5,7 @@
++  * Nur Energie + MCLK + I2C; CSIS/Streaming erst K.2.
++  *
++  * Annahmen (K.1, im Test zu bestaetigen):
++- *  - avdd=ldo1 (2,8 V), dvdd=ldo_dummy (1,2 V) – BEIDE reale SLG51000-Schienen
+++ *  - avdd=ldo1 (2,8 V), dvdd=ldo7 (1,2 V, = Androids ldo_dummy) – BEIDE reale SLG51000-Schienen
++  *    (Android-Front: ldo1 + ldo_dummy). dovdd=board-always-on 1,8 V (Platzhalter).
++  *  - SLG51000-CS wird vom Bootloader/HW gehalten (Mainline hat keinen s2mpg11-gpio
++  *    fuer die dlg,cs-Leitung) -> erst ohne cs-gpio versuchen.
++@@ -67,12 +67,12 @@ slg51000_ldo1: ldo1 {
++ 				regulator-max-microvolt = <2900000>;
++ 			};
++ 
++-			/* Zweite reale Schiene des Frontsensors (Android: ldo1 +
++-			 * ldo_dummy). Versorgt imx355-dvdd (Digital-Core). Ohne sie
++-			 * bleibt die Schiene physisch aus -> kein I2C-ACK (-6).
++-			 * Treiber-Basis 1,2 V (= imx355 dvdd). */
++-			slg51000_ldo_dummy: ldo_dummy {
++-				regulator-name = "cam_ldo_dummy_1v2";
+++			/* Zweite reale Schiene des Frontsensors: Androids "ldo_dummy"
+++			 * ist nur ein Alias fuer ldo7 (gleiches VSEL-Register 0x3100).
+++			 * Der Mainline-Treiber kennt ldo7 -> hier als imx355-dvdd
+++			 * (Digital-Core, 1,2 V). */
+++			slg51000_ldo7: ldo7 {
+++				regulator-name = "cam_ldo7_1v2";
++ 				regulator-min-microvolt = <1200000>;
++ 				regulator-max-microvolt = <1200000>;
++ 			};
++@@ -99,7 +99,7 @@ imx355: sensor@1a {
++ 		 * gibt per gpiod_set_value(reset,0) frei -> ACTIVE_LOW noetig. */
++ 		reset-gpios = <&gpp4 2 GPIO_ACTIVE_LOW>;
++ 		avdd-supply = <&slg51000_ldo1>;
++-		dvdd-supply = <&slg51000_ldo_dummy>;
+++		dvdd-supply = <&slg51000_ldo7>;
++ 		dovdd-supply = <&cam_dovdd>;
++ 		/* MCLK-Pad wird am hsi2c_2-Controller gemuxt (s.o.) */
++ 
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index be38cdf01a..49f66c1089 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=93
++pkgrel=110
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -58,6 +58,17 @@ source="
+ 	0019-i2c-exynos5-zeitlimit.patch
+ 	0020-trusty-7.3.patch
+ 	0021-soc-google-aoc.patch
++	0022-dts-gs101-camera-imx355.patch
++	0023-gpio-s2mpg11-camera-pmic.patch
++	0024-imx355-24576-mclk.patch
++	0025-slg51000-powerup-seq.patch
++	0026-imx355-powerup-order.patch
++	0027-imx355-mclk-pinctrl.patch
++	0028-imx355-mclk-hsi2c-mux.patch
++	0029-clk-gs101-cis-clk1-dftmux-on.patch
++	0030-imx355-dvdd-ldo-dummy.patch
++	0031-slg51000-autoload-of-match.patch
++	0032-imx355-dvdd-ldo7.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -107,7 +118,7 @@ package() {
+ 
+ sha512sums="
+ 10dde8872a1d917254bd713ac3aba7fd288cb4d6ae0c2475b7eb33a055826e67dbe9939e0c38822118d6a62a1761e2b40fcf13a83afd25bde1a58ffd3c772320  linux-postmarketos-gs101-e8f42849a581ea8e915ad0f10c25951e696dc6b5.tar.gz
+-ad70828e46c387791476f23d3d7342f3f9579a30d82dd9e76bf040390e6d3a14507cfc1a177b9ce5b2730765159a62d19834cdfdb678ec6221f52ea6c8dc1142  config-postmarketos-gs101.aarch64
++41f1f57a006385daf297ef8a52160b732427278a37505359045378e7db0a995959352333db1af7b7b0cf298df76917c6868371586df3504360612b49ca2fb84f  config-postmarketos-gs101.aarch64
+ 638480308b5bd515a216218b6d034ad4fc834a645e8ca0c834cde6364315a0c0dd594092e71b13b799d4cfd754d9ff4ae80fce548d7d48e1a9108140f4b6298d  0001-drm-panfrost-add-Mali-G78.patch
+ 6b5aad02af7f041d992708f2d87f1b77f0bd36302f9f2bafc3ab9140ab8905fc1454f932d521a25decf3c15ef3912712a25a4af8f6ca56b967fb46e85668a9d8  0002-drm-sysfb-cache-sync.patch
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+@@ -128,6 +139,17 @@ c5f2ba6bf3eca0b2dac2eee3ebc72d186f19a3e7ee859131eb63f97e18d4bc67eb8fad408956b5d8
+ 9e5a9ba889c11d95e6dd1170bc68036cb2816e555684c6f5f873c0121742288f49d01299bfd7e5f04207aca584da5457d4ab71cd08475311132bf248fff6fd2f  0019-i2c-exynos5-zeitlimit.patch
+ e144876a23405e03ec721bea3e16129274d9058691bb6385a7da48788fb2887f670210225d82aec33476ed714e7e4970a0fbbba294323fface2cf08baf04fe41  0020-trusty-7.3.patch
+ ed903ee9d31b93795c1716dfaead171e7bd8efe9803ddafa038bde8ea897d2f96f0c7a058db29c91321f08fbd214924d059cec291ab6d68f389960cbe7b013a8  0021-soc-google-aoc.patch
++ae26668b67ecca2a7f12c20712c297a8da1559dc8d084a9af08e7a9c728b69a8b899e84852988e405cb9bf3921f7a256b6b2d979e71ba69a9d831ca3ee533800  0022-dts-gs101-camera-imx355.patch
++aa5ce9f4684c131783a63e9a6f42053eea01884ceb3be406872d9bdcce786fb60077893b2b2d2ddc6dab21f8d1aa61295c7a6dee8d512112a872916cebe7e6ff  0023-gpio-s2mpg11-camera-pmic.patch
++7361a5c66f2ae7cfae5361ab34953bc73784b4197e387abf3529f9019c59a72b89f7ee53c3ea22c5f2591eb13522fb359c8da759e6a278b04423015336a0c724  0024-imx355-24576-mclk.patch
++2c14c231a3ef3df8fe24b1e323daf86b480c1765ca1d7cdd0db9dbba0543b94e8e354d6b1bf0c84d62903a2bc5473ad0baa4f82e05716a8a5f9c7e8ced244d54  0025-slg51000-powerup-seq.patch
++e24592eb68c6c553c3269b7e19611fd7671b6710f0ccf561ac02a3b3e841568a610bb51ed86e4716f289ac0a9cc78414da060311cfb3c43a430699d01eeca00d  0026-imx355-powerup-order.patch
++f722772405b008ab1253a929a2ab1878db606c98f04304a5729a9acf5c2faf2d4f7b7be56bd8245ad87143e2b64f98cda147ffd4b5e3deac6f09edf9fc9b6385  0027-imx355-mclk-pinctrl.patch
++385de7d2bc0582044c3afe7ee1a5a8b045fafbeafe309cfdf43021b41f2d5ae60f46e69f2168fa3f472eb73846e7a41d4d51a8408ed3d0cea191dc4f1171f3e7  0028-imx355-mclk-hsi2c-mux.patch
++3bc68724b988664f0854697c791db729ca39e788d2d0efe458cfde5e25f6df19d3593ee351db1e3fba5b159c746861b48d8108a5d8815024a0ea5bd55c973832  0029-clk-gs101-cis-clk1-dftmux-on.patch
++10eed40787b2f16001ffd5758fdeb6dbe7c63340b15e921a640ca36ba1c6c8c3120b2b22b021b7154e381733333774565e204f6ae374f7a7e3e9be06048aeffd  0030-imx355-dvdd-ldo-dummy.patch
++6ce3d1540e9df114e6dafe1bf14534d17bd7cbce9e6f6bb407d803aae448a9713d90c90e5fa8aae2b49e116236534b61b85fb324987d93f66e00f8fbde84f502  0031-slg51000-autoload-of-match.patch
++f4bed816e01ba3526bba0d103b1fb58d24d0140d298ea514558c503feca17a6317f6ab13a77c9bffed18853a59bbc6ff1dcbf373f0aeb3ed88a03a583b43ff33  0032-imx355-dvdd-ldo7.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64 b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+index 72a3a5b8f2..6481bd875c 100644
+--- a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
++++ b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+@@ -1868,6 +1868,8 @@ CONFIG_GENERIC_CPU_AUTOPROBE=y
+ CONFIG_GENERIC_CPU_VULNERABILITIES=y
+ CONFIG_SOC_BUS=y
+ CONFIG_REGMAP=y
++CONFIG_GPIO_S2MPG11=m
++CONFIG_GPIO_REGMAP=y
+ CONFIG_REGMAP_I2C=y
+ CONFIG_REGMAP_SLIMBUS=m
+ CONFIG_REGMAP_SPI=y
+@@ -3696,7 +3698,7 @@ CONFIG_REGULATOR_ROHM=y
+ CONFIG_REGULATOR_S2MPA01=y
+ CONFIG_REGULATOR_S2MPS11=y
+ CONFIG_REGULATOR_S5M8767=y
+-# CONFIG_REGULATOR_SLG51000 is not set
++CONFIG_REGULATOR_SLG51000=m
+ # CONFIG_REGULATOR_SY8106A is not set
+ # CONFIG_REGULATOR_SY8824X is not set
+ # CONFIG_REGULATOR_SY8827N is not set
+@@ -3975,7 +3977,7 @@ CONFIG_VIDEO_IMX219=m
+ # CONFIG_VIDEO_IMX319 is not set
+ # CONFIG_VIDEO_IMX334 is not set
+ # CONFIG_VIDEO_IMX335 is not set
+-# CONFIG_VIDEO_IMX355 is not set
++CONFIG_VIDEO_IMX355=m
+ # CONFIG_VIDEO_IMX412 is not set
+ # CONFIG_VIDEO_IMX415 is not set
+ # CONFIG_VIDEO_MT9M001 is not set
+-- 
+2.56.1
+

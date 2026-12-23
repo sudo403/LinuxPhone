@@ -1,0 +1,95 @@
+From 6b57a18e8fd6bb742e01ef653518ba683890830a Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20r303=20?=
+ =?UTF-8?q?=E2=80=93=20eigene=20CS35L41-Abstimmung=20je=20Lautsprecher=20(?=
+ =?UTF-8?q?cirrus,subsystem-id)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ ...0187-dts-oriole-cs35l41-subsystem-id.patch | 41 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 44 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0187-dts-oriole-cs35l41-subsystem-id.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0187-dts-oriole-cs35l41-subsystem-id.patch b/device/testing/linux-postmarketos-gs101/0187-dts-oriole-cs35l41-subsystem-id.patch
+new file mode 100644
+index 0000000000..91af8ebb2a
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0187-dts-oriole-cs35l41-subsystem-id.patch
+@@ -0,0 +1,41 @@
++From 58e0875b3d2e06dadb8cbfdb86b2e7f8a1a6002a Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 15 Dec 2026 19:51:34 +0100
++Subject: [PATCH] arm64: dts: gs101-oriole: eigene Lautsprecher-Abstimmung je
++ CS35L41 (subsystem-id)
++
++---
++ .../boot/dts/exynos/google/gs101-oriole-audio.dtsi     | 10 ++++++++++
++ 1 file changed, 10 insertions(+)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-audio.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-audio.dtsi
++index 60e888f12..62df6eb34 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-audio.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-audio.dtsi
++@@ -962,6 +962,11 @@ cs35l41_l: cs35l41@0 {
++ 		cirrus,boost-ind-nanohenry = <1000>;
++ 		cirrus,boost-cap-microfarad = <30>;
++ 		cirrus,asp-sdout-hiz = <3>;
+++		/*
+++		 * Eigene CSPL-Abstimmung je Verstärker (Android: cirrus,tuning-has-prefix):
+++		 * cirrus/cs35l41-dsp1-spk-prot-google-oriole[-l|-r].{wmfw,bin}
+++		 */
+++		cirrus,subsystem-id = "google-oriole";
++ 		/*
++ 		 * GPIO2 = Interrupt-Ausgang, Push-Pull, aktiv High (Android:
++ 		 * Unterknoten cirrus,gpio-config2 mit gpio-src-select 0x5 und
++@@ -987,6 +992,11 @@ cs35l41_r: cs35l41@1 {
++ 		cirrus,boost-ind-nanohenry = <1000>;
++ 		cirrus,boost-cap-microfarad = <30>;
++ 		cirrus,asp-sdout-hiz = <3>;
+++		/*
+++		 * Eigene CSPL-Abstimmung je Verstärker (Android: cirrus,tuning-has-prefix):
+++		 * cirrus/cs35l41-dsp1-spk-prot-google-oriole[-l|-r].{wmfw,bin}
+++		 */
+++		cirrus,subsystem-id = "google-oriole";
++ 		cirrus,right-channel-amp;
++ 		/*
++ 		 * GPIO2 = Interrupt-Ausgang, Push-Pull, aktiv High (Android:
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 423358a66a..6e3ba0d63d 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=302
++pkgrel=303
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -222,6 +222,7 @@ source="
+ 	0184-dts-gs101-thermal-ohne-dauerpolling.patch
+ 	0185-aoc-alsa-aufnahmepegel-nach-start.patch
+ 	0186-aoc-alsa-aufnahme-ohne-mmap.patch
++	0187-dts-oriole-cs35l41-subsystem-id.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -456,6 +457,7 @@ e5e11bd77289829fc9f5d19e84bf51265a96682a5de91dca8fac391ab52993f2cb38a038289465ed
+ 909c324171aac4792546e5ba8f92fab59eeb7751a6f0146d4e495b1b2339e8a68ecca326f85c393ff59f9bf9f94259770425fb5cf44afc577b7de1103a7281bb  0184-dts-gs101-thermal-ohne-dauerpolling.patch
+ 9c1c510c1b64f5f0b246e3421854aea5cbcf5be02e18b167ba2730f7dd3a4d0e0555996fc432d12a7e7b7f3563d91c35ac3851db1ea01687ba722dec26fdc57d  0185-aoc-alsa-aufnahmepegel-nach-start.patch
+ eeef03e2fc113434ed41787f0be2f54b0542abe7652f11249a21b0ca8f041b84b5df109515da710f81c20cbdea1441866a4f9751d6f47bcf46177a5c582ae15c  0186-aoc-alsa-aufnahme-ohne-mmap.patch
++ad67c8040cf7a38731c28ec8cb3d1fe9eb2477c067332d9f06762f120c3cf298e6bddbfd45bf35675657703a4a1a0791f6dd9fd0bb8dfd62834169125509d80a  0187-dts-oriole-cs35l41-subsystem-id.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

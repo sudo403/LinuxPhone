@@ -1,0 +1,106 @@
+From 2d5db638efd3e1c80d83c687ad83b6371c7aeac2 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 00:00:00 +0000
+Subject: [PATCH 241/262] =?UTF-8?q?local:=20Kernel=20r283=20(UFS:=20Takt-S?=
+ =?UTF-8?q?topps=20vor=20der=20PHY-Kalibrierung=20im=20Resume=20aufheben)?=
+ =?UTF-8?q?=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ ...exynos-resume-takte-vor-kalibrierung.patch | 52 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 55 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0164-ufs-exynos-resume-takte-vor-kalibrierung.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0164-ufs-exynos-resume-takte-vor-kalibrierung.patch b/device/testing/linux-postmarketos-gs101/0164-ufs-exynos-resume-takte-vor-kalibrierung.patch
+new file mode 100644
+index 0000000000..dfc2d0377f
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0164-ufs-exynos-resume-takte-vor-kalibrierung.patch
+@@ -0,0 +1,52 @@
++From f579c5cb65927a6a55ddd92914006c426953aa9d Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Wed, 2 Dec 2026 13:13:17 +0100
++Subject: [PATCH] ufs: exynos: Takt-Stopps vor der PHY-Kalibrierung im Resume
++ aufheben
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Seit die PHY-Hibern8-Werte vor dem Takt-Stopp geschrieben werden (PLL
++wirklich aus), scheitert nach einem Schlaf ohne Stromlosigkeit (s2idle,
++vorzeitig abgebrochenes deep) die Kalibrierung in phy_power_on() mit
++„failed to get phy cal done -110“: die Takt-Stopps aus dem Hibern8 vor dem
++Abschalten der Verbindung (REFCLK_STOP u. a.) stehen noch. Android hebt sie
++beim Einschalten des Hosts auf, bevor kalibriert wird
++(exynos_ufs_hce_enable_notify POST_CHANGE: exynos_ufs_gate_clk(ufs, false)).
++Gemessen r282: s2idle 1/1 mit Fehler, Verbindung kam danach dennoch auf.
++
++Lokal, nicht upstream.
++---
++ drivers/ufs/host/ufs-exynos.c | 14 +++++++++++++-
++ 1 file changed, 13 insertions(+), 1 deletion(-)
++
++diff --git a/drivers/ufs/host/ufs-exynos.c b/drivers/ufs/host/ufs-exynos.c
++index cd4d8752a..e796ff0cb 100644
++--- a/drivers/ufs/host/ufs-exynos.c
+++++ b/drivers/ufs/host/ufs-exynos.c
++@@ -1873,8 +1873,20 @@ static int exynos_ufs_resume(struct ufs_hba *hba, enum ufs_pm_op pm_op)
++ {
++ 	struct exynos_ufs *ufs = ufshcd_get_variant(hba);
++ 
++-	if (!ufshcd_is_link_active(hba))
+++	/*
+++	 * Lokal (Pixel 6, S.2.3): Vor dem Abschalten der Verbindung geht ufshcd
+++	 * in Hibern8, dabei stoppt exynos_ufs_post_hibern8() die Takte, auch den
+++	 * Referenztakt der PHY. War der SoC danach nicht stromlos (s2idle,
+++	 * vorzeitig abgebrochenes deep), stehen die Stopps noch, und die
+++	 * Kalibrierung in phy_power_on() wartet ohne Referenztakt
+++	 * („failed to get phy cal done -110“). Android hebt die Stopps beim
+++	 * Einschalten des Hosts auf (exynos_ufs_hce_enable_notify:
+++	 * exynos_ufs_gate_clk(ufs, false)), bevor die PHY kalibriert wird.
+++	 */
+++	if (!ufshcd_is_link_active(hba)) {
+++		exynos_ufs_ungate_clks(ufs);
++ 		phy_power_on(ufs->phy);
+++	}
++ 
++ 	if (ufs->drv_data->resume)
++ 		ufs->drv_data->resume(ufs);
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 3b4cca0f3d..a5937fe309 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=282
++pkgrel=283
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -199,6 +199,7 @@ source="
+ 	0161-gs101-ulps-te-fernhalten.patch
+ 	0162-gs101-drm-hibernation.patch
+ 	0163-ufs-exynos-h8-phy-vor-taktstopp.patch
++	0164-ufs-exynos-resume-takte-vor-kalibrierung.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -410,6 +411,7 @@ b66552481771fa44670f08ae9e7aa4341ded56a3dac475e6c3c0312ffb3c70751a83c15ce3bfd6ae
+ 9fadb2cd768f5d0857413e5dcbd67d4622a2bc18c0887d64edbfc7fec2ba89b619e0528e06ee30ae2bfde0290e353e0635ffbd11552563a887caed0702167056  0161-gs101-ulps-te-fernhalten.patch
+ 75d9447bb94d29ba4fa5e1b768f63387f5ee4c17b8ac25cf917a19a23854397ee28de38bb6d55a665b4f1ed4bff33aff532a15cbfe0d04a8b340b7ba233236c4  0162-gs101-drm-hibernation.patch
+ a22192dbdf7f41418bd5a9f5118bfcc51ded4dc6968cd6e76840e835ad1971296dd302f3b68d75de6b9d323bc797333c1d7222dcfb36dcbd4abad0a751b3cc26  0163-ufs-exynos-h8-phy-vor-taktstopp.patch
++a6f30ded3e2631ab741900cf4c5308f25d0267cb484e064c07b12afc9e4136b164dcfb17bdc3b2b3f9d6b2063a53f4976eca5ac300a8a537e972ad29e388d528  0164-ufs-exynos-resume-takte-vor-kalibrierung.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

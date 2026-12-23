@@ -1,0 +1,645 @@
+From 96432467d3509385773c676db7d14a140b11dc77 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 00:00:00 +0000
+Subject: [PATCH 123/262] local: temp/libcamera r24, Langbelichtung im Dunkeln,
+ zeitliches Entrauschen, MHC-Demosaik (K.5d)
+
+---
+ ...ae-Prefer-longer-frames-over-gain-in.patch |  71 +++
+ ...-temporal-noise-reduction-of-the-raw.patch | 430 ++++++++++++++++++
+ ...osaic-the-noise-reduced-data-with-Ma.patch |  69 +++
+ temp/libcamera/APKBUILD                       |  10 +-
+ temp/libcamera/imx355.yaml                    |   6 +
+ 5 files changed, 584 insertions(+), 2 deletions(-)
+ create mode 100644 temp/libcamera/0024-ipa-simple-gcam_ae-Prefer-longer-frames-over-gain-in.patch
+ create mode 100644 temp/libcamera/0025-software_isp-Add-temporal-noise-reduction-of-the-raw.patch
+ create mode 100644 temp/libcamera/0026-software_isp-Demosaic-the-noise-reduced-data-with-Ma.patch
+
+diff --git a/temp/libcamera/0024-ipa-simple-gcam_ae-Prefer-longer-frames-over-gain-in.patch b/temp/libcamera/0024-ipa-simple-gcam_ae-Prefer-longer-frames-over-gain-in.patch
+new file mode 100644
+index 0000000000..6869220033
+--- /dev/null
++++ b/temp/libcamera/0024-ipa-simple-gcam_ae-Prefer-longer-frames-over-gain-in.patch
+@@ -0,0 +1,71 @@
++From ca75eaa66d3f4dfa309db7d29fae3669f018834d Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 10:15:53 +0100
++Subject: [PATCH 24/25] ipa: simple: gcam_ae: Prefer longer frames over gain in
++ the dark (local)
++
++Google's viewfinder split keeps 1/30 s and raises the gain. Above the
++tuned lowLightGain take longer frames, down to the maximum exposure
++time (15 fps), until the gain is back at lowLightGain, as Android's
++15 fps front viewfinder does.
++---
++ src/ipa/simple/algorithms/gcam_ae.cpp | 16 ++++++++++++++++
++ src/ipa/simple/algorithms/gcam_ae.h   |  1 +
++ 2 files changed, 17 insertions(+)
++
++diff --git a/src/ipa/simple/algorithms/gcam_ae.cpp b/src/ipa/simple/algorithms/gcam_ae.cpp
++index 8525605..216328b 100644
++--- a/src/ipa/simple/algorithms/gcam_ae.cpp
+++++ b/src/ipa/simple/algorithms/gcam_ae.cpp
++@@ -49,6 +49,7 @@ namespace ipa::soft::algorithms {
++  *       fNumber: 2.0
++  *       minExposureTime: 13     # us
++  *       maxExposureTime: 66667  # us, preview down to 15 fps
+++ *       lowLightGain: 4.0       # above it longer frames before more gain
++  *       kp: 0.43
++  *       tolerance: 0.03
++  *       maxHdrRatio: 4.0
++@@ -74,6 +75,7 @@ int GcamAe::init(IPAContext &context, const ValueNode &tuningData)
++ 	fNumber_ = tuningData["fNumber"].get<float>(2.0f);
++ 	minExposureMs_ = tuningData["minExposureTime"].get<float>(13.0f) / 1000.0f;
++ 	maxExposureMs_ = tuningData["maxExposureTime"].get<float>(66667.0f) / 1000.0f;
+++	lowLightGain_ = tuningData["lowLightGain"].get<double>(0.0);
++ 	kp_ = tuningData["kp"].get<double>(0.43);
++ 	tolerance_ = tuningData["tolerance"].get<double>(0.03);
++ 	maxHdrRatio_ = tuningData["maxHdrRatio"].get<double>(4.0);
++@@ -410,6 +412,20 @@ void GcamAe::process(IPAContext &context,
++ 		gain = split.overall_gain;
++ 	}
++ 
+++	/*
+++	 * The viewfinder split keeps 1/30 s and raises the gain in the dark.
+++	 * Above lowLightGain_ prefer longer frames, down to maxExposureMs_,
+++	 * until the gain is back at lowLightGain_ (Android's 15 fps front
+++	 * viewfinder): half the gain, less noise.
+++	 */
+++	if (lowLightGain_ > 0.0 && gain > lowLightGain_ && exposureMs < maxExposureMs_) {
+++		double longer = std::min<double>(next / lowLightGain_, maxExposureMs_);
+++		if (longer > exposureMs) {
+++			exposureMs = longer;
+++			gain = next / exposureMs;
+++		}
+++	}
+++
++ 	applyExposure(context, frameContext, exposureMs, gain);
++ 
++ 	LOG(IPASoftGcamAe, Debug)
++diff --git a/src/ipa/simple/algorithms/gcam_ae.h b/src/ipa/simple/algorithms/gcam_ae.h
++index 41e222e..5632f79 100644
++--- a/src/ipa/simple/algorithms/gcam_ae.h
+++++ b/src/ipa/simple/algorithms/gcam_ae.h
++@@ -50,6 +50,7 @@ private:
++ 	float fNumber_;
++ 	float minExposureMs_;
++ 	float maxExposureMs_;
+++	double lowLightGain_;
++ 	double kp_;
++ 	double tolerance_;
++ 	double maxHdrRatio_;
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/0025-software_isp-Add-temporal-noise-reduction-of-the-raw.patch b/temp/libcamera/0025-software_isp-Add-temporal-noise-reduction-of-the-raw.patch
+new file mode 100644
+index 0000000000..ad3b332050
+--- /dev/null
++++ b/temp/libcamera/0025-software_isp-Add-temporal-noise-reduction-of-the-raw.patch
+@@ -0,0 +1,430 @@
++From d52e1e32e0d7f1533137846e4fdec83eac56c05c Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 10:15:53 +0100
++Subject: [PATCH 25/25] software_isp: Add temporal noise reduction of the raw
++ data (local)
++
++A recursive filter blends the noise reduced raw frame with the previous
++result where the local 3x3 means of the same colour do not differ
++beyond the noise, keeping a minimum weight of the current frame. The
++chroma and debayer passes read the temporal result. The IPA passes the
++raw noise model for the chroma and temporal passes.
++---
++ .../internal/software_isp/debayer_params.h    | 30 +++++--
++ src/ipa/simple/algorithms/denoise.cpp         | 47 +++++++++--
++ src/ipa/simple/algorithms/denoise.h           |  6 ++
++ src/libcamera/shaders/meson.build             |  1 +
++ src/libcamera/shaders/tnr.frag                | 64 +++++++++++++++
++ src/libcamera/software_isp/debayer_egl.cpp    | 79 +++++++++++++++++--
++ src/libcamera/software_isp/debayer_egl.h      | 19 +++++
++ 7 files changed, 227 insertions(+), 19 deletions(-)
++ create mode 100644 src/libcamera/shaders/tnr.frag
++
++diff --git a/include/libcamera/internal/software_isp/debayer_params.h b/include/libcamera/internal/software_isp/debayer_params.h
++index 8ce8f54..a39c204 100644
++--- a/include/libcamera/internal/software_isp/debayer_params.h
+++++ b/include/libcamera/internal/software_isp/debayer_params.h
++@@ -86,17 +86,33 @@ struct DebayerParams {
++ 	float denoiseRbScale = 1.0f;
++ 
++ 	/*
++-	 * Chroma noise reduction at half resolution after the raw one: the
++-	 * noise variance per normalised level is chromaSlope * v +
++-	 * chromaOffset (without any strength). Neighbours count while their
++-	 * luminance and chroma lie within chromaGuide and chromaRange sigmas.
++-	 * chromaStrength blends the blurred chroma in, 0 turns it off.
+++	 * Raw noise variance per normalised level for the chroma and temporal
+++	 * noise reduction: noiseSlope * v + noiseOffset (without strength).
+++	 */
+++	float noiseSlope = 0.0f;
+++	float noiseOffset = 0.0f;
+++
+++	/*
+++	 * Chroma noise reduction at half resolution after the raw one.
+++	 * Neighbours count while their luminance and chroma lie within
+++	 * chromaGuide and chromaRange sigmas. chromaStrength blends the
+++	 * blurred chroma in, 0 turns it off.
++ 	 */
++-	float chromaSlope = 0.0f;
++-	float chromaOffset = 0.0f;
++ 	float chromaGuide = 2.0f;
++ 	float chromaRange = 3.0f;
++ 	float chromaStrength = 0.0f;
+++
+++	/*
+++	 * Temporal noise reduction of the raw data: tnrCurrent is the minimum
+++	 * weight of the current frame, 1 turns it off. The mean difference of
+++	 * the local 3x3 neighbourhoods is compared with tnrScale times the raw
+++	 * sigma; blending fades out between tnrMotionLow and tnrMotionHigh of
+++	 * those sigmas.
+++	 */
+++	float tnrCurrent = 1.0f;
+++	float tnrScale = 0.25f;
+++	float tnrMotionLow = 1.0f;
+++	float tnrMotionHigh = 3.0f;
++ };
++ 
++ } /* namespace libcamera */
++diff --git a/src/ipa/simple/algorithms/denoise.cpp b/src/ipa/simple/algorithms/denoise.cpp
++index c8898b2..d80c5f0 100644
++--- a/src/ipa/simple/algorithms/denoise.cpp
+++++ b/src/ipa/simple/algorithms/denoise.cpp
++@@ -43,9 +43,17 @@ namespace ipa::soft::algorithms {
++  *         value: [ 1.0, 1.0 ]
++  *         guide: 2.0
++  *         range: 3.0
+++ *       # Temporal noise reduction: minimum weight of the current frame over
+++ *       # the total gain (1 = off), the noise of the local mean difference
+++ *       # against the raw noise, and the motion range in those sigmas
+++ *       temporal:
+++ *         gain: [ 1.0, 64.0 ]
+++ *         value: [ 0.4, 0.4 ]
+++ *         scale: 0.25
+++ *         motion: [ 1.0, 3.0 ]
++  *
++- * A strength of 0 turns the noise reduction off, without 'chroma' there is no
++- * chroma noise reduction.
+++ * A strength of 0 turns the noise reduction off, without 'chroma' or
+++ * 'temporal' there is no chroma or temporal noise reduction.
++  */
++ int Denoise::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningData)
++ {
++@@ -80,6 +88,26 @@ int Denoise::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningD
++ 		}
++ 	}
++ 
+++	if (tuningData.contains("temporal")) {
+++		const ValueNode &temporal = tuningData["temporal"];
+++		if (parseTable(temporal, temporalGains_, temporalCurrent_) ||
+++		    std::any_of(temporalCurrent_.begin(), temporalCurrent_.end(),
+++				[](double v) { return v > 1.0; })) {
+++			LOG(IPASoftDenoise, Error) << "Invalid 'temporal', values must be in [0, 1]";
+++			return -EINVAL;
+++		}
+++		temporalScale_ = temporal["scale"].get<double>(0.25);
+++		std::vector<double> motion = temporal["motion"].get<std::vector<double>>().value_or(utils::defopt);
+++		if (motion.size() != 2 || motion[0] < 0.0 || motion[1] <= motion[0] ||
+++		    temporalScale_ <= 0.0) {
+++			LOG(IPASoftDenoise, Error)
+++				<< "Invalid temporal 'scale' or 'motion', expected [ low, high ]";
+++			return -EINVAL;
+++		}
+++		motionLow_ = motion[0];
+++		motionHigh_ = motion[1];
+++	}
+++
++ 	return 0;
++ }
++ 
++@@ -128,17 +156,26 @@ void Denoise::prepare(IPAContext &context,
++ 	params->denoiseOffset = offset * k2;
++ 	params->denoiseRbScale = rbFactor_ * rbFactor_;
++ 
+++	params->noiseSlope = slope;
+++	params->noiseOffset = offset;
+++
++ 	if (!chromaGains_.empty()) {
++-		params->chromaSlope = slope;
++-		params->chromaOffset = offset;
++ 		params->chromaGuide = chromaGuide_;
++ 		params->chromaRange = chromaRange_;
++ 		params->chromaStrength = interpolate(chromaGains_, chromaStrengths_, gain);
++ 	}
++ 
+++	if (!temporalGains_.empty()) {
+++		params->tnrCurrent = interpolate(temporalGains_, temporalCurrent_, gain);
+++		params->tnrScale = temporalScale_;
+++		params->tnrMotionLow = motionLow_;
+++		params->tnrMotionHigh = motionHigh_;
+++	}
+++
++ 	LOG(IPASoftDenoise, Debug)
++ 		<< "Gain " << gain << ", strength " << std::sqrt(k2)
++-		<< ", chroma " << params->chromaStrength;
+++		<< ", chroma " << params->chromaStrength
+++		<< ", temporal " << params->tnrCurrent;
++ }
++ 
++ REGISTER_IPA_ALGORITHM(Denoise, "Denoise")
++diff --git a/src/ipa/simple/algorithms/denoise.h b/src/ipa/simple/algorithms/denoise.h
++index aae61a0..9ba515b 100644
++--- a/src/ipa/simple/algorithms/denoise.h
+++++ b/src/ipa/simple/algorithms/denoise.h
++@@ -44,6 +44,12 @@ private:
++ 	std::vector<double> chromaStrengths_;
++ 	double chromaGuide_;
++ 	double chromaRange_;
+++
+++	std::vector<double> temporalGains_;
+++	std::vector<double> temporalCurrent_;
+++	double temporalScale_;
+++	double motionLow_;
+++	double motionHigh_;
++ };
++ 
++ } /* namespace ipa::soft::algorithms */
++diff --git a/src/libcamera/shaders/meson.build b/src/libcamera/shaders/meson.build
++index cd1ef5a..4b689e3 100644
++--- a/src/libcamera/shaders/meson.build
+++++ b/src/libcamera/shaders/meson.build
++@@ -9,6 +9,7 @@ shader_files = files([
++     'chroma.frag',
++     'denoise.frag',
++     'identity.vert',
+++    'tnr.frag',
++ ])
++ 
++ # Generate header from shaders
++diff --git a/src/libcamera/shaders/tnr.frag b/src/libcamera/shaders/tnr.frag
++new file mode 100644
++index 0000000..fb3c89b
++--- /dev/null
+++++ b/src/libcamera/shaders/tnr.frag
++@@ -0,0 +1,64 @@
+++/* SPDX-License-Identifier: LGPL-2.1-or-later */
+++/*
+++ * tnr.frag - Temporal noise reduction on the noise reduced raw Bayer data
+++ *
+++ * Recursive filter: the current frame (tex_cur) is blended with the previous
+++ * result (tex_prev) where nothing moved. Motion shows as a difference of the
+++ * local means of the same colour (3x3 neighbours two pixels apart) beyond the
+++ * noise: tnr_model holds the raw noise variance slope and offset per
+++ * normalised level, the scale of the mean difference noise against the raw
+++ * noise, and the minimum weight of the current frame. tnr_motion holds the
+++ * mean difference in sigmas where the blending starts to fade and where it
+++ * ends. Both textures hold 16-bit values in red and green, as the output.
+++ */
+++
+++#ifdef GL_ES
+++precision highp float;
+++#endif
+++
+++varying vec2 textureOut;
+++
+++uniform sampler2D tex_cur;
+++uniform sampler2D tex_prev;
+++uniform vec2 tex_size;
+++uniform float black_level;
+++uniform vec4 tnr_model;
+++uniform vec2 tnr_motion;
+++
+++float dn_value(sampler2D tex, vec2 p)
+++{
+++	vec4 texel = texture2D(tex, (p + 0.5) / tex_size);
+++	return dot(floor(texel.rg * 255.0 + 0.5), vec2(256.0, 1.0)) / 65535.0;
+++}
+++
+++void main(void)
+++{
+++	vec2 p = floor(textureOut * tex_size);
+++	float c = dn_value(tex_cur, p);
+++	float prev = dn_value(tex_prev, p);
+++
+++	float sumCur = 0.0;
+++	float sumDiff = 0.0;
+++	for (int y = -2; y <= 2; y += 2) {
+++		for (int x = -2; x <= 2; x += 2) {
+++			vec2 q = clamp(p + vec2(float(x), float(y)), vec2(0.0), tex_size - 1.0);
+++			/* Keep the colour at the borders */
+++			q = mix(q, p, vec2(notEqual(mod(q - p, 2.0), vec2(0.0))));
+++			float n = dn_value(tex_cur, q);
+++			sumCur += n;
+++			sumDiff += n - dn_value(tex_prev, q);
+++		}
+++	}
+++
+++	float scale = 1.0 - black_level;
+++	float v = max((sumCur / 9.0 - black_level) / scale, 0.0);
+++	float sigma = sqrt(tnr_model.x * v + tnr_model.y) * scale * tnr_model.z;
+++	float motion = abs(sumDiff / 9.0) / max(sigma, 1e-6);
+++	float still = 1.0 - smoothstep(tnr_motion.x, tnr_motion.y, motion);
+++
+++	float value = mix(c, prev, (1.0 - tnr_model.w) * still);
+++
+++	float e = floor(clamp(value, 0.0, 1.0) * 65535.0 + 0.5);
+++	float hi = floor(e / 256.0);
+++	gl_FragColor = vec4(hi / 255.0, (e - hi * 256.0) / 255.0, 0.0, 1.0);
+++}
++diff --git a/src/libcamera/software_isp/debayer_egl.cpp b/src/libcamera/software_isp/debayer_egl.cpp
++index 4bc9f3c..eddf0cf 100644
++--- a/src/libcamera/software_isp/debayer_egl.cpp
+++++ b/src/libcamera/software_isp/debayer_egl.cpp
++@@ -305,7 +305,7 @@ int DebayerEGL::initBayerShaders(PixelFormat inputFormat, PixelFormat outputForm
++ 
++ 	std::vector<std::string> passEnv;
++ 	egl_.pushEnv(passEnv, "#version 100");
++-	if (denoise_ && initDenoiseShader(passEnv))
+++	if (denoise_ && (initDenoiseShader(passEnv) || initTnrShader(passEnv)))
++ 		return -ENODEV;
++ 
++ 	chroma_ = denoise_ && chromaSupported_;
++@@ -378,6 +378,21 @@ int DebayerEGL::initChromaShaders(const std::vector<std::string> &shaderEnv)
++ 	return 0;
++ }
++ 
+++int DebayerEGL::initTnrShader(const std::vector<std::string> &shaderEnv)
+++{
+++	if (initPassProgram(tnrProgramId_, tnr_frag, shaderEnv))
+++		return -ENODEV;
+++
+++	tnrTexCur_ = glGetUniformLocation(tnrProgramId_, "tex_cur");
+++	tnrTexPrev_ = glGetUniformLocation(tnrProgramId_, "tex_prev");
+++	tnrTexSize_ = glGetUniformLocation(tnrProgramId_, "tex_size");
+++	tnrBlackLevel_ = glGetUniformLocation(tnrProgramId_, "black_level");
+++	tnrModel_ = glGetUniformLocation(tnrProgramId_, "tnr_model");
+++	tnrMotion_ = glGetUniformLocation(tnrProgramId_, "tnr_motion");
+++
+++	return 0;
+++}
+++
++ int DebayerEGL::configure(const StreamConfiguration &inputCfg,
++ 			  const std::vector<std::reference_wrapper<const StreamConfiguration>> &outputCfgs,
++ 			  [[maybe_unused]] bool ccmEnabled)
++@@ -552,7 +567,7 @@ void DebayerEGL::setShaderVariableValues(eGLImage &eglImageIn, const DebayerPara
++ 	 * To simultaneously sample multiple textures we need to use multiple
++ 	 * texture units
++ 	 */
++-	glUniform1i(textureUniformBayerDataIn_, denoise_ ? dnImage_->texture_unit_uniform_id_
+++	glUniform1i(textureUniformBayerDataIn_, denoise_ ? bayerImage_->texture_unit_uniform_id_
++ 						       : eglImageIn.texture_unit_uniform_id_);
++ 
++ 	/*
++@@ -998,7 +1013,7 @@ int DebayerEGL::chromaGPU(const DebayerParams &params)
++ 	}
++ 
++ 	egl_.useProgram(cqProgramId_);
++-	glUniform1i(cqTexIn_, dnImage_->texture_unit_uniform_id_);
+++	glUniform1i(cqTexIn_, bayerImage_->texture_unit_uniform_id_);
++ 	glUniform2f(cqTexSize_, width_, height_);
++ 	glUniform2f(cqFirstRed_, firstRed_x_, firstRed_y_);
++ 	glUniform1f(cqBlackLevel_, params.blackLevel[1]);
++@@ -1006,7 +1021,7 @@ int DebayerEGL::chromaGPU(const DebayerParams &params)
++ 		return -ENODEV;
++ 
++ 	egl_.useProgram(cbProgramId_);
++-	glUniform4f(cbModel_, params.chromaSlope, params.chromaOffset,
+++	glUniform4f(cbModel_, params.noiseSlope, params.noiseOffset,
++ 		    0.5f / (params.chromaGuide * params.chromaGuide),
++ 		    0.5f / (params.chromaRange * params.chromaRange));
++ 
++@@ -1020,6 +1035,42 @@ int DebayerEGL::chromaGPU(const DebayerParams &params)
++ 	return drawPass(cbProgramId_, *chromaA_);
++ }
++ 
+++/*
+++ * Temporal noise reduction: blend the noise reduced frame with the previous
+++ * result where nothing moved, into the other of two textures. Without a valid
+++ * previous result (first frame, after a pause) the current frame passes.
+++ */
+++int DebayerEGL::tnrGPU(const DebayerParams &params)
+++{
+++	for (unsigned int i = 0; i < 2; i++) {
+++		if (tnrImage_[i])
+++			continue;
+++		tnrImage_[i] = std::make_unique<eGLImage>(GL_RGBA, width_, height_, width_ * 4,
+++							  GL_TEXTURE9 + i, 9 + i);
+++		egl_.createTexture2D(*tnrImage_[i], nullptr);
+++		tnrValid_ = false;
+++	}
+++
+++	eGLImage &prev = tnrValid_ ? *tnrImage_[tnrIndex_] : *dnImage_;
+++	tnrIndex_ ^= 1;
+++	eGLImage &out = *tnrImage_[tnrIndex_];
+++
+++	egl_.useProgram(tnrProgramId_);
+++	glUniform1i(tnrTexCur_, dnImage_->texture_unit_uniform_id_);
+++	glUniform1i(tnrTexPrev_, prev.texture_unit_uniform_id_);
+++	glUniform2f(tnrTexSize_, width_, height_);
+++	glUniform1f(tnrBlackLevel_, params.blackLevel[1]);
+++	glUniform4f(tnrModel_, params.noiseSlope, params.noiseOffset, params.tnrScale,
+++		    params.tnrCurrent);
+++	glUniform2f(tnrMotion_, params.tnrMotionLow, params.tnrMotionHigh);
+++	if (drawPass(tnrProgramId_, out))
+++		return -ENODEV;
+++
+++	tnrValid_ = true;
+++	bayerImage_ = &out;
+++	return 0;
+++}
+++
++ int DebayerEGL::debayerGPU(FrameBuffer *input, FrameBuffer *output, const DebayerParams &params, std::optional<MappedFrameBuffer> *inMapped, std::optional<DmaSyncer> *inDmaSyncer)
++ {
++ 	eGLImage *eglImageIn;
++@@ -1035,8 +1086,18 @@ int DebayerEGL::debayerGPU(FrameBuffer *input, FrameBuffer *output, const Debaye
++ 	if (!eglImageOut)
++ 		return -ENOMEM;
++ 
++-	if (denoise_ && denoiseGPU(*eglImageIn, params))
++-		return -ENODEV;
+++	if (denoise_) {
+++		if (denoiseGPU(*eglImageIn, params))
+++			return -ENODEV;
+++
+++		bayerImage_ = dnImage_.get();
+++		if (params.tnrCurrent < 1.0f) {
+++			if (tnrGPU(params))
+++				return -ENODEV;
+++		} else {
+++			tnrValid_ = false;
+++		}
+++	}
++ 
++ 	if (chroma_ && params.chromaStrength > 0.0f && chromaGPU(params))
++ 		return -ENODEV;
++@@ -1153,8 +1214,12 @@ void DebayerEGL::stop()
++ 	dnImage_.reset();
++ 	chromaA_.reset();
++ 	chromaB_.reset();
+++	tnrImage_[0].reset();
+++	tnrImage_[1].reset();
+++	tnrValid_ = false;
+++	bayerImage_ = nullptr;
++ 
++-	for (GLuint *id : { &dnProgramId_, &cqProgramId_, &cbProgramId_ }) {
+++	for (GLuint *id : { &dnProgramId_, &cqProgramId_, &cbProgramId_, &tnrProgramId_ }) {
++ 		if (*id)
++ 			glDeleteProgram(*id);
++ 		*id = 0;
++diff --git a/src/libcamera/software_isp/debayer_egl.h b/src/libcamera/software_isp/debayer_egl.h
++index c046c21..0799425 100644
++--- a/src/libcamera/software_isp/debayer_egl.h
+++++ b/src/libcamera/software_isp/debayer_egl.h
++@@ -76,9 +76,11 @@ private:
++ 			    const std::vector<std::string> &shaderEnv);
++ 	int initDenoiseShader(const std::vector<std::string> &shaderEnv);
++ 	int initChromaShaders(const std::vector<std::string> &shaderEnv);
+++	int initTnrShader(const std::vector<std::string> &shaderEnv);
++ 	int drawPass(GLuint programId, eGLImage &target);
++ 	int denoiseGPU(eGLImage &eglImageIn, const DebayerParams &params);
++ 	int chromaGPU(const DebayerParams &params);
+++	int tnrGPU(const DebayerParams &params);
++ 	int debayerGPU(FrameBuffer *input, FrameBuffer *output, const DebayerParams &params, std::optional<MappedFrameBuffer> *mappedInputBuffer, std::optional<DmaSyncer> *inputBufferDmaSyncer);
++ 
++ 	eGLImage *getCachedInputFrameBuffer(FrameBuffer *input, std::optional<MappedFrameBuffer> *inMapped, std::optional<DmaSyncer> *inDmaSyncer);
++@@ -186,6 +188,23 @@ private:
++ 	GLint chromaUniformDataIn_;
++ 	GLint chromaStrengthUniform_;
++ 
+++	/*
+++	 * Temporal noise reduction of the raw data, recursive over two RGBA8
+++	 * textures (units 9 and 10). bayerImage_ is what the chroma and the
+++	 * debayer passes read: the temporal result or dnImage_.
+++	 */
+++	GLuint tnrProgramId_ = 0;
+++	GLint tnrTexCur_;
+++	GLint tnrTexPrev_;
+++	GLint tnrTexSize_;
+++	GLint tnrBlackLevel_;
+++	GLint tnrModel_;
+++	GLint tnrMotion_;
+++	std::unique_ptr<eGLImage> tnrImage_[2];
+++	unsigned int tnrIndex_ = 0;
+++	bool tnrValid_ = false;
+++	eGLImage *bayerImage_ = nullptr;
+++
++ 	Size nativeOutputSize_;
++ 	Rectangle window_;
++ 	std::unique_ptr<SwStatsCpu> stats_;
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/0026-software_isp-Demosaic-the-noise-reduced-data-with-Ma.patch b/temp/libcamera/0026-software_isp-Demosaic-the-noise-reduced-data-with-Ma.patch
+new file mode 100644
+index 0000000000..170f175fbc
+--- /dev/null
++++ b/temp/libcamera/0026-software_isp-Demosaic-the-noise-reduced-data-with-Ma.patch
+@@ -0,0 +1,69 @@
++From c40910c9f637e6025ed59de01db1df9de78d729f Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 10:20:22 +0100
++Subject: [PATCH] software_isp: Demosaic the noise reduced data with
++ Malvar-He-Cutler (local)
++
++With the 16-bit noise reduced input the debayer pass uses the gradient
++corrected 5x5 kernels of Malvar, He and Cutler instead of the bilinear
++interpolation: sharper luminance, fewer zipper artefacts.
++---
++ src/libcamera/shaders/bayer_1x_packed.frag | 35 ++++++++++++++++++++++
++ 1 file changed, 35 insertions(+)
++
++diff --git a/src/libcamera/shaders/bayer_1x_packed.frag b/src/libcamera/shaders/bayer_1x_packed.frag
++index 6bcddf6..66df1e6 100644
++--- a/src/libcamera/shaders/bayer_1x_packed.frag
+++++ b/src/libcamera/shaders/bayer_1x_packed.frag
++@@ -309,6 +309,40 @@ void main(void)
++ 	 *   B = C = (0,0).r
++ 	 */
++ 
+++#if defined (DENOISED)
+++	/*
+++	 * Malvar-He-Cutler demosaicing (gradient corrected bilinear, 5x5) on
+++	 * the 16-bit values of the noise reduction:
+++	 *   G at R/B:       (4C + 2(H1 + V1) - (H2 + V2)) / 8
+++	 *   B at R, R at B: (6C + 2D - 3/2 (H2 + V2)) / 8
+++	 *   at G, colour of the horizontal neighbours: (5C + 4H1 - D - H2 + V2/2) / 8
+++	 *   at G, colour of the vertical neighbours:   (5C + 4V1 - D - V2 + H2/2) / 8
+++	 * H1/V1: sums of the horizontal/vertical neighbours at distance 1,
+++	 * H2/V2 at distance 2, D: sum of the diagonal neighbours.
+++	 */
+++	vec2 px = vec2(1.0, 0.0) / tex_size;
+++	vec2 py = vec2(0.0, 1.0) / tex_size;
+++	#define mhc(o) dn_value(texture2D(tex_y, center_bytes + (o)))
+++	float C = mhc(vec2(0.0));
+++	float h1 = mhc(-px) + mhc(px);
+++	float v1 = mhc(-py) + mhc(py);
+++	float h2 = mhc(-2.0 * px) + mhc(2.0 * px);
+++	float v2 = mhc(-2.0 * py) + mhc(2.0 * py);
+++	float dg = mhc(-px - py) + mhc(px - py) + mhc(-px + py) + mhc(px + py);
+++
+++	float gAtRB = (4.0 * C + 2.0 * (h1 + v1) - (h2 + v2)) * 0.125;
+++	float opposite = (6.0 * C + 2.0 * dg - 1.5 * (h2 + v2)) * 0.125;
+++	float horizontal = (5.0 * C + 4.0 * h1 - dg - h2 + 0.5 * v2) * 0.125;
+++	float vertical = (5.0 * C + 4.0 * v1 - dg - v2 + 0.5 * h2) * 0.125;
+++
+++	rgb = even_col ?
+++		(even_row ?
+++			vec3(C, gAtRB, opposite) :
+++			vec3(vertical, C, horizontal)) :
+++		(even_row ?
+++			vec3(horizontal, C, vertical) :
+++			vec3(opposite, gAtRB, C));
+++#else
++ 	/*
++ 	 * Fetch the values and precalculate the terms:
++ 	 *   patterns.x = (A0 + A1) / 2.0
++@@ -359,6 +393,7 @@ void main(void)
++ 		(even_row ?
++ 			vec3(patterns.y, C, patterns.x) :
++ 			vec3(patterns.wz, C));
+++#endif /* DENOISED */
++ 
++ 	/*
++ 	 * \todo: Black level normalising, AWB and digital gain could be
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/APKBUILD b/temp/libcamera/APKBUILD
+index 4aa1ce70b8..d25cd864b5 100644
+--- a/temp/libcamera/APKBUILD
++++ b/temp/libcamera/APKBUILD
+@@ -3,7 +3,7 @@ maintainer="Robert Mader <robert.mader@collabora.com>"
+ pkgname=libcamera
+ _pkgver=0.7.2
+ pkgver=9999$_pkgver
+-pkgrel=22
++pkgrel=24
+ pkgdesc="Linux camera framework"
+ url="https://libcamera.org/"
+ arch="all"
+@@ -81,6 +81,9 @@ source="https://gitlab.freedesktop.org/camera/libcamera/-/archive/v$_pkgver/libc
+ 	0021-libcamera-delayed_controls-Do-not-read-unqueued-slot.patch
+ 	0022-software_isp-Reduce-the-noise-of-the-raw-Bayer-data-.patch
+ 	0023-software_isp-Reduce-the-chroma-noise-at-half-resolut.patch
++	0024-ipa-simple-gcam_ae-Prefer-longer-frames-over-gain-in.patch
++	0025-software_isp-Add-temporal-noise-reduction-of-the-raw.patch
++	0026-software_isp-Demosaic-the-noise-reduced-data-with-Ma.patch
+ 	qcam.desktop
+ 	$_tuning_files
+ 	"
+@@ -218,9 +221,12 @@ ff2db063f6fe9eb7ed9c291dd55bc8c9840c1f6567c9af23bab611603b4056fcf0dd97f53b7eaf46
+ 7dc345a2311ee2220041ba0f72c384abb50e17041fe3df86713030faae7ae636335e4c5aaa015b5377c36a8c65082207aedf948aae9386935d59f2c175cfda28  0021-libcamera-delayed_controls-Do-not-read-unqueued-slot.patch
+ 842d68425775d74aac28279de28522a0bdc110bcf560eec9935c620966dc4794b73dbd29c6e67b458d08577c53172e1d43467bfdccee4d87d41d22d92407e3d7  0022-software_isp-Reduce-the-noise-of-the-raw-Bayer-data-.patch
+ a60cec0e32f3d20ce4702180a731f3ef2bf71261d88f2c60077bb568779a8bd305cd98eeb29d0aeed731a731e6e87096d544f6a0d7aad065a789ecd819728e3b  0023-software_isp-Reduce-the-chroma-noise-at-half-resolut.patch
++45ffbd2abebd6371b18be79fbf47558236722bda5542e6b83de923af10bca9ecdb240930533c3ec16a1fc45cb9e47bf4b073cfb04a99573fd2c04688d8efddc0  0024-ipa-simple-gcam_ae-Prefer-longer-frames-over-gain-in.patch
++031c2e49ec324f4fc664919f6450cf972626aea4176a891ced0dcf45f450559bb161112d93cff3e0817a272308bac88b025b111ef5866499ccca2690d8298e29  0025-software_isp-Add-temporal-noise-reduction-of-the-raw.patch
++1987b2cca137e481193c5a08cbcacabba9db93ed82dcbf4abcfbafa905dae51b67e06ec597016d9c639189e9054a16c07600ebf1d83dd83c4a8d7428916136a0  0026-software_isp-Demosaic-the-noise-reduced-data-with-Ma.patch
+ 22167a4eceb6d1b40b0b7c45fdf116c71684f5340de7f767535cb8e160ad9d2ae0f00cb3d461f73a344520a48a4641cf46226841d78bee06bfbfd2a91337f754  qcam.desktop
+ 2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+-1c2453769a5901a1022d2ac71e4881ae26d3ac8ba3c69233a304de0f168f874668a38a113cf29ebd78fa8f7b9c9a0f7d2c35953c277e70d780b3b6f4df471fef  imx355.yaml
++14f9980a702c06b1dcc949ec4cf81a0a8343a75b84f7fe6b3c029a23236be32c710caa8f57d11f3ed3017ac81f5f53f43bd6fa70f97ff35ec4f8bfbc02a5c86c  imx355.yaml
+ 285c6d0d712df341c0117c3762ddc139f53f44e6be36c3388d1a62696429175e2916f392163131e21f410c3676f02f5d125f375171f45f8d82ad278aa5076c62  imx363.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx371.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx376.yaml
+-- 
+2.56.1
+

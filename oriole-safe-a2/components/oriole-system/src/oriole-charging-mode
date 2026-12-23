@@ -1,0 +1,215 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Charging display of the powered-off phone like Android's "charger" (healthd_mode_charger.cpp).
+
+If a cable is plugged in when powering off or afterwards, the bootloader starts the phone with androidboot.mode=charger. Instead of
+the UI, only oriole-charging.target runs, with this program:
+  - battery icon with charge level, after a short time the display goes off, power button short press = display on/off
+  - hold the power button for 2 s = start the phone normally
+  - cable removed = power off after 10 s
+Cores 1-3 and 5-7 are off meanwhile (init.gs101.rc, "on charger").
+
+Deviations: the normal start continues without a reboot (graphical.target). The phone does not sleep, it is on the cable after all.
+Off: create /etc/oriole-charging-mode-off. Probe without powering off: touch /var/lib/oriole-charging-mode-probe, reboot.
+View as an image: oriole-charging-mode image <file.png> <percent> [charging]"""
+import fcntl
+import glob
+import math
+import os
+import select
+import struct
+import subprocess
+import sys
+import time
+
+import cairo
+
+BATTERY = "/sys/class/power_supply/max170xx_battery/"
+CHARGER = "/sys/class/power_supply/max77759-charger/online"
+BACKLIGHT = "/sys/class/backlight/s6e3fc3/brightness"
+FB = "/sys/class/graphics/fb0/"
+CORES = (1, 2, 3, 5, 6, 7)
+POWER_BUTTON, EVIOCGRAB = 116, 0x40044590
+KDSETMODE, KD_GRAPHICS = 0x4B3A, 1
+DISPLAY, HOLD, CABLE_OFF, CABLE_OFF_DISPLAY, BRIGHT = 12, 2, 10, 3, 250
+PROBE, END = "/var/lib/oriole-charging-mode-probe", "/run/oriole-charging-mode-end"
+
+
+def read(p, default=""):
+    try:
+        with open(p) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def write(p, w):
+    try:
+        with open(p, "w") as f:
+            f.write(str(w))
+    except OSError as e:
+        print(p, e, flush=True)
+
+
+def image(b, h, percent, charging, text=""):
+    s = cairo.ImageSurface(cairo.FORMAT_RGB24, b, h)
+    c = cairo.Context(s)
+    x, y, w, ht, r = b / 2 - 130, h / 2 - 330, 260, 460, 44
+
+    def box(x, y, w, ht, r):
+        c.new_sub_path()
+        for cx, cy, a in ((x + w - r, y + r, -90), (x + w - r, y + ht - r, 0), (x + r, y + ht - r, 90), (x + r, y + r, 180)):
+            c.arc(cx, cy, r, math.radians(a), math.radians(a + 90))
+        c.close_path()
+    c.set_source_rgb(0.85, 0.85, 0.85)
+    box(b / 2 - 50, y - 34, 100, 50, 14)
+    c.fill()
+    c.set_line_width(14)
+    box(x, y, w, ht, r)
+    c.stroke()
+    if percent is not None:
+        box(x + 20, y + 20, w - 40, ht - 40, r - 18)
+        c.save()
+        c.clip()
+        c.set_source_rgb(*((0.9, 0.25, 0.2) if percent < 15 else (0.3, 0.75, 0.4)))
+        full = (ht - 40) * percent / 100
+        c.rectangle(x + 20, y + ht - 20 - full, w - 40, full)
+        c.fill()
+        c.restore()
+    if charging:
+        c.set_source_rgb(1, 1, 1)
+        for i, (dx, dy) in enumerate(((20, -110), (-60, 20), (-5, 20), (-20, 110), (60, -20), (5, -20))):
+            (c.move_to if not i else c.line_to)(b / 2 + dx, y + ht / 2 + dy)
+        c.close_path()
+        c.fill()
+    c.set_source_rgb(1, 1, 1)
+    c.select_font_face("sans")
+
+    def line(t, size, yy):
+        c.set_font_size(size)
+        e = c.text_extents(t)
+        c.move_to(b / 2 - e.width / 2 - e.x_bearing, yy)
+        c.show_text(t)
+    line("–" if percent is None else "%d %%" % percent, 110, y + ht + 190)
+    if text:
+        line(text, 46, y + ht + 290)
+    s.flush()
+    return s
+
+
+class Display:
+    def __init__(self):
+        for _ in range(60):     # the display driver is a module
+            if os.path.exists("/dev/fb0") and os.path.exists(BACKLIGHT):
+                break
+            time.sleep(0.5)
+        self.b, self.h = (int(x) for x in read(FB + "virtual_size", "1080,2400").split(","))
+        self.stride = int(read(FB + "stride", str(self.b * 4)))
+        self.on, self.last = None, None
+        # The text console would otherwise paint over the image when switching on and scroll it along (user 2026-12-17).
+        # Stays like this until the UI, so that "Phone is starting ..." stays put.
+        try:
+            fd = os.open("/dev/tty0", os.O_RDWR | os.O_NOCTTY)
+            fcntl.ioctl(fd, KDSETMODE, KD_GRAPHICS)
+            os.close(fd)
+        except OSError as e:
+            print("Text console:", e, flush=True)
+
+    def show(self, *what):
+        if what != self.last or not self.on:
+            s = image(self.b, self.h, *what)
+            d, n = bytes(s.get_data()), s.get_stride()
+            with open("/dev/fb0", "wb", buffering=0) as f:
+                f.write(d if n == self.stride else b"".join(d[i * n:i * n + self.b * 4].ljust(self.stride, b"\0") for i in range(self.h)))
+            self.last = what
+        if not self.on:
+            write(FB + "blank", 0)
+            write(BACKLIGHT, BRIGHT)
+            self.on = True
+
+    def off(self):
+        if self.on is not False:
+            # Once the image is steady, the display is already resting in hibernation and "off" would have no effect: wake it briefly first
+            write(FB + "blank", 0)
+            write(FB + "blank", 4)
+            self.on = False
+
+
+def battery():
+    try:
+        p = int(read(BATTERY + "capacity"))
+    except ValueError:
+        p = None
+    return p, read(BATTERY + "status") == "Charging"
+
+
+def buttons():
+    for _ in range(60):
+        for p in glob.glob("/sys/class/input/event*"):
+            if read(p + "/device/name") == "gpio-keys":
+                fd = os.open("/dev/input/" + os.path.basename(p), os.O_RDONLY | os.O_NONBLOCK)
+                fcntl.ioctl(fd, EVIOCGRAB, 1)       # otherwise logind powers the phone off on a key press
+                return fd
+        time.sleep(0.5)
+    return None
+
+
+def cores(on):
+    for k in CORES:
+        write("/sys/devices/system/cpu/cpu%d/online" % k, int(on))
+
+
+def main():
+    if os.path.exists(PROBE):
+        os.unlink(PROBE)
+    print("Charging mode: display instead of UI", flush=True)
+    display, fd = Display(), buttons()
+    cores(False)
+    format_ = "llHHi"
+    n = struct.calcsize(format_)
+    until, pressed, unplugged = time.monotonic() + DISPLAY, None, None
+    while True:
+        now = time.monotonic()
+        if read(CHARGER, "0") == "1":
+            unplugged = None
+        elif unplugged is None:
+            unplugged, until = now, now + CABLE_OFF_DISPLAY
+        elif now - unplugged >= CABLE_OFF:
+            print("Cable removed, powering off", flush=True)
+            display.off()
+            subprocess.run(["systemctl", "poweroff"])
+            return
+        if pressed is not None and now - pressed >= HOLD:
+            print("Power button held, starting normally", flush=True)
+            cores(True)
+            display.show(*battery(), "Phone is starting …")
+            write(END, "")
+            subprocess.run(["systemctl", "isolate", "--no-block", "graphical.target"])
+            return
+        if now < until:
+            display.show(*battery())
+        else:
+            display.off()
+        wait = 1.0 if pressed is None else max(0.05, HOLD - (now - pressed))
+        if fd is None:
+            time.sleep(wait)
+            continue
+        if select.select([fd], [], [], wait)[0]:
+            d = os.read(fd, n * 64)
+            for i in range(0, len(d), n):
+                _, _, kind, key, value = struct.unpack_from(format_, d, i)
+                if kind == 1 and key == POWER_BUTTON:
+                    if value == 1:
+                        pressed = time.monotonic()
+                        was_on = bool(display.on)
+                        until = pressed + DISPLAY
+                    elif value == 0 and pressed is not None:
+                        pressed = None
+                        until = 0 if was_on else time.monotonic() + DISPLAY
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["image"]:
+        image(1080, 2400, int(sys.argv[3]), len(sys.argv) > 4).write_to_png(sys.argv[2])
+    else:
+        main()

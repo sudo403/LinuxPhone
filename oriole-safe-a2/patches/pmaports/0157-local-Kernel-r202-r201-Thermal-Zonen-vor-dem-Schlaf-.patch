@@ -1,0 +1,178 @@
+From 273a1a3a9083714b0b94da5e2603e4dd0b0c0cda Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 12 Nov 2026 00:00:00 +0000
+Subject: [PATCH 157/262] =?UTF-8?q?local:=20Kernel=20r202=20(=3D=20r201=20?=
+ =?UTF-8?q?+=20Thermal:=20Zonen=20vor=20dem=20Schlaf=20aus,=20danach=20wie?=
+ =?UTF-8?q?der=20ein=20wie=20Android=20=E2=80=93=20nach=20deep=20lieferte?=
+ =?UTF-8?q?=20die=20Firmware=2010=20=C2=B0C)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0102-thermal-gs101-acpm-tmu.patch         | 64 ++++++++++++++++---
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 58 insertions(+), 10 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0102-thermal-gs101-acpm-tmu.patch b/device/testing/linux-postmarketos-gs101/0102-thermal-gs101-acpm-tmu.patch
+index 2a3cd91f38..d22a2521e7 100644
+--- a/device/testing/linux-postmarketos-gs101/0102-thermal-gs101-acpm-tmu.patch
++++ b/device/testing/linux-postmarketos-gs101/0102-thermal-gs101-acpm-tmu.patch
+@@ -1,4 +1,4 @@
+-From 4195b14599f05733fe99aff2fbe8383fe179a558 Mon Sep 17 00:00:00 2001
++From efdddf6b8412942ec44bc2fa9c61eb3c2b03091a Mon Sep 17 00:00:00 2001
+ From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Thu, 12 Nov 2026 21:38:33 +0100
+ Subject: [PATCH] =?UTF-8?q?thermal:=20samsung:=20gs101-acpm-tmu:=20SoC-Tem?=
+@@ -21,8 +21,8 @@ Claude-Session: (entfernt)
+  arch/arm64/boot/dts/exynos/google/gs101.dtsi | 181 +++++++++++++++++++
+  drivers/thermal/samsung/Kconfig              |   7 +
+  drivers/thermal/samsung/Makefile             |   1 +
+- drivers/thermal/samsung/gs101-acpm-tmu.c     |  91 ++++++++++
+- 4 files changed, 280 insertions(+)
++ drivers/thermal/samsung/gs101-acpm-tmu.c     | 139 ++++++++++++++
++ 4 files changed, 328 insertions(+)
+  create mode 100644 drivers/thermal/samsung/gs101-acpm-tmu.c
+ 
+ diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+@@ -313,10 +313,10 @@ index f13940715..374de0cba 100644
+ +obj-$(CONFIG_GS101_ACPM_TMU)			+= gs101-acpm-tmu.o
+ diff --git a/drivers/thermal/samsung/gs101-acpm-tmu.c b/drivers/thermal/samsung/gs101-acpm-tmu.c
+ new file mode 100644
+-index 000000000..1e61dcfdf
++index 000000000..0d50cb141
+ --- /dev/null
+ +++ b/drivers/thermal/samsung/gs101-acpm-tmu.c
+-@@ -0,0 +1,91 @@
++@@ -0,0 +1,139 @@
+ +// SPDX-License-Identifier: GPL-2.0
+ +/*
+ + * Google Tensor gs101: SoC-Temperaturen über die ACPM-Firmware (TMU-Kanal).
+@@ -337,6 +337,12 @@ index 000000000..1e61dcfdf
+ +struct gs101_tmu_sensor {
+ +	struct acpm_handle *handle;
+ +	u8 id;
+++	bool angemeldet;
+++};
+++
+++struct gs101_tmu {
+++	struct acpm_handle *handle;
+++	struct gs101_tmu_sensor sensor[GS101_TMU_ZONEN];
+ +};
+ +
+ +static int gs101_tmu_get_temp(struct thermal_zone_device *tz, int *temp)
+@@ -361,22 +367,27 @@ index 000000000..1e61dcfdf
+ +	struct device *dev = &pdev->dev;
+ +	struct gs101_tmu_sensor *sensoren;
+ +	struct acpm_handle *handle;
+++	struct gs101_tmu *tmu;
+ +	unsigned int i, n = 0;
+ +
+ +	handle = devm_acpm_get_by_node(dev, dev->parent->of_node);
+ +	if (IS_ERR(handle))
+ +		return dev_err_probe(dev, PTR_ERR(handle), "kein ACPM-Handle\n");
+ +
+-+	sensoren = devm_kcalloc(dev, GS101_TMU_ZONEN, sizeof(*sensoren),
+-+				GFP_KERNEL);
+-+	if (!sensoren)
+++	tmu = devm_kzalloc(dev, sizeof(*tmu), GFP_KERNEL);
+++	if (!tmu)
+ +		return -ENOMEM;
+++	tmu->handle = handle;
+++	sensoren = tmu->sensor;
+++	platform_set_drvdata(pdev, tmu);
+ +
+ +	for (i = 0; i < GS101_TMU_ZONEN; i++) {
+ +		struct thermal_zone_device *tz;
+ +
+ +		sensoren[i].handle = handle;
+ +		sensoren[i].id = i;
+++		/* wie Android beim Start: Messung der Zone einschalten */
+++		handle->ops->tmu.tz_control(handle, GS101_TMU_KANAL, i, true);
+ +		tz = devm_thermal_of_zone_register(dev, i, &sensoren[i],
+ +						   &gs101_tmu_ops);
+ +		if (IS_ERR(tz)) {
+@@ -385,12 +396,48 @@ index 000000000..1e61dcfdf
+ +			return dev_err_probe(dev, PTR_ERR(tz),
+ +					     "Zone %u nicht angemeldet\n", i);
+ +		}
+++		sensoren[i].angemeldet = true;
+ +		n++;
+ +	}
+ +	dev_info(dev, "%u Zonen über ACPM\n", n);
+ +	return 0;
+ +}
+ +
+++/*
+++ * Wie Androids gs_tmu: vor dem Schlaf die Zonen aus und die Firmware in den
+++ * Schlafzustand, danach zurück. Nach SYS_SLEEP liefert die Firmware sonst
+++ * für alle Zonen 10 °C, bis tz_control die Messung wieder einschaltet
+++ * (gemessen, r201).
+++ */
+++static int gs101_tmu_suspend(struct device *dev)
+++{
+++	struct gs101_tmu *tmu = dev_get_drvdata(dev);
+++	unsigned int i;
+++
+++	for (i = 0; i < GS101_TMU_ZONEN; i++)
+++		tmu->handle->ops->tmu.tz_control(tmu->handle, GS101_TMU_KANAL,
+++						 i, false);
+++	return tmu->handle->ops->tmu.suspend(tmu->handle, GS101_TMU_KANAL);
+++}
+++
+++static int gs101_tmu_resume(struct device *dev)
+++{
+++	struct gs101_tmu *tmu = dev_get_drvdata(dev);
+++	unsigned int i;
+++	int ret;
+++
+++	ret = tmu->handle->ops->tmu.resume(tmu->handle, GS101_TMU_KANAL);
+++	if (ret)
+++		dev_warn(dev, "ACPM_TMU_RESUME: %d\n", ret);
+++	for (i = 0; i < GS101_TMU_ZONEN; i++)
+++		tmu->handle->ops->tmu.tz_control(tmu->handle, GS101_TMU_KANAL,
+++						 i, true);
+++	return 0;
+++}
+++
+++static DEFINE_SIMPLE_DEV_PM_OPS(gs101_tmu_pm, gs101_tmu_suspend,
+++				gs101_tmu_resume);
+++
+ +static const struct of_device_id gs101_tmu_of_match[] = {
+ +	{ .compatible = "google,gs101-acpm-tmu" },
+ +	{ }
+@@ -401,6 +448,7 @@ index 000000000..1e61dcfdf
+ +	.probe = gs101_tmu_probe,
+ +	.driver = {
+ +		.name = "gs101-acpm-tmu",
+++		.pm = pm_sleep_ptr(&gs101_tmu_pm),
+ +		.of_match_table = gs101_tmu_of_match,
+ +	},
+ +};
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index fbd1131166..744e1eeccb 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=201
++pkgrel=202
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -287,7 +287,7 @@ a83fb00a072b1838aec322e6acdff7839ee5918a010f37e182ff290aab8cea009542af8da0c53f9c
+ 01cfc8a8c246d98b0cd63f6ab07de62bcf03a395fdf897cfbf410bf7712aac8be7ecb046035a08306202a1cb0d5a768a9127a11063e069b12e3f218f7137e441  0099-regulator-core-aufraeumen-nach-deep.patch
+ 68b5177123bb595e1bbf7e67d9582266c7a95bf3fc800cc31c4f196bc5affe912ba899507740b0bcedffef78d9a60c8bc5a5dbbb7a4077849a4094ddb01c17d6  0100-clk-gs101-shared1-div4-eltern.patch
+ c730ab54d2d3dd1d40f3e51b2bf2388412f4054aa8b0756bfe1f5060892be54ca1543913d696de849f57b7758be7b5906506ec473bed2b55396e711778409b81  0101-leds-lm3644-taschenlampe.patch
+-80a2280ecec40d899135b7abe318f1ec2fe9dbc22acc332636e68a9467e6fdbace23e41dde12c11b87cde8711be0f8a10dfb69321ffefe6ca460e36263ff1097  0102-thermal-gs101-acpm-tmu.patch
++9794a34a1eb1df77395191828d23dc278e06439b04f9cf3fb0879d4d8543f7acb4310a092a0c8d2f89889a766bbce590ab9095fa2e5e0fa6f47836a15c3f7f7b  0102-thermal-gs101-acpm-tmu.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

@@ -1,0 +1,1255 @@
+From c8805f0804864f26865706630ec8a6bbcadc05fc Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH 314/314] =?UTF-8?q?local:=20modem-google-oriole=20r11:=20T?=
+ =?UTF-8?q?elefonieren=20=C3=BCber=20Bluetooth=20(oriole-headset),=20Ton?=
+ =?UTF-8?q?=20=C3=BCber=20AoC=20und=20PCM=20wie=20Android?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/modem-google-oriole/APKBUILD   |  18 +-
+ .../testing/modem-google-oriole/gespraech.py  | 167 +++-
+ .../org.oriole.Gespraech.conf                 |   3 +-
+ .../modem-google-oriole/oriole-headset        | 778 ++++++++++++++++++
+ .../modem-google-oriole/oriole-headset.pa     |   5 +
+ .../oriole-headset.service                    |  20 +
+ device/testing/modem-google-oriole/oriole-ohr |  11 +-
+ 7 files changed, 976 insertions(+), 26 deletions(-)
+ create mode 100755 device/testing/modem-google-oriole/oriole-headset
+ create mode 100644 device/testing/modem-google-oriole/oriole-headset.pa
+ create mode 100644 device/testing/modem-google-oriole/oriole-headset.service
+
+diff --git a/device/testing/modem-google-oriole/APKBUILD b/device/testing/modem-google-oriole/APKBUILD
+index f4c418ae33..38e6e73e4c 100644
+--- a/device/testing/modem-google-oriole/APKBUILD
++++ b/device/testing/modem-google-oriole/APKBUILD
+@@ -3,7 +3,7 @@
+ # Quelle: tools/modem/ und scripts/export-modem.sh im Pixel6-Repo.
+ pkgname=modem-google-oriole
+ pkgver=1
+-pkgrel=10
++pkgrel=11
+ pkgdesc="Modem des Pixel 6: Telefonnetz, mobiles Internet, SMS und Anrufe (privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+@@ -19,6 +19,7 @@ source="
+ 	oriole-modem
+ 	oriole-callaudio
+ 	oriole-ohr
++	oriole-headset
+ 	gespraech.py
+ 	ims.py
+ 	sit.py
+@@ -32,6 +33,8 @@ source="
+ 	oriole-modem.service
+ 	oriole-gespraech.service
+ 	oriole-ohr.service
++	oriole-headset.service
++	oriole-headset.pa
+ 	org.oriole.Gespraech.conf
+ 	org.mobian_project.CallAudio.service
+ 	02_rmnet.nft
+@@ -46,13 +49,15 @@ package() {
+ 	install -Dm755 "$srcdir"/modem-umgebung "$l"/modem-umgebung
+ 	install -Dm755 "$srcdir"/oriole-callaudio "$l"/oriole-callaudio
+ 	install -Dm755 "$srcdir"/oriole-ohr "$l"/oriole-ohr
++	install -Dm755 "$srcdir"/oriole-headset "$l"/oriole-headset
++	install -Dm644 "$srcdir"/oriole-headset.pa "$pkgdir"/etc/pulse/default.pa.d/oriole-headset.pa
+ 	install -Dm644 "$srcdir"/oriole-ohr.service "$pkgdir"/usr/lib/systemd/user/oriole-ohr.service
+ 	mkdir -p "$pkgdir"/usr/lib/systemd/user/graphical-session.target.wants
+ 	ln -s ../oriole-ohr.service "$pkgdir"/usr/lib/systemd/user/graphical-session.target.wants/oriole-ohr.service
+ 	for f in gespraech.py ims.py sit.py sms.py esim.py cpctl.py at.py logdw.py props.vorgabe; do
+ 		install -Dm644 "$srcdir"/$f "$l"/$f
+ 	done
+-	for u in oriole-modem-firmware.service oriole-modem.service oriole-gespraech.service; do
++	for u in oriole-modem-firmware.service oriole-modem.service oriole-gespraech.service oriole-headset.service; do
+ 		install -Dm644 "$srcdir"/$u "$s"/$u
+ 		ln -s ../$u "$s"/multi-user.target.wants/$u
+ 	done
+@@ -69,8 +74,9 @@ sha512sums="
+ eea7716f6c442e6313eeaa8ecb99f3d8755b95895c4e1b10ca6c4734962e27bed85ecd2a8d7832f9196c21624bd21ea0d302adf770fb6ab159a82ce9273ac029  props.vorgabe
+ 8e01eef28c2e8696962492d69f082423874875188de1f33334443194b2af354db2f075a12b95e5caf9f20bf8bf0997b8ce633884fb0884e50c4797d334693007  oriole-modem
+ 7e9ad5afcec43da61b90fd0524c084b90c9809280dbcc9e63045fdd66b01c965915201bd172665014c5b6c503e8c790a11426f29ddaa6c81ff3e9ddef2ce6ef9  oriole-callaudio
+-914dbc6079065a1432d54adfdd1abae8f7659e09f76681acf149855d77b5a0b35a881539f3235e52803b98af7109ce2d1a804a2cee26bf89fcff8e63de0128a1  oriole-ohr
+-089d9d07344a6b26c6d73be98bb6aa823d064507a3116ee2a5b277b7f04f34b7e30b2c2a22e023bce11bf85fa4ec1a4370fa9aefccc04027b66b0f433aa8313e  gespraech.py
++a083d93a184875fc5731a8f92deaeb9e8670d3ccc239766d5c23c44b3668254d0088ef8134d0b83b31b8e25c32ee8e28438fbd90913b638669edeceb9da61304  oriole-ohr
++beded4ba956a913ce0c36afaaf744fd50af93753b25c2701518256a62452f1aff7af71e6af6a59013bd765b0dd8212ebdb793213ba74ed080fcafb89969a88a5  oriole-headset
++55361bdeb28c6473d4548b388a7d6a2f29a70e328be08976b016023027bb9d836767f05db2313693514859f7de803d604f8f32b986a0639742718bf35c84932f  gespraech.py
+ 0b05a97c681ea474a7a977921fd223f3c7f5cb1b4701a81b3ec86ac28cc43d805f6302786ecf3ab5aaf067e0aaadebce77de5872d5c19c71f485d546496827ca  ims.py
+ b8bd92dc86825e332c1bb871f89c06332c5f2338c64fa5384d36fae2d3eea3e4702c0c32655bd30c293b1a3f70cfad59585daec6e974417b1c9f7d5d17719d64  sit.py
+ ee5abed173ec277a025ee09d6860ddf78c218f566dc6b74568aad4027557c85c0687c71a8badaaee0fe8d5397f938fecac2871a5248eca9b02ca3dafcd656ce4  sms.py
+@@ -83,7 +89,9 @@ d2360545b88142af554655aed838b51ed2eadfb80dbbeffaf543ec8eee80aba824456376cf5b7189
+ 735949caa5bdadbcfcddbb4be149ea607993dbc1b4f52aee16ed16aac2fc59204e2aec9253a9096cbd6db8b8e723d9f39fb5a6724cf1b60f28168198f3e9291c  oriole-modem.service
+ bd17b1da8cb7a09b268ac52ea9488b3db8b64d0ebd397da91dbdb68be0ae2c64cb2f26128646d4ba6d5c2f715a177a5d425ad0ad6f66b10016cac5c5e3719549  oriole-gespraech.service
+ c1203a52da29b318d0ec73183ccce76bfeda48c12782a6de569935d2d64adcab58a0d337212c83ef455057a74cbfb20f5c8f3ce21f460c2c059463490eeaba8f  oriole-ohr.service
+-dccd47b8f1046dcccbfbb184ca4edf1c490d3c2cc3f60252687b1bb05265e7b5924caeca58b37e7323f46ccd0bebe93a90b1ea1926516c858f9dd953f7d57e43  org.oriole.Gespraech.conf
++c3fd3b8ec2f31e1254fd1a5ff42099db97d4e8d737407ea9fda9318556b76f8f0dc7d150991deb7f57846c8349d2f8116eb3020e28b0074e8439f5af3838775b  oriole-headset.service
++10440ac0e39e669f6ce90a256c4e3b15209e4740a383c0f3eb3422268b3efbf9c0af86f41ad71df441fb7ab43d55d8aa5d5acd1abb214aff1ef26a83cd16e330  oriole-headset.pa
++998b5884085e435e4670da7ea07ddf418d0b0f4501e7d462260d9e0447212285cf60fd8a7280d1a9411a28d7d480b73ce5908070a4af7b8bd05cd4b277dd26ab  org.oriole.Gespraech.conf
+ 7bed7ed4723bc1c30dc723e8d8de6c2773c197e54298f8a6bf38e9ee5079567561ccc6cec5c5ac4df39dc94e8d74ba5e812685f2ca40ac156be4e1f87ccddbfe  org.mobian_project.CallAudio.service
+ 4b08710ce50b147ab60468405ccd7446c0af8a08c01d1db0419f1ed98f08a7e7cf7312c315d113f8ddd2a1cdc1dd10c2a808accca8710f7ce8e0d236c929a79a  02_rmnet.nft
+ 0704ae5923253a3603d1a5ff64e5434d91e917b84a8bbaf991b706e1359901fac0d3ab200c30c1db7291b5894a619b18e0f17c59c72e406218d1826d6735add4  90-oriole-modem.conf
+diff --git a/device/testing/modem-google-oriole/gespraech.py b/device/testing/modem-google-oriole/gespraech.py
+index 3510f85bb6..b9114e9679 100644
+--- a/device/testing/modem-google-oriole/gespraech.py
++++ b/device/testing/modem-google-oriole/gespraech.py
+@@ -12,6 +12,10 @@ mixer_paths.xml: voice-callP/C, voice-handset(-mic), voice-speaker(-mic). Das Sp
+ „Audio DSP Mode = Telephony“; Abstimmung und Lautstärkestufe schickt sprache.py aus klang-google-oriole.
+ 
+ Lautstärketasten: im Gespräch abgefangen, sieben Stufen wie unter Android, je Ausgang gemerkt. Die Musiklautstärke bleibt, wie sie ist.
++
++Bluetooth: Ist ein Headset verbunden (oriole-headset), wandert der Ton dorthin, sobald dessen Sprachverbindung steht, sonst bleibt er
++am Handy. Modem ↔ AoC ↔ Bluetooth-Chip, wieder ohne Linux. Die Lautstärke regelt dann das Headset, das Sprachmodul steht auf
++höchster Stufe (AudioPolicyManager). Schaltfolge aus audio_bt_aoc.so (refine_setting, apply_setting, update_bt_mode), REA 2026-12-17.
+ """
+ import ctypes
+ import json
+@@ -41,17 +45,28 @@ WEGE = {"hoerer": {"L Analog PCM Volume": "6", "L PCM Source": "ASP", "L DSP RX1
+                    "R DSP RX1 Source": "Zero", "R DSP RX2 Source": "Zero", "L Boost Peak Current Limit": "3.50A"},
+         "lautsprecher": {"L DSP RX1 Source": "Zero", "L DSP RX2 Source": "Zero", "L PCM Source": "DSP",
+                          "R DSP RX1 Source": "ASPRX1", "R DSP RX2 Source": "ASPRX2", "R Boost Peak Current Limit": "3.50A"}}
++# Anschluss der Sprachkanäle: am Handy oder am Bluetooth-Chip (mixer_paths.xml: voice-callP bt, voice-callC bt-mic, bt-mic)
++AM_HANDY = {"BT_RX Mixer EP5": "0", "EP4 TX Mixer BT_TX": "0", "BT Mode": "Unconfigured", "TDM_0_RX Mixer EP5": "1",
++            "EP4 TX Mixer INTERNAL_MIC_TX": "1", "Voice Call Mic Source": "Builtin_MIC", "Audio Capture Mic Source": "Builtin_MIC"}
++AM_HEADSET = {"TDM_0_RX Mixer EP5": "0", "EP4 TX Mixer INTERNAL_MIC_TX": "0", "BT_RX Format": "S16_LE", "BT_TX Format": "S16_LE",
++              "BT_RX Chan": "One", "BT_TX Chan": "One", "Voice Call Mic Source": "BT_MIC", "Audio Capture Mic Source": "BT_MIC",
++              "BT_RX Mixer EP5": "1", "EP4 TX Mixer BT_TX": "1"}
++FUNKART = {8000: ("SR_8K", "SCO"), 16000: ("SR_16K", "ESCO"), 32000: ("SR_32K", "ESCO_SWB")}
+ VORHER = "/run/oriole-gespraech/vorher.json"     # Mixerstand vor dem Gespräch, falls der Dienst mittendrin endet
+ STUFEN_DATEI = "/var/lib/oriole-gespraech/stufen.json"
+ STUFE_VORGABE = 4        # 0…6; Android: 5 von 7 (AudioService: drei Viertel von ro.config.vc_call_vol_steps)
+ LEISER, LAUTER, EINSCHALTTASTE = 114, 115, 116
+ HALTEN_AB, HALTEN_TAKT = 400, 150       # ms, gedrückte Taste wiederholt
++NACH_AUFBAU = 160        # ms zwischen Sprachverbindung und Umschalten (adev_set_parameters, BT_SCO=on)
+ MM = "org.freedesktop.ModemManager1"
++HEADSET, HPFAD = "org.oriole.Headset", "/org/oriole/Headset"
+ NAME, PFAD = "org.oriole.Gespraech", "/org/oriole/Gespraech"
+ XML = """<node><interface name="org.oriole.Gespraech">
+   <method name="Lautsprecher"><arg type="b" direction="in"/></method>
+   <method name="Stumm"><arg type="b" direction="in"/></method>
+   <method name="Stand"><arg type="b" direction="out"/><arg type="b" direction="out"/><arg type="b" direction="out"/></method>
++  <method name="Ausgang"><arg type="s" direction="out"/></method>
++  <signal name="Ausgang"><arg type="s" name="weg"/></signal>
+   <signal name="Geaendert"><arg type="b" name="gespraech"/><arg type="b" name="lautsprecher"/><arg type="b" name="stumm"/></signal>
+   <signal name="Lautstaerke"><arg type="u" name="stufe"/><arg type="u" name="hoechste"/></signal>
+   <signal name="KlingelnStumm"/>
+@@ -118,6 +133,7 @@ class Kanal:
+ class Gespraech:
+     def __init__(self):
+         self.vorher, self.kanaele, self.weg = {}, [], "hoerer"
++        self.funk = None            # am Headset: (Abtastrate, Geräuschunterdrückung am Telefon)
+         self.rate, self.modul = 16000, sprache and sprache.Sprachmodul()
+         self.stufen = {"hoerer": STUFE_VORGABE, "lautsprecher": STUFE_VORGABE}
+         try:
+@@ -139,20 +155,45 @@ class Gespraech:
+             self.umschalten(weg)
+             return
+         self.setzen(GESPRAECH)
+-        self.weg = weg
++        self.weg, self.funk = weg, None
+         self.setzen(WEGE[weg])
+         try:
+-            self.kanaele = [Kanal(WIEDERGABE, False), Kanal(AUFNAHME, True)]
++            self.oeffnen()
+         except OSError:
+             self.aus()
+             raise
+         self.abstimmen()
+ 
+-    def umschalten(self, weg):
+-        self.weg = weg
+-        self.setzen(WEGE[weg])
++    def oeffnen(self):
++        for k in self.kanaele:
++            k.zu()
++        self.kanaele = []
++        self.kanaele.append(Kanal(WIEDERGABE, False))
++        self.kanaele.append(Kanal(AUFNAHME, True))
++
++    def umschalten(self, weg, funk=None):
++        """weg: hoerer, lautsprecher oder bluetooth, dann mit funk = (Abtastrate, Geräuschunterdrückung am Telefon)"""
++        neu = (weg == "bluetooth" or self.weg == "bluetooth") and (weg, funk) != (self.weg, self.funk) or not self.kanaele
++        if neu:             # andere Gegenstelle im AoC: Kanäle schließen, umstecken, wieder öffnen
++            for k in self.kanaele:
++                k.zu()
++            self.kanaele = []
++            if weg == "bluetooth":
++                rate, art = FUNKART[funk[0]]
++                self.setzen({"BT_RX Sample Rate": rate, "BT_TX Sample Rate": rate, "BT Mode": art, **AM_HEADSET})
++            else:
++                self.setzen(AM_HANDY)
++        self.setzen(WEGE.get(weg, {}))
++        self.weg, self.funk = weg, funk
++        if neu:
++            self.oeffnen()
+         self.abstimmen()
+ 
++    def geraet(self):
++        if self.weg == "bluetooth":
++            return sprache.BLUETOOTH_NREC if self.funk[1] else sprache.BLUETOOTH
++        return sprache.LAUTSPRECHER if self.weg == "lautsprecher" else sprache.HOERER
++
+     def abstimmen(self):
+         """Androids Sprachabstimmung für Ausgang und Bandbreite; solange bleibt der Ton aus"""
+         if not self.modul or not self.kanaele:
+@@ -161,9 +202,9 @@ class Gespraech:
+         try:
+             for versuch in range(10):       # das Sprachmodul braucht nach „Telephony“ einen Augenblick
+                 try:
+-                    self.modul.einstellen(sprache.LAUTSPRECHER if self.weg == "lautsprecher" else sprache.HOERER, self.rate,
+-                                          self.stufen[self.weg])
+-                    print("Sprachabstimmung %s, %d Hz, Stufe %d" % (self.weg, self.rate, self.stufen[self.weg] + 1), flush=True)
++                    stufe = self.stufen.get(self.weg, 6)        # Bluetooth: voll, das Headset regelt
++                    self.modul.einstellen(self.geraet(), self.rate, stufe)
++                    print("Sprachabstimmung %s, %d Hz, Stufe %d" % (self.weg, self.rate, stufe + 1), flush=True)
+                     break
+                 except OSError as e:
+                     if versuch == 9:
+@@ -207,7 +248,7 @@ class Gespraech:
+         for n, w in reversed(list(self.vorher.items())):
+             if w is not None:
+                 mixer(n, w)
+-        self.vorher = {}
++        self.vorher, self.weg, self.funk = {}, "hoerer", None
+         if os.path.exists(VORHER):
+             os.unlink(VORHER)
+ 
+@@ -276,6 +317,9 @@ class Dienst:
+         self.v, self.g, self.anrufe = v, Gespraech(), {}
+         self.laut = self.still = self.ton = False
+         self.sperre = self.tasten = self.abgefangen = None
++        # Headset verbunden; vom Nutzer ans Handy geholt; laufende Anfrage, Wartezeit und stehender Ton (Abtastrate, NREC)
++        self.headset = self.am_handy = False
++        self.funk = self.anfrage = self.funk_uhr = None
+         if os.path.exists(VORHER):      # beim letzten Mal mittendrin beendet
+             with open(VORHER) as f:
+                 self.g.vorher = json.load(f)
+@@ -286,6 +330,9 @@ class Dienst:
+                            lambda c, s, p, i, n, a: self.format(a.unpack()[1].get("AudioFormat")))
+         v.signal_subscribe(MM, MM + ".Modem.Voice", "CallDeleted", None, None, 0, lambda c, s, p, i, n, a: self.stand(a.unpack()[0], 7))
+         Gio.bus_watch_name_on_connection(v, MM, 0, lambda *_: self.suchen(), lambda *_: self.weg())
++        v.signal_subscribe(HEADSET, HEADSET, None, HPFAD, None, 0, lambda c, s, p, i, n, a: self.headset_meldet(n, *a.unpack()))
++        Gio.bus_watch_name_on_connection(v, HEADSET, 0, lambda *_: self.headset_rufen("Stand", None, lambda w: w and self.headset_meldet(
++            "Verbunden", *w)), lambda *_: self.headset_meldet("Verbunden", False, ""))
+ 
+     def suchen(self):
+         def da(q, erg):
+@@ -311,7 +358,87 @@ class Dienst:
+         if f and f.get("rate"):
+             self.g.bandbreite(f["rate"])
+ 
++    # --- Headset
++    def headset_rufen(self, methode, args=None, fertig=None):
++        def da(q, erg):
++            try:
++                w = q.call_finish(erg).unpack()
++            except GLib.Error as e:
++                print("Headset, %s: %s" % (methode, e.message), flush=True)
++                w = None
++            if fertig:
++                fertig(w)
++        self.v.call(HEADSET, HPFAD, HEADSET, methode, args, None, Gio.DBusCallFlags.NO_AUTO_START, 20000, None, da)
++
++    def headset_meldet(self, was, *werte):
++        if was == "Verbunden":
++            self.headset, self.am_handy = werte[0], False
++            self.headset_ton() if self.headset else self.funk_weg()
++        elif was == "TonWeg":               # am Headset auf „Handy“ gestellt
++            self.am_handy = True
++            self.funk_weg()
++        elif was == "TonGewuenscht":        # am Headset zurückgeholt
++            self.am_handy = self.laut = False
++            self.headset_ton()
++        elif was == "Lautstaerke" and self.funk:
++            self.v.emit_signal(None, PFAD, NAME, "Lautstaerke", GLib.Variant("(uu)", werte))
++
++    def headset_ton(self):
++        """Ton zum Headset holen, falls es eins gibt und der Nutzer nichts anderes gewählt hat"""
++        if not (self.ton and self.headset) or self.laut or self.am_handy or self.funk or self.anfrage or self.funk_uhr:
++            return
++        self.anfrage = nr = object()
++
++        def da(w):
++            if self.anfrage is not nr:      # inzwischen abgesagt
++                return
++            self.anfrage = None
++            if w:
++                self.funk_uhr = GLib.timeout_add(NACH_AUFBAU, self.funk_steht, w)
++        self.headset_rufen("Ton", GLib.Variant("(b)", (True,)), da)
++
++    def funk_steht(self, w):
++        self.funk_uhr, self.funk = None, w
++        self.wechseln()
++        return GLib.SOURCE_REMOVE
++
++    def funk_ende(self):
++        if self.funk_uhr:
++            GLib.source_remove(self.funk_uhr)
++        self.funk = self.anfrage = self.funk_uhr = None
++
++    def funk_aus(self):
++        if self.funk or self.anfrage or self.funk_uhr:
++            self.headset_rufen("Ton", GLib.Variant("(b)", (False,)))
++        self.funk_ende()
++
++    def funk_weg(self):
++        """Verbindung ist schon weg"""
++        stand = self.funk
++        self.funk_ende()
++        if stand and self.ton:
++            self.wechseln()
++
++    def wechseln(self):
++        """Ausgang nach Wunsch und Lage einstellen"""
++        try:
++            self.g.umschalten("lautsprecher" if self.laut else "bluetooth" if self.funk else "hoerer", None if self.laut else self.funk)
++        except OSError as e:
++            print("Ausgang:", e, flush=True)
++            if self.funk:                   # zurück ans Handy
++                self.am_handy = True
++                self.funk_aus()
++                return self.wechseln()
++        self.melden()
++
++    def melden(self):
++        self.v.emit_signal(None, PFAD, NAME, "Ausgang", GLib.Variant("(s)", (self.g.weg if self.ton else "",)))
++        self.v.emit_signal(None, PFAD, NAME, "Geaendert", GLib.Variant("(bbb)", (self.ton, self.laut, self.still)))
++
+     def taste(self, um):
++        if self.g.weg == "bluetooth":
++            self.headset_rufen("Lautstaerke", GLib.Variant("(i)", (um,)))
++            return
+         n = self.g.lauter(um)
+         self.v.emit_signal(None, PFAD, NAME, "Lautstaerke", GLib.Variant("(uu)", (n + 1, 7)))
+ 
+@@ -369,32 +496,38 @@ class Dienst:
+                 self.g.stumm(self.still)
+                 self.ton = True
+                 print("Ton an", flush=True)
++                self.headset_ton()
+             except OSError as e:
+                 print("Ton geht nicht:", e, flush=True)
+         elif self.ton and not ton:
+             self.abfangen(None)
+             self.g.aus()
++            self.funk_aus()
+             self.g.rate = 16000
+             self.ton = False
+             print("Ton aus", flush=True)
+         self.abfangen("gespraech" if self.ton else "klingeln" if 3 in self.anrufe.values() else None)
+         if not self.anrufe:
+-            self.laut = self.still = False      # nächstes Gespräch beginnt am Hörer mit offenem Mikrofon
+-        self.v.emit_signal(None, PFAD, NAME, "Geaendert", GLib.Variant("(bbb)", (self.ton, self.laut, self.still)))
++            self.laut = self.still = self.am_handy = False      # nächstes Gespräch beginnt am Hörer oder Headset mit offenem Mikrofon
++        self.melden()
+ 
+     def aufruf(self, v, sender, pfad, iface, methode, args, auftrag):
+         if methode == "Lautsprecher":
+-            self.laut = args.unpack()[0]
++            self.laut, self.am_handy = args.unpack()[0], False
+             if self.ton:
+-                self.g.umschalten("lautsprecher" if self.laut else "hoerer")
++                self.wechseln()
++                self.funk_aus() if self.laut else self.headset_ton()
+         elif methode == "Stumm":
+             self.still = args.unpack()[0]
+             if self.ton:
+                 self.g.stumm(self.still)
+-        s = GLib.Variant("(bbb)", (self.ton, self.laut, self.still))
+-        auftrag.return_value(s if methode == "Stand" else None)
+-        if methode != "Stand":
+-            v.emit_signal(None, PFAD, NAME, "Geaendert", s)
++        if methode == "Stand":
++            auftrag.return_value(GLib.Variant("(bbb)", (self.ton, self.laut, self.still)))
++        elif methode == "Ausgang":
++            auftrag.return_value(GLib.Variant("(s)", (self.g.weg if self.ton else "",)))
++        else:
++            auftrag.return_value(None)
++            self.melden()
+ 
+ 
+ def dienst():
+diff --git a/device/testing/modem-google-oriole/org.oriole.Gespraech.conf b/device/testing/modem-google-oriole/org.oriole.Gespraech.conf
+index 4803df7fd2..81d7853424 100644
+--- a/device/testing/modem-google-oriole/org.oriole.Gespraech.conf
++++ b/device/testing/modem-google-oriole/org.oriole.Gespraech.conf
+@@ -1,5 +1,6 @@
+ <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+ <busconfig>
+-  <policy user="root"><allow own="org.oriole.Gespraech"/><allow send_destination="org.oriole.Gespraech"/></policy>
++  <policy user="root"><allow own="org.oriole.Gespraech"/><allow send_destination="org.oriole.Gespraech"/>
++    <allow own="org.oriole.Headset"/><allow send_destination="org.oriole.Headset"/></policy>
+   <policy group="audio"><allow send_destination="org.oriole.Gespraech"/></policy>
+ </busconfig>
+diff --git a/device/testing/modem-google-oriole/oriole-headset b/device/testing/modem-google-oriole/oriole-headset
+new file mode 100755
+index 0000000000..cd34bb9899
+--- /dev/null
++++ b/device/testing/modem-google-oriole/oriole-headset
+@@ -0,0 +1,778 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""oriole-headset: Telefonieren über Bluetooth-Headset und Freisprecheinrichtung (HFP, Rolle Audio Gateway), als root.
++
++Wie unter Android läuft der Ton nicht über Linux. Das Headset spricht über die AT-Befehle des Freisprechprofils mit diesem Dienst,
++für den Ton entsteht eine Sprachverbindung (SCO) mit Datenweg „PCM“: Der Bluetooth-Chip wandelt (CVSD oder mSBC) und tauscht die
++Sprache über eigene Leitungen mit dem AoC aus. Dessen Seite schaltet oriole-gespraech. Vorbild: AOSP packages/modules/Bluetooth
++(bta_ag_cmd.cc, bta_ag_sco.cc, btif_hf.cc, esco_parameters.cc, HeadsetStateMachine).
++
++Anrufe und Netz kommen von ModemManager (oriole-modem). Schnittstelle für oriole-gespraech: org.oriole.Headset
++  Ton(an) → (Abtastrate, Geräuschunterdrückung am Telefon), Lautstaerke(um), Stand() → (verbunden, Name)
++  Signale: Verbunden(da, Name), TonWeg(), TonGewuenscht(), Lautstaerke(Stufe, höchste)
++PulseAudio darf das Profil nicht selbst anmelden (oriole-headset.pa), Musik (A2DP) bleibt dort.
++
++Bewusst anders als Android: kein LC3 („SWB“, kann der Bluetooth-Teil des Kernels nicht), keine Klingeltonübertragung, kein Makeln,
++keine Sprachsteuerung. Öffnet ein altes Headset die Sprachverbindung selbst, wird sie abgelehnt.
++"""
++import re
++import signal
++import socket
++import struct
++import sys
++
++MM, MMPFAD = "org.freedesktop.ModemManager1", "/org/freedesktop/ModemManager1"
++BLUEZ = "org.bluez"
++NAME, PFAD, PROFIL = "org.oriole.Headset", "/org/oriole/Headset", "/org/oriole/Headset/Profil"
++HFP_AG = "0000111f-0000-1000-8000-00805f9b34fb"
++OM, PROPS = "org.freedesktop.DBus.ObjectManager", "org.freedesktop.DBus.Properties"
++XML = """<node><interface name="org.oriole.Headset">
++  <method name="Ton"><arg type="b" direction="in"/><arg type="u" direction="out"/><arg type="b" direction="out"/></method>
++  <method name="Lautstaerke"><arg type="i" direction="in"/></method>
++  <method name="Stand"><arg type="b" direction="out"/><arg type="s" direction="out"/></method>
++  <signal name="Verbunden"><arg type="b"/><arg type="s"/></signal>
++  <signal name="TonWeg"/><signal name="TonGewuenscht"/>
++  <signal name="Lautstaerke"><arg type="u"/><arg type="u"/></signal>
++</interface><interface name="org.bluez.Profile1">
++  <method name="Release"/>
++  <method name="NewConnection"><arg type="o" direction="in"/><arg type="h" direction="in"/><arg type="a{sv}" direction="in"/></method>
++  <method name="RequestDisconnection"><arg type="o" direction="in"/></method>
++</interface></node>"""
++
++# Merkmale wie Androids DEFAULT_BTIF_HF_FEATURES ohne Makeln und Sprachsteuerung: Echounterdrückung, Ablehnen, Anrufliste,
++# genaue Fehler, Codec-Aushandlung, Anzeigen des Headsets, eSCO S4
++MERKMALE = 0x002 | 0x020 | 0x040 | 0x100 | 0x200 | 0x400 | 0x800
++MERKMALE_SDP, SDP_WBS = 0x02 | 0x20, 0x20       # im Dienstverzeichnis andere Bits: Echounterdrückung, Breitband
++HF_CODECS = 0x80                                # Merkmal des Headsets: Codec-Aushandlung
++CVSD, MSBC = 1, 2
++RATE = {CVSD: 8000, MSBC: 16000}
++KERNEL_CODEC = {CVSD: 2, MSBC: 5}               # BT_CODEC_CVSD, BT_CODEC_MSBC
++AUSHANDELN, KLINGELN, AUFBAU = 3000, 5000, 15000        # ms
++CIND = '("call",(0,1)),("callsetup",(0-3)),("service",(0-1)),("signal",(0-5)),("roam",(0,1)),("battchg",(0-5)),("callheld",(0-2))'
++# MMCallState
++WAEHLT, KLINGELT_DORT, KLINGELT, SPRICHT, GEHALTEN, KLOPFT_AN = 1, 2, 3, 4, 5, 6
++
++
++def meldung(*t):
++    print(*t, flush=True)
++
++
++class Telefon:
++    """Anrufe und Netz, wie das Headset sie sieht. Anrufe: {Kennung: [Platz, kommend, Zustand, Nummer]}"""
++
++    def __init__(self):
++        self.anrufe, self.letzte, self.name, self.eigene = {}, "", "", ""
++        self.netz, self.balken, self.roaming = 0, 0, 0
++
++    def anruf(self, k, zustand, kommend=None, nummer=None):
++        if zustand == 7:
++            self.anrufe.pop(k, None)
++            return
++        # auch Zustand 0 (angelegt, noch nicht gewählt) merken: Nummer und Richtung kommen nur einmal
++        if k not in self.anrufe:
++            belegt = {a[0] for a in self.anrufe.values()}
++            self.anrufe[k] = [min(set(range(1, len(belegt) + 2)) - belegt), False, zustand, ""]
++        a = self.anrufe[k]
++        a[2] = zustand or a[2]
++        if kommend is not None:
++            a[1] = kommend
++        if nummer:
++            a[3] = nummer
++        if not a[1] and a[3]:
++            self.letzte = a[3]
++
++    def mit(self, *zustaende):
++        return [k for k, a in self.anrufe.items() if a[2] in zustaende]
++
++    def akku(self):
++        try:
++            with open("/sys/class/power_supply/max170xx_battery/capacity") as f:
++                return min(max(int(f.read()), 0), 100) * 5 // 100
++        except (OSError, ValueError):
++            return 5
++
++    def anzeigen(self):
++        """Werte in der Reihenfolge von CIND"""
++        aufbau = 1 if self.mit(KLINGELT, KLOPFT_AN) else 2 if self.mit(WAEHLT) else 3 if self.mit(KLINGELT_DORT) else 0
++        gehalten = (1 if self.mit(SPRICHT) else 2) if self.mit(GEHALTEN) else 0
++        return [int(bool(self.mit(SPRICHT, GEHALTEN))), aufbau, self.netz, self.balken, self.roaming, self.akku(), gehalten]
++
++    # vom Headset verlangt; waehlen und annehmen rufen fertig(ok)
++    def annehmen(self, fertig):
++        fertig(False)
++
++    def auflegen(self, kennungen):
++        pass
++
++    def waehlen(self, nummer, fertig):
++        fertig(False)
++
++    def wahlton(self, ziffer):
++        pass
++
++
++def nummernart(n):
++    return 145 if n.startswith("+") else 129
++
++
++class Freisprecher:
++    """die AT-Befehle eines Headsets. senden(Text) geht zum Headset, ereignis(Name, *Werte) an den Dienst"""
++
++    def __init__(self, telefon, senden, ereignis, uhr, uhr_weg, sdp=None):
++        self.t, self.roh, self.ereignis, self.uhr, self.uhr_weg, self.sdp = telefon, senden, ereignis, uhr, uhr_weg, sdp
++        self.rest, self.hf, self.codecs = "", 0, {CVSD}
++        self.steht = self.clip = self.ccwa = self.cme = self.zu = False
++        self.nrec, self.laut = True, 15
++        self.gemeldet, self.gewollt = None, [True] * 7          # AT+BIA
++        self.handel = self.handel_uhr = self.ring_uhr = None
++
++    def senden(self, *zeilen):
++        for z in zeilen:
++            self.roh("\r\n" + z + "\r\n")
++
++    def fehler(self, nr=4):                                     # 4: Vorgang nicht unterstützt
++        self.senden("+CME ERROR: %d" % nr if self.cme else "ERROR")
++
++    def ende(self, ok, nr=0):                                   # 0: Fehler des Telefons
++        self.senden("OK") if ok else self.fehler(nr)
++
++    def empfangen(self, daten):
++        self.rest += daten.decode("ascii", "replace")
++        if len(self.rest) > 4096:
++            self.rest = ""
++        while "\r" in self.rest:
++            z, self.rest = self.rest.split("\r", 1)
++            z = z.strip()
++            if z and not self.zu:
++                self.zeile(z)
++
++    def zeile(self, z):
++        if not z[:2].upper() == "AT":
++            return self.fehler()
++        b = z[2:].strip()
++        if b[:1] in "Dd" and b:
++            return self.waehlen(b[1:].rstrip(";").strip())
++        m = re.fullmatch(r"\+?([A-Za-z]+)(=\?|\?|=.*)?", b)
++        f = getattr(self, "at_" + m.group(1).lower(), None) if m else None
++        if not f:
++            return self.fehler()
++        wie = m.group(2) or ""
++        wert = wie[1:] if wie[:1] == "=" and wie != "=?" else None
++        try:
++            f(wie[:2] if wert is None else "=", wert)
++        except (ValueError, TypeError, AttributeError):         # Wert fehlt oder ist keine Zahl
++            self.fehler(25)                                     # unzulässige Zeichen
++
++    # --- Verbindungsaufbau
++    def at_brsf(self, _w, wert):
++        self.hf = int(wert)
++        self.senden("+BRSF: %d" % MERKMALE, "OK")
++
++    def at_bac(self, _w, wert):
++        self.codecs = {int(c) for c in wert.split(",")} | {CVSD}
++        self.senden("OK")
++
++    def at_cind(self, wie, _wert):
++        if wie == "=?":
++            self.senden("+CIND: " + CIND, "OK")
++        else:
++            self.gemeldet = self.t.anzeigen()
++            self.senden("+CIND: " + ",".join(map(str, self.gemeldet)), "OK")
++
++    def at_cmer(self, _w, wert):
++        an = wert.replace(" ", "").split(",")
++        self.senden("OK")
++        if an[0] == "3" and an[-1] == "1" and not self.steht:
++            self.steht = True
++            if self.gemeldet is None:
++                self.gemeldet = self.t.anzeigen()
++            self.ereignis("steht")
++            self.melden()
++
++    def at_chld(self, wie, wert):
++        if wie == "=?":
++            return self.senden("+CHLD: (0,1)", "OK")
++        if wert == "0":
++            self.t.auflegen(self.t.mit(KLINGELT, KLOPFT_AN) or self.t.mit(GEHALTEN))
++        elif wert == "1":
++            self.t.auflegen(self.t.mit(SPRICHT))
++            if self.t.mit(KLINGELT, KLOPFT_AN):
++                return self.t.annehmen(self.ende)
++        else:
++            return self.fehler()
++        self.senden("OK")
++
++    def at_bind(self, wie, wert):                               # 1 Fahrsicherheit, 2 Akku des Headsets
++        if wie == "=?":
++            self.senden("+BIND: (1,2)")
++        elif wert is None:
++            self.senden("+BIND: 1,1", "+BIND: 2,1")
++        self.senden("OK")
++
++    def at_bia(self, _w, wert):
++        for i, v in enumerate(wert.split(",")[:7]):
++            if v.strip() and i not in (0, 1, 6):                # Anrufanzeigen lassen sich nicht abschalten
++                self.gewollt[i] = v.strip() == "1"
++        self.senden("OK")
++
++    def schalter(feld):
++        def f(self, _w, wert):
++            setattr(self, feld, int(wert) == 1)
++            self.senden("OK")
++        return f
++    at_clip, at_ccwa, at_cmee = schalter("clip"), schalter("ccwa"), schalter("cme")
++
++    def at_nrec(self, _w, wert):
++        """0: das Headset unterdrückt Echo und Geräusche selbst"""
++        self.nrec = int(wert) != 0
++        self.senden("OK")
++
++    def annehmen_ohne_wirkung(self, _w, _wert):
++        self.senden("OK")
++    at_biev = at_vgm = annehmen_ohne_wirkung
++
++    # --- Auskunft
++    def at_cops(self, wie, _wert):
++        if wie == "?":
++            self.senden('+COPS: 0,0,"%s"' % self.t.name[:16] if self.t.name else "+COPS: 0")
++        self.senden("OK")
++
++    def at_cnum(self, *_):
++        if self.t.eigene:
++            self.senden('+CNUM: ,"%s",%d,,4' % (self.t.eigene, nummernart(self.t.eigene)))
++        self.senden("OK")
++
++    def at_clcc(self, *_):
++        lage = {SPRICHT: 0, GEHALTEN: 1, WAEHLT: 2, KLINGELT_DORT: 3, KLINGELT: 4, KLOPFT_AN: 5}
++        for platz, kommend, zustand, nummer in sorted(self.t.anrufe.values()):
++            if zustand in lage:
++                self.senden("+CLCC: %d,%d,%d,0,0" % (platz, kommend, lage[zustand]) +
++                            (',"%s",%d' % (nummer, nummernart(nummer)) if nummer else ""))
++        self.senden("OK")
++
++    # --- Anrufe
++    def at_a(self, *_):
++        if not self.t.mit(KLINGELT, KLOPFT_AN):
++            return self.fehler(3)                               # 3: nicht erlaubt
++        self.t.annehmen(self.ende)
++
++    def at_chup(self, *_):
++        self.t.auflegen(self.t.mit(SPRICHT, WAEHLT, KLINGELT_DORT) or self.t.mit(KLINGELT, KLOPFT_AN, GEHALTEN))
++        self.senden("OK")
++
++    def waehlen(self, n):
++        n = re.sub(r"[\s().-]", "", n)
++        if not re.fullmatch(r"\+?[0-9*#]{1,40}", n):            # auch „>1“ (Kurzwahl)
++            return self.fehler(21)                              # 21: ungültiger Platz
++        self.t.waehlen(n, self.ende)
++
++    def at_bldn(self, *_):
++        self.waehlen(self.t.letzte) if self.t.letzte else self.fehler(22)       # 22: nicht gefunden
++
++    def at_vts(self, _w, wert):
++        if wert.upper() not in tuple("0123456789*#ABCD"):
++            return self.fehler()
++        self.t.wahlton(wert.upper())
++        self.senden("OK")
++
++    def at_vgs(self, _w, wert):
++        self.laut = min(max(int(wert), 0), 15)
++        self.senden("OK")
++        self.ereignis("laut", self.laut)
++
++    def lauter(self, um):
++        n = min(max(self.laut + um, 0), 15)
++        if n != self.laut:
++            self.laut = n
++            self.senden("+VGS: %d" % n)
++        self.ereignis("laut", n)
++
++    def melden(self):
++        """geänderte Anzeigen schicken, klingeln lassen"""
++        if not self.steht:
++            return
++        neu = self.t.anzeigen()
++        for i, (a, b) in enumerate(zip(self.gemeldet, neu)):
++            if a != b and self.gewollt[i]:
++                self.senden("+CIEV: %d,%d" % (i + 1, b))
++                if i == 1 and self.ccwa and self.t.mit(KLOPFT_AN):
++                    n = self.t.anrufe[self.t.mit(KLOPFT_AN)[0]][3]
++                    self.senden('+CCWA: "%s",%d' % (n, nummernart(n)))
++        self.gemeldet = neu
++        klingelt = bool(self.t.mit(KLINGELT))
++        if klingelt and not self.ring_uhr:
++            self.ring()
++        elif not klingelt and self.ring_uhr:
++            self.uhr_weg(self.ring_uhr)
++            self.ring_uhr = None
++
++    def ring(self):
++        self.ring_uhr = None
++        k = self.t.mit(KLINGELT)
++        if not k:
++            return
++        self.ring_uhr = self.uhr(KLINGELN, self.ring)
++        n = self.t.anrufe[k[0]][3]
++        self.senden("RING", *(['+CLIP: "%s",%d' % (n, nummernart(n))] if self.clip and n else []))
++
++    # --- Codec
++    def at_bcc(self, *_):
++        self.senden("OK")
++        self.ereignis("gewuenscht")
++
++    def codec(self):
++        """Breitband nur, wenn das Headset es überall gleich angibt (wie bta_ag_codec_negotiate)"""
++        return MSBC if self.hf & HF_CODECS and MSBC in self.codecs and (self.sdp is None or self.sdp & SDP_WBS) else CVSD
++
++    def aushandeln(self, codec, fertig):
++        """fertig(Codec) nach der Zustimmung des Headsets, fertig(None), wenn es nicht antwortet"""
++        if not self.hf & HF_CODECS:
++            return fertig(CVSD)
++        self.handel_ende()
++        self.handel = (codec, fertig)
++        self.handel_uhr = self.uhr(AUSHANDELN, self.handel_abgelaufen)
++        self.senden("+BCS: %d" % codec)
++
++    def handel_ende(self):
++        if self.handel_uhr:
++            self.uhr_weg(self.handel_uhr)
++        h, self.handel, self.handel_uhr = self.handel, None, None
++        return h
++
++    def handel_abgelaufen(self):
++        self.handel_uhr = None
++        h = self.handel_ende()
++        if h:
++            h[1](None)
++
++    def at_bcs(self, _w, wert):
++        c = int(wert)
++        h = self.handel_ende()
++        self.senden("OK" if h and h[0] == c else "ERROR")
++        if h:
++            h[1](c if h[0] == c else None)
++
++    def schliessen(self):
++        self.zu, self.steht = True, False
++        if self.ring_uhr:
++            self.uhr_weg(self.ring_uhr)
++            self.ring_uhr = None
++        h = self.handel_ende()
++        if h:
++            h[1](None)
++
++
++# --- Sprachverbindung ----------------------------------------------------------------------------------------------------------
++def sprachweg_freigeben(nummer):
++    """Kernel-Schalter „offload codecs“ am Adapter (mgmt Set Experimental Feature); gilt, solange es den Adapter gibt"""
++    with socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW | socket.SOCK_CLOEXEC, socket.BTPROTO_HCI) as s:
++        s.bind((0xffff, 3))             # HCI_DEV_NONE, HCI_CHANNEL_CONTROL
++        s.settimeout(3)
++        d = bytes.fromhex("af29c666ac5f1a88b94f7feece5a69a6") + b"\1"
++        s.send(struct.pack("<HHH", 0x004a, nummer, len(d)) + d)
++        while True:
++            a = s.recv(1024)
++            if len(a) >= 9 and struct.unpack_from("<H", a)[0] in (1, 2) and struct.unpack_from("<H", a, 6)[0] == 0x004a:
++                if a[8]:
++                    raise OSError("Kernel lehnt den Sprachweg über PCM ab (mgmt-Fehler %d), Kernel vor r321?" % a[8])
++                return
++
++
++class Sprache:
++    """SCO mit Datenweg PCM. Über den Socket laufen keine Daten, er hält nur die Verbindung"""
++
++    def __init__(self, nummer, lokal, fern, codec, fertig, weg):
++        self.fertig, self.weg, self.quelle = fertig, weg, None
++        self.s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET | socket.SOCK_NONBLOCK | socket.SOCK_CLOEXEC, socket.BTPROTO_SCO)
++        try:
++            self.s.bind(lokal.encode())
++            wahl = struct.pack("<BBHHBB", 1, KERNEL_CODEC[codec], 0, 0, 1, 0)    # ein Codec, Datenweg 1 = PCM
++            try:
++                self.s.setsockopt(socket.SOL_BLUETOOTH, socket.BT_CODEC, wahl)
++            except OSError:
++                sprachweg_freigeben(nummer)
++                self.s.setsockopt(socket.SOL_BLUETOOTH, socket.BT_CODEC, wahl)
++            try:
++                self.s.connect(fern.encode())
++            except BlockingIOError:
++                pass
++        except BaseException:
++            self.s.close()
++            raise
++        self.uhr = GLib.timeout_add(AUFBAU, self.abgelaufen)
++        self.horchen(GLib.IOCondition.OUT, self.steht)
++
++    def horchen(self, worauf, ruf):
++        self.quelle = GLib.io_add_watch(self.s.fileno(), 0, worauf | GLib.IOCondition.ERR | GLib.IOCondition.HUP, ruf)
++
++    def steht(self, *_):
++        self.quelle = None
++        fehler = self.s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
++        if fehler:
++            return self.gescheitert("Fehler %d" % fehler)
++        GLib.source_remove(self.uhr)
++        self.uhr = None
++        self.horchen(GLib.IOCondition.IN, self.verloren)
++        self.fertig(True)
++        return GLib.SOURCE_REMOVE
++
++    def gescheitert(self, text):
++        meldung("Sprachverbindung:", text)
++        self.zu()
++        self.fertig(False)
++        return GLib.SOURCE_REMOVE
++
++    def abgelaufen(self):
++        self.uhr = None
++        return self.gescheitert("Zeit abgelaufen")
++
++    def verloren(self, _fd, zustand):
++        if not zustand & (GLib.IOCondition.HUP | GLib.IOCondition.ERR):
++            try:
++                if self.s.recv(1024):           # dürfte über PCM nicht kommen; weglesen
++                    return GLib.SOURCE_CONTINUE
++            except OSError:
++                pass
++        self.quelle = None
++        self.zu()
++        self.weg()
++        return GLib.SOURCE_REMOVE
++
++    def zu(self):
++        for q in (self.quelle, self.uhr):
++            if q:
++                GLib.source_remove(q)
++        self.quelle = self.uhr = None
++        self.s.close()
++
++
++# --- Anschluss an ModemManager und BlueZ ---------------------------------------------------------------------------------------
++class MMTelefon(Telefon):
++    def __init__(self, v, geaendert):
++        super().__init__()
++        self.v, self.geaendert, self.modem, self.schub = v, geaendert, None, None
++        v.signal_subscribe(MM, OM, "InterfacesAdded", MMPFAD, None, 0, lambda c, s, p, i, n, a: self.neu(*a.unpack()))
++        v.signal_subscribe(MM, OM, "InterfacesRemoved", MMPFAD, None, 0, lambda c, s, p, i, n, a: self.weg(a.unpack()[0]))
++        for art in (".Call", ".Modem", ".Modem.Modem3gpp"):
++            v.signal_subscribe(MM, PROPS, "PropertiesChanged", None, MM + art, 0,
++                               lambda c, s, p, i, n, a: self.neu(p, {a.unpack()[0]: a.unpack()[1]}))
++        Gio.bus_watch_name_on_connection(v, MM, 0, lambda *_: self.fragen(), lambda *_: self.leeren())
++
++    def fragen(self):
++        def da(q, erg):
++            try:
++                for p, o in q.call_finish(erg).unpack()[0].items():
++                    self.neu(p, o)
++            except GLib.Error as e:
++                meldung("ModemManager:", e.message)
++        self.v.call(MM, MMPFAD, OM, "GetManagedObjects", None, None, 0, 5000, None, da)
++
++    def leeren(self):
++        self.anrufe.clear()
++        self.netz, self.balken, self.modem = 0, 0, None
++        self.melden()
++
++    def weg(self, p):
++        if p in self.anrufe:
++            self.anruf(p, 7)
++            self.melden()
++        elif p == self.modem:
++            self.leeren()
++
++    def neu(self, p, o):
++        vorher = (repr(self.anrufe), self.netz, self.balken, self.roaming)
++        a, m, g = (o.get(MM + x, {}) for x in (".Call", ".Modem", ".Modem.Modem3gpp"))
++        if a:
++            self.anruf(p, a.get("State", 0), a["Direction"] == 1 if "Direction" in a else None, a.get("Number"))
++        if m:
++            self.modem = p
++            if "State" in m:
++                self.netz = int(m["State"] >= 8)        # angemeldet
++            if "SignalQuality" in m:
++                self.balken = min((m["SignalQuality"][0] + 10) // 20, 5)
++            if m.get("OwnNumbers"):
++                self.eigene = m["OwnNumbers"][0]
++        if "RegistrationState" in g:
++            self.roaming = int(g["RegistrationState"] == 5)
++        self.name = g.get("OperatorName", self.name)
++        if vorher != (repr(self.anrufe), self.netz, self.balken, self.roaming):
++            self.melden()
++
++    def melden(self):
++        """kurz sammeln: Zustand und Nummer eines neuen Anrufs kommen in mehreren Meldungen"""
++        if not self.schub:
++            def los():
++                self.schub = None
++                self.geaendert()
++                return GLib.SOURCE_REMOVE
++            self.schub = GLib.timeout_add(30, los)
++
++    def gleich_melden(self):
++        if self.schub:
++            GLib.source_remove(self.schub)
++            self.schub = None
++            self.geaendert()
++
++    def rufen(self, pfad, art, methode, args=None, fertig=None):
++        def da(q, erg):
++            try:
++                w = q.call_finish(erg).unpack()
++            except GLib.Error as e:
++                meldung(methode + ":", e.message)
++                w = None
++            if fertig:
++                fertig(w)
++        self.v.call(MM, pfad, MM + art, methode, args, None, 0, 60000, None, da)
++
++    def annehmen(self, fertig):
++        k = self.mit(KLINGELT, KLOPFT_AN)
++        self.rufen(k[0], ".Call", "Accept", None, lambda w: fertig(w is not None)) if k else fertig(False)
++
++    def auflegen(self, kennungen):
++        for k in kennungen:
++            self.rufen(k, ".Call", "Hangup")
++
++    def waehlen(self, nummer, fertig):
++        if not self.modem or self.mit(WAEHLT, KLINGELT_DORT, KLINGELT, SPRICHT, GEHALTEN, KLOPFT_AN):
++            return fertig(False)
++
++        def angelegt(w):
++            if not w:
++                return fertig(False)
++            # Start antwortet erst spät; das Headset erwartet sein OK gleich und sieht den Rest an den Anzeigen
++            self.rufen(w[0], ".Call", "Start")
++            fertig(True)
++        self.rufen(self.modem, ".Modem.Voice", "CreateCall", GLib.Variant("(a{sv})", ({"number": GLib.Variant("s", nummer)},)), angelegt)
++
++    def wahlton(self, ziffer):
++        for k in self.mit(SPRICHT):
++            self.rufen(k, ".Call", "SendDtmf", GLib.Variant("(s)", (ziffer,)))
++
++
++class Verbindung:
++    """ein verbundenes Headset: Steuerkanal (RFCOMM) und, solange gesprochen wird, die Sprachverbindung"""
++
++    def __init__(self, dienst, pfad, fd, sdp, name, adressen):
++        self.d, self.pfad, self.name, self.adressen = dienst, pfad, name, adressen
++        self.s = socket.socket(fileno=fd)
++        self.s.setblocking(False)
++        self.f = Freisprecher(dienst.telefon, self.senden, self.ereignis, self.uhr, GLib.source_remove, sdp)
++        self.sprache = self.auftrag = None
++        self.quelle = GLib.io_add_watch(self.s.fileno(), 0, GLib.IOCondition.IN | GLib.IOCondition.HUP | GLib.IOCondition.ERR, self.lesen)
++
++    @staticmethod
++    def uhr(ms, ruf):
++        return GLib.timeout_add(ms, lambda: ruf() and False)
++
++    def senden(self, text):
++        try:
++            self.s.send(text.encode("ascii", "replace"))
++        except OSError as e:
++            meldung("Headset:", e)
++
++    def lesen(self, *_):
++        try:
++            d = self.s.recv(4096)
++        except BlockingIOError:
++            return GLib.SOURCE_CONTINUE
++        except OSError:
++            d = b""
++        if d:
++            self.f.empfangen(d)
++            return GLib.SOURCE_CONTINUE
++        self.quelle = None
++        self.zu()
++        return GLib.SOURCE_REMOVE
++
++    def ereignis(self, was, *werte):
++        self.d.ereignis(self, was, *werte)
++
++    def ton_an(self, fertig):
++        """fertig(Abtastrate oder 0)"""
++        if self.sprache or self.auftrag:
++            return fertig(0)
++        self.auftrag = fertig
++        self.versuchen(self.f.codec())
++
++    def versuchen(self, codec):
++        def ausgehandelt(c):
++            if not self.auftrag:
++                return
++            if c is None:
++                meldung("Headset stimmt Codec %d nicht zu" % codec)
++                return naechster()
++            try:
++                self.sprache = self.d.sprache(*self.adressen, c, lambda ok: steht(c) if ok else naechster(), self.ton_verloren)
++            except OSError as e:
++                meldung("Sprachverbindung:", e)
++                self.ton_fertig(0)
++
++        def naechster():
++            self.sprache = None
++            self.versuchen(CVSD) if codec == MSBC and self.auftrag else self.ton_fertig(0)
++
++        def steht(c):
++            meldung("Ton zum Headset steht, %s" % {CVSD: "CVSD (8 kHz)", MSBC: "mSBC (16 kHz)"}[c])
++            self.ton_fertig(RATE[c])
++        self.f.aushandeln(codec, ausgehandelt)
++
++    def ton_fertig(self, rate):
++        fertig, self.auftrag = self.auftrag, None
++        if fertig:
++            fertig(rate)
++
++    def ton_verloren(self):
++        self.sprache = None
++        meldung("Headset hat den Ton beendet")
++        self.d.ereignis(self, "tonweg")
++
++    def ton_aus(self):
++        if self.sprache:
++            self.sprache.zu()
++            self.sprache = None
++        self.f.handel_ende()
++        self.ton_fertig(0)
++
++    def zu(self):
++        if self.f.zu:
++            return
++        self.f.zu = True
++        self.ton_aus()
++        self.f.schliessen()
++        if self.quelle:
++            GLib.source_remove(self.quelle)
++            self.quelle = None
++        self.s.close()
++        self.d.getrennt(self)
++
++
++class Dienst:
++    def __init__(self, v, sprache=Sprache):
++        self.v, self.sprache, self.da, self.aktiv, self.versuche = v, sprache, {}, None, 0
++        self.telefon = MMTelefon(v, self.telefon_geaendert)
++        arten = Gio.DBusNodeInfo.new_for_xml(XML).interfaces
++        v.register_object(PFAD, arten[0], self.aufruf, None, None)
++        v.register_object(PROFIL, arten[1], self.profil, None, None)
++        Gio.bus_watch_name_on_connection(v, BLUEZ, 0, lambda *_: self.anmelden(), None)
++
++    def anmelden(self):
++        o = {"Name": GLib.Variant("s", "Telefon"), "Version": GLib.Variant("q", 0x0107), "Features": GLib.Variant("q", MERKMALE_SDP),
++             "RequireAuthentication": GLib.Variant("b", True), "RequireAuthorization": GLib.Variant("b", False)}
++
++        def da(q, erg):
++            try:
++                q.call_finish(erg)
++                self.versuche = 0
++                meldung("Freisprechprofil angemeldet")
++            except GLib.Error as e:
++                # beim Anmelden einer Sitzung hält PulseAudio das Profil noch einen Augenblick
++                self.versuche += 1
++                meldung("Freisprechprofil:", e.message)
++                if self.versuche < 30:
++                    GLib.timeout_add_seconds(10, lambda: self.anmelden() and False)
++        self.v.call(BLUEZ, "/org/bluez", BLUEZ + ".ProfileManager1", "RegisterProfile", GLib.Variant("(osa{sv})", (PROFIL, HFP_AG, o)),
++                    None, 0, 5000, None, da)
++
++    # --- BlueZ
++    def profil(self, v, sender, pfad, iface, methode, args, auftrag):
++        if methode == "NewConnection":
++            geraet, griff, werte = args.unpack()
++            fd = auftrag.get_message().get_unix_fd_list().get(griff)
++            if geraet in self.da:
++                self.da[geraet].zu()
++
++            def weiter(name, adressen):
++                self.da[geraet] = Verbindung(self, geraet, fd, werte.get("Features"), name, adressen)
++            self.geraet_lesen(geraet, weiter, lambda: socket.socket(fileno=fd).close())
++        elif methode == "RequestDisconnection" and args.unpack()[0] in self.da:
++            self.da[args.unpack()[0]].zu()
++        elif methode == "Release":
++            meldung("BlueZ beendet sich")
++        auftrag.return_value(None)
++
++    def geraet_lesen(self, geraet, fertig, gescheitert):
++        adapter = geraet.rsplit("/", 1)[0]
++
++        def da(q, erg):
++            try:
++                o = q.call_finish(erg).unpack()[0]
++                g, a = o[geraet][BLUEZ + ".Device1"], o[adapter][BLUEZ + ".Adapter1"]
++            except (GLib.Error, KeyError) as e:
++                meldung("Headset unbekannt:", e)
++                return gescheitert()
++            fertig(g.get("Alias", ""), (int(re.sub(r"\D", "", adapter.rsplit("/", 1)[1])), a["Address"], g["Address"]))
++        self.v.call(BLUEZ, "/", OM, "GetManagedObjects", None, None, 0, 5000, None, da)
++
++    def signal(self, name, typ=None, *werte):
++        self.v.emit_signal(None, PFAD, NAME, name, GLib.Variant(typ, werte) if typ else None)
++
++    def ereignis(self, h, was, *werte):
++        if was == "steht":
++            if self.aktiv and self.aktiv is not h:
++                self.aktiv.ton_aus()
++            self.aktiv = h
++            meldung("Headset verbunden")
++            self.signal("Verbunden", "(bs)", True, h.name)
++        elif h is not self.aktiv:
++            return
++        elif was == "gewuenscht":
++            self.signal("TonGewuenscht")
++        elif was == "tonweg":
++            self.signal("TonWeg")
++        elif was == "laut":
++            self.signal("Lautstaerke", "(uu)", werte[0], 15)
++
++    def getrennt(self, h):
++        if self.da.get(h.pfad) is h:
++            del self.da[h.pfad]
++        meldung("Headset getrennt")
++        if h is self.aktiv:
++            self.aktiv = next((x for x in self.da.values() if x.f.steht), None)
++            self.signal("Verbunden", "(bs)", bool(self.aktiv), self.aktiv.name if self.aktiv else "")
++
++    def telefon_geaendert(self):
++        for h in list(self.da.values()):
++            h.f.melden()
++
++    # --- oriole-gespraech
++    def aufruf(self, v, sender, pfad, iface, methode, args, auftrag):
++        h = self.aktiv
++        if methode == "Stand":
++            return auftrag.return_value(GLib.Variant("(bs)", (bool(h), h.name if h else "")))
++        if methode == "Lautstaerke":
++            if h:
++                h.f.lauter(args.unpack()[0])
++            return auftrag.return_value(None)
++
++        def fertig(rate):
++            if rate:
++                auftrag.return_value(GLib.Variant("(ub)", (rate, h.f.nrec)))
++            else:
++                auftrag.return_dbus_error(NAME + ".KeinTon", "keine Sprachverbindung")
++        if not args.unpack()[0]:
++            if h:
++                h.ton_aus()
++            return auftrag.return_value(GLib.Variant("(ub)", (0, False)))
++        self.telefon.gleich_melden()            # erst die Anrufanzeige, dann den Codec aushandeln
++        h.ton_an(fertig) if h else fertig(0)
++
++    def beenden(self):
++        for h in list(self.da.values()):
++            h.zu()
++
++
++def haupt():
++    v = Gio.bus_get_sync(Gio.BusType.SYSTEM)
++    schleife = GLib.MainLoop()
++    d = Dienst(v)
++    Gio.bus_own_name_on_connection(v, NAME, 0, None, lambda *_: schleife.quit())
++    for s in (signal.SIGTERM, signal.SIGINT):
++        GLibUnix.signal_add(GLib.PRIORITY_HIGH, s, schleife.quit)
++    schleife.run()
++    d.beenden()
++
++
++from gi.repository import Gio, GLib, GLibUnix  # noqa: E402
++
++if __name__ == "__main__":
++    sys.exit(haupt())
+diff --git a/device/testing/modem-google-oriole/oriole-headset.pa b/device/testing/modem-google-oriole/oriole-headset.pa
+new file mode 100644
+index 0000000000..f4675dd0cf
+--- /dev/null
++++ b/device/testing/modem-google-oriole/oriole-headset.pa
+@@ -0,0 +1,5 @@
++# Pixel 6: Das Freisprechprofil gehört oriole-headset, Sprache läuft nicht über PulseAudio. Musik (A2DP) bleibt hier.
++.nofail
++unload-module module-bluetooth-discover
++load-module module-bluetooth-discover enable_native_hsp_hs=no enable_native_hfp_hf=no
++.fail
+diff --git a/device/testing/modem-google-oriole/oriole-headset.service b/device/testing/modem-google-oriole/oriole-headset.service
+new file mode 100644
+index 0000000000..0935548cc4
+--- /dev/null
++++ b/device/testing/modem-google-oriole/oriole-headset.service
+@@ -0,0 +1,20 @@
++[Unit]
++Description=Pixel 6: Telefonieren über Bluetooth (Freisprechprofil)
++After=bluetooth.service dbus.socket
++
++[Service]
++Type=dbus
++BusName=org.oriole.Headset
++ExecStart=/usr/bin/python3 /usr/lib/oriole/modem/oriole-headset
++Restart=on-failure
++RestartSec=5
++ProtectSystem=strict
++ProtectHome=true
++PrivateTmp=true
++NoNewPrivileges=true
++# Schalter des Kernels für den Sprachweg über PCM (mgmt)
++CapabilityBoundingSet=CAP_NET_ADMIN
++RestrictAddressFamilies=AF_UNIX AF_BLUETOOTH
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/device/testing/modem-google-oriole/oriole-ohr b/device/testing/modem-google-oriole/oriole-ohr
+index 756346e068..0aaf3ba27a 100755
+--- a/device/testing/modem-google-oriole/oriole-ohr
++++ b/device/testing/modem-google-oriole/oriole-ohr
+@@ -3,7 +3,7 @@
+ """oriole-ohr: Bildschirm aus, solange das Handy im Gespräch am Ohr liegt (Plasma Mobile; Phosh kann das selbst).
+ 
+ Ablauf wie Android (Telecom ProximitySensorManager, DisplayPowerController): Der Näherungssensor läuft nur im Gespräch über
+-den Hörer, nicht bei Freisprechen. Nah = Bildschirm aus, fern = wieder an. Beim Umschalten auf den Lautsprecher geht er sofort
++den Hörer, nicht bei Freisprechen oder über Bluetooth. Nah = Bildschirm aus, fern = wieder an. Beim Umschalten auf den Lautsprecher geht er sofort
+ an, nach dem Auflegen erst, wenn das Handy vom Ohr weg ist.
+ 
+ Gespräche meldet oriole-gespraech, die Näherung oriole-sensoren (net.hadess.SensorProxy, entprellt wie Android).
+@@ -100,8 +100,9 @@ class Ohr:
+     def __init__(self, system, bildschirm=Bildschirm):
+         self.v, self.neu = system, bildschirm
+         self.schirm = self.quelle = self.uhr = self.sperre = None
+-        self.hoerer = self.nah = self.dunkel = self.sensor = False
++        self.hoerer = self.nah = self.dunkel = self.sensor = self.funk = False
+         # dunkel: wir haben ausgeschaltet. Schaltet jemand mit der Einschalttaste wieder an, bleibt es dabei.
++        system.signal_subscribe(GESPRAECH, GESPRAECH, "Ausgang", GPFAD, None, 0, lambda c, s, p, i, n, a: self.ausgang(*a.unpack()))
+         system.signal_subscribe(GESPRAECH, GESPRAECH, "Geaendert", GPFAD, None, 0, lambda c, s, p, i, n, a: self.gespraech(*a.unpack()))
+         system.signal_subscribe(SENSOR, "org.freedesktop.DBus.Properties", "PropertiesChanged", SPFAD, None, 0,
+                                 lambda c, s, p, i, n, a: self.naeher(a.unpack()[1].get("ProximityNear")))
+@@ -118,6 +119,7 @@ class Ohr:
+         self.v.call(ziel, pfad, iface, methode, args, None, 0, 5000, None, ende)
+ 
+     def fragen(self):
++        self.rufen(GESPRAECH, GPFAD, GESPRAECH, "Ausgang", None, self.ausgang)
+         self.rufen(GESPRAECH, GPFAD, GESPRAECH, "Stand", None, self.gespraech)
+ 
+     # --- Sensor
+@@ -147,8 +149,11 @@ class Ohr:
+                 self.ende()
+ 
+     # --- Gespräch
++    def ausgang(self, weg):
++        self.funk = weg == "bluetooth"      # kommt immer vor „Geaendert“
++
+     def gespraech(self, ton, laut, _stumm):
+-        hoerer = ton and not laut
++        hoerer = ton and not laut and not self.funk
+         if hoerer == self.hoerer and (hoerer or not ton):
+             return
+         self.hoerer = hoerer
+-- 
+2.56.1
+

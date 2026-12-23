@@ -1,0 +1,45 @@
+From 4f3ce9b84a193e68ce910fb3f664a898f242bcfa Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20oriole-sensors=201.0.1=20(Werkskalibri?=
+ =?UTF-8?q?erung=20per=20debugfs,=20wenn=20persist=20schon=20eingeh=C3=A4n?=
+ =?UTF-8?q?gt=20ist)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/oriole-sensors/APKBUILD | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/device/testing/oriole-sensors/APKBUILD b/device/testing/oriole-sensors/APKBUILD
+index a284f49579..e99b917e16 100644
+--- a/device/testing/oriole-sensors/APKBUILD
++++ b/device/testing/oriole-sensors/APKBUILD
+@@ -1,13 +1,13 @@
+ # Sensor service of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-sensors
+ pkgname=oriole-sensors
+-pkgver=1.0.0
++pkgver=1.0.1
+ pkgrel=0
+ pkgdesc="Google Pixel 6: AoC sensor hub, rotation, ambient light and proximity over net.hadess.SensorProxy"
+ url="https://github.com/Rocho-EL-Locho/oriole-sensors"
+ arch="aarch64"
+ license="GPL-3.0-or-later"
+ # iio-sensor-proxy only for its D-Bus and polkit policy; its own service never starts here (no IIO sensors)
+-depends="python3 py3-gobject3 polkit iio-sensor-proxy kmod firmware-google-oriole-sensors"
++depends="python3 py3-gobject3 polkit iio-sensor-proxy kmod e2fsprogs-extra firmware-google-oriole-sensors"
+ checkdepends="python3"
+ source="$pkgname-$pkgver.tar.gz::https://github.com/Rocho-EL-Locho/oriole-sensors/archive/refs/tags/v$pkgver.tar.gz"
+ 
+@@ -23,5 +23,5 @@ package() {
+ }
+ 
+ sha512sums="
+-b78e15628308fd363fc6d009ee550e36baca3e4be049ddf7cfe322170dcb3f2c0cc4cb0dc2819e38a9c1e66a28a3c783ece3dbe40aad1d5b0e7ef08eaa82ec58  oriole-sensors-1.0.0.tar.gz
++51733dba3c7147caa7d480291002e6d01587eb9fc28da0adc06d0932ce4236933b9700165e369d16d741157aa4b3cfd2d374e6d480d6a0faddab7f4c52ae9094  oriole-sensors-1.0.1.tar.gz
+ "
+-- 
+2.56.1
+

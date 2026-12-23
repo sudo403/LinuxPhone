@@ -1,0 +1,154 @@
+From d54a5f17eb8cd0f33cbeb1793df456ca4f3688b7 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 14 Oct 2026 00:00:00 +0000
+Subject: [PATCH 066/262] local: linux-postmarketos-gs101: GNSS GPIO-CS,
+ bbd_exit-Fix (G.1), pkgrel 58
+
+---
+ .../0008-dts-gs101-display.patch              | 12 +++++++---
+ .../0013-gps-bcm47765.patch                   | 23 ++++++++++++-------
+ .../testing/linux-postmarketos-gs101/APKBUILD |  6 ++---
+ 3 files changed, 27 insertions(+), 14 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch b/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
+index f7b94ad370..1cadd7cbbf 100644
+--- a/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
++++ b/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
+@@ -36,7 +36,7 @@ index 6df720304..07b820a39 100644
+ +	};
+ +};
+ diff --git a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+-index 92fb591b3..4d9fc1a92 100644
++index 92fb591b3..1c2dbfa48 100644
+ --- a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+ +++ b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+ @@ -18,6 +18,7 @@
+@@ -260,7 +260,7 @@ index 92fb591b3..4d9fc1a92 100644
+  &ufs_0 {
+  	vcc-supply = <&ufs_0_fixed_vcc_reg>;
+  
+-@@ -948,6 +1096,43 @@ usbdrd31_phy_orien_switch: endpoint {
++@@ -948,6 +1096,49 @@ usbdrd31_phy_orien_switch: endpoint {
+  	};
+  };
+  
+@@ -272,7 +272,13 @@ index 92fb591b3..4d9fc1a92 100644
+ +};
+ +
+ +&spi_5 {
+-+	pinctrl-0 = <&spi5_bus &spi5_cs_func>;
+++	/*
+++	 * CS als GPIO: Android hält CS über die ganze Nachricht (manueller
+++	 * CS-Modus); Mainline-gs101 nutzt Auto-CS, das zwischen FIFO-Füllungen
+++	 * abfallen kann – der BCM4775x antwortete dann nicht (G.1).
+++	 */
+++	pinctrl-0 = <&spi5_bus>;
+++	cs-gpios = <&gpp10 3 GPIO_ACTIVE_LOW>;
+ +
+ +	status = "okay";
+ +
+diff --git a/device/testing/linux-postmarketos-gs101/0013-gps-bcm47765.patch b/device/testing/linux-postmarketos-gs101/0013-gps-bcm47765.patch
+index e5b6b72c5e..2e174a927a 100644
+--- a/device/testing/linux-postmarketos-gs101/0013-gps-bcm47765.patch
++++ b/device/testing/linux-postmarketos-gs101/0013-gps-bcm47765.patch
+@@ -116,10 +116,10 @@ index 000000000..c8a83a0a2
+ +obj-$(CONFIG_BCM_GPS_PPS_DRIVER) += bbd_pps_gpio.o
+ diff --git a/drivers/misc/bcm47765/bbd.c b/drivers/misc/bcm47765/bbd.c
+ new file mode 100644
+-index 000000000..1d2b744b7
++index 000000000..d30616110
+ --- /dev/null
+ +++ b/drivers/misc/bcm47765/bbd.c
+-@@ -0,0 +1,884 @@
++@@ -0,0 +1,891 @@
+ +// SPDX-License-Identifier: GPL-2.0
+ +/* Copyright 2014 Broadcom Corporation
+ + *
+@@ -970,11 +970,18 @@ index 000000000..1d2b744b7
+ +
+ +EXPORT_SYMBOL_GPL(bbd_init);
+ +
+-+void bbd_exit(struct device *dev)
+++/*
+++ * Lokal: bbd_init() setzt kein drvdata – dort liegt bcm_spi_priv des
+++ * SPI-Treibers. Das alte dev_get_drvdata(dev) lieferte beim Entladen einen
+++ * Fremdzeiger (Oops in device_destroy). Deshalb die bbd_device direkt.
+++ */
+++void bbd_exit(struct bbd_device *bbd)
+ +{
+-+	struct bbd_device *bbd = dev_get_drvdata(dev);
+ +	int minor;
+ +
+++	if (!bbd)
+++		return;
+++
+ +#if IS_ENABLED(CONFIG_SENSORS_SSP)
+ +	/* Shutdown SSP first*/
+ +	pssp_driver->shutdown(&dummy_spi);
+@@ -1006,7 +1013,7 @@ index 000000000..1d2b744b7
+ +MODULE_LICENSE("GPL v2");
+ diff --git a/drivers/misc/bcm47765/bbd.h b/drivers/misc/bcm47765/bbd.h
+ new file mode 100644
+-index 000000000..5be699316
++index 000000000..d331ef61d
+ --- /dev/null
+ +++ b/drivers/misc/bcm47765/bbd.h
+ @@ -0,0 +1,203 @@
+@@ -1209,7 +1216,7 @@ index 000000000..5be699316
+ +extern void	bbd_register(void *ext_data, struct bbd_callbacks *pcallbacks);
+ +extern int	bbd_mcu_reset(void);
+ +extern struct bbd_device *bbd_init(struct device *dev, bool legacy_patch);
+-+extern void bbd_exit(struct device *dev);
+++extern void bbd_exit(struct bbd_device *bbd);
+ +extern void bcm_ssi_debug(struct device *dev, int type, bool value);
+ +
+ +#endif /* __BBD_H__ */
+@@ -1736,7 +1743,7 @@ index 000000000..682352c3b
+ +}
+ diff --git a/drivers/misc/bcm47765/bcm_gps_spi.c b/drivers/misc/bcm47765/bcm_gps_spi.c
+ new file mode 100644
+-index 000000000..e5c09e5fe
++index 000000000..342347281
+ --- /dev/null
+ +++ b/drivers/misc/bcm47765/bcm_gps_spi.c
+ @@ -0,0 +1,1652 @@
+@@ -3329,7 +3336,7 @@ index 000000000..e5c09e5fe
+ +	}
+ +
+ +	/* Free everything */
+-+	bbd_exit(&spi->dev);
+++	bbd_exit(priv->bbd);
+ +
+ +#if IS_ENABLED(CONFIG_SSCOREDUMP)
+ +	/* Clean ssr dump driver */
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index c89fc0fee0..d1a3f990f4 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=57
++pkgrel=58
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -108,12 +108,12 @@ sha512sums="
+ ae06db8a08157986870ec96dcbb72c4f60c96fd2dfbaf2b9ff8c9f4b0dcce2728773e0182b514a4ce95830afc282cdeed561192e71467ed567bebb1ed8ff46cc  0005-max17042-kapazitaet-oriole.patch
+ ec74b6352afa8eec05abd6c46a503fff72df44985df274a8fda7550556574e4387b1626ee7e2004fe375662ca7c79677a77d43238b111382c148862da8c37efa  0006-drm-gs101-display.patch
+ f1d851d8456b35fc8f69010669ac34a91f25154f4ff0bdb3ab692059fb3150d4489e284924a9a540f9f78837b862d48851d6341578a9872c369a6f404ab698ec  0007-drm-panel-samsung-s6e3fc3.patch
+-1b08b60cd6f484efc291c2f7025123d9d053e164f827676ed00766a6709079c2c0e906a18b41e0b78abaa446afe292b8fdfb8db619c0f89612867b5af130a25e  0008-dts-gs101-display.patch
++d6f2a68b174885743b75a04efa8f30c3b09c240dfa27cbca3b29ffe3d5c04258fe90a05fc220313c3cb7ecef88cef036e8b03c3c891fe55d507a7b4fc1d79ada  0008-dts-gs101-display.patch
+ bbabaedb4eee22c389b1ea9e34d53960fffc5f42c12b3feeeaaa330d823250e44b3d2914afe888be92026afdc6919662cbf0b6db3ce66841d9e61aad255d5042  0009-pmdomain-gs101.patch
+ cd5a8e9e499310915bda99f1f139aab6df082eac838545bd99f3ad86d2ae87a0efbcd4e45e0684dac5cad8a88511535f49d97fd7e249df0feebdf0c3b61c3e65  0010-clk-gs101-cmu-dpu-pm.patch
+ d4a4d49e2af881e52a2efe762ab6736b665426fa4ea5a194110d0649987001cc523ad0f9394764952ca7c4914e64af9c514378fd06a031ebc0bd0d2ee65a5e5d  0011-pci-gs101.patch
+ 7df42935288b09fdee7f83569e568da89e1a1704df429a2501c6caa40e06908d25acffad92fcc89c1286727aac15b2657f61fc63392104bd0d350818c455605b  0012-bluetooth-bcm4389.patch
+-4373bfe07c4739cf934247256ee4cc374337a775660e06a5336b7c420f3d09cbfb47c96ef0bf7bfd6604e3a8f11c50eddae728118bd0a885c82f86fdb051c0f1  0013-gps-bcm47765.patch
++2df5bd18049fc8f0843606c8cdf52fac32b0dac865e96f1724130177000fa69f3399cd4cfcf5dfdc0ba2cddd292818ef6373d26d82474b06cb693b28720a1aaf  0013-gps-bcm47765.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 5199c9ae7bba425c4e0a0c7de4d81a89eb768d365115ae41b0f746993c5f37806a058305ec184765f1370e12d37465bc07c1387266ef3b933ddcba8c5f9d8c03  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

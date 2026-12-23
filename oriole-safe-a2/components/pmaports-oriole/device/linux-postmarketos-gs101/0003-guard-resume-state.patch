@@ -1,0 +1,12 @@
+--- a/drivers/regulator/core.c
++++ b/drivers/regulator/core.c
+@@ -6889,7 +6889,9 @@
+ 	 */
+ 	class_for_each_device(&regulator_class, NULL, NULL,
+ 			      regulator_late_cleanup);
++#ifdef CONFIG_SUSPEND
+ 	regulator_cleanup_done = true;
++#endif
+ }
+ 
+ static DECLARE_DELAYED_WORK(regulator_init_complete_work,

@@ -1,0 +1,38 @@
+From 02acf4d0ea6e243846369420e81fdbce9fabdfa6 Mon Sep 17 00:00:00 2001
+From: Lukas Timmermann <foss@timmermann.space>
+Date: Sun, 11 Oct 2026 00:00:00 +0000
+Subject: [PATCH 006/262] linux-postmarketos-gs101: change outdir to ".output"
+
+Switch the output directory to enable envkernel working without
+specificing the output directory of the kernel every time.
+
+Signed-off-by: Lukas Timmermann <foss@timmermann.space>
+---
+ device/testing/linux-postmarketos-gs101/APKBUILD | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 3d86e7c1f4..808a77ddd7 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -1,7 +1,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.0.6
+-pkgrel=0
++pkgrel=1
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -30,7 +30,7 @@ source="
+ 	$_config
+ "
+ builddir="$srcdir/linux-$_commit"
+-_outdir="out"
++_outdir=".output"
+ 
+ prepare() {
+ 	default_prepare
+-- 
+2.56.1
+

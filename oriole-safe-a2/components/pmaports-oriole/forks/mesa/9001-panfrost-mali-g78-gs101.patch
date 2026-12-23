@@ -1,0 +1,42 @@
+Subject: [PATCH] panfrost: Mali-G78 (gs101), without transaction elimination (local)
+
+Local change for the Pixel 6, not for upstream.
+
+diff --git a/src/gallium/drivers/panfrost/pan_resource.c b/src/gallium/drivers/panfrost/pan_resource.c
+--- a/src/gallium/drivers/panfrost/pan_resource.c
++++ b/src/gallium/drivers/panfrost/pan_resource.c
+@@ -802,7 +802,7 @@
+ 
+    return pres->base.bind & PIPE_BIND_RENDER_TARGET && panfrost_is_2d(pres) &&
+           bytes_per_pixel <= bytes_per_pixel_max &&
+-          !(dev->debug & PAN_DBG_NO_CRC);
++          !(dev->debug & PAN_DBG_NO_CRC) && !dev->model->quirks.no_crc;
+ }
+ 
+ static bool
+diff --git a/src/panfrost/model/pan_model.c b/src/panfrost/model/pan_model.c
+--- a/src/panfrost/model/pan_model.c
++++ b/src/panfrost/model/pan_model.c
+@@ -92,6 +92,10 @@
+                                               MODEL_RATES_X(2, 4, 8,  32,  32, 8)),
+    VALHALL_MODEL(PAN_PROD_ID(9, 2, 4), 0, "G68",    "G78", MODEL_ANISO(ALL),  MODEL_TB_SIZES(16384,  8192),
+                                               MODEL_RATES_X(2, 4, 8,  32,  32, 8)),
++   /* Google Tensor gs101: transaction elimination yields stale tiles */
++   VALHALL_MODEL(PAN_PROD_ID(9, 2, 2), 0, "G78",    "G78", MODEL_ANISO(ALL),  MODEL_TB_SIZES(16384,  8192),
++                                              MODEL_RATES_X(2, 4, 8,  32,  32, 8),
++                                              MODEL_QUIRKS( .no_crc = true )),
+    VALHALL_MODEL(PAN_PROD_ID(10, 8, 7), 0, "G610",   "G710", MODEL_ANISO(ALL),  MODEL_TB_SIZES(32768, 16384),
+                                               MODEL_RATES_X(4, 8, 16,  64,  64, 16)),
+    /* var/cvt/sfu rates might not be correct (we haven't found any detailed documentation) */
+diff --git a/src/panfrost/model/pan_model.h b/src/panfrost/model/pan_model.h
+--- a/src/panfrost/model/pan_model.h
++++ b/src/panfrost/model/pan_model.h
+@@ -94,6 +94,8 @@
+        */
+       bool no_hierarchical_tiling;
+       bool max_4x_msaa;
++      /* Transaction elimination (CRC) must not be used */
++      bool no_crc;
+    } quirks;
+ };
+ 

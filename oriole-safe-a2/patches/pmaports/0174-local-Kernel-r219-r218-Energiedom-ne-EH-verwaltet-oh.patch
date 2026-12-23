@@ -1,0 +1,160 @@
+From 1178534f2ed7b11d2884f004dd98f1588d9fdba5 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 00:00:00 +0000
+Subject: [PATCH 174/262] =?UTF-8?q?local:=20Kernel=20r219=20(=3D=20r218=20?=
+ =?UTF-8?q?+=20Energiedom=C3=A4ne=20EH=20verwaltet,=20ohne=20Nutzer=20aus)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../0112-pmdomain-gs101-eh-domaene.patch      | 107 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 110 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0112-pmdomain-gs101-eh-domaene.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0112-pmdomain-gs101-eh-domaene.patch b/device/testing/linux-postmarketos-gs101/0112-pmdomain-gs101-eh-domaene.patch
+new file mode 100644
+index 0000000000..f09b81a4f9
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0112-pmdomain-gs101-eh-domaene.patch
+@@ -0,0 +1,107 @@
++From bde6a820a4ea27416c103f2738167be9bcf81996 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 21 Nov 2026 14:12:36 +0100
++Subject: [PATCH] =?UTF-8?q?pmdomain/dts:=20gs101:=20Energiedom=C3=A4ne=20E?=
++ =?UTF-8?q?H=20verwalten=20(ohne=20Nutzer=20aus)=20(lokal)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Die Domäne EH (Speicherkompressor) bleibt ohne Linux-Treiber so an, wie
++der Bootloader sie hinterlässt. Android schaltet sie im Systemschlaf ab.
++Bleibt sie an, wird Block CORE in der MIF-Abschaltung der ACPM-Firmware
++nicht idle (PMLINK-Anforderung 0x78) und die Firmware stürzt absichtlich
++ab (APM-Watchdog). Mit EH aus läuft SYS_SLEEP samt MIF-Abschaltung durch.
++
++Sicherungsliste aus Androids eh_save (scripts/gen-gs101-pd-cal.py).
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ arch/arm64/boot/dts/exynos/google/gs101.dtsi  | 22 +++++++++++++++++++
++ .../pmdomain/samsung/exynos-pd-gs101-cal.h    | 22 +++++++++++++++++++
++ 2 files changed, 44 insertions(+)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++index c5014a133..1b72969a9 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++@@ -2297,6 +2297,11 @@ ufs_0_phy: phy@14704000 {
++ 			status = "disabled";
++ 		};
++ 
+++		dtzpc_eh: dtzpc@17010000 {
+++			compatible = "google,gs101-dtzpc";
+++			reg = <0x17010000 0x10000>;
+++		};
+++
++ 		cmu_apm: clock-controller@17400000 {
++ 			compatible = "google,gs101-cmu-apm";
++ 			reg = <0x17400000 0x10000>;
++@@ -2373,6 +2378,23 @@ reboot-mode {
++ 			 * über SYS_SLEEP "an", und danach scheitert jeder
++ 			 * GPU-Auftrag.
++ 			 */
+++			/*
+++			 * Lokal (S.2.3): EH (Speicherkompressor „Emerald Hill“),
+++			 * ohne Linux-Treiber. Android schaltet die Domäne im
+++			 * Systemschlaf ab (genpd, Treiber eh ruht). Bleibt sie an,
+++			 * wird Block CORE in der MIF-Abschaltung der ACPM-Firmware
+++			 * nicht „idle“ (PMLINK-Anforderung 0x78) und die Firmware
+++			 * stürzt absichtlich ab. genpd schaltet sie nach sync_state
+++			 * ab.
+++			 */
+++			pd_eh: power-domain@1c00 {
+++				compatible = "google,gs101-pd";
+++				reg = <0x1c00 0x80>;
+++				#power-domain-cells = <0>;
+++				label = "eh";
+++				samsung,dtzpc = <&dtzpc_eh>;
+++			};
+++
++ 			pd_g3d: power-domain@1e00 {
++ 				compatible = "google,gs101-pd";
++ 				reg = <0x1e00 0x80>;
++diff --git a/drivers/pmdomain/samsung/exynos-pd-gs101-cal.h b/drivers/pmdomain/samsung/exynos-pd-gs101-cal.h
++index 0d0bb5235..046f55516 100644
++--- a/drivers/pmdomain/samsung/exynos-pd-gs101-cal.h
+++++ b/drivers/pmdomain/samsung/exynos-pd-gs101-cal.h
++@@ -4,6 +4,27 @@
++  * cal-if/gs101/flexpmu_cal_local_gs101.h – nicht von Hand ändern.
++  */
++ 
+++static const struct gs101_pd_cal_op gs101_cal_eh_save[] = {
+++	{ GS101_CAL_SAVE_RESTORE, 0x17001800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_EH_BUSP */
+++	{ GS101_CAL_SAVE_RESTORE, 0x17000610, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_EH_PLL_CORE_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x17000600, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_EH_BUS_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x17003034, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_UASC_EH_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x17003030, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSREG_EH_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1700302c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_EH_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x17003028, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_EH_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x17003024, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_EH_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x17003020, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_EH_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1700301c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_ACEL_D_EH_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x17003018, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_P_EH_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x17003014, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GPC_EH_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x17003010, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_EH_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1700300c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_EH_CMU_EH_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x17003008, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_D_TZPC_EH_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x17000800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* EH_CMU_EH_CONTROLLER_OPTION */
+++	{ GS101_CAL_SAVE_RESTORE, 0x17020104, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_EH_BUS_COMPONENT_DRCG_EN */
+++	{ GS101_CAL_SAVE_RESTORE, 0x17020108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_DPU_MEMCLK */
+++};
+++
++ static const struct gs101_pd_cal_op gs101_cal_dpu_save[] = {
++ 	{ GS101_CAL_SAVE_RESTORE, 0x1c001800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_DPU_BUSP */
++ 	{ GS101_CAL_SAVE_RESTORE, 0x1c000600, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_DPU_BUS_USER */
++@@ -642,6 +663,7 @@ static const struct gs101_pd_cal_op gs101_cal_embedded_g3d_post_off[] = {
++ };
++ 
++ static const struct gs101_pd_cal gs101_pd_cals[] = {
+++	{ 0x1c00, gs101_cal_eh_save, ARRAY_SIZE(gs101_cal_eh_save), NULL, 0, NULL, 0, NULL, 0 }, /* eh */
++ 	{ 0x2200, gs101_cal_dpu_save, ARRAY_SIZE(gs101_cal_dpu_save), NULL, 0, NULL, 0, NULL, 0 }, /* dpu */
++ 	{ 0x2280, gs101_cal_disp_save, ARRAY_SIZE(gs101_cal_disp_save), NULL, 0, NULL, 0, NULL, 0 }, /* disp */
++ 	{ 0x2300, gs101_cal_g2d_save, ARRAY_SIZE(gs101_cal_g2d_save), NULL, 0, NULL, 0, NULL, 0 }, /* g2d */
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index fa9a5002bc..9eeb99aeb8 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=218
++pkgrel=219
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -147,6 +147,7 @@ source="
+ 	0109-clk-gs101-cis-clk1-nicht-kritisch.patch
+ 	0110-aoc-alsa-pfad-folgt-stream.patch
+ 	0111-dts-gs101-acpm-dump-dss-kopf-reserviert.patch
++	0112-pmdomain-gs101-eh-domaene.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -306,6 +307,7 @@ c58215ab2e2caea5fd887e8c6f9275c659c7c3532cb3d68f46f835f660f09e314c501ddca49a3e1e
+ 1fd841707d95ca4a0b09cd8980d138645139784156d660fddcd15a03c47d62278577489eed5fa1598c78fa3419f539686ce97c709ec72b3aeb1f442d6d4f0a68  0109-clk-gs101-cis-clk1-nicht-kritisch.patch
+ 777e76b56ddfd83b7e460a6181f11679313f217a5bd1f095a0146b775cc9eb373fef54e679a22becec61837fc412151dd8627e1bf82069458ee1b87ad16c9bd2  0110-aoc-alsa-pfad-folgt-stream.patch
+ 9cc5048512543235ee68c9af7b2cb97d6a0164cd1a273c28de09f85f6b31b57d7346f56e5587a18a706bba567046eeca098ffb95d0a9749a792bb32132cf0033  0111-dts-gs101-acpm-dump-dss-kopf-reserviert.patch
++511b2c814240ddbf5ea1be58dbe34fb6ef8e2ca4ba0d2d61a4e96328cfc2479630e82e4599d4c8bdfab34507071a7c5f6913745161e698750c130b39f3861f63  0112-pmdomain-gs101-eh-domaene.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

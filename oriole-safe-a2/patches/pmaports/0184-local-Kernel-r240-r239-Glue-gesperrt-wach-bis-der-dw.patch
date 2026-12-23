@@ -1,0 +1,126 @@
+From 25dd3f8e827e835a664991cd872b27f088e0348f Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 00:00:00 +0000
+Subject: [PATCH 184/262] =?UTF-8?q?local:=20Kernel=20r240=20(=3D=20r239=20?=
+ =?UTF-8?q?+=20Glue=20gesperrt=20wach,=20bis=20der=20dwc3-Kern=20gebunden?=
+ =?UTF-8?q?=20ist)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...s101-glue-gesperrt-bis-kern-gebunden.patch | 70 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 73 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0128-usb-dwc3-gs101-glue-gesperrt-bis-kern-gebunden.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0128-usb-dwc3-gs101-glue-gesperrt-bis-kern-gebunden.patch b/device/testing/linux-postmarketos-gs101/0128-usb-dwc3-gs101-glue-gesperrt-bis-kern-gebunden.patch
+new file mode 100644
+index 0000000000..0abfa417d0
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0128-usb-dwc3-gs101-glue-gesperrt-bis-kern-gebunden.patch
+@@ -0,0 +1,70 @@
++From d5417fdb62de98a71085e9636aebe9b5e35a9b9b Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 23 Nov 2026 18:47:58 +0100
++Subject: [PATCH] usb: dwc3: gs101: Glue bleibt gesperrt wach, bis der Kern
++ gebunden ist (lokal)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Lokal für das Pixel 6, nicht für upstream. r239 kam nach einem Kaltstart
++ohne USB hoch (aus dem RAM lief er): vermutlich band der Kern verzögert
++und der Glue ruhte vorher. Vorgabe jetzt wie vor Schritt 5 (Glue ruht nie);
++freigegeben wird nur mit dwc3_exynos.gs101_rpm=1 und gebundenem Kern.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++---
++ drivers/usb/dwc3/dwc3-exynos.c | 22 +++++++++++++++++-----
++ 1 file changed, 17 insertions(+), 5 deletions(-)
++
++diff --git a/drivers/usb/dwc3/dwc3-exynos.c b/drivers/usb/dwc3/dwc3-exynos.c
++index 1565ac1f9..db03a4bef 100644
++--- a/drivers/usb/dwc3/dwc3-exynos.c
+++++ b/drivers/usb/dwc3/dwc3-exynos.c
++@@ -119,10 +119,18 @@ static int dwc3_exynos_probe(struct platform_device *pdev)
++ 		goto vdd10_err;
++ 	}
++ 
++-	/* Kind aktiv => Eltern aktiv: vor dem Anlegen des Kerns einschalten */
+++	/*
+++	 * Kind aktiv => Eltern aktiv: vor dem Anlegen des Kerns einschalten.
+++	 * Der Glue bleibt gesperrt wach (forbid), bis feststeht, dass der Kern
+++	 * gebunden ist: bindet der Kern erst später (verzögertes Probe, so
+++	 * nach einem Kaltstart mit r239), ruhte der Glue sonst sofort, nähme
+++	 * dem Controller die Takte und der Kern käme nie in Betrieb (Gerät
+++	 * meldet sich am Rechner an, antwortet aber nicht).
+++	 */
++ 	if (exynos->rpm) {
++ 		pm_runtime_set_active(dev);
++ 		pm_runtime_enable(dev);
+++		pm_runtime_forbid(dev);
++ 	}
++ 
++ 	if (node) {
++@@ -137,15 +145,19 @@ static int dwc3_exynos_probe(struct platform_device *pdev)
++ 		goto populate_err;
++ 	}
++ 
++-	if (exynos->rpm && gs101_rpm) {
+++	if (exynos->rpm) {
++ 		struct device_node *kn = of_get_compatible_child(node, "snps,dwc3");
++ 		struct platform_device *kern = kn ? of_find_device_by_node(kn) : NULL;
+++		bool gebunden = kern && kern->dev.driver;
++ 
+++		dev_info(dev, "dwc3-Kern beim Anlegen %s, Runtime-PM %s\n",
+++			 gebunden ? "gebunden" : "noch nicht gebunden",
+++			 gs101_rpm && gebunden ? "freigegeben" : "gesperrt");
++ 		/* nur ein schon gebundener Kern: sein Probe sperrt sonst wieder */
++-		if (kern && kern->dev.driver)
+++		if (gs101_rpm && gebunden) {
++ 			pm_runtime_allow(&kern->dev);
++-		else
++-			dev_warn(dev, "dwc3-Kern noch nicht gebunden, Runtime-PM bleibt gesperrt\n");
+++			pm_runtime_allow(dev);
+++		}
++ 		if (kern)
++ 			put_device(&kern->dev);
++ 		of_node_put(kn);
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 2474326766..afe76f0e28 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=239
++pkgrel=240
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -163,6 +163,7 @@ source="
+ 	0125-phy-gs101-link-reset-vor-init.patch
+ 	0126-phy-gs101-orientierung-merken-pd-hsi0.patch
+ 	0127-usb-dwc3-gs101-glue-runtime-pm.patch
++	0128-usb-dwc3-gs101-glue-gesperrt-bis-kern-gebunden.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -338,6 +339,7 @@ f006cbc9d48c01b79dde105e543ec8b85cdcfd40931e6985abfc5d7df1860613103b137803b75e1e
+ 4a7494aed385bb8ac11c280528ace33bdfad677e57aa44c67905a30ce40e4138c4765ed327634c3bca7ef24ba899ff3daa909ba9f740889c87af82f6840f4d21  0125-phy-gs101-link-reset-vor-init.patch
+ 47a18acce3ffee8c7f1f528126cca8b3939527a5c0009697e9cfccdb928b079b2c4afdab7fe7eee5033937ab9a31a81182d6177cbb26332322aebd24b83825d7  0126-phy-gs101-orientierung-merken-pd-hsi0.patch
+ 762c2f5ac4e2d40a1ea3b9e1868bd97e9751c250244907e56e21bb4796c5b8fe66a4fa17583f44f35431d4d20700531183fa60d5bdbbe577c9e34864f848aee7  0127-usb-dwc3-gs101-glue-runtime-pm.patch
++92c68e672ccdbfd5f6bb458df3f6fe1258a87b88d278095c3c8d28a0d128e7614f4f07bc769e6197cd2df1ca7948d81eeacf42cea86b22ba0db2466be38d9739  0128-usb-dwc3-gs101-glue-gesperrt-bis-kern-gebunden.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

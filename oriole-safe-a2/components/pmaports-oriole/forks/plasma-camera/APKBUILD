@@ -1,0 +1,87 @@
+# The group tag is just to easily find this APKBUILD by some scripts for automation
+# group=kde-applications
+# Fork of Alpine community/plasma-camera (local change for the Pixel 6, not for upstream):
+# patch 9001 records videos from a stream in the size of the video instead of the full sensor size,
+# patch 9002 records the frames of the camera with their own times (files were broken),
+# patch 9003 uses the hardware encoder (driver gs101-mfc),
+# patch 9004 writes the rotation of videos to the file,
+# patch 9005 records sound as AAC instead of MP3,
+# patch 9006 asks PulseAudio for a larger recording buffer (videos lost sound).
+# The OpenMP values only matter for our cross build (pmbootstrap): CMake's OpenMP test fails there, and
+# Kirigami's CMake config needs OpenMP.
+# Contributor: Bart Ribbers <bribbers@disroot.org>
+maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+pkgname=plasma-camera
+pkgver=26.08.3
+pkgrel=102
+pkgdesc="Camera application for Plasma Mobile"
+# armhf blocked by qt6-qtdeclarative
+arch="all !armhf"
+url="https://invent.kde.org/plasma-mobile/plasma-camera"
+license="GPL-3.0-or-later AND BSD-3-Clause"
+depends="
+	gst-plugins-bad
+	gst-plugins-good
+	kirigami
+	kirigami-addons
+	libcamera
+	qt6-qtmultimedia
+	qt6-qtsensors
+	"
+makedepends="
+	extra-cmake-modules
+	kcoreaddons-dev
+	ki18n-dev
+	kirigami-dev
+	libcamera-dev
+	libkexiv2-dev
+	qt6-qtbase-dev
+	qt6-qtdeclarative-dev
+	qt6-qtmultimedia-dev
+	qt6-qtsensors-dev
+	qt6-qtsvg-dev
+	samurai
+	"
+checkdepends="appstream"
+subpackages="$pkgname-lang"
+_repo_url="https://invent.kde.org/plasma-mobile/plasma-camera.git"
+source="https://download.kde.org/stable/release-service/$pkgver/src/plasma-camera-$pkgver.tar.xz
+	0001-Libcamera-0.8-support.patch
+	9001-video-size-stream.patch
+	9002-record-camera-frames.patch
+	9003-hardware-encoder.patch
+	9004-video-rotation.patch
+	9005-aac.patch
+	9006-keep-the-sound.patch
+	"
+
+build() {
+	cmake -B build -G Ninja \
+		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
+		-DCMAKE_INSTALL_PREFIX=/usr \
+		-DCMAKE_INSTALL_LIBDIR=lib \
+		-DCMAKE_CXX_STANDARD=20 \
+		-DOpenMP_C_FLAGS=-fopenmp -DOpenMP_CXX_FLAGS=-fopenmp \
+		-DOpenMP_C_LIB_NAMES=gomp -DOpenMP_CXX_LIB_NAMES=gomp \
+		-DOpenMP_gomp_LIBRARY=/usr/lib/libgomp.so
+	cmake --build build
+}
+
+check() {
+	ctest --test-dir build
+}
+
+package() {
+	DESTDIR="$pkgdir" cmake --install build
+}
+
+sha512sums="
+79e78339f5944e31adf04934f41fdbcdfe07f92e4a0658c86b3b2b5565d0a849f79461984677c4b1aea30ed5ee215400816025611a84ea47a265b2bee8bce62e  plasma-camera-26.08.3.tar.xz
+8a3ff9f94478864ceada300d6a6c7490c577e44574e2c5a733332b1524177fd129cbaddfdf7adce5110d1d25bf63ebd55fd063ca125c9dd21a0a6ef5499d1596  0001-Libcamera-0.8-support.patch
+a3393dde177ca8ba505702140920cc6b3c70981b56a3ae06dd0cc04b4bb8ac206b1034254ed3edfba86c7f4d4288ced0a8b908af0a167dfd1cd95c15737e20ba  9001-video-size-stream.patch
+4ebc4b8a7ea5def8ab3129e7e7083d1784bf99a8d4742d840b4ec8fea46c1acc6a2103909be150501d4dc8bf0e6a9147ecd7cfbf1e74090023394d0db7643bef  9002-record-camera-frames.patch
+12b07870dabd6f989435521953cdc239411c08483e11ae8b8df9009db1c405270f42b69f308e2fcae8af7b7f10d9c24b9b27443f6c49f90fdcf2f21b5b13ee87  9003-hardware-encoder.patch
+459f32279af23d51d5129b4e1fe3a7d53317d642b0a4c1cb07dfc1176a1f478fa0117f910359679869ea523a64ce4eed39bef463855ffb1a33c00aec23ba6dd1  9004-video-rotation.patch
+dd906a97d93a1d69a59b94e7eb33defc5a255a21ac80b2f7269f9cb6c1345865b12af0f4a374f190e8730b1085707764f0ce16f1805bcd806dadad44b7fe0638  9005-aac.patch
+b2d60058568ececfe4931dd7f3a5d47593a45782be7f7a1f53b24b44511a4fe68fdca3ff3ab442e1dee4ecb9780e830070e6413a9d911a7add6ab7b0735bedfe  9006-keep-the-sound.patch
+"

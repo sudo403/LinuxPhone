@@ -1,0 +1,59 @@
+From b59ffaf7eec6120b0b947ef81b4c6376991789b7 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20oriole-fingerprint=20r1,=20oriole-mode?=
+ =?UTF-8?q?m=20r1=20(replaces=20f=C3=BCr=20=C3=BCbernommene=20Dateien)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ device/testing/oriole-fingerprint/APKBUILD | 5 +++--
+ device/testing/oriole-modem/APKBUILD       | 5 +++--
+ 2 files changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/device/testing/oriole-fingerprint/APKBUILD b/device/testing/oriole-fingerprint/APKBUILD
+index 4988af2e45..3b7932b91b 100644
+--- a/device/testing/oriole-fingerprint/APKBUILD
++++ b/device/testing/oriole-fingerprint/APKBUILD
+@@ -1,13 +1,14 @@
+ # Fingerprint unlock of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-fingerprint
+ pkgname=oriole-fingerprint
+ pkgver=1.0.0
+-pkgrel=0
++pkgrel=1
+ pkgdesc="Google Pixel 6: fingerprint unlock via Android's Goodix service and Trusty app behind fprintd"
+ url="https://github.com/Rocho-EL-Locho/oriole-fingerprint"
+ arch="noarch"
+ license="GPL-3.0-or-later AND GPL-2.0-only"
+ depends="python3 py3-gobject3 py3-evdev fprintd fprintd-pam setpriv gtk4.0 gtk4-layer-shell breeze-icons"
+-replaces="finger-google-oriole"
++# kscreenlocker: own /etc/pam.d/kde-fingerprint; plasma-mobile: modified lockscreen BottomIconIndicator.qml
++replaces="finger-google-oriole kscreenlocker plasma-mobile"
+ source="$pkgname-$pkgver.tar.gz::https://github.com/Rocho-EL-Locho/oriole-fingerprint/archive/refs/tags/v$pkgver.tar.gz"
+ options="!check"	# tests run in the repository ("make check")
+ 
+diff --git a/device/testing/oriole-modem/APKBUILD b/device/testing/oriole-modem/APKBUILD
+index 2556fbbcb8..d857af9a2d 100644
+--- a/device/testing/oriole-modem/APKBUILD
++++ b/device/testing/oriole-modem/APKBUILD
+@@ -1,13 +1,14 @@
+ # Telephony of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-modem
+ pkgname=oriole-modem
+ pkgver=1.0.0
+-pkgrel=0
++pkgrel=1
+ pkgdesc="Google Pixel 6: modem start, ModemManager-compatible service, LTE data, SMS, VoLTE calls, eSIM, headset"
+ url="https://github.com/Rocho-EL-Locho/oriole-modem"
+ arch="noarch"
+ license="GPL-3.0-or-later"
+ depends="python3 py3-gobject3 modemmanager mobile-broadband-provider-info iproute2 nftables setpriv lpac alsa-utils callaudiod py3-evdev oriole-audio"
+-replaces="modem-google-oriole"
++# callaudiod: own D-Bus activation file org.mobian_project.CallAudio.service
++replaces="modem-google-oriole callaudiod"
+ source="$pkgname-$pkgver.tar.gz::https://github.com/Rocho-EL-Locho/oriole-modem/archive/refs/tags/v$pkgver.tar.gz"
+ options="!check"	# tests run in the repository ("make check")
+ 
+-- 
+2.56.1
+

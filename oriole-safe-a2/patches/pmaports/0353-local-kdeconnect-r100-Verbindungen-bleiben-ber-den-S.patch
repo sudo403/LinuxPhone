@@ -1,0 +1,203 @@
+From a8cb93a971f806adcc225925c2cd4467806658d0 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20kdeconnect=20r100=20(Verbindungen=20bl?=
+ =?UTF-8?q?eiben=20=C3=BCber=20den=20Schlaf),=20oriole-plasma=201.2.0=20(K?=
+ =?UTF-8?q?DE=20Connect=20und=20mDNS=20im=20WLAN)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+pmaports-oriole v1.20.0, #34.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/oriole-plasma/APKBUILD         |  6 +-
+ ...1-keep-the-links-across-system-sleep.patch | 29 ++++++
+ temp/kdeconnect/60_kdeconnect.nft             | 12 +++
+ temp/kdeconnect/APKBUILD                      | 96 +++++++++++++++++++
+ 4 files changed, 140 insertions(+), 3 deletions(-)
+ create mode 100644 temp/kdeconnect/0001-keep-the-links-across-system-sleep.patch
+ create mode 100644 temp/kdeconnect/60_kdeconnect.nft
+ create mode 100644 temp/kdeconnect/APKBUILD
+
+diff --git a/device/testing/oriole-plasma/APKBUILD b/device/testing/oriole-plasma/APKBUILD
+index ba83950d4d..4a3c1be386 100644
+--- a/device/testing/oriole-plasma/APKBUILD
++++ b/device/testing/oriole-plasma/APKBUILD
+@@ -1,8 +1,8 @@
+ # Plasma Mobile settings of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-plasma
+ pkgname=oriole-plasma
+-pkgver=1.1.0
++pkgver=1.2.0
+ pkgrel=0
+-pkgdesc="Google Pixel 6: Plasma Mobile settings (auto-brightness curve, one PIN prompt after login, KWin options)"
++pkgdesc="Google Pixel 6: Plasma Mobile settings (auto-brightness curve, one PIN prompt after login, KWin options, KDE Connect on Wi-Fi)"
+ url="https://github.com/Rocho-EL-Locho/oriole-plasma"
+ arch="noarch"
+ license="GPL-3.0-or-later"
+@@ -16,5 +16,5 @@ package() {
+ }
+ 
+ sha512sums="
+-de226dd190c798cdfd3fde496c841335d87f196a22b2753c5cb66834ccd444af10a22da99d535d1e67b8e5f0c66dc5b1be5914589cf990fe1efc0a92f9945d08  oriole-plasma-1.1.0.tar.gz
++f8483e53cc4e2346545585143dd43051ef1cb649e0a072c99c1559e1e48b44ac0f15173de5e452abd29318e052798a2ea7ccf7912a3958e52143714947ddd415  oriole-plasma-1.2.0.tar.gz
+ "
+diff --git a/temp/kdeconnect/0001-keep-the-links-across-system-sleep.patch b/temp/kdeconnect/0001-keep-the-links-across-system-sleep.patch
+new file mode 100644
+index 0000000000..256714bf77
+--- /dev/null
++++ b/temp/kdeconnect/0001-keep-the-links-across-system-sleep.patch
+@@ -0,0 +1,29 @@
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Subject: [PATCH] Keep the links across system sleep
++
++A phone suspends every few seconds and wakes up for network traffic. Dropping all links on
++PrepareForSleep and announcing ourselves again on every resume made the peers reconnect and wake
++the phone again and again. Keep the links across sleep like the Android app; still close them
++on shutdown (local change for the Pixel 6, not for upstream).
++---
++diff --git a/core/backends/linkprovider.cpp b/core/backends/linkprovider.cpp
++index a430a8d..a17c6ea 100644
++--- a/core/backends/linkprovider.cpp
+++++ b/core/backends/linkprovider.cpp
++@@ -10,13 +10,9 @@
++ 
++ LinkProvider::LinkProvider()
++ {
++-    // Terminate connections when we sleep or shut down.
++-    QDBusConnection::systemBus().connect(QStringLiteral("org.freedesktop.login1"),
++-                                         QStringLiteral("/org/freedesktop/login1"),
++-                                         QStringLiteral("org.freedesktop.login1.Manager"),
++-                                         QStringLiteral("PrepareForSleep"),
++-                                         this,
++-                                         SLOT(suspend(bool)));
+++    // Terminate connections when we shut down. Not on sleep: a phone suspends every few seconds and
+++    // wakes up for network traffic; dropping the links and announcing ourselves again on every resume
+++    // made the peers reconnect and wake the phone again (the Android app keeps its links across sleep).
++     QDBusConnection::systemBus().connect(QStringLiteral("org.freedesktop.login1"),
++                                          QStringLiteral("/org/freedesktop/login1"),
++                                          QStringLiteral("org.freedesktop.login1.Manager"),
+diff --git a/temp/kdeconnect/60_kdeconnect.nft b/temp/kdeconnect/60_kdeconnect.nft
+new file mode 100644
+index 0000000000..b6f8be33c0
+--- /dev/null
++++ b/temp/kdeconnect/60_kdeconnect.nft
+@@ -0,0 +1,12 @@
++#!/usr/sbin/nft -f
++table inet filter {
++	chain input {
++		iifname "wlan*" udp dport 1714-1764 accept comment "accept KDE Connect functionality"
++		iifname "usb*" udp dport 1714-1764 accept comment "accept KDE Connect functionality"
++		iifname "eth*" udp dport 1714-1764 accept comment "accept KDE Connect functionality"
++
++		iifname "wlan*" tcp dport 1714-1764 accept comment "accept KDE Connect functionality"
++		iifname "usb*" tcp dport 1714-1764 accept comment "accept KDE Connect functionality"
++		iifname "eth*" tcp dport 1714-1764 accept comment "accept KDE Connect functionality"
++	}
++}
+diff --git a/temp/kdeconnect/APKBUILD b/temp/kdeconnect/APKBUILD
+new file mode 100644
+index 0000000000..b0b13221da
+--- /dev/null
++++ b/temp/kdeconnect/APKBUILD
+@@ -0,0 +1,96 @@
++# The group tag is just to easily find this APKBUILD by some scripts for automation
++# group=kde-applications
++# Fork of Alpine community/kdeconnect (local change for the Pixel 6, not for upstream):
++# patch 0001 keeps the links across system sleep, so a phone that suspends every few seconds does not
++# re-announce itself after every wakeup (the answers of the peers woke it up again).
++# The OpenMP values only matter for our cross build (pmbootstrap): CMake's OpenMP test fails there, and
++# Kirigami's CMake config needs OpenMP.
++# Contributor: team/kde <bribbers@disroot.org>
++maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
++pkgname=kdeconnect
++pkgver=26.08.3
++pkgrel=100
++pkgdesc="Adds communication between KDE and your smartphone"
++url="https://community.kde.org/KDEConnect"
++# armhf blocked by qt6-qtdeclarative
++arch="all !armhf"
++license="GPL-2.0-only OR GPL-3.0-only"
++depends="
++	kirigami
++	kirigami-addons
++	sshfs
++	"
++makedepends="
++	extra-cmake-modules
++	kcmutils-dev
++	kconfigwidgets-dev
++	kdbusaddons-dev
++	kdoctools-dev
++	ki18n-dev
++	kiconthemes-dev
++	kio-dev
++	kirigami-addons-dev
++	kirigami-dev
++	kitemmodels-dev
++	knotifications-dev
++	kpeople-dev
++	kservice-dev
++	kstatusnotifieritem-dev
++	kwayland-dev
++	libei-dev
++	libfakekey-dev
++	modemmanager-qt-dev
++	pulseaudio-qt-dev
++	qca-qt6-dev
++	qqc2-desktop-style-dev
++	qt6-qtbase-dev
++	qt6-qtconnectivity-dev
++	qt6-qtdeclarative-dev
++	qt6-qtdeclarative-private-dev
++	qt6-qtmultimedia-dev
++	samurai
++	"
++checkdepends="xwayland-run"
++subpackages="$pkgname-lang $pkgname-nftrules::noarch $pkgname-zsh-completion"
++_repo_url="https://invent.kde.org/network/kdeconnect-kde.git"
++source="https://download.kde.org/stable/release-service/$pkgver/src/kdeconnect-kde-$pkgver.tar.xz
++	60_kdeconnect.nft
++	0001-keep-the-links-across-system-sleep.patch
++	"
++builddir="$srcdir/$pkgname-kde-$pkgver"
++
++# secfixes:
++#   0:
++#     - CVE-2025-32899
++#     - CVE-2025-32901
++#   20.08.2-r0:
++#     - CVE-2020-26164
++
++build() {
++	cmake -B build -G Ninja \
++		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
++		-DCMAKE_INSTALL_PREFIX=/usr \
++		-DCMAKE_INSTALL_LIBDIR=lib \
++		-DCMAKE_INSTALL_LIBEXECDIR=lib \
++		-DOpenMP_C_FLAGS=-fopenmp -DOpenMP_CXX_FLAGS=-fopenmp \
++		-DOpenMP_C_LIB_NAMES=gomp -DOpenMP_CXX_LIB_NAMES=gomp \
++		-DOpenMP_gomp_LIBRARY=/usr/lib/libgomp.so
++	cmake --build build
++}
++
++check() {
++	wlheadless-run -- ctest --test-dir build ctest -E "mdnstest|notificationstest"
++}
++
++package() {
++	DESTDIR="$pkgdir" cmake --install build
++
++	install -Dm644 "$srcdir"/60_kdeconnect.nft \
++		"$pkgdir"/usr/share/nftables.avail/60_kdeconnect.nft
++}
++
++sha512sums="
++aba49be2c2378598982995fb79ce54437dd91eb9e4ce01eda4daee3e4d0b0fa0a2d61015c52eeb66d20bcfe248dab3c614c416c3407d4e7f43b7bbc341f2ce60  kdeconnect-kde-26.08.3.tar.xz
++c09cefc5012ac7b1cae65fc16722cc08d9f0124dd69131e2910ac3e2a38c374e159b6ab73fd8b20221fbe039334ed2764e7ebc068eca5c7dd8d68dc565d3452d  60_kdeconnect.nft
++75f563d4ca35917c7c699a70f14212786f867c94448da45174379836411544b5c13806675782868a31f6d5ec3933544b8d73b17ac0de0138aa26e9f3a3f9f280  0001-keep-the-links-across-system-sleep.patch
++"
+-- 
+2.56.1
+

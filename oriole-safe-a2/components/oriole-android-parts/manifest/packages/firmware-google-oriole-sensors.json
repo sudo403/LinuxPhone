@@ -1,0 +1,21 @@
+{
+  "name": "firmware-google-oriole-sensors",
+  "pkgver": "20261005",
+  "pkgrel": 1,
+  "pkgdesc": "Google Pixel 6: sensor registry (USF) for the AoC (stock, private)",
+  "url": "https://developers.google.com/android/images",
+  "arch": "aarch64",
+  "license": "proprietary",
+  "depends": [],
+  "provides": [],
+  "replaces": [],
+  "entries": [
+    {"path": "usr/lib/firmware/oriole-sensors/registry/append/motion_state.reg", "copy": "vendor:/etc/sensors/registry/append/motion_state.reg", "mode": "644", "sha256": "91d48735d10257135b6a966c34cb9b0d6eab1c9f6eb720a46794737bed92343c"},
+    {"path": "usr/lib/firmware/oriole-sensors/registry/oriole_dev.reg", "copy": "vendor:/etc/sensors/registry/oriole_dev.reg", "mode": "644", "sha256": "4a6103d72dc88b7c1e4adb80df699d935247ed61e2c4f432c1361a2d933d9fce"},
+    {"path": "usr/lib/firmware/oriole-sensors/registry/oriole_dvt.reg", "copy": "vendor:/etc/sensors/registry/oriole_dvt.reg", "mode": "644", "sha256": "85bbb4b4268397bb0857295e1ca8041bcf5c4de72d10c560bba194912a9fe156"},
+    {"path": "usr/lib/firmware/oriole-sensors/registry/oriole_evt_1_0.reg", "copy": "vendor:/etc/sensors/registry/oriole_evt_1_0.reg", "mode": "644", "sha256": "9ac87a4906ba34de46bdafbd89806821694a42a2e75adf49342772fa6097ae16"},
+    {"path": "usr/lib/firmware/oriole-sensors/registry/oriole_evt_1_1.reg", "copy": "vendor:/etc/sensors/registry/oriole_evt_1_1.reg", "mode": "644", "sha256": "63a877343781cb71bc6ac5c55659f75188fd556f3b9d98ccb3dc4dd59ffd781f"},
+    {"path": "usr/lib/firmware/oriole-sensors/registry/oriole_evt_old_imu.reg", "copy": "vendor:/etc/sensors/registry/oriole_evt_old_imu.reg", "mode": "644", "sha256": "44a69d8073cdeba25f1c5c1c74e955986f99fdd85fea3fbf99d8be5203f3d614"},
+    {"path": "usr/lib/firmware/oriole-sensors/registry/oriole_evt_win.reg", "copy": "vendor:/etc/sensors/registry/oriole_evt_win.reg", "mode": "644", "sha256": "729780104e6ba4dbc38605341875e9bd67b55657c3e2f592c01fe0e3afe753dc"}
+  ]
+}

@@ -1,0 +1,19 @@
+--- a/drivers/iommu/samsung-iommu.c
++++ b/drivers/iommu/samsung-iommu.c
+@@ -1652,6 +1652,7 @@
+ 	return 0;
+ }
+ 
++#ifdef CONFIG_PM_SLEEP
+ static int __maybe_unused samsung_sysmmu_suspend(struct device *dev)
+ {
+ 	if (pm_runtime_status_suspended(dev))
+@@ -1668,6 +1669,8 @@
+ 
+ 	return samsung_sysmmu_runtime_resume(dev);
+ }
++
++#endif /* CONFIG_PM_SLEEP */
+ 
+ static const struct dev_pm_ops samsung_sysmmu_pm_ops = {
+ 	SET_RUNTIME_PM_OPS(samsung_sysmmu_runtime_suspend,

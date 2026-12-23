@@ -1,0 +1,1709 @@
+From 87e2c1a5e3309ea3a641f09050c90989ec4927d9 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH 274/277] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20r3?=
+ =?UTF-8?q?04=20=E2=80=93=20Laden=20wie=20Android?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Mehrstufiges Laden nach Temperatur und Alter (bis 4,45 V statt fest 4,30 V),
+BC1.2-Stromgrenze an USB-A-Kabeln, USB-PD an, USB-Gadget meldet 500 mA.
+---
+ .../0188-tcpci-maxim-bc12-stromgrenze.patch   |  449 +++++++
+ ...9-max77759-charger-laden-wie-android.patch | 1082 +++++++++++++++++
+ .../0190-dts-oriole-ladetabelle-usb-pd.patch  |   80 ++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   10 +-
+ .../config-postmarketos-gs101.aarch64         |    2 +-
+ 5 files changed, 1620 insertions(+), 3 deletions(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0188-tcpci-maxim-bc12-stromgrenze.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0189-max77759-charger-laden-wie-android.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0190-dts-oriole-ladetabelle-usb-pd.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0188-tcpci-maxim-bc12-stromgrenze.patch b/device/testing/linux-postmarketos-gs101/0188-tcpci-maxim-bc12-stromgrenze.patch
+new file mode 100644
+index 0000000000..7e95fdb0fb
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0188-tcpci-maxim-bc12-stromgrenze.patch
+@@ -0,0 +1,449 @@
++diff --git a/drivers/usb/typec/tcpm/Makefile b/drivers/usb/typec/tcpm/Makefile
++index 7a8cad0c0..af3da2858 100644
++--- a/drivers/usb/typec/tcpm/Makefile
+++++ b/drivers/usb/typec/tcpm/Makefile
++@@ -8,5 +8,5 @@ obj-$(CONFIG_TYPEC_RT1711H)		+= tcpci_rt1711h.o
++ obj-$(CONFIG_TYPEC_MT6360)		+= tcpci_mt6360.o
++ obj-$(CONFIG_TYPEC_TCPCI_MT6370)	+= tcpci_mt6370.o
++ obj-$(CONFIG_TYPEC_TCPCI_MAXIM)		+= tcpci_maxim.o
++-tcpci_maxim-y				+= tcpci_maxim_core.o maxim_contaminant.o
+++tcpci_maxim-y				+= tcpci_maxim_core.o maxim_contaminant.o maxim_bc12.o
++ obj-$(CONFIG_TYPEC_QCOM_PMIC)		+= qcom/
++diff --git a/drivers/usb/typec/tcpm/maxim_bc12.c b/drivers/usb/typec/tcpm/maxim_bc12.c
++new file mode 100644
++index 000000000..c25131027
++--- /dev/null
+++++ b/drivers/usb/typec/tcpm/maxim_bc12.c
++@@ -0,0 +1,332 @@
+++// SPDX-License-Identifier: GPL-2.0+
+++/*
+++ * BC1.2-Erkennung des MAX77759 und Stromgrenze für Netzteile ohne Typ-C-Angabe
+++ * (Pixel 6, lokal).
+++ *
+++ * Nach Googles bc_max77759.c und usb_psy.c (kernel/google-modules/soc/gs,
+++ * Copyright 2020-2021 Google LLC). Ein Kabel mit USB-A-Stecker sagt über die
+++ * CC-Leitung nur „Grundwert“, tcpm meldet dafür 0 mA. Was die Quelle liefern darf,
+++ * erkennt der Chip dann selbsttätig an D+/D-:
+++ *
+++ *   SDP (Rechner)            100 mA, nach der USB-Anmeldung 500/900 mA
+++ *   CDP (Rechner, Laden)     500 mA, nach 3 s 1500 mA
+++ *   DCP (Ladegerät)          500 mA, nach 3 s 1500 mA
+++ *   SDP ohne Anmeldung       wie DCP: Kabel ohne Datenleitungen an einem Netzteil
+++ *
+++ * Das Netzteil-Objekt heißt wie bei Android "usb"; dwc3 meldet dorthin, wie viel
+++ * Strom der Rechner freigegeben hat (usb-psy-name), der Lader liest CURRENT_MAX.
+++ */
+++
+++#include <linux/cleanup.h>
+++#include <linux/device.h>
+++#include <linux/devm-helpers.h>
+++#include <linux/interrupt.h>
+++#include <linux/jiffies.h>
+++#include <linux/ktime.h>
+++#include <linux/module.h>
+++#include <linux/power_supply.h>
+++#include <linux/regmap.h>
+++#include <linux/usb/tcpci.h>
+++#include <linux/workqueue.h>
+++
+++#include "tcpci_maxim.h"
+++
+++#define VENDOR_ALERT_MASK1		0x82
+++#define VENDOR_ALERT_MASK2		0x83
+++#define VENDOR_BC_STATUS1		0x87
+++#define   CHGTYPRUN			BIT(6)
+++#define   DCDTMO			BIT(2)
+++#define   CHGTYP			GENMASK(1, 0)
+++#define VENDOR_BC_CTRL1			0x8f
+++#define   CHGDETMAN			BIT(1)
+++#define   CHGDETEN			BIT(0)
+++
+++#define CHGTYPINT			BIT(0)
+++#define DCDTMOINT			BIT(1)
+++#define CHGTYPRUNFINT			BIT(4)
+++
+++#define SDP_UA				100000	/* SDP_HS_CONN_UA */
+++#define SDP_MAX_UA			900000	/* SDP_SS_CONFIG_UA */
+++#define DCP_ANFANG_UA			500000	/* expedite_connect() */
+++#define DCP_UA				1500000	/* CDP_DCP_ICL_UA */
+++#define DCP_WARTE_MS			3000	/* BC_VOTE_DELAY_MS */
+++#define SDP_FRIST_MS			5000	/* SDP_ENUMERATION_TIMEOUT_MS */
+++#define START_FRIST_MS			90000	/* bis USB nach dem Start eingerichtet ist */
+++
+++static bool bc12 = true;
+++module_param(bc12, bool, 0444);
+++MODULE_PARM_DESC(bc12, "Ladestrom an USB-A-Kabeln nach BC1.2 wählen (0 = dort nicht laden wie upstream)");
+++
+++struct max_bc12 {
+++	struct max_tcpci_chip *chip;
+++	struct power_supply *psy;
+++	struct delayed_work work;
+++	struct mutex lock;		/* alles Folgende */
+++	enum power_supply_usb_type typ;
+++	bool senke;			/* tcpm lädt aus VBUS */
+++	bool wiederholt;		/* Erkennung schon einmal von Hand angestoßen */
+++	unsigned long seit;		/* jiffies der Erkennung */
+++	int gadget_ua;			/* vom Rechner freigegeben, 0 = nicht angemeldet */
+++	int grenze_ua;
+++};
+++
+++static const char *typ_name(enum power_supply_usb_type typ)
+++{
+++	switch (typ) {
+++	case POWER_SUPPLY_USB_TYPE_SDP:
+++		return "SDP (Rechner)";
+++	case POWER_SUPPLY_USB_TYPE_CDP:
+++		return "CDP (Rechner, Laden)";
+++	case POWER_SUPPLY_USB_TYPE_DCP:
+++		return "DCP (Ladegerät)";
+++	default:
+++		return "nichts";
+++	}
+++}
+++
+++/* Grenze zum jetzigen Stand; warte_ms: wann neu zu rechnen ist (0 = nie) */
+++static int bc12_grenze(struct max_bc12 *b, unsigned int *warte_ms)
+++{
+++	const unsigned int alter = jiffies_to_msecs(jiffies - b->seit);
+++	unsigned int frist = SDP_FRIST_MS;
+++	const s64 laufzeit = ktime_to_ms(ktime_get());
+++
+++	*warte_ms = 0;
+++	if (!b->senke)
+++		return 0;
+++
+++	switch (b->typ) {
+++	case POWER_SUPPLY_USB_TYPE_CDP:
+++	case POWER_SUPPLY_USB_TYPE_DCP:
+++		if (alter >= DCP_WARTE_MS)
+++			return DCP_UA;
+++		*warte_ms = DCP_WARTE_MS - alter;
+++		return DCP_ANFANG_UA;
+++	case POWER_SUPPLY_USB_TYPE_SDP:
+++		/* auch im USB-Ruhezustand 100 mA, weniger kann der Lader nicht */
+++		if (b->gadget_ua)
+++			return clamp(b->gadget_ua, SDP_UA, SDP_MAX_UA);
+++		if (laufzeit < START_FRIST_MS)
+++			frist = max_t(unsigned int, frist, alter + START_FRIST_MS - laufzeit);
+++		if (alter >= frist)
+++			return DCP_UA;
+++		*warte_ms = frist - alter;
+++		return SDP_UA;
+++	default:
+++		return 0;
+++	}
+++}
+++
+++static void bc12_work(struct work_struct *work)
+++{
+++	struct max_bc12 *b = container_of(work, struct max_bc12, work.work);
+++	struct max_tcpci_chip *chip = b->chip;
+++	enum power_supply_usb_type typ = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+++	unsigned int warte_ms;
+++	bool geaendert;
+++	int grenze;
+++	u8 st;
+++
+++	scoped_guard(mutex, &b->lock) {
+++		if (max_tcpci_read8(chip, VENDOR_BC_STATUS1, &st) < 0) {
+++			dev_err(chip->dev, "BC1.2: Status nicht lesbar\n");
+++			return;
+++		}
+++		/* läuft noch: das Ende meldet CHGTYPRUNFINT */
+++		if (st & CHGTYPRUN)
+++			return;
+++
+++		/*
+++		 * D+/D- ohne Kontakt: einmal je Anstecken neu versuchen. Nie bei
+++		 * angemeldetem USB, die Erkennung trennt die Datenleitungen.
+++		 */
+++		if ((st & DCDTMO) && !b->wiederholt && b->senke && !b->gadget_ua) {
+++			b->wiederholt = true;
+++			regmap_update_bits(chip->data.regmap, VENDOR_BC_CTRL1, CHGDETMAN, CHGDETMAN);
+++			return;
+++		}
+++
+++		switch (st & CHGTYP) {
+++		case 1:
+++			typ = POWER_SUPPLY_USB_TYPE_SDP;
+++			break;
+++		case 2:
+++			typ = POWER_SUPPLY_USB_TYPE_CDP;
+++			break;
+++		case 3:
+++			typ = POWER_SUPPLY_USB_TYPE_DCP;
+++			break;
+++		}
+++		if (typ != b->typ) {
+++			b->typ = typ;
+++			b->seit = jiffies;
+++			/* nach einem PD-Netzteil stehen die Datenschalter offen */
+++			if (typ == POWER_SUPPLY_USB_TYPE_SDP || typ == POWER_SUPPLY_USB_TYPE_CDP)
+++				max_tcpci_write8(chip, TCPC_VENDOR_USBSW_CTRL,
+++						 TCPC_VENDOR_USBSW_CTRL_ENABLE_USB_DATA);
+++		}
+++
+++		grenze = bc12_grenze(b, &warte_ms);
+++		geaendert = grenze != b->grenze_ua;
+++		b->grenze_ua = grenze;
+++		if (warte_ms)
+++			mod_delayed_work(system_freezable_wq, &b->work, msecs_to_jiffies(warte_ms) + 1);
+++		if (geaendert)
+++			dev_info(chip->dev, "BC1.2: %s, %d mA%s\n", typ_name(b->typ), grenze / 1000,
+++				 typ == POWER_SUPPLY_USB_TYPE_SDP && grenze == DCP_UA ?
+++				 " (keine USB-Anmeldung)" : "");
+++	}
+++
+++	if (geaendert)
+++		power_supply_changed(b->psy);
+++}
+++
+++/* aus dem Interrupt-Thread: VENDOR_ALERT auswerten und löschen */
+++void max_bc12_alert(struct max_tcpci_chip *chip)
+++{
+++	u16 alert;
+++
+++	if (max_tcpci_read16(chip, TCPC_VENDOR_ALERT, &alert) < 0)
+++		return;
+++	max_tcpci_write16(chip, TCPC_VENDOR_ALERT, alert);
+++
+++	if (chip->bc12 && (alert & (CHGTYPINT | DCDTMOINT | CHGTYPRUNFINT)))
+++		mod_delayed_work(system_freezable_wq, &chip->bc12->work, 0);
+++}
+++
+++/* nach jedem (Neu-)Einrichten der TCPC-Register; liefert die Bits für TCPC_ALERT_MASK */
+++u16 max_bc12_init_regs(struct max_tcpci_chip *chip)
+++{
+++	if (!bc12)
+++		return 0;
+++
+++	max_tcpci_write8(chip, VENDOR_ALERT_MASK2, 0);
+++	max_tcpci_write8(chip, VENDOR_ALERT_MASK1, CHGTYPINT | DCDTMOINT | CHGTYPRUNFINT);
+++	regmap_update_bits(chip->data.regmap, VENDOR_BC_CTRL1, CHGDETEN, CHGDETEN);
+++
+++	return TCPC_ALERT_VENDOR;
+++}
+++
+++/*
+++ * tcpm nimmt VBUS zum Laden (an) oder gibt ihn auf (aus: abgezogen, Rollentausch).
+++ * Nach einem Start mit gestecktem Kabel liegt das Ergebnis schon im Chip, deshalb
+++ * wird es hier immer neu gelesen.
+++ */
+++void max_bc12_set_senke(struct max_tcpci_chip *chip, bool an)
+++{
+++	struct max_bc12 *b = chip->bc12;
+++
+++	if (!b)
+++		return;
+++
+++	scoped_guard(mutex, &b->lock) {
+++		b->senke = an;
+++		if (!an) {
+++			b->typ = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+++			b->gadget_ua = 0;
+++			b->grenze_ua = 0;
+++			b->wiederholt = false;
+++		}
+++	}
+++
+++	if (an)
+++		mod_delayed_work(system_freezable_wq, &b->work, 0);
+++	else
+++		cancel_delayed_work(&b->work);
+++}
+++
+++static enum power_supply_property bc12_props[] = {
+++	POWER_SUPPLY_PROP_ONLINE,
+++	POWER_SUPPLY_PROP_CURRENT_MAX,
+++	POWER_SUPPLY_PROP_USB_TYPE,
+++	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
+++};
+++
+++static int bc12_get(struct power_supply *psy, enum power_supply_property p,
+++		    union power_supply_propval *v)
+++{
+++	struct max_bc12 *b = power_supply_get_drvdata(psy);
+++
+++	guard(mutex)(&b->lock);
+++
+++	switch (p) {
+++	case POWER_SUPPLY_PROP_ONLINE:
+++		v->intval = b->grenze_ua > 0;
+++		return 0;
+++	case POWER_SUPPLY_PROP_CURRENT_MAX:
+++		v->intval = b->grenze_ua;
+++		return 0;
+++	case POWER_SUPPLY_PROP_USB_TYPE:
+++		v->intval = b->typ;
+++		return 0;
+++	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
+++		v->intval = b->gadget_ua;
+++		return 0;
+++	default:
+++		return -EINVAL;
+++	}
+++}
+++
+++/* dwc3: so viel hat der Rechner bei der USB-Anmeldung freigegeben */
+++static int bc12_set(struct power_supply *psy, enum power_supply_property p,
+++		    const union power_supply_propval *v)
+++{
+++	struct max_bc12 *b = power_supply_get_drvdata(psy);
+++
+++	if (p != POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT || v->intval < 0)
+++		return -EINVAL;
+++
+++	scoped_guard(mutex, &b->lock)
+++		b->gadget_ua = v->intval;
+++	mod_delayed_work(system_freezable_wq, &b->work, 0);
+++	return 0;
+++}
+++
+++static int bc12_writeable(struct power_supply *psy, enum power_supply_property p)
+++{
+++	return p == POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT;
+++}
+++
+++static const struct power_supply_desc bc12_desc = {
+++	.name = "usb",
+++	.type = POWER_SUPPLY_TYPE_USB,
+++	.usb_types = BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN) | BIT(POWER_SUPPLY_USB_TYPE_SDP) |
+++		     BIT(POWER_SUPPLY_USB_TYPE_CDP) | BIT(POWER_SUPPLY_USB_TYPE_DCP),
+++	.properties = bc12_props,
+++	.num_properties = ARRAY_SIZE(bc12_props),
+++	.get_property = bc12_get,
+++	.set_property = bc12_set,
+++	.property_is_writeable = bc12_writeable,
+++};
+++
+++int max_bc12_probe(struct max_tcpci_chip *chip)
+++{
+++	struct power_supply_config cfg = {};
+++	struct device *dev = chip->dev;
+++	struct max_bc12 *b;
+++	int ret;
+++
+++	if (!bc12)
+++		return 0;
+++
+++	b = devm_kzalloc(dev, sizeof(*b), GFP_KERNEL);
+++	if (!b)
+++		return -ENOMEM;
+++	b->chip = chip;
+++	b->typ = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+++	ret = devm_mutex_init(dev, &b->lock);
+++	if (ret)
+++		return ret;
+++
+++	ret = devm_delayed_work_autocancel(dev, &b->work, bc12_work);
+++	if (ret)
+++		return ret;
+++
+++	cfg.drv_data = b;
+++	b->psy = devm_power_supply_register(dev, &bc12_desc, &cfg);
+++	if (IS_ERR(b->psy))
+++		return PTR_ERR(b->psy);
+++
+++	chip->bc12 = b;
+++	return 0;
+++}
++diff --git a/drivers/usb/typec/tcpm/tcpci_maxim.h b/drivers/usb/typec/tcpm/tcpci_maxim.h
++index b314606eb..e63e18690 100644
++--- a/drivers/usb/typec/tcpm/tcpci_maxim.h
+++++ b/drivers/usb/typec/tcpm/tcpci_maxim.h
++@@ -7,6 +7,9 @@
++ #ifndef TCPCI_MAXIM_H_
++ #define TCPCI_MAXIM_H_
++ 
+++#define TCPC_ALERT_VENDOR			BIT(15)
+++#define TCPC_VENDOR_ALERT			0x80
+++
++ #define VENDOR_CC_STATUS2                       0x85
++ #define CC1_VUFP_RD0P5                          BIT(1)
++ #define CC2_VUFP_RD0P5                          BIT(5)
++@@ -41,6 +44,12 @@
++ #define ADCINSEL                                GENMASK(7, 5)
++ #define ADCEN                                   BIT(0)
++ 
+++#define TCPC_VENDOR_USBSW_CTRL				0x93
+++#define TCPC_VENDOR_USBSW_CTRL_ENABLE_USB_DATA		0x9
+++#define TCPC_VENDOR_USBSW_CTRL_DISABLE_USB_DATA		0
+++
+++struct max_bc12;
+++
++ enum contamiant_state {
++ 	NOT_DETECTED,
++ 	DETECTED,
++@@ -61,6 +70,7 @@ struct max_tcpci_chip {
++ 	enum contamiant_state contaminant_state;
++ 	bool veto_vconn_swap;
++ 	struct regulator *vbus_reg;
+++	struct max_bc12 *bc12;
++ };
++ 
++ static inline int max_tcpci_read16(struct max_tcpci_chip *chip, unsigned int reg, u16 *val)
++@@ -99,4 +109,10 @@ static inline int max_tcpci_write8(struct max_tcpci_chip *chip, unsigned int reg
++ bool max_contaminant_is_contaminant(struct max_tcpci_chip *chip, bool disconnect_while_debounce,
++ 				    bool *cc_handled);
++ 
+++/* maxim_bc12.c: BC1.2-Erkennung und Stromgrenze an USB-A-Kabeln */
+++int max_bc12_probe(struct max_tcpci_chip *chip);
+++u16 max_bc12_init_regs(struct max_tcpci_chip *chip);
+++void max_bc12_alert(struct max_tcpci_chip *chip);
+++void max_bc12_set_senke(struct max_tcpci_chip *chip, bool an);
+++
++ #endif  // TCPCI_MAXIM_H_
++diff --git a/drivers/usb/typec/tcpm/tcpci_maxim_core.c b/drivers/usb/typec/tcpm/tcpci_maxim_core.c
++index 998693a61..825e3d22a 100644
++--- a/drivers/usb/typec/tcpm/tcpci_maxim_core.c
+++++ b/drivers/usb/typec/tcpm/tcpci_maxim_core.c
++@@ -20,11 +20,6 @@
++ 
++ #define PD_ACTIVITY_TIMEOUT_MS				10000
++ 
++-#define TCPC_VENDOR_ALERT				0x80
++-#define TCPC_VENDOR_USBSW_CTRL				0x93
++-#define TCPC_VENDOR_USBSW_CTRL_ENABLE_USB_DATA		0x9
++-#define TCPC_VENDOR_USBSW_CTRL_DISABLE_USB_DATA		0
++-
++ #define TCPC_RECEIVE_BUFFER_COUNT_OFFSET		0
++ #define TCPC_RECEIVE_BUFFER_FRAME_TYPE_OFFSET		1
++ #define TCPC_RECEIVE_BUFFER_RX_BYTE_BUF_OFFSET		2
++@@ -99,6 +94,7 @@ static void max_tcpci_init_regs(struct max_tcpci_chip *chip)
++ 		      TCPC_ALERT_EXTND | TCPC_ALERT_EXTENDED_STATUS |
++ 		      TCPC_ALERT_VBUS_DISCNCT | TCPC_ALERT_RX_BUF_OVF |
++ 		      TCPC_ALERT_FAULT);
+++	alert_mask |= max_bc12_init_regs(chip);
++ 
++ 	ret = max_tcpci_write16(chip, TCPC_ALERT_MASK, alert_mask);
++ 	if (ret < 0) {
++@@ -231,6 +227,8 @@ static int max_tcpci_set_vbus(struct tcpci *tcpci, struct tcpci_data *tdata, boo
++ 		return -EINVAL;
++ 	}
++ 
+++	max_bc12_set_senke(chip, sink);
+++
++ 	ret = get_vbus_regulator_handle(chip);
++ 	if (ret) {
++ 		/*
++@@ -351,6 +349,9 @@ static irqreturn_t _max_tcpci_irq(struct max_tcpci_chip *chip, u16 status)
++ 		}
++ 	}
++ 
+++	if (status & TCPC_ALERT_VENDOR)
+++		max_bc12_alert(chip);
+++
++ 	if (status & TCPC_ALERT_EXTND) {
++ 		ret = max_tcpci_read8(chip, TCPC_ALERT_EXTENDED, &reg_status);
++ 		if (ret < 0)
++@@ -524,6 +525,10 @@ static int max_tcpci_probe(struct i2c_client *client)
++ 	chip->data.cable_comm_capable = true;
++ 	chip->data.attempt_vconn_swap_discovery = max_tcpci_attempt_vconn_swap_discovery;
++ 
+++	ret = max_bc12_probe(chip);
+++	if (ret)
+++		return dev_err_probe(&client->dev, ret, "BC1.2: Anlegen gescheitert\n");
+++
++ 	max_tcpci_init_regs(chip);
++ 	chip->tcpci = tcpci_register_port(chip->dev, &chip->data);
++ 	if (IS_ERR(chip->tcpci))
+diff --git a/device/testing/linux-postmarketos-gs101/0189-max77759-charger-laden-wie-android.patch b/device/testing/linux-postmarketos-gs101/0189-max77759-charger-laden-wie-android.patch
+new file mode 100644
+index 0000000000..09034b1df1
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0189-max77759-charger-laden-wie-android.patch
+@@ -0,0 +1,1082 @@
++diff --git a/drivers/power/supply/Makefile b/drivers/power/supply/Makefile
++index 33bfc56e6..9f1b3960a 100644
++--- a/drivers/power/supply/Makefile
+++++ b/drivers/power/supply/Makefile
++@@ -135,4 +135,5 @@ obj-$(CONFIG_BATTERY_UG3105)	+= ug3105_battery.o
++ obj-$(CONFIG_CHARGER_QCOM_SMB2)	+= qcom_smbx.o
++ obj-$(CONFIG_FUEL_GAUGE_MM8013)	+= mm8013.o
++ obj-$(CONFIG_MACSMC_POWER)	+= macsmc-power.o
++-obj-$(CONFIG_CHARGER_MAX77759)	+= max77759_charger.o
+++obj-$(CONFIG_CHARGER_MAX77759)	+= max77759_lader.o
+++max77759_lader-y			:= max77759_charger.o max77759_msc.o
++diff --git a/drivers/power/supply/max17042_battery.c b/drivers/power/supply/max17042_battery.c
++index 26588ea57..4f0b98be0 100644
++--- a/drivers/power/supply/max17042_battery.c
+++++ b/drivers/power/supply/max17042_battery.c
++@@ -171,6 +171,22 @@ static int max17042_get_status(struct max17042_chip *chip, int *status)
++ 		return 0;
++ 	}
++ 
+++	/*
+++	 * Lokal (Pixel 6): „voll“ und „Akku ruht“ (zu warm/zu kalt) weiß der Lader,
+++	 * am Strom ist es nicht zu erkennen.
+++	 */
+++	if (chip->android) {
+++		union power_supply_propval v;
+++
+++		if (!power_supply_get_property_from_supplier(chip->battery,
+++							     POWER_SUPPLY_PROP_STATUS, &v) &&
+++		    (v.intval == POWER_SUPPLY_STATUS_FULL ||
+++		     v.intval == POWER_SUPPLY_STATUS_NOT_CHARGING)) {
+++			*status = v.intval;
+++			return 0;
+++		}
+++	}
+++
++ 	/*
++ 	 * The MAX170xx has builtin end-of-charge detection and will update
++ 	 * FullCAP to match RepCap when it detects end of charging.
++diff --git a/drivers/power/supply/max77759_charger.c b/drivers/power/supply/max77759_charger.c
++index f308db3f7..2fc521012 100644
++--- a/drivers/power/supply/max77759_charger.c
+++++ b/drivers/power/supply/max77759_charger.c
++@@ -5,8 +5,10 @@
++  * Copyright 2025 Google LLC.
++  */
++ 
+++#include <linux/alarmtimer.h>
++ #include <linux/bitfield.h>
++ #include <linux/cleanup.h>
+++#include <linux/debugfs.h>
++ #include <linux/device.h>
++ #include <linux/devm-helpers.h>
++ #include <linux/interrupt.h>
++@@ -17,12 +19,16 @@
++ #include <linux/mutex.h>
++ #include <linux/of.h>
++ #include <linux/platform_device.h>
+++#include <linux/pm.h>
++ #include <linux/power_supply.h>
++ #include <linux/regmap.h>
++ #include <linux/regulator/driver.h>
+++#include <linux/seq_file.h>
++ #include <linux/string_choices.h>
++ #include <linux/workqueue.h>
++ 
+++#include "max77759_msc.h"
+++
++ /* Default values for Fast Charge Current & Float Voltage */
++ #define CHG_CC_DEFAULT_UA			2266770
++ #define CHG_FV_DEFAULT_MV			4300
++@@ -30,6 +36,26 @@
++ #define MAX_NUM_RETRIES				3
++ #define PSY_WORK_RETRY_DELAY_MS			10
++ 
+++/*
+++ * Laden wie Android (Pixel 6, lokal): mehrstufig nach der Tabelle des Stock-
+++ * Gerätebaums, Höchststrom nach Akkutemperatur, Endspannung nach Alter. Nur mit
+++ * "google,chg-temp-limits" im Gerätebaum; sonst wie upstream fest 4,30 V/2,27 A.
+++ */
+++static bool msc = true;
+++module_param(msc, bool, 0444);
+++MODULE_PARM_DESC(msc, "Laden wie Android in Stufen (0 = fest 4,30 V/2,27 A wie upstream)");
+++
+++static bool aafv = true;
+++module_param(aafv, bool, 0644);
+++MODULE_PARM_DESC(aafv, "Endspannung mit den Ladezyklen senken (Androids Akkuschonung)");
+++
+++#define MSC_NACHLADEN_SOC	95	/* DEFAULT_BATT_DRV_RL_SOC_THRESHOLD */
+++#define MSC_VOLL_ABSTAND_UV	50000
+++#define MSC_RUHE_MS		60000
+++#define MSC_FEHLER_MS		1000	/* CHG_WORK_ERROR_RETRY_MS */
+++#define MSC_FEHLER_LANG_MS	5000	/* CHG_WORK_EAGAIN_RETRY_MS */
+++#define MSC_SCHLAF_MS		30000
+++
++ #define FOREACH_IRQ(S)			\
++ 	S(AICL),			\
++ 	S(CHGIN),			\
++@@ -84,6 +110,23 @@ struct max77759_charger {
++ 	int irqs[NUM_IRQS];
++ 	struct mutex lock; /* protects the state below */
++ 	enum max77759_chgr_mode mode;
+++
+++	/* Laden wie Android; alles unter msc_lock */
+++	bool msc_an;
+++	struct mutex msc_lock;
+++	struct max77759_msc msc;
+++	struct delayed_work msc_work;
+++	struct alarm msc_alarm;
+++	struct power_supply *fg;	/* Messchip: Temperatur, Spannung, Strom */
+++	struct power_supply *usb_psy;	/* BC1.2-Netzteil „usb“ (maxim_bc12.c) */
+++	int eingang_ua;			/* Eingangsgrenze, 0 = kein Netzteil */
+++	bool neu;			/* erster Schritt nach dem Anstecken */
+++	bool voll;			/* fertig geladen, Akku ruht */
+++	int voll_soc;
+++	int fehler;
+++	int fv_mv, cc_ua;		/* zuletzt gesetzt */
+++	int temp, vbatt, ibatt, soc, zyklen;
+++	u32 dtls;
++ };
++ 
++ static inline int unlock_prot_regs(struct max77759_charger *chg, bool unlock)
++@@ -102,6 +145,10 @@ static int charger_input_valid(struct max77759_charger *chg)
++ 	if (ret)
++ 		return ret;
++ 
+++	/* CHG_OK fehlt auch, wenn der Akku nur ruht (voll, zu warm) */
+++	if (chg->msc_an)
+++		return !!(val & MAX77759_CHGR_REG_CHG_INT_CHGIN);
+++
++ 	return (val & MAX77759_CHGR_REG_CHG_INT_CHG) &&
++ 		(val & MAX77759_CHGR_REG_CHG_INT_CHGIN);
++ }
++@@ -122,7 +169,8 @@ static int get_online(struct max77759_charger *chg)
++ 	guard(mutex)(&chg->lock);
++ 
++ 	return (val & MAX77759_CHGR_REG_CHG_DETAILS_02_CHGIN_STS) &&
++-		(chg->mode == MAX77759_CHGR_MODE_CHG_BUCK_ON);
+++		(chg->mode == MAX77759_CHGR_MODE_CHG_BUCK_ON ||
+++		 chg->mode == MAX77759_CHGR_MODE_BUCK_ON);
++ }
++ 
++ static int get_status(struct max77759_charger *chg)
++@@ -130,6 +178,11 @@ static int get_status(struct max77759_charger *chg)
++ 	u32 val;
++ 	int ret;
++ 
+++	/* Netzteil versorgt das Gerät, der Akku ruht: voll oder Temperatur */
+++	if (READ_ONCE(chg->mode) == MAX77759_CHGR_MODE_BUCK_ON)
+++		return READ_ONCE(chg->voll) ? POWER_SUPPLY_STATUS_FULL :
+++					      POWER_SUPPLY_STATUS_NOT_CHARGING;
+++
++ 	ret = regmap_read(chg->regmap, MAX77759_CHGR_REG_CHG_DETAILS_01, &val);
++ 	if (ret)
++ 		return ret;
++@@ -427,7 +480,10 @@ static int charger_set_mode(struct max77759_charger *chg,
++ 	if (chg->mode == mode)
++ 		return 0;
++ 
++-	if ((mode == MAX77759_CHGR_MODE_CHG_BUCK_ON ||
+++	if (mode == MAX77759_CHGR_MODE_CHG_BUCK_ON &&
+++	    chg->mode == MAX77759_CHGR_MODE_BUCK_ON) {
+++		/* Laden fortsetzen, das Netzteil bleibt verbunden */
+++	} else if ((mode == MAX77759_CHGR_MODE_CHG_BUCK_ON ||
++ 	     mode == MAX77759_CHGR_MODE_OTG_BOOST_ON) &&
++ 	    chg->mode != MAX77759_CHGR_MODE_OFF) {
++ 		dev_err(chg->dev, "Invalid mode transition from %d to %d\n",
++@@ -491,6 +547,17 @@ static irqreturn_t irq_handler(int irq, void *data)
++ 	return IRQ_HANDLED;
++ }
++ 
+++/* „fertig“ gleich auswerten, alles andere sieht der nächste Schritt */
+++static irqreturn_t done_irq_handler(int irq, void *data)
+++{
+++	struct max77759_charger *chg = data;
+++
+++	if (chg->msc_an)
+++		mod_delayed_work(system_freezable_wq, &chg->msc_work, 0);
+++
+++	return irq_handler(irq, data);
+++}
+++
++ static irqreturn_t bat_oilo_irq_handler(int irq, void *data)
++ {
++ 	struct max77759_charger *chg = data;
++@@ -526,6 +593,8 @@ static int max77759_init_irqhandler(struct max77759_charger *chg)
++ 
++ 		if (i == BAT_OILO)
++ 			thread_fn = bat_oilo_irq_handler;
+++		else if (i == CHG_STA_DONE)
+++			thread_fn = done_irq_handler;
++ 		else
++ 			thread_fn = irq_handler;
++ 
++@@ -561,6 +630,12 @@ static int max77759_charger_init(struct max77759_charger *chg)
++ 		fast_chg_curr = info->constant_charge_current_max_ua;
++ 	}
++ 
+++	/* vorsichtig anfangen, bis der erste Schritt die Tabelle angewendet hat */
+++	if (chg->msc_an) {
+++		fv = chg->msc.p.volt[0] / 1000;
+++		fast_chg_curr = 500000;
+++	}
+++
++ 	ret = set_fast_charge_current_limit(chg, fast_chg_curr);
++ 	if (ret)
++ 		return ret;
++@@ -573,6 +648,22 @@ static int max77759_charger_init(struct max77759_charger *chg)
++ 	if (ret)
++ 		return ret;
++ 
+++	if (chg->msc_an) {
+++		/*
+++		 * Wie Android: kein Sicherheits-Zeitgeber (an schwachen Netzteilen
+++		 * bricht er das Laden nach Stunden ab) und keine THM2-Überwachung
+++		 * (b/193355117, der Anschluss ist beim Pixel 6 nicht belegt).
+++		 */
+++		ret = regmap_update_bits(chg->regmap, MAX77759_CHGR_REG_CHG_CNFG_01,
+++					 MAX77759_CHGR_REG_CHG_CNFG_01_FCHGTIME, 0);
+++		if (!ret)
+++			ret = regmap_update_bits(chg->regmap, MAX77759_CHGR_REG_CHG_CNFG_13,
+++						 MAX77759_CHGR_REG_CHG_CNFG_13_THM2_HW_CTRL |
+++						 MAX77759_CHGR_REG_CHG_CNFG_13_USB_TEMP, 0);
+++		if (ret)
+++			goto relock;
+++	}
+++
++ 	/* Disable wireless charging input */
++ 	ret = regmap_update_bits(chg->regmap, MAX77759_CHGR_REG_CHG_CNFG_12,
++ 				 MAX77759_CHGR_REG_CHG_CNFG_12_WCINSEL, 0);
++@@ -591,6 +682,309 @@ static int max77759_charger_init(struct max77759_charger *chg)
++ 	return ret;
++ }
++ 
+++static int msc_fg(struct max77759_charger *chg, enum power_supply_property p, int *wert)
+++{
+++	union power_supply_propval v;
+++	int ret = power_supply_get_property(chg->fg, p, &v);
+++
+++	if (!ret)
+++		*wert = v.intval;
+++	return ret;
+++}
+++
+++/* alle Messwerte eines Schritts; ohne sie wird nicht geladen */
+++static int msc_messen(struct max77759_charger *chg)
+++{
+++	int ret;
+++
+++	if (!chg->fg) {
+++		struct power_supply *fg =
+++			power_supply_get_by_reference(dev_fwnode(chg->dev), "google,fuel-gauge");
+++
+++		if (IS_ERR_OR_NULL(fg))
+++			return fg ? PTR_ERR(fg) : -EPROBE_DEFER;
+++		chg->fg = fg;
+++	}
+++
+++	ret = msc_fg(chg, POWER_SUPPLY_PROP_TEMP, &chg->temp) ?:
+++	      msc_fg(chg, POWER_SUPPLY_PROP_VOLTAGE_NOW, &chg->vbatt) ?:
+++	      msc_fg(chg, POWER_SUPPLY_PROP_CURRENT_NOW, &chg->ibatt) ?:
+++	      msc_fg(chg, POWER_SUPPLY_PROP_CAPACITY, &chg->soc) ?:
+++	      regmap_read(chg->regmap, MAX77759_CHGR_REG_CHG_DETAILS_01, &chg->dtls);
+++	if (ret)
+++		return ret;
+++
+++	chg->dtls = FIELD_GET(MAX77759_CHGR_REG_CHG_DETAILS_01_CHG_DTLS, chg->dtls);
+++	/* unplausibel: lieber nicht laden als falsch */
+++	if (chg->vbatt < 2000000 || chg->vbatt > 4700000 || chg->temp < -400 || chg->temp > 1000)
+++		return -ERANGE;
+++	return 0;
+++}
+++
+++static enum max77759_msc_art msc_art(u32 dtls)
+++{
+++	switch (dtls) {
+++	case MAX77759_CHGR_CHG_DTLS_PREQUAL:
+++		return MSC_ART_VORLADEN;
+++	case MAX77759_CHGR_CHG_DTLS_CC:
+++		return MSC_ART_SCHNELL;
+++	case MAX77759_CHGR_CHG_DTLS_CV:
+++	case MAX77759_CHGR_CHG_DTLS_TO:
+++		return MSC_ART_AUSLAUF;
+++	default:
+++		return MSC_ART_KEINE;
+++	}
+++}
+++
+++/* cc_ua = 0: Akku ruht, das Netzteil versorgt weiter das Gerät (Modus 4) */
+++static int msc_setzen(struct max77759_charger *chg, int fv_uv, int cc_ua)
+++{
+++	const int fv_mv = min(fv_uv, (int)chg->msc.p.volt[chg->msc.p.volt_n - 1]) / 1000;
+++	bool geaendert = false;
+++	int ret;
+++
+++	if (!cc_ua)
+++		return charger_set_mode(chg, MAX77759_CHGR_MODE_BUCK_ON);
+++
+++	if (fv_mv != chg->fv_mv) {
+++		ret = set_float_voltage_limit(chg, fv_mv);
+++		if (ret)
+++			return ret;
+++		chg->fv_mv = fv_mv;
+++		geaendert = true;
+++	}
+++	if (cc_ua != chg->cc_ua) {
+++		ret = set_fast_charge_current_limit(chg, min(cc_ua, 4000000));
+++		if (ret)
+++			return ret;
+++		chg->cc_ua = cc_ua;
+++		geaendert = true;
+++	}
+++	/* max77759_enable_sw_recharge(): aus „fertig“ führt nur Modus 0 heraus */
+++	if (geaendert && chg->dtls == MAX77759_CHGR_CHG_DTLS_DONE &&
+++	    chg->mode == MAX77759_CHGR_MODE_CHG_BUCK_ON) {
+++		ret = charger_set_mode(chg, MAX77759_CHGR_MODE_OFF);
+++		if (ret)
+++			return ret;
+++	}
+++	return charger_set_mode(chg, MAX77759_CHGR_MODE_CHG_BUCK_ON);
+++}
+++
+++static void msc_work_item(struct work_struct *work)
+++{
+++	struct max77759_charger *chg = container_of(work, struct max77759_charger, msc_work.work);
+++	struct max77759_msc *m = &chg->msc;
+++	enum max77759_chgr_mode mode_alt;
+++	bool voll_alt;
+++	int ret, warte, vi_alt;
+++
+++	guard(mutex)(&chg->msc_lock);
+++
+++	if (!chg->eingang_ua)
+++		return;
+++
+++	mode_alt = chg->mode;
+++	voll_alt = chg->voll;
+++
+++	ret = msc_messen(chg);
+++	if (ret) {
+++		if (!chg->fehler++)
+++			dev_warn(chg->dev, "Laden: keine Akkuwerte (%d), Akku ruht bis dahin\n", ret);
+++		msc_setzen(chg, 0, 0);
+++		mod_delayed_work(system_freezable_wq, &chg->msc_work,
+++				 msecs_to_jiffies(chg->fehler < 30 ? MSC_FEHLER_MS :
+++							MSC_FEHLER_LANG_MS));
+++		return;
+++	}
+++	chg->fehler = 0;
+++
+++	if (chg->neu) {
+++		int abzug = 0;
+++
+++		/* Zyklen liefert das Akkumodell erst nach seinem Start */
+++		ret = msc_fg(chg, POWER_SUPPLY_PROP_CYCLE_COUNT, &chg->zyklen);
+++		if (!ret && aafv)
+++			abzug = max77759_msc_aafv(&m->p, chg->zyklen);
+++		max77759_msc_neu(m, abzug);
+++		WRITE_ONCE(chg->voll, false);
+++		chg->neu = ret == -EAGAIN;
+++		dev_info(chg->dev, "Laden: Eingang %d mA, %d Zyklen, Endspannung -%d mV\n",
+++			 chg->eingang_ua / 1000, ret ? -1 : chg->zyklen, abzug / 1000);
+++	}
+++
+++	vi_alt = m->vbatt_idx;
+++	max77759_msc_schritt(m, chg->temp, chg->vbatt, -chg->ibatt, msc_art(chg->dtls));
+++	warte = m->warte_ms;
+++
+++	/* fertig: Akku ruhen lassen, bis er wieder merklich leerer ist */
+++	if (!chg->voll && m->letzte && chg->dtls == MAX77759_CHGR_CHG_DTLS_DONE &&
+++	    chg->mode == MAX77759_CHGR_MODE_CHG_BUCK_ON &&
+++	    chg->vbatt >= m->fv_uv - MSC_VOLL_ABSTAND_UV) {
+++		chg->voll_soc = chg->soc;
+++		WRITE_ONCE(chg->voll, true);
+++	} else if (chg->voll && chg->soc <= min(MSC_NACHLADEN_SOC, chg->voll_soc - 5)) {
+++		WRITE_ONCE(chg->voll, false);
+++	}
+++	if (chg->voll || m->zustand == MSC_JEITA)
+++		warte = MSC_RUHE_MS / (chg->voll ? 1 : 2);
+++
+++	ret = msc_setzen(chg, m->fv_uv, chg->voll ? 0 : m->cc_ua);
+++	if (ret)
+++		dev_err(chg->dev, "Laden: Einstellen gescheitert: %d\n", ret);
+++
+++	if (vi_alt != m->vbatt_idx || chg->voll != voll_alt || chg->mode != mode_alt) {
+++		dev_info(chg->dev,
+++			 "Laden: %s %d,%d Grad %d mV %d mA %d %% -> Stufe %d, %d mV, %d mA%s\n",
+++			 max77759_msc_name(m->zustand), chg->temp / 10, abs(chg->temp % 10),
+++			 chg->vbatt / 1000, chg->ibatt / 1000, chg->soc, m->vbatt_idx + 1,
+++			 chg->fv_mv, chg->cc_ua / 1000,
+++			 chg->voll ? ", voll" : chg->mode == MAX77759_CHGR_MODE_BUCK_ON ?
+++			 ", Akku ruht" : "");
+++		power_supply_changed(chg->psy);
+++	}
+++
+++	mod_delayed_work(system_freezable_wq, &chg->msc_work, msecs_to_jiffies(warte));
+++}
+++
+++/* Eingang geändert: Grenze in µA, 0 = Netzteil weg */
+++static void msc_eingang(struct max77759_charger *chg, int grenze_ua)
+++{
+++	guard(mutex)(&chg->msc_lock);
+++
+++	if (grenze_ua == chg->eingang_ua)
+++		return;
+++
+++	if (!grenze_ua) {
+++		charger_set_mode(chg, MAX77759_CHGR_MODE_OFF);
+++		WRITE_ONCE(chg->voll, false);
+++	} else if (!chg->eingang_ua) {
+++		chg->neu = true;
+++	}
+++	chg->eingang_ua = grenze_ua;
+++	mod_delayed_work(system_freezable_wq, &chg->msc_work, 0);
+++}
+++
+++/*
+++ * Im Systemschlaf prüft niemand die Akkutemperatur. Solange der Chip lädt, deshalb
+++ * wie Android regelmäßig aufwachen (chg_wakeup_alarm in google_charger.c).
+++ */
+++static void msc_alarm_fn(struct alarm *alarm, ktime_t jetzt)
+++{
+++	struct max77759_charger *chg = container_of(alarm, struct max77759_charger, msc_alarm);
+++
+++	pm_wakeup_event(chg->dev, 2000);
+++}
+++
+++static int max77759_charger_suspend(struct device *dev)
+++{
+++	struct max77759_charger *chg = dev_get_drvdata(dev);
+++	u32 val;
+++
+++	if (chg->msc_an && chg->eingang_ua && chg->mode == MAX77759_CHGR_MODE_CHG_BUCK_ON &&
+++	    !regmap_read(chg->regmap, MAX77759_CHGR_REG_CHG_DETAILS_01, &val) &&
+++	    msc_art(FIELD_GET(MAX77759_CHGR_REG_CHG_DETAILS_01_CHG_DTLS, val)) != MSC_ART_KEINE)
+++		alarm_start_timer(&chg->msc_alarm, ms_to_ktime(MSC_SCHLAF_MS), true);
+++	return 0;
+++}
+++
+++static int max77759_charger_resume(struct device *dev)
+++{
+++	struct max77759_charger *chg = dev_get_drvdata(dev);
+++
+++	if (chg->msc_an) {
+++		alarm_cancel(&chg->msc_alarm);
+++		if (chg->eingang_ua)
+++			mod_delayed_work(system_freezable_wq, &chg->msc_work, 0);
+++	}
+++	return 0;
+++}
+++
+++static DEFINE_SIMPLE_DEV_PM_OPS(max77759_charger_pm, max77759_charger_suspend,
+++				max77759_charger_resume);
+++
+++static int msc_stand_show(struct seq_file *s, void *unused)
+++{
+++	struct max77759_charger *chg = s->private;
+++	struct max77759_msc *m = &chg->msc;
+++
+++	guard(mutex)(&chg->msc_lock);
+++
+++	seq_printf(s, "Eingang: %d mA\n", chg->eingang_ua / 1000);
+++	seq_printf(s, "Chip: Modus 0x%x, Zustand %u\n", chg->mode, chg->dtls);
+++	seq_printf(s, "Akku: %d,%d Grad, %d mV, %d mA, %d %%, %d Zyklen\n", chg->temp / 10,
+++		   abs(chg->temp % 10), chg->vbatt / 1000, chg->ibatt / 1000, chg->soc, chg->zyklen);
+++	seq_printf(s, "Regler: %s, Temperaturbereich %d, Stufe %d%s, %d mV, %d mA\n",
+++		   max77759_msc_name(m->zustand), m->temp_idx, m->vbatt_idx + 1,
+++		   m->letzte ? " (letzte)" : "", m->fv_uv / 1000, m->cc_ua / 1000);
+++	seq_printf(s, "Zähler: CV %d, OV %d, Wechsel %d\n", m->cv_zahl, m->ov_zahl, m->wechsel_zahl);
+++	seq_printf(s, "Alterung: -%d mV\n", m->aafv_uv / 1000);
+++	seq_printf(s, "Gesetzt: %d mV, %d mA%s\n", chg->fv_mv, chg->cc_ua / 1000,
+++		   chg->voll ? ", voll" : "");
+++	return 0;
+++}
+++DEFINE_SHOW_ATTRIBUTE(msc_stand);
+++
+++static void msc_debugfs_weg(void *d)
+++{
+++	debugfs_remove_recursive(d);
+++}
+++
+++static void msc_fg_weg(void *data)
+++{
+++	struct max77759_charger *chg = data;
+++
+++	alarm_cancel(&chg->msc_alarm);
+++	if (chg->fg)
+++		power_supply_put(chg->fg);
+++}
+++
+++static int msc_probe(struct max77759_charger *chg)
+++{
+++	struct device *dev = chg->dev;
+++	struct dentry *d;
+++	int ret;
+++
+++	ret = devm_mutex_init(dev, &chg->msc_lock);
+++	if (ret)
+++		return ret;
+++	alarm_init(&chg->msc_alarm, ALARM_BOOTTIME, msc_alarm_fn);
+++	ret = devm_add_action_or_reset(dev, msc_fg_weg, chg);
+++	if (ret)
+++		return ret;
+++	ret = devm_delayed_work_autocancel(dev, &chg->msc_work, msc_work_item);
+++	if (ret)
+++		return ret;
+++
+++	if (!msc || !device_property_present(dev, "google,chg-temp-limits"))
+++		return 0;
+++
+++	ret = max77759_msc_profil_lesen(dev, &chg->msc.p);
+++	if (ret) {
+++		dev_err(dev, "Laden: Tabelle im Gerätebaum unbrauchbar (%d), fest 4,30 V\n", ret);
+++		return 0;
+++	}
+++	max77759_msc_neu(&chg->msc, 0);
+++	chg->msc_an = true;
+++
+++	ret = devm_device_init_wakeup(dev);
+++	if (ret)
+++		return ret;
+++	d = debugfs_create_dir("max77759-lader", NULL);
+++	debugfs_create_file("stand", 0400, d, chg, &msc_stand_fops);
+++	return devm_add_action_or_reset(dev, msc_debugfs_weg, d);
+++}
+++
+++/*
+++ * Netzteile ohne Typ-C-Stromangabe (jedes Kabel mit USB-A-Stecker) meldet tcpm mit
+++ * 0 mA. Dann gilt wie bei Android die BC1.2-Erkennung (T/tcpci_max77759.c, „Rp-Default“).
+++ */
+++static void bc12_grenze(struct max77759_charger *chg, union power_supply_propval *grenze)
+++{
+++	if (!grenze->intval && chg->usb_psy &&
+++	    power_supply_get_property(chg->usb_psy, POWER_SUPPLY_PROP_CURRENT_MAX, grenze))
+++		grenze->intval = 0;
+++}
+++
++ static void psy_work_item(struct work_struct *work)
++ {
++ 	struct max77759_charger *chg =
++@@ -617,6 +1011,8 @@ static void psy_work_item(struct work_struct *work)
++ 		goto err;
++ 	}
++ 
+++	bc12_grenze(chg, &current_limit);
+++
++ 	if (online.intval && current_limit.intval) {
++ 		ret = set_input_current_limit(chg, current_limit.intval);
++ 		if (ret) {
++@@ -625,7 +1021,12 @@ static void psy_work_item(struct work_struct *work)
++ 			goto err;
++ 		}
++ 
++-		charger_set_mode(chg, MAX77759_CHGR_MODE_CHG_BUCK_ON);
+++		if (chg->msc_an)
+++			msc_eingang(chg, current_limit.intval);
+++		else
+++			charger_set_mode(chg, MAX77759_CHGR_MODE_CHG_BUCK_ON);
+++	} else if (chg->msc_an) {
+++		msc_eingang(chg, 0);
++ 	} else {
++ 		charger_set_mode(chg, MAX77759_CHGR_MODE_OFF);
++ 	}
++@@ -641,7 +1042,10 @@ static void psy_work_item(struct work_struct *work)
++ 	return;
++ 
++ err:
++-	charger_set_mode(chg, MAX77759_CHGR_MODE_OFF);
+++	if (chg->msc_an)
+++		msc_eingang(chg, 0);
+++	else
+++		charger_set_mode(chg, MAX77759_CHGR_MODE_OFF);
++ 	scoped_guard(mutex, &chg->retry_lock) {
++ 		if (chg->psy_work_retry_cnt >= MAX_NUM_RETRIES) {
++ 			dev_err(chg->dev, "chg psy work failed, giving up\n");
++@@ -663,11 +1067,19 @@ static int psy_changed(struct notifier_block *nb, unsigned long evt, void *data)
++ 	static const char *psy_name = "tcpm-source";
++ 	struct power_supply *psy = data;
++ 
++-	if (!strnstr(psy->desc->name, psy_name, strlen(psy_name)) ||
++-	    evt != PSY_EVENT_PROP_CHANGED)
+++	if (evt != PSY_EVENT_PROP_CHANGED)
++ 		return NOTIFY_OK;
++ 
++-	chg->tcpm_psy = psy;
+++	if (!strcmp(psy->desc->name, "usb")) {
+++		chg->usb_psy = psy;
+++		if (!chg->tcpm_psy)
+++			return NOTIFY_OK;
+++	} else if (strnstr(psy->desc->name, psy_name, strlen(psy_name))) {
+++		chg->tcpm_psy = psy;
+++	} else {
+++		return NOTIFY_OK;
+++	}
+++
++ 	scoped_guard(mutex, &chg->retry_lock)
++ 		chg->psy_work_retry_cnt = 0;
++ 
++@@ -681,6 +1093,8 @@ static void max_tcpci_unregister_psy_notifier(void *nb)
++ 	power_supply_unreg_notifier(nb);
++ }
++ 
+++static char *max77759_charger_supplied_to[] = { "max170xx_battery" };
+++
++ static int max77759_charger_probe(struct platform_device *pdev)
++ {
++ 	struct regulator_config chgin_otg_reg_cfg = {};
++@@ -709,8 +1123,15 @@ static int max77759_charger_probe(struct platform_device *pdev)
++ 		return dev_err_probe(dev, ret,
++ 				     "Failed to initialize retry_lock\n");
++ 
+++	ret = msc_probe(chg);
+++	if (ret)
+++		return dev_err_probe(dev, ret, "Laden wie Android: Anlegen gescheitert\n");
+++
++ 	psy_cfg.fwnode = dev_fwnode(dev);
++ 	psy_cfg.drv_data = chg;
+++	/* damit der Akku seinen Ladezustand kennt (Anzeige in der Oberfläche) */
+++	psy_cfg.supplied_to = max77759_charger_supplied_to;
+++	psy_cfg.num_supplicants = ARRAY_SIZE(max77759_charger_supplied_to);
++ 	chg->psy = devm_power_supply_register(dev, &max77759_charger_desc,
++ 					      &psy_cfg);
++ 	if (IS_ERR(chg->psy))
++@@ -759,6 +1180,7 @@ MODULE_DEVICE_TABLE(platform, max77759_charger_id);
++ static struct platform_driver max77759_charger_driver = {
++ 	.driver = {
++ 		.name = "max77759-charger",
+++		.pm = pm_sleep_ptr(&max77759_charger_pm),
++ 		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
++ 	},
++ 	.probe = max77759_charger_probe,
++diff --git a/drivers/power/supply/max77759_msc.c b/drivers/power/supply/max77759_msc.c
++new file mode 100644
++index 000000000..6a890eca8
++--- /dev/null
+++++ b/drivers/power/supply/max77759_msc.c
++@@ -0,0 +1,326 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * Mehrstufiges Laden wie Android (Pixel 6, lokal).
+++ *
+++ * Nachbau von Googles msc_logic()/msc_logic_irdrop() (google_battery.c) und der
+++ * Tabellenfunktionen aus google_bms.c, kernel/google-modules/bms, Zweig
+++ * android-gs-raviole-6.1-android16, GPL-2.0, Copyright 2018-2022 Google LLC.
+++ *
+++ * Der Akku wird in Spannungsstufen geladen (Pixel 6: 4,20/4,30/4,45 V). Je Stufe
+++ * und Akkutemperatur gilt ein Höchststrom. Sinkt der Strom am Ende einer Stufe
+++ * unter den der nächsten, geht es dort weiter. Damit der Akku trotz Spannungs-
+++ * abfall bis zur Stufenspannung voll Strom bekommt, hebt der Regler die
+++ * Chipspannung in 10-mV-Schritten bis 2,5 % darüber an, nie in der letzten Stufe.
+++ *
+++ * Weggelassen: Direktladen (PPS, pca9468), adaptives Laden über Nacht, Statistik.
+++ */
+++
+++#include <linux/kernel.h>
+++#include <linux/math.h>
+++#include <linux/minmax.h>
+++#include <linux/property.h>
+++#include <linux/string.h>
+++
+++#include "max77759_msc.h"
+++
+++#define MSC_WARTE_MS		30000	/* MSC_DEFAULT_UPDATE_INTERVAL */
+++#define MSC_WARTE_CV_MS		2000	/* GBMS_DEFAULT_CV_UPDATE_INTERVAL */
+++
+++static const char * const msc_namen[] = {
+++	[MSC_NONE] = "NONE", [MSC_SEED] = "SEED", [MSC_DSG] = "DSG",
+++	[MSC_LAST] = "LAST", [MSC_VSWITCH] = "VSWITCH", [MSC_VOVER] = "VOVER",
+++	[MSC_PULLBACK] = "PULLBACK", [MSC_FAST] = "FAST", [MSC_TYPE] = "TYPE",
+++	[MSC_DLY] = "DLY", [MSC_STEADY] = "STEADY",
+++	[MSC_TIERCNTING] = "TIERCNTING", [MSC_RAISE] = "RAISE",
+++	[MSC_WAIT] = "WAIT", [MSC_RSTC] = "RSTC", [MSC_NEXT] = "NEXT",
+++	[MSC_NYET] = "NYET", [MSC_DONE] = "DONE", [MSC_JEITA] = "JEITA",
+++};
+++
+++const char *max77759_msc_name(enum max77759_msc_zustand z)
+++{
+++	return z < ARRAY_SIZE(msc_namen) ? msc_namen[z] : "?";
+++}
+++
+++static int msc_liste(struct device *dev, const char *name, u32 *ziel, int max)
+++{
+++	int n = device_property_count_u32(dev, name);
+++
+++	if (n <= 0)
+++		return n ? n : -EINVAL;
+++	if (n > max)
+++		return -E2BIG;
+++	return device_property_read_u32_array(dev, name, ziel, n) ?: n;
+++}
+++
+++int max77759_msc_profil_lesen(struct device *dev, struct max77759_msc_profil *p)
+++{
+++	u32 cc[(MSC_TEMP_MAX - 1) * MSC_VOLT_MAX], kapazitaet;
+++	int i, j, n;
+++
+++	memset(p, 0, sizeof(*p));
+++
+++	p->temp_n = msc_liste(dev, "google,chg-temp-limits", p->temp, MSC_TEMP_MAX);
+++	if (p->temp_n < 2)
+++		return p->temp_n < 0 ? p->temp_n : -EINVAL;
+++	p->volt_n = msc_liste(dev, "google,chg-cv-limits", p->volt, MSC_VOLT_MAX);
+++	if (p->volt_n < 0)
+++		return p->volt_n;
+++	n = msc_liste(dev, "google,chg-cc-limits", cc, ARRAY_SIZE(cc));
+++	if (n != (p->temp_n - 1) * p->volt_n)
+++		return n < 0 ? n : -EINVAL;
+++	if (device_property_read_u32(dev, "google,chg-battery-capacity", &kapazitaet))
+++		return -EINVAL;
+++
+++	p->fv_schritt = 10000;
+++	p->fv_spielraum_dpct = 1025;
+++	p->cv_naehe = 20000;
+++	p->cv_ueber = 25000;
+++	p->cv_entprellen = 3;
+++	p->cv_ov_zahl = 10;
+++	p->cv_wechsel_zahl = 3;
+++	device_property_read_u32(dev, "google,fv-uv-resolution", (u32 *)&p->fv_schritt);
+++	device_property_read_u32(dev, "google,fv-uv-margin-dpct", (u32 *)&p->fv_spielraum_dpct);
+++	device_property_read_u32(dev, "google,cv-range-accuracy", (u32 *)&p->cv_naehe);
+++	device_property_read_u32(dev, "google,cv-otv-margin", (u32 *)&p->cv_ueber);
+++	device_property_read_u32(dev, "google,cv-debounce-cnt", (u32 *)&p->cv_entprellen);
+++	device_property_read_u32(dev, "google,cv-tier-ov-cnt", (u32 *)&p->cv_ov_zahl);
+++	device_property_read_u32(dev, "google,cv-tier-switch-cnt", (u32 *)&p->cv_wechsel_zahl);
+++	if (p->fv_schritt <= 0)
+++		return -EINVAL;
+++
+++	/* Prozent der Nennkapazität -> µA, gerundet wie gbms_init_chg_table() */
+++	for (i = 0; i < p->temp_n - 1; i++)
+++		for (j = 0; j < p->volt_n; j++)
+++			p->cc[i][j] = DIV_ROUND_CLOSEST(cc[i * p->volt_n + j] * kapazitaet * 10,
+++							p->fv_schritt) * p->fv_schritt;
+++	for (j = 0; j < p->volt_n; j++)
+++		p->volt[j] = p->volt[j] / p->fv_schritt * p->fv_schritt;
+++
+++	/* Alterung: Abzug von der Endspannung je nach Ladezyklen */
+++	n = msc_liste(dev, "google,aafv-ref-cycles", p->aafv_zyklen, MSC_AAFV_MAX);
+++	if (n > 0 && msc_liste(dev, "google,aafv-ref-offset", p->aafv_mv, MSC_AAFV_MAX) == n)
+++		p->aafv_n = n;
+++
+++	return 0;
+++}
+++
+++/* Abzug in µV, gbms_aafv_get_offset() */
+++int max77759_msc_aafv(const struct max77759_msc_profil *p, int zyklen)
+++{
+++	int i;
+++
+++	if (!p->aafv_n || zyklen < 0)
+++		return 0;
+++
+++	for (i = 0; i < p->aafv_n - 1; i++)
+++		if (zyklen < p->aafv_zyklen[i])
+++			break;
+++
+++	return p->aafv_mv[i] * 1000;
+++}
+++
+++/* neuer Ladevorgang, batt_reset_chg_drv_state() */
+++void max77759_msc_neu(struct max77759_msc *m, int aafv_uv)
+++{
+++	m->temp_idx = -1;
+++	m->vbatt_idx = -1;
+++	m->fv_uv = -1;
+++	m->cv_zahl = 0;
+++	m->ov_zahl = 0;
+++	m->wechsel_zahl = 0;
+++	m->aafv_uv = aafv_uv;
+++	m->zustand = MSC_NONE;
+++	m->cc_ua = 0;
+++	m->warte_ms = MSC_WARTE_MS;
+++	m->letzte = false;
+++}
+++
+++static int msc_temp_idx(const struct max77759_msc_profil *p, int temp)
+++{
+++	int i = 0;
+++
+++	while (i < p->temp_n - 2 && temp >= (int)p->temp[i + 1])
+++		i++;
+++	return i;
+++}
+++
+++/* gbms_msc_voltage_idx_merge_tiers(): Stufen mit gleichem Strom zusammenfassen */
+++static int msc_volt_idx(const struct max77759_msc_profil *p, int vbatt, int ti)
+++{
+++	int vi = 0;
+++
+++	while (vi < p->volt_n - 1 && vbatt > (int)p->volt[vi])
+++		vi++;
+++	if (vi != p->volt_n - 1 && (int)p->volt[vi] - vbatt < p->fv_schritt * 3)
+++		vi++;
+++	while (vi < p->volt_n - 2 && p->cc[ti][vi] == p->cc[ti][vi + 1])
+++		vi++;
+++	return vi;
+++}
+++
+++/* letzte Stufe, in der bei dieser Temperatur noch Strom fließt */
+++static int msc_letzte_idx(const struct max77759_msc_profil *p, int ti)
+++{
+++	int vi = p->volt_n - 1;
+++
+++	while (vi > 0 && !p->cc[ti][vi])
+++		vi--;
+++	return vi;
+++}
+++
+++static int msc_fv_runden(const struct max77759_msc_profil *p, int vstufe, int fv)
+++{
+++	fv = min(fv, vstufe / 1000 * p->fv_spielraum_dpct);
+++	fv += p->fv_schritt / 2;
+++	return fv - fv % p->fv_schritt;
+++}
+++
+++/*
+++ * msc_logic_irdrop(). Androids vchrg ist beim MAX77759 die Akkuspannung aus dem
+++ * Messchip, in mV abgeschnitten: nie größer als vbatt, also gleicht „FAST“ nichts
+++ * aus; angehoben wird nur im Auslauf (RAISE).
+++ */
+++static enum max77759_msc_zustand msc_irdrop(struct max77759_msc *m, int vbatt, int ibatt,
+++					    int ti, enum max77759_msc_art art,
+++					    int *vi, int *fv)
+++{
+++	const struct max77759_msc_profil *p = &m->p;
+++	const int vstufe = p->volt[*vi];
+++
+++	if (vbatt - vstufe > p->cv_ueber) {
+++		*fv = max(msc_fv_runden(p, vstufe, *fv - p->fv_schritt), vstufe);
+++		m->warte_ms = MSC_WARTE_CV_MS;
+++		m->ov_zahl = p->cv_ov_zahl;
+++		m->cv_zahl = 0;
+++
+++		if (m->wechsel_zahl > 0) {
+++			*vi = m->vbatt_idx + 1;
+++			return MSC_VSWITCH;
+++		}
+++		if (-ibatt == (int)p->cc[ti][*vi]) {
+++			m->ov_zahl *= 2;
+++			return MSC_VOVER;
+++		}
+++		return MSC_PULLBACK;
+++	}
+++
+++	switch (art) {
+++	case MSC_ART_SCHNELL:
+++		/* kein Stufenwechsel im Konstantstrom */
+++		if (!m->cv_zahl)
+++			m->cv_zahl = 1;
+++		return MSC_FAST;
+++	case MSC_ART_VORLADEN:
+++		if (!m->cv_zahl)
+++			m->cv_zahl = 1;
+++		return MSC_TYPE;
+++	case MSC_ART_KEINE:
+++		if (vbatt > vstufe - p->cv_naehe) {
+++			m->warte_ms = MSC_WARTE_CV_MS;
+++			m->cv_zahl = 0;
+++		} else {
+++			m->cv_zahl = 1;
+++		}
+++		return MSC_TYPE;
+++	case MSC_ART_AUSLAUF:
+++		break;
+++	}
+++
+++	m->warte_ms = MSC_WARTE_CV_MS;
+++	if (m->ov_zahl) {
+++		m->ov_zahl--;
+++		return MSC_DLY;
+++	}
+++	if (vstufe - vbatt < p->cv_naehe)
+++		return MSC_STEADY;
+++	if (m->wechsel_zahl >= p->cv_wechsel_zahl - 1)
+++		return MSC_TIERCNTING;
+++
+++	*fv = msc_fv_runden(p, vstufe, *fv + p->fv_schritt);
+++	m->cv_zahl = p->cv_entprellen;
+++	return MSC_RAISE;
+++}
+++
+++/**
+++ * max77759_msc_schritt - ein Durchlauf von Androids msc_logic()
+++ * @m: Zustand, Ergebnis in @fv_uv, @cc_ua, @warte_ms, @letzte
+++ * @temp: Akkutemperatur in Zehntelgrad
+++ * @vbatt_uv: Akkuspannung
+++ * @ibatt_ua: Akkustrom mit Androids Vorzeichen (positiv = Entladen)
+++ * @art: Ladeart des Chips
+++ */
+++void max77759_msc_schritt(struct max77759_msc *m, int temp, int vbatt_uv,
+++			  int ibatt_ua, enum max77759_msc_art art)
+++{
+++	const struct max77759_msc_profil *p = &m->p;
+++	int vi = m->vbatt_idx, fv = m->fv_uv, ti;
+++	enum max77759_msc_zustand z;
+++
+++	/* msc_logic_soft_jeita(): außerhalb der Tabelle nicht laden */
+++	if (temp < (int)p->temp[0] || temp >= (int)p->temp[p->temp_n - 1]) {
+++		max77759_msc_neu(m, m->aafv_uv);
+++		m->zustand = MSC_JEITA;
+++		return;
+++	}
+++
+++	m->warte_ms = MSC_WARTE_MS;
+++	ti = msc_temp_idx(p, temp);
+++
+++	if (ti != m->temp_idx || m->fv_uv == -1 || m->vbatt_idx == -1) {
+++		z = MSC_SEED;
+++		if (m->vbatt_idx == -1 || ti != m->temp_idx)
+++			vi = msc_volt_idx(p, vbatt_uv, ti);
+++		if (!m->wechsel_zahl)
+++			m->cv_zahl = p->cv_entprellen;
+++	} else if (m->zustand == MSC_DONE) {
+++		z = vbatt_uv < (int)p->volt[vi] - 200000 ? MSC_DSG : MSC_DONE;
+++	} else if (ibatt_ua > 0) {
+++		z = MSC_DSG;
+++		vi = msc_volt_idx(p, vbatt_uv, ti);
+++	} else if (m->vbatt_idx == msc_letzte_idx(p, ti)) {
+++		z = art == MSC_ART_SCHNELL ? MSC_FAST :
+++		    art == MSC_ART_AUSLAUF ? MSC_LAST : MSC_TYPE;
+++	} else {
+++		const int cc_naechste = p->cc[ti][vi + 1];
+++
+++		z = msc_irdrop(m, vbatt_uv, ibatt_ua, ti, art, &vi, &fv);
+++
+++		if (m->cv_zahl > 0) {
+++			m->cv_zahl--;
+++			if (-ibatt_ua > cc_naechste)
+++				m->wechsel_zahl = 0;
+++			z = MSC_WAIT;
+++		} else if (cc_naechste && -ibatt_ua > cc_naechste) {
+++			m->wechsel_zahl = 0;
+++			z = MSC_RSTC;
+++		} else if (m->wechsel_zahl >= p->cv_wechsel_zahl) {
+++			vi = m->vbatt_idx + 1;
+++			z = MSC_NEXT;
+++		} else {
+++			m->wechsel_zahl++;
+++			z = MSC_NYET;
+++		}
+++	}
+++
+++	/* neue Spannung nur bei neuer Stufe oder Temperatur */
+++	if (vi != m->vbatt_idx || ti != m->temp_idx) {
+++		vi = msc_volt_idx(p, vbatt_uv, ti);
+++		fv = p->volt[vi];
+++		m->wechsel_zahl = 0;
+++		m->ov_zahl = 0;
+++		/* aafv_update_float_voltage(): nur die letzte Stufe, nie unter die vorletzte */
+++		if (vi == p->volt_n - 1 && p->cc[ti][vi] && m->aafv_uv > 0) {
+++			const int alt = fv - m->aafv_uv;
+++
+++			if (vi == 0 || alt > (int)p->volt[vi - 1])
+++				fv = alt;
+++		}
+++	}
+++
+++	m->zustand = z;
+++	m->vbatt_idx = vi;
+++	m->temp_idx = ti;
+++	m->fv_uv = fv;
+++	m->cc_ua = p->cc[ti][vi];
+++	m->letzte = vi == msc_letzte_idx(p, ti);
+++}
++diff --git a/drivers/power/supply/max77759_msc.h b/drivers/power/supply/max77759_msc.h
++new file mode 100644
++index 000000000..14e8189c2
++--- /dev/null
+++++ b/drivers/power/supply/max77759_msc.h
++@@ -0,0 +1,85 @@
+++/* SPDX-License-Identifier: GPL-2.0-only */
+++/*
+++ * Mehrstufiges Laden wie Android (Pixel 6, lokal): Googles google_battery.c
+++ * (msc_logic, msc_logic_irdrop) und google_bms.c aus kernel/google-modules/bms,
+++ * Zweig android-gs-raviole-6.1-android16. Reine Rechenlogik ohne Hardware.
+++ */
+++#ifndef MAX77759_MSC_H
+++#define MAX77759_MSC_H
+++
+++#include <linux/types.h>
+++
+++#define MSC_TEMP_MAX	10
+++#define MSC_VOLT_MAX	5
+++#define MSC_AAFV_MAX	16
+++
+++struct device;
+++
+++/* Ladetabelle aus dem Gerätebaum (Namen und Werte wie Androids google,battery) */
+++struct max77759_msc_profil {
+++	int temp_n, volt_n, aafv_n;
+++	u32 temp[MSC_TEMP_MAX];				/* Zehntelgrad */
+++	u32 volt[MSC_VOLT_MAX];				/* µV */
+++	u32 cc[MSC_TEMP_MAX - 1][MSC_VOLT_MAX];		/* µA */
+++	u32 aafv_zyklen[MSC_AAFV_MAX];
+++	u32 aafv_mv[MSC_AAFV_MAX];
+++	int fv_schritt;			/* µV */
+++	int fv_spielraum_dpct;		/* Zehntelprozent */
+++	int cv_naehe;			/* µV */
+++	int cv_ueber;			/* µV */
+++	int cv_entprellen;
+++	int cv_ov_zahl;
+++	int cv_wechsel_zahl;
+++};
+++
+++enum max77759_msc_zustand {
+++	MSC_NONE,
+++	MSC_SEED,
+++	MSC_DSG,
+++	MSC_LAST,
+++	MSC_VSWITCH,
+++	MSC_VOVER,
+++	MSC_PULLBACK,
+++	MSC_FAST,
+++	MSC_TYPE,
+++	MSC_DLY,
+++	MSC_STEADY,
+++	MSC_TIERCNTING,
+++	MSC_RAISE,
+++	MSC_WAIT,
+++	MSC_RSTC,
+++	MSC_NEXT,
+++	MSC_NYET,
+++	MSC_DONE,
+++	MSC_JEITA,
+++};
+++
+++/* Ladeart des Chips, gruppiert wie Androids max77759_get_charge_type() */
+++enum max77759_msc_art {
+++	MSC_ART_KEINE,			/* aus, fertig, Fehler */
+++	MSC_ART_VORLADEN,
+++	MSC_ART_SCHNELL,		/* Konstantstrom */
+++	MSC_ART_AUSLAUF,		/* Konstantspannung, Top-off */
+++};
+++
+++struct max77759_msc {
+++	struct max77759_msc_profil p;
+++	/* Zustand eines Ladevorgangs; -1 = noch keiner */
+++	int temp_idx, vbatt_idx, fv_uv;
+++	int cv_zahl, ov_zahl, wechsel_zahl;
+++	int aafv_uv;			/* Abzug von der letzten Stufe */
+++	enum max77759_msc_zustand zustand;
+++	/* Ergebnis */
+++	int cc_ua;			/* 0 = nicht laden */
+++	int warte_ms;			/* nächster Schritt */
+++	bool letzte;			/* letzte Stufe: hier ist „voll“ möglich */
+++};
+++
+++int max77759_msc_profil_lesen(struct device *dev, struct max77759_msc_profil *p);
+++int max77759_msc_aafv(const struct max77759_msc_profil *p, int zyklen);
+++void max77759_msc_neu(struct max77759_msc *m, int aafv_uv);
+++void max77759_msc_schritt(struct max77759_msc *m, int temp, int vbatt_uv,
+++			  int ibatt_ua, enum max77759_msc_art art);
+++const char *max77759_msc_name(enum max77759_msc_zustand z);
+++
+++#endif
++diff --git a/include/linux/mfd/max77759.h b/include/linux/mfd/max77759.h
++index 7c0b13219..03746dabb 100644
++--- a/include/linux/mfd/max77759.h
+++++ b/include/linux/mfd/max77759.h
++@@ -91,6 +91,7 @@
++ #define MAX77759_CHGR_REG_CHG_CNFG_00                  0xb9
++ #define   MAX77759_CHGR_REG_CHG_CNFG_00_MODE           GENMASK(3, 0)
++ #define MAX77759_CHGR_REG_CHG_CNFG_01                  0xba
+++#define   MAX77759_CHGR_REG_CHG_CNFG_01_FCHGTIME       GENMASK(2, 0)
++ #define MAX77759_CHGR_REG_CHG_CNFG_02                  0xbb
++ #define   MAX77759_CHGR_REG_CHG_CNFG_02_CHGCC          GENMASK(5, 0)
++ #define MAX77759_CHGR_REG_CHG_CNFG_03                  0xbc
++@@ -111,6 +112,8 @@
++ /* Setting this enables the CHGIN/USB input channel. */
++ #define   MAX77759_CHGR_REG_CHG_CNFG_12_CHGINSEL       BIT(5)
++ #define MAX77759_CHGR_REG_CHG_CNFG_13                  0xc6
+++#define   MAX77759_CHGR_REG_CHG_CNFG_13_THM2_HW_CTRL   BIT(3)
+++#define   MAX77759_CHGR_REG_CHG_CNFG_13_USB_TEMP       GENMASK(2, 0)
++ #define MAX77759_CHGR_REG_CHG_CNFG_14                  0xc7
++ #define MAX77759_CHGR_REG_CHG_CNFG_15                  0xc8
++ #define MAX77759_CHGR_REG_CHG_CNFG_16                  0xc9
++@@ -205,6 +208,7 @@ enum max77759_chgr_chg_dtls_states {
++ 
++ enum max77759_chgr_mode {
++ 	MAX77759_CHGR_MODE_OFF = 0x0,
+++	MAX77759_CHGR_MODE_BUCK_ON = 0x4,
++ 	MAX77759_CHGR_MODE_CHG_BUCK_ON = 0x5,
++ 	MAX77759_CHGR_MODE_OTG_BOOST_ON = 0xA,
++ };
+diff --git a/device/testing/linux-postmarketos-gs101/0190-dts-oriole-ladetabelle-usb-pd.patch b/device/testing/linux-postmarketos-gs101/0190-dts-oriole-ladetabelle-usb-pd.patch
+new file mode 100644
+index 0000000000..5f54b5694d
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0190-dts-oriole-ladetabelle-usb-pd.patch
+@@ -0,0 +1,80 @@
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
++index 6bf0d3846..787d17776 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
++@@ -23,7 +23,7 @@ oriole_battery: battery {
++ };
++ 
++ &hsi2c_12 {
++-	fuel-gauge@36 {
+++	fuel_gauge: fuel-gauge@36 {
++ 		monitored-battery = <&oriole_battery>;
++ 
++ 		/*
++@@ -41,6 +41,38 @@ maxim,fg-data {
++ 			#include "gs101-oriole-battery-data.dtsi"
++ 		};
++ 	};
+++
+++	/*
+++	 * Laden wie Android (lokal): Werte aus google,battery der Stock-dtbo
+++	 * (CP3A.261005.002.A1), Alterung aus google,batt-id-3-lsn – Akku Lishen,
+++	 * im Pack-EEPROM erkannt; Coslight (ID 2) hat dieselben Werte.
+++	 * Ströme in Prozent der Nennkapazität, Temperatur in Zehntelgrad.
+++	 */
+++	pmic@66 {
+++		google,fuel-gauge = <&fuel_gauge>;
+++		google,chg-battery-capacity = <4520>;
+++		google,chg-temp-limits = <0 100 200 420 460 480 550>;
+++		google,chg-cv-limits = <4200000 4300000 4450000>;
+++		google,chg-cc-limits = <
+++			/* 4,20  4,30  4,45 V */
+++			 30  10   0	/*  0-10 Grad */
+++			 50  30  30	/* 10-20 */
+++			100  70  50	/* 20-42 */
+++			 80  50  50	/* 42-46 */
+++			 50  50   0	/* 46-48 */
+++			 30   0   0>;	/* 48-55 */
+++		google,fv-uv-resolution = <10000>;
+++		google,fv-uv-margin-dpct = <1025>;
+++		google,cv-range-accuracy = <20000>;
+++		google,cv-otv-margin = <25000>;
+++		google,cv-debounce-cnt = <3>;
+++		google,cv-tier-ov-cnt = <10>;
+++		google,cv-tier-switch-cnt = <3>;
+++		google,aafv-ref-cycles = <200 250 300 350 400 450 500 550 600
+++					  650 700 750 800 850 900 950>;
+++		google,aafv-ref-offset = <0 10 10 20 20 30 30 40 40
+++					  50 50 60 60 70 80 90>;
+++	};
++ };
++ 
++ &acpm_ipc {
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++index 05afc6de3..67fa08f8e 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++@@ -861,11 +861,10 @@ VDO_DFP(DFP_VDO_VER1_1,
++ 					VDO_CERT(0x0)
++ 					VDO_PRODUCT(0x4ee1, 0x0)>;
++ 			/*
++-			 * Until bootloader is updated to set those two when
++-			 * console is enabled, we disable PD here.
+++			 * Lokal (Laden wie Android): USB-PD an. Upstream schaltet es
+++			 * ab, weil der Bootloader bei eingeschalteter serieller
+++			 * Konsole SBU/CC selbst braucht; die Konsole nutzen wir nicht.
++ 			 */
++-			pd-disable;
++-			typec-power-opmode = "default";
++ 
++ 			ports {
++ 				#address-cells = <1>;
++@@ -1318,6 +1317,8 @@ &usbdrd31_dwc3 {
++ 	usb-role-switch;
++ 	role-switch-default-mode = "peripheral";
++ 	maximum-speed = "super-speed-plus";
+++	/* vom Rechner freigegebener Strom an maxim_bc12.c (wie Android) */
+++	usb-psy-name = "usb";
++ 
++ 	status = "okay";
++ 
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 6e3ba0d63d..5dc2b2feee 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=303
++pkgrel=304
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -223,6 +223,9 @@ source="
+ 	0185-aoc-alsa-aufnahmepegel-nach-start.patch
+ 	0186-aoc-alsa-aufnahme-ohne-mmap.patch
+ 	0187-dts-oriole-cs35l41-subsystem-id.patch
++	0188-tcpci-maxim-bc12-stromgrenze.patch
++	0189-max77759-charger-laden-wie-android.patch
++	0190-dts-oriole-ladetabelle-usb-pd.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -272,7 +275,7 @@ package() {
+ 
+ sha512sums="
+ 10dde8872a1d917254bd713ac3aba7fd288cb4d6ae0c2475b7eb33a055826e67dbe9939e0c38822118d6a62a1761e2b40fcf13a83afd25bde1a58ffd3c772320  linux-postmarketos-gs101-e8f42849a581ea8e915ad0f10c25951e696dc6b5.tar.gz
+-7d7f2f0e07ea218ded8f10d13e3c4e883730979dea60c4c59e4c3ea1f0eb66a4d688ea66f36f54a8cbff04178ae4f0ae04e9c027802e273be3c2c890892079ea  config-postmarketos-gs101.aarch64
++f51732f27bae2911631ec34ca2e3d1c74f0ae682b1936543383cd7a317338e48e56950be7607f957e5b63c40bcd5a56c7be6aa64b903556aa0ed1c8d86832ca9  config-postmarketos-gs101.aarch64
+ 638480308b5bd515a216218b6d034ad4fc834a645e8ca0c834cde6364315a0c0dd594092e71b13b799d4cfd754d9ff4ae80fce548d7d48e1a9108140f4b6298d  0001-drm-panfrost-add-Mali-G78.patch
+ 6b5aad02af7f041d992708f2d87f1b77f0bd36302f9f2bafc3ab9140ab8905fc1454f932d521a25decf3c15ef3912712a25a4af8f6ca56b967fb46e85668a9d8  0002-drm-sysfb-cache-sync.patch
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+@@ -458,6 +461,9 @@ e5e11bd77289829fc9f5d19e84bf51265a96682a5de91dca8fac391ab52993f2cb38a038289465ed
+ 9c1c510c1b64f5f0b246e3421854aea5cbcf5be02e18b167ba2730f7dd3a4d0e0555996fc432d12a7e7b7f3563d91c35ac3851db1ea01687ba722dec26fdc57d  0185-aoc-alsa-aufnahmepegel-nach-start.patch
+ eeef03e2fc113434ed41787f0be2f54b0542abe7652f11249a21b0ca8f041b84b5df109515da710f81c20cbdea1441866a4f9751d6f47bcf46177a5c582ae15c  0186-aoc-alsa-aufnahme-ohne-mmap.patch
+ ad67c8040cf7a38731c28ec8cb3d1fe9eb2477c067332d9f06762f120c3cf298e6bddbfd45bf35675657703a4a1a0791f6dd9fd0bb8dfd62834169125509d80a  0187-dts-oriole-cs35l41-subsystem-id.patch
++4dc2489ae5b9dc7acbd21317619ed71d9906717530be4b20c88199be8a771d54c0dec1e13d2d4d82eb454152aea34b9dcd987735f6eceb404de4abaaf94a3942  0188-tcpci-maxim-bc12-stromgrenze.patch
++160200dc9f6dd3c3af5ab8dd18e356193eaffbceef43fef4d45bc97bbcf9ef4f7aa9cbbb5c778acd25d0ac909e8062847ca763897b7b0bfe8839f2de79983206  0189-max77759-charger-laden-wie-android.patch
++119ea1924df82f8447e739543e141ad5bed57eb1894fd6553aa271e32bbb7c2f5e45eac7760df1370145e9378468ea858b062c364c61614f2532690da65bfb1c  0190-dts-oriole-ladetabelle-usb-pd.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64 b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+index 728b956928..7816b9565c 100644
+--- a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
++++ b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+@@ -5281,7 +5281,7 @@ CONFIG_USB_GADGET=y
+ # CONFIG_USB_GADGET_DEBUG is not set
+ # CONFIG_USB_GADGET_DEBUG_FILES is not set
+ # CONFIG_USB_GADGET_DEBUG_FS is not set
+-CONFIG_USB_GADGET_VBUS_DRAW=2
++CONFIG_USB_GADGET_VBUS_DRAW=500
+ CONFIG_USB_GADGET_STORAGE_NUM_BUFFERS=2
+ # CONFIG_U_SERIAL_CONSOLE is not set
+ 
+-- 
+2.56.1
+

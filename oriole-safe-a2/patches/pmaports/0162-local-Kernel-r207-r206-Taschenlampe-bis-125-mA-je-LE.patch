@@ -1,0 +1,87 @@
+From 22d2f95cfa4b839a0e3c2b9ba4c9f4206b4c0b1d Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 13 Nov 2026 00:00:00 +0000
+Subject: [PATCH 162/262] =?UTF-8?q?local:=20Kernel=20r207=20(=3D=20r206=20?=
+ =?UTF-8?q?+=20Taschenlampe=20bis=20125=20mA=20je=20LED=20wie=20Android)?=
+ =?UTF-8?q?=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0105-dts-oriole-taschenlampe-125ma.patch  | 31 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 ++-
+ 2 files changed, 34 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0105-dts-oriole-taschenlampe-125ma.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0105-dts-oriole-taschenlampe-125ma.patch b/device/testing/linux-postmarketos-gs101/0105-dts-oriole-taschenlampe-125ma.patch
+new file mode 100644
+index 0000000000..8f1a6ac6f2
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0105-dts-oriole-taschenlampe-125ma.patch
+@@ -0,0 +1,31 @@
++From 2fc2882ef6db45e39385da2f5231b89b934c2e0e Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Fri, 13 Nov 2026 08:29:48 +0100
++Subject: [PATCH] arm64: dts: gs101-oriole: Taschenlampe bis 125 mA je LED wie
++ Androids HAL (lokal)
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi | 5 ++++-
++ 1 file changed, 4 insertions(+), 1 deletion(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index ae4b7c85c..fdb6628a4 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -131,7 +131,10 @@ flash-led@63 {
++ 		led {
++ 			function = LED_FUNCTION_TORCH;
++ 			color = <LED_COLOR_ID_WHITE>;
++-			led-max-microamp = <180000>;
+++			/* Androids HAL (FlashDeviceSpec): Taschenlampe bis 125 mA je
+++			 * LED, Raster 1,954 mA + n × 2,8 mA → Code 44, 45 Stufen;
+++			 * Androids Vorgabe beim Einschalten: 57,5 mA (Stufe 21) */
+++			led-max-microamp = <125160>;
++ 		};
++ 	};
++ };
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 263d613ec6..e055f52c0c 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=206
++pkgrel=207
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -140,6 +140,7 @@ source="
+ 	0102-thermal-gs101-acpm-tmu.patch
+ 	0103-dts-gs101-thermal-einschaltschwelle.patch
+ 	0104-dts-gs101-gpu-848mhz.patch
++	0105-dts-oriole-taschenlampe-125ma.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -292,6 +293,7 @@ c730ab54d2d3dd1d40f3e51b2bf2388412f4054aa8b0756bfe1f5060892be54ca1543913d696de84
+ 9794a34a1eb1df77395191828d23dc278e06439b04f9cf3fb0879d4d8543f7acb4310a092a0c8d2f89889a766bbce590ab9095fa2e5e0fa6f47836a15c3f7f7b  0102-thermal-gs101-acpm-tmu.patch
+ ada281ca8263280870ee86947e8cac3f990a917ac5a515242a43085e9c14a9fb7b453855822d5c255371f9d8ee7392a0be8aa21e9b15252f7a16bf71c863d7be  0103-dts-gs101-thermal-einschaltschwelle.patch
+ cc758f1f957c29e8633ca9665c3041bdb7b91bcf9bc8ad4fd2e17798f134c68db52c72c91de36f819966199a55053f3aa640e3f13718ffbf01a0b61a77107b66  0104-dts-gs101-gpu-848mhz.patch
++5e2068ee81476a711a58936b58f9891c8635350c343e3ab6243e70b650b7482339084bc8626cc980bf74b868994ccdda2ba06982f7610c63248a64661299df2c  0105-dts-oriole-taschenlampe-125ma.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

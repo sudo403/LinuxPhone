@@ -1,0 +1,22 @@
+return 77 2>/dev/null || exit 77  # quarantined template
+# Fingerprint unlock of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-fingerprint
+pkgname=oriole-fingerprint
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Google Pixel 6: fingerprint unlock via Android's Goodix service and Trusty app behind fprintd"
+url="https://github.com/Rocho-EL-Locho/oriole-fingerprint"
+arch="noarch"
+license="GPL-3.0-or-later AND GPL-2.0-only"
+depends="python3 py3-gobject3 py3-evdev fprintd fprintd-pam setpriv gtk4.0 gtk4-layer-shell breeze-icons"
+# kscreenlocker: own /etc/pam.d/kde-fingerprint; plasma-mobile: modified lockscreen BottomIconIndicator.qml
+replaces="finger-google-oriole kscreenlocker plasma-mobile"
+source="$pkgname-$pkgver.tar.gz::https://github.com/Rocho-EL-Locho/oriole-fingerprint/archive/refs/tags/v$pkgver.tar.gz"
+options="!check"	# tests run in the repository ("make check")
+
+package() {
+	make install DESTDIR="$pkgdir" PREFIX=/usr
+}
+
+sha512sums="
+31cf3fde658141cf9995ea4a21ffde30a84390187f6c64268d3f88239a7459b869ecdbababd36d46e73e4ef3701067292b4481b10979b5732839bd6e5271801e  oriole-fingerprint-1.0.0.tar.gz
+"

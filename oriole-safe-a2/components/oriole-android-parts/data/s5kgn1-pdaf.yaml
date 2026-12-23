@@ -1,0 +1,18 @@
+      # Phase detection with libgoog_pdaf2_core.so of the HAL (PDAF service, K.6e).
+      # DCC maps of this module (LC898128 flash, layout A at 0x7C4/0x824,
+      # u16/s16 big-endian / 4), infinity/macro physical = AF calibration.
+      pdaf:
+        socket: /run/pdaf.sock
+        infinity: {infinity}
+        macro: {macro}
+        sensorPd: [ 2032, 768 ]
+        dccSize: [ 8, 6 ]
+        dccSlope: [ {dcc_slope} ]
+        dccOffset: [ {dcc_offset} ]
+        grid: 4
+        window: [ 0.3125, 0.3333, 0.6875, 0.6667 ]
+        minConfidence: 0.8
+        minTiles: 4
+        inFocus: 80
+        refocus: 200
+        maxJumps: 3

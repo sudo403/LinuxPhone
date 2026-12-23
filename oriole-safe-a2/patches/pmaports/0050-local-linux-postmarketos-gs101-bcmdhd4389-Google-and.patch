@@ -1,0 +1,435 @@
+From 6905917e53b0083feb4246b660a006f0cb1646fb Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 14 Oct 2026 00:00:00 +0000
+Subject: [PATCH 050/262] local: linux-postmarketos-gs101: bcmdhd4389 (Google
+ android17-6.18-gs101) als externes Modul (C.2), pkgrel 47
+
+---
+ .../testing/linux-postmarketos-gs101/APKBUILD |  21 +-
+ .../bcmdhd-oriole.diff                        | 334 ++++++++++++++++++
+ .../bcmdhd4389-3c27c64d.tar.gz                | Bin 0 -> 2751922 bytes
+ 3 files changed, 354 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
+ create mode 100644 device/testing/linux-postmarketos-gs101/bcmdhd4389-3c27c64d.tar.gz
+
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index e578d266cc..db9211f1c7 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=46
++pkgrel=47
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -22,6 +22,7 @@ makedepends="
+ 	lz4
+ 	openssl-dev
+ 	pahole
++	patch
+ 	perl
+ 	python3
+ 	zstd
+@@ -30,6 +31,10 @@ makedepends="
+ # Source
+ _commit="e8f42849a581ea8e915ad0f10c25951e696dc6b5"
+ _config="config-$_flavor.$arch"
++# Googles bcmdhd für den BCM4389 (WLAN, Phase C.2): Zweig android17-6.18-gs101,
++# lokal per git archive verpackt (googlesource-Archive sind nicht bytegleich)
++_bcmdhd_commit="3c27c64da28d46fdf0298e0956381cf6fac5d83d"
++_bcmdhd_short="3c27c64d"
+ source="
+ 	$pkgname-$_commit.tar.gz::https://gitlab.postmarketos.org/soc/tensor-exynos/linux/-/archive/$_commit/linux-$_commit.tar.gz
+ 	$_config
+@@ -44,19 +49,28 @@ source="
+ 	0009-pmdomain-gs101.patch
+ 	0010-clk-gs101-cmu-dpu-pm.patch
+ 	0011-pci-gs101.patch
++	bcmdhd4389-$_bcmdhd_short.tar.gz
++	bcmdhd-oriole.diff
+ "
+ builddir="$srcdir/linux-$_commit"
++_bcmdhd_dir="$srcdir/bcm4389-$_bcmdhd_short"
+ _outdir=".output"
+ 
+ prepare() {
+ 	default_prepare
+ 	cp "$srcdir/config-$_flavor.$CARCH" .config
++	# .diff statt .patch: default_prepare wendet es nicht auf den Kernel an
++	patch -d "$_bcmdhd_dir" -p1 < "$srcdir"/bcmdhd-oriole.diff
+ }
+ 
+ build() {
+ 	unset LDFLAGS
+ 	make all Image.lz4 ARCH="$_carch" LLVM=1 \
+ 		KBUILD_BUILD_VERSION="$((pkgrel + 1 ))-postmarketOS"
++
++	# BCMDHD_ROOT ausdrücklich: Kbuild leitet es sonst aus $(src) ab (7.x: nicht das Quellverzeichnis)
++	make -C "$builddir" ARCH="$_carch" LLVM=1 \
++		M="$_bcmdhd_dir" BCMDHD_ROOT="$_bcmdhd_dir" modules
+ }
+ 
+ package() {
+@@ -73,6 +87,9 @@ package() {
+ 		INSTALL_MOD_PATH="$pkgdir"/usr \
+ 		INSTALL_MOD_STRIP=1 \
+ 		INSTALL_DTBS_PATH="$pkgdir"/boot/dtbs
++	make -C "$builddir" ARCH="$_carch" LLVM=1 \
++		M="$_bcmdhd_dir" BCMDHD_ROOT="$_bcmdhd_dir" \
++		INSTALL_MOD_PATH="$pkgdir"/usr INSTALL_MOD_STRIP=1 modules_install
+ 	rm -f "$pkgdir"/usr/lib/modules/*/build "$pkgdir"/usr/lib/modules/*/source
+ 
+ 	install -Dm644 "$builddir"/include/config/kernel.release \
+@@ -93,4 +110,6 @@ dcc258e73f583d58eb1c3b7ddd7d7884059430129d2ad29cff29c0d0aa51a6083f02948e8cfdbafa
+ 786b4c1a9bc891d2e28b83a9f65d79385d155f41cb5c74965b49ef3ba3f03dc6a2ae8cdfd3450f0d992886663b6d6e550e41c66963bcbf60497be0a6b16cade2  0009-pmdomain-gs101.patch
+ d280ed6dd2981af20ebedd05a9de6f50e8803e69b96a129315b600786ee6e1c32149ad60b974830fc2d7095dcc1352b70867c5e72068a3202b0b140cbaf66b39  0010-clk-gs101-cmu-dpu-pm.patch
+ f76b61755699a8285db8c8fdca4d5b9a72e2cba1ebbd72cdbd3e370456fc38e5f4c73cb1dc212d440b06f0f7250d685338091e293f44ac78445f2583a89f7aaf  0011-pci-gs101.patch
++2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
++fa4cce214ad90f0ecf93618f04c198fe7491beb5bb5e3fa3c2e89220a02451239e7f04e314485708db55cae534d46f516f1171cd5b4b7a436c6a9ff9f765a0e6  bcmdhd-oriole.diff
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff b/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
+new file mode 100644
+index 0000000000..c7903e789a
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
+@@ -0,0 +1,334 @@
++diff --git a/Kbuild b/Kbuild
++index 59d72d3..2fb7e82 100644
++--- a/Kbuild
+++++ b/Kbuild
++@@ -33,6 +33,13 @@ else
++  $(warning : ** out-of-tree Kbuild BCMDHD_ROOT=$(BCMDHD_ROOT)**)
++ endif
++ 
+++# Pixel 6 / postmarketOS (Phase C.2): Google-Pfad ohne Google-Kernel
+++CONFIG_SOC_GOOGLE := y
+++DHDCFLAGS += -DCONFIG_SOC_GOOGLE
+++DHDCFLAGS += -include $(BCMDHD_ROOT)/include/pmos_compat.h
+++# wie Googles Makefile (EXTRA_CFLAGS) für Out-of-tree-Bau
+++DHDCFLAGS += -Wno-missing-prototypes
+++
++ # For pixel build, unset SOC related configs which are defined in DHD
++ ifneq ($(CONFIG_SOC_GOOGLE),)
++   # Find configs in DHD code with prefix "CONFIG_ARCH_"
++@@ -65,16 +72,11 @@ else
++  CONFIG_BCMDHD_CLM_PATH="\"/vendor/etc/wifi/bcmdhd_clm.blob\""
++  CONFIG_BCMDHD_MAP_PATH="\"/vendor/etc/wifi/fw_bcmbcmd.map\""
++ endif
++-CONFIG_BROADCOM_WIFI_RESERVED_MEM=y
++-CONFIG_DHD_USE_STATIC_BUF=y
++ CONFIG_DHD_USE_SCHED_SCAN=y
++ CONFIG_DHD_SET_RANDOM_MAC_VAL=0x001A11
++ CONFIG_WLAN_REGION_CODE=100
++ CONFIG_WLAIBSS=y
++ CONFIG_WL_RELMCAST=y
++-CONFIG_BCMDHD_PREALLOC_MEMDUMP=y
++-CONFIG_BCMDHD_OOB_HOST_WAKE=y
++-CONFIG_BCMDHD_GET_OOB_STATE=y
++ 
++ DHDCFLAGS += -DCONFIG_BCMDHD=$(CONFIG_BCMDHD)
++ DHDCFLAGS += -DCONFIG_BCMDHD_PCIE=$(CONFIG_BCMDHD_PCIE)
++@@ -85,21 +87,16 @@ DHDCFLAGS += -DCONFIG_BCMDHD_FW_PATH=$(CONFIG_BCMDHD_FW_PATH)
++ DHDCFLAGS += -DCONFIG_BCMDHD_NVRAM_PATH=$(CONFIG_BCMDHD_NVRAM_PATH)
++ DHDCFLAGS += -DCONFIG_BCMDHD_CLM_PATH=$(CONFIG_BCMDHD_CLM_PATH)
++ DHDCFLAGS += -DCONFIG_BCMDHD_MAP_PATH=$(CONFIG_BCMDHD_MAP_PATH)
++-DHDCFLAGS += -DCONFIG_BROADCOM_WIFI_RESERVED_MEM=$(CONFIG_BROADCOM_WIFI_RESERVED_MEM)
++-DHDCFLAGS += -DCONFIG_DHD_USE_STATIC_BUF=$(CONFIG_DHD_USE_STATIC_BUF)
++ DHDCFLAGS += -DCONFIG_DHD_USE_SCHED_SCAN=$(CONFIG_DHD_USE_SCHED_SCAN)
++ DHDCFLAGS += -DCONFIG_DHD_SET_RANDOM_MAC_VAL=$(CONFIG_DHD_SET_RANDOM_MAC_VAL)
++ DHDCFLAGS += -DCONFIG_WLAN_REGION_CODE=$(CONFIG_WLAN_REGION_CODE)
++ DHDCFLAGS += -DCONFIG_WLAIBSS=$(CONFIG_WLAIBSS)
++ DHDCFLAGS += -DCONFIG_WL_RELMCAST=$(CONFIG_WL_RELMCAST)
++ DHDCFLAGS += -DCONFIG_DHD_SET_RANDOM_MAC_VAL=$(CONFIG_DHD_SET_RANDOM_MAC_VAL)
++-DHDCFLAGS += -DCONFIG_BCMDHD_PREALLOC_MEMDUMP=$(CONFIG_BCMDHD_PREALLOC_MEMDUMP)
++-DHDCFLAGS += -DCONFIG_BCMDHD_OOB_HOST_WAKE=$(CONFIG_BCMDHD_OOB_HOST_WAKE)
++-DHDCFLAGS += -DCONFIG_BCMDHD_GET_OOB_STATE=$(CONFIG_BCMDHD_GET_OOB_STATE)
++ endif
++ 
++ DHDCFLAGS += -DBCMUTILS_ERR_CODES -DUSE_NEW_RSPEC_DEFS
++-DHDCFLAGS += -Wall -Werror -Wstrict-prototypes -Wno-parentheses-equality -Dlinux -DLINUX -DBCMDRIVER \
+++DHDCFLAGS += -Wall -Wstrict-prototypes -Wno-parentheses-equality -Dlinux -DLINUX -DBCMDRIVER \
++ 	-DBCMDONGLEHOST -DBCMDMA32 -DBCMFILEIMAGE \
++ 	-DDHDTHREAD -DSHOW_EVENTS -DWLP2P \
++ 	-DWIFI_ACT_FRAME -DARP_OFFLOAD_SUPPORT \
++@@ -112,7 +109,7 @@ DHDCFLAGS += -Wall -Werror -Wstrict-prototypes -Wno-parentheses-equality -Dlinux
++ 	-DWL_P2P_USE_RANDMAC
++ 
++ DHDCFLAGS += -DOEM_ANDROID
++-DHDCFLAGS += -DDHD_COREDUMP
+++# Pixel 6/pmOS (C.2): kein DHD_COREDUMP (sscoredump fehlt)
++ 
++ #################
++ # Common feature
++@@ -226,7 +223,7 @@ ifneq ($(CONFIG_BCMDHD_PCIE),)
++ # Use spin_lock_bh locks
++ 	DHDCFLAGS += -DDHD_USE_SPIN_LOCK_BH
++ # Enable SSSR Dump
++-	DHDCFLAGS += -DDHD_SSSR_DUMP
+++	# Pixel 6/pmOS (C.2): kein DHD_SSSR_DUMP
++ # Enable FIS Dump
++ #	DHDCFLAGS += -DDHD_FIS_DUMP
++ # Enable System Debug Trace Controller, Embedded Trace Buffer
++@@ -257,7 +254,7 @@ ifneq ($(CONFIG_SOC_GOOGLE),)
++ 	DHDCFLAGS += -DCLEAN_IRQ_AFFINITY_HINT
++ 	DHDCFLAGS += -DIRQ_AFFINITY_BIG_CORE=4
++ 	DHDCFLAGS += -DIRQ_AFFINITY_SMALL_CORE=4
++-	DHDCFLAGS += -DWAKEUP_KSOFTIRQD_POST_NAPI_SCHEDULE
+++	# Pixel 6/pmOS (C.2): raise_softirq nicht exportiert
++ 	# Tx/Rx tasklet bounds
++ 	DHDCFLAGS += -DDHD_TX_CPL_BOUND=64
++ 	DHDCFLAGS += -DDHD_TX_POST_BOUND=128
++@@ -566,7 +563,7 @@ ifeq ($(CONFIG_SOC_GS201),)
++ 	DHDCFLAGS += -DDHD_ALLOC_COHERENT_MEM_FROM_ATOMIC_POOL
++ endif
++ # Runtime PM feature
++-	DHDCFLAGS += -DDHD_PCIE_RUNTIMEPM -DMAX_IDLE_COUNT=5
+++	# Pixel 6/pmOS (C.2): kein DHD_PCIE_RUNTIMEPM
++ 
++ #AXI error logging
++ DHDCFLAGS += -DDNGL_AXI_ERROR_LOGGING
++@@ -930,7 +927,7 @@ ifneq ($(CONFIG_SOC_GOOGLE),)
++ 	DHDCFLAGS += -DDHD_MODULE_INIT_FORCE_SUCCESS
++ 	DHDCFLAGS += -DSUPPORT_MULTIPLE_NVRAM -DSUPPORT_MULTIPLE_CLMBLOB
++ 	DHDCFLAGS += -DDHD_LB_TXP_DEFAULT_ENAB
++-	DHDCFLAGS += -DDHD_SSSR_COREDUMP
+++	# Pixel 6/pmOS (C.2): kein DHD_SSSR_COREDUMP
++ 	DHDCFLAGS += -DDHD_REDUCE_PM_LOG
++ 	# LB RXP Flow control to avoid OOM
++ 	DHDCFLAGS += -DLB_RXP_STOP_THR=500 -DLB_RXP_STRT_THR=499
++diff --git a/dhd_custom_google.c b/dhd_custom_google.c
++index c10f23e..c342bcd 100644
++--- a/dhd_custom_google.c
+++++ b/dhd_custom_google.c
++@@ -533,8 +533,9 @@ dhd_wifi_init_gpio(void)
++ 
++ 	wlan_reg_on = of_get_named_gpio(root_node, WIFI_WL_REG_ON_PROPNAME, 0);
++ 	if (!gpio_is_valid(wlan_reg_on)) {
++-		DHD_ERROR(("Invalid gpio pin : %d\n", wlan_reg_on));
++-		return -ENODEV;
+++		/* Pixel 6/pmOS (C.2): WLAN_EN gehört pcie-gs101 (pm_resume/pm_suspend) */
+++		DHD_ERROR(("%s: kein wl_reg_on, Strom über pcie-gs101\n", __FUNCTION__));
+++		return 0;
++ 	}
++ 
++ 	/* ========== WLAN_PWR_EN ============ */
++@@ -602,6 +603,13 @@ dhd_wlan_power(int onoff)
++ 	DHD_INFO(("------------------------------------------------\n"));
++ 	DHD_INFO(("%s Enter: power %s\n", __func__, onoff ? "on" : "off"));
++ 
+++	if (!gpio_is_valid(wlan_reg_on)) {
+++		/* Pixel 6/pmOS (C.2): an kommt mit pm_resume (carddetect/plat_pcie_resume) */
+++		if (!onoff)
+++			exynos_pcie_pm_suspend(pcie_ch_num);
+++		return 0;
+++	}
+++
++ 	if (onoff) {
++ 		if (gpio_direction_output(wlan_reg_on, 1)) {
++ 			DHD_ERROR(("%s: WL_REG_ON is failed to pull up\n", __FUNCTION__));
++diff --git a/dhd_linux.c b/dhd_linux.c
++index cfe031a..a758a9d 100644
++--- a/dhd_linux.c
+++++ b/dhd_linux.c
++@@ -10144,8 +10144,9 @@ dhd_bus_start(dhd_pub_t *dhdp)
++ 
++ #if defined(BCMPCIE_OOB_HOST_WAKE)
++ 	dhd_bus_oob_intr_set(dhdp, TRUE);
++-#else
+++#elif defined(BCMSDIO)
++ 	/* Enable oob at firmware */
+++	/* Pixel 6/pmOS (C.2): nur SDIO – PCIe ohne Wake-Pin hat kein dhd_enable_oob_intr */
++ 	dhd_enable_oob_intr(dhd->pub.bus, TRUE);
++ #endif /* BCMPCIE_OOB_HOST_WAKE */
++ #ifdef PCIE_FULL_DONGLE
++diff --git a/dhd_log_dump.c b/dhd_log_dump.c
++index f2c6e8e..c278ed3 100644
++--- a/dhd_log_dump.c
+++++ b/dhd_log_dump.c
++@@ -208,7 +208,8 @@ dhd_log_flush(dhd_pub_t *dhdp, log_dump_type_t *type)
++ 
++ 	dhd_info = (dhd_info_t *)dhdp->info;
++ 	/* in case of trap get preserve logs from ETD */
++-#if defined(BCMPCIE) && defined(EWP_ETD_PRSRV_LOGS)
+++/* Pixel 6/pmOS (C.2): Definition steht in dhd_pcie.c innerhalb von DHD_SSSR_DUMP */
+++#if defined(BCMPCIE) && defined(EWP_ETD_PRSRV_LOGS) && defined(DHD_SSSR_DUMP)
++ 	if (dhdp->dongle_trap_occured &&
++ 			dhdp->extended_trap_data) {
++ 		dhdpcie_get_etd_preserve_logs(dhdp, (uint8 *)dhdp->extended_trap_data,
++diff --git a/include/pmos_compat.h b/include/pmos_compat.h
++new file mode 100644
++index 0000000..80bf274
++--- /dev/null
+++++ b/include/pmos_compat.h
++@@ -0,0 +1,35 @@
+++/* SPDX-License-Identifier: GPL-2.0 */
+++/*
+++ * Pixel 6 / postmarketOS (Phase C.2): Anpassungen von bcmdhd (Stand Linux
+++ * 6.18) an Linux 7.3. Per „-include“ (Kbuild) in jeder Übersetzungseinheit.
+++ * Lokal, nicht für upstream.
+++ */
+++#ifndef _PMOS_COMPAT_H_
+++#define _PMOS_COMPAT_H_
+++
+++#include <linux/preempt.h>
+++#include <linux/string.h>
+++#include <linux/types.h>
+++
+++/*
+++ * strncpy() ist in 7.x entfernt. Gleiche Semantik wie früher: höchstens n
+++ * Zeichen, Rest mit 0 auffüllen, kein garantierter Abschluss.
+++ */
+++static inline char *pmos_strncpy(char *dst, const char *src, size_t n)
+++{
+++	size_t i;
+++
+++	for (i = 0; i < n && src[i]; i++)
+++		dst[i] = src[i];
+++	for (; i < n; i++)
+++		dst[i] = '\0';
+++	return dst;
+++}
+++#define strncpy(d, s, n) pmos_strncpy((d), (s), (n))
+++
+++/* in_irq() ist entfernt, Nachfolger in_hardirq() */
+++#ifndef in_irq
+++#define in_irq() in_hardirq()
+++#endif
+++
+++#endif /* _PMOS_COMPAT_H_ */
++diff --git a/wl_cfg80211.c b/wl_cfg80211.c
++index f8971bc..497b794 100644
++--- a/wl_cfg80211.c
+++++ b/wl_cfg80211.c
++@@ -10550,7 +10550,9 @@ wl_cfg80211_mgmt_tx(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
++ 	struct net_device *dev = NULL;
++ 	s32 err = BCME_OK;
++ 	s32 bssidx = 0;
+++#if (LINUX_VERSION_CODE < KERNEL_VERSION(7, 0, 0))
++ 	u32 id;
+++#endif
++ 	bool ack = false;
++ 	s8 eabuf[ETHER_ADDR_STR_LEN];
++ 
++@@ -10598,11 +10600,15 @@ wl_cfg80211_mgmt_tx(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
++ 			return -EFAULT;
++ 		}
++ 	}
+++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0))
+++	/* Pixel 6/pmOS (C.2): ab 7.x vergibt cfg80211 das Cookie (*cookie bleibt) */
+++#else
++ 	*cookie = 0;
++ 	id = cfg->send_action_id++;
++ 	if (id == 0)
++ 		id = cfg->send_action_id++;
++ 	*cookie = id;
+++#endif
++ 	mgmt = (const struct ieee80211_mgmt *)buf;
++ 	if (ieee80211_is_mgmt(mgmt->frame_control)) {
++ 		if (ieee80211_is_probe_resp(mgmt->frame_control)) {
++@@ -10742,6 +10748,16 @@ exit:
++ 	return err;
++ }
++ 
+++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0))
+++/* Pixel 6/pmOS (C.2): 7.x übergibt das Cookie als Wert */
+++static s32
+++wl_cfg80211_mgmt_tx_v7(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
+++	struct cfg80211_mgmt_tx_params *params, u64 cookie)
+++{
+++	return wl_cfg80211_mgmt_tx(wiphy, cfgdev, params, &cookie);
+++}
+++#endif
+++
++ #if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0))
++ static void
++ wl_cfg80211_mgmt_frame_register(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
++@@ -11439,9 +11455,17 @@ static struct cfg80211_ops wl_cfg80211_ops = {
++ 	.set_pmksa = wl_cfg80211_set_pmksa,
++ 	.del_pmksa = wl_cfg80211_del_pmksa,
++ 	.flush_pmksa = wl_cfg80211_flush_pmksa,
+++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0))
+++	.remain_on_channel = wl_cfgscan_remain_on_channel_v7,
+++#else
++ 	.remain_on_channel = wl_cfgscan_remain_on_channel,
+++#endif
++ 	.cancel_remain_on_channel = wl_cfgscan_cancel_remain_on_channel,
+++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0))
+++	.mgmt_tx = wl_cfg80211_mgmt_tx_v7,
+++#else
++ 	.mgmt_tx = wl_cfg80211_mgmt_tx,
+++#endif
++ #if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0))
++ 	.mgmt_frame_register = wl_cfg80211_mgmt_frame_register,
++ #endif /* LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0) */
++diff --git a/wl_cfgscan.c b/wl_cfgscan.c
++index 7270715..a7976f7 100644
++--- a/wl_cfgscan.c
+++++ b/wl_cfgscan.c
++@@ -5384,7 +5384,9 @@ wl_cfgscan_remain_on_channel(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
++ #endif /* WL_CFG80211_P2P_DEV_IF */
++ {
++ 	s32 target_channel;
+++#if (LINUX_VERSION_CODE < KERNEL_VERSION(7, 0, 0))
++ 	u32 id;
+++#endif
++ 	s32 err = BCME_OK;
++ 	struct net_device *ndev = NULL;
++ 	struct bcm_cfg80211 *cfg = wiphy_priv(wiphy);
++@@ -5507,11 +5509,16 @@ exit:
++ 		WL_DBG(("Success\n"));
++ 		(void)memcpy_s(&cfg->remain_on_chan, sizeof(struct ieee80211_channel),
++ 			channel, sizeof(struct ieee80211_channel));
+++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0))
+++		/* Pixel 6/pmOS (C.2): ab 7.x vergibt cfg80211 das Cookie */
+++		cfg->last_roc_id = *cookie;
+++#else
++ 		id = ++cfg->last_roc_id;
++ 		if (id == 0) {
++ 			id = ++cfg->last_roc_id;
++ 		}
++ 		*cookie = id;
+++#endif
++ 
++ 		/* Notify userspace that listen has started */
++ 		CFG80211_READY_ON_CHANNEL(cfgdev, *cookie, channel, channel_type, duration, flags);
++@@ -5524,6 +5531,17 @@ exit:
++ 	return err;
++ }
++ 
+++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0)) && defined(WL_CFG80211_P2P_DEV_IF)
+++/* Pixel 6/pmOS (C.2): 7.x übergibt das Cookie als Wert */
+++s32
+++wl_cfgscan_remain_on_channel_v7(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
+++	struct ieee80211_channel *channel, unsigned int duration, u64 cookie,
+++	const u8 *rx_addr)
+++{
+++	return wl_cfgscan_remain_on_channel(wiphy, cfgdev, channel, duration, &cookie, rx_addr);
+++}
+++#endif
+++
++ s32
++ wl_cfgscan_cancel_remain_on_channel(struct wiphy *wiphy,
++ 	bcm_struct_cfgdev *cfgdev, u64 cookie)
++diff --git a/wl_cfgscan.h b/wl_cfgscan.h
++index 3a5aef2..2b1226f 100644
++--- a/wl_cfgscan.h
+++++ b/wl_cfgscan.h
++@@ -151,6 +151,12 @@ extern s32 wl_cfgscan_cancel_listen_on_channel(struct bcm_cfg80211 *cfg, bool no
++ extern s32 wl_cfgscan_remain_on_channel(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
++ 	struct ieee80211_channel *channel, unsigned int duration, u64 *cookie,
++ 	const u8 *rx_addr);
+++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0))
+++/* Pixel 6/pmOS (C.2): Hülle mit 7.x-Signatur (Cookie als Wert) */
+++extern s32 wl_cfgscan_remain_on_channel_v7(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
+++	struct ieee80211_channel *channel, unsigned int duration, u64 cookie,
+++	const u8 *rx_addr);
+++#endif
++ #else
++ extern s32 wl_cfgscan_remain_on_channel(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
++ 	struct ieee80211_channel *channel, enum nl80211_channel_type channel_type,
+-- 
+2.56.1
+

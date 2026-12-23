@@ -1,0 +1,115 @@
+From b1c4812b1782e994bd6a802d47e9621bd1fc7f62 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: libcamera r53 ohne die drei aus Googles Tuning
+ abgeleiteten Abstimmungen, die jetzt oriole-camera-android r1 installiert
+
+---
+ device/testing/oriole-camera-android/APKBUILD | 20 +++++++++++++++----
+ .../oriole-camera-android}/imx355.yaml        |  0
+ .../oriole-camera-android}/imx386.yaml        |  0
+ .../oriole-camera-android}/s5kgn1.yaml        |  0
+ temp/libcamera/APKBUILD                       | 10 +++-------
+ 5 files changed, 19 insertions(+), 11 deletions(-)
+ rename {temp/libcamera => device/testing/oriole-camera-android}/imx355.yaml (100%)
+ rename {temp/libcamera => device/testing/oriole-camera-android}/imx386.yaml (100%)
+ rename {temp/libcamera => device/testing/oriole-camera-android}/s5kgn1.yaml (100%)
+
+diff --git a/device/testing/oriole-camera-android/APKBUILD b/device/testing/oriole-camera-android/APKBUILD
+index eeb9077cec..506d5b73fa 100644
+--- a/device/testing/oriole-camera-android/APKBUILD
++++ b/device/testing/oriole-camera-android/APKBUILD
+@@ -1,25 +1,37 @@
+ # Local and private: Google's camera libraries for the Pixel 6 (gcam auto-exposure, PDAF core, HDRnet weights) from the
+ # stock image Android 17 CP3A.261005.002.A1, plus our services and GL stubs built with the Android NDK from
+-# https://github.com/Rocho-EL-Locho/oriole-camera. Do not publish. Assembled like scripts/export-gcam.sh in the main project.
++# https://github.com/Rocho-EL-Locho/oriole-camera, and the libcamera tuning files of the three cameras, derived from
++# Google's camera tuning (they were part of libcamera-ipa up to libcamera r52). Do not publish. Assembled like scripts/export-gcam.sh in the main project.
+ pkgname=oriole-camera-android
+ pkgver=1
+-pkgrel=0
++pkgrel=1
+ pkgdesc="Google Pixel 6: gcam AE and PDAF libraries with their services for oriole-camera (stock, private)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+ license="proprietary"
+ depends="oriole-gnss-android"
+-replaces="gcam-google-oriole"
++replaces="gcam-google-oriole libcamera-ipa"
+ provides="gcam-google-oriole=4-r0"
+ options="!check !strip !archcheck !tracedeps pmb:cross-native"
+-source="oriole-camera-android.tar.gz"
++source="oriole-camera-android.tar.gz
++	imx355.yaml
++	imx386.yaml
++	s5kgn1.yaml
++	"
+ 
+ package() {
+ 	local l="$pkgdir"/usr/lib/gcam-oriole
+ 	mkdir -p "$l"
+ 	tar -xzf "$srcdir"/oriole-camera-android.tar.gz -C "$l" --no-same-owner
++	local f
++	for f in imx355.yaml imx386.yaml s5kgn1.yaml; do
++		install -Dm644 "$srcdir"/$f "$pkgdir"/usr/share/libcamera/ipa/simple/$f
++	done
+ }
+ 
+ sha512sums="
+ bc5ec9bd7c1a7860c581e1b2c038e6ec90c47bedd701f83e32cff29568a3d2f6b0b34a366ba3a391a68960d6241b76369630a2724145df71f9f946af0faec36c  oriole-camera-android.tar.gz
++183a61fca9b8fbc7c009c89536b5d6bf8c118ce5596d1ef7e433a699c62ed1fac327f4548d2d7f5248ff342f33d61f0c52c83128839bd68c2992be55c4e28944  imx355.yaml
++51e26eb49c368b0b58085850c2f033b4c4eeb2286c259bdf517dbe12f2cd0527a239d93813cc9ad36884ebffcd265bbda82036175475d5e617827f5c28d6b4df  imx386.yaml
++fd7a623b9626d7d9af26d1fdd0fb8563d30b382223d957cc2ac6284b5fe98c34155bb7b0e510140dd606ef2dc4477b58fee57da447a76222110ad7c22893c50d  s5kgn1.yaml
+ "
+diff --git a/temp/libcamera/imx355.yaml b/device/testing/oriole-camera-android/imx355.yaml
+similarity index 100%
+rename from temp/libcamera/imx355.yaml
+rename to device/testing/oriole-camera-android/imx355.yaml
+diff --git a/temp/libcamera/imx386.yaml b/device/testing/oriole-camera-android/imx386.yaml
+similarity index 100%
+rename from temp/libcamera/imx386.yaml
+rename to device/testing/oriole-camera-android/imx386.yaml
+diff --git a/temp/libcamera/s5kgn1.yaml b/device/testing/oriole-camera-android/s5kgn1.yaml
+similarity index 100%
+rename from temp/libcamera/s5kgn1.yaml
+rename to device/testing/oriole-camera-android/s5kgn1.yaml
+diff --git a/temp/libcamera/APKBUILD b/temp/libcamera/APKBUILD
+index 628b9bc39e..daa1a134d0 100644
+--- a/temp/libcamera/APKBUILD
++++ b/temp/libcamera/APKBUILD
+@@ -4,7 +4,7 @@ maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=libcamera
+ _pkgver=0.7.2
+ pkgver=9999$_pkgver
+-pkgrel=52
++pkgrel=53
+ pkgdesc="Linux camera framework"
+ url="https://libcamera.org/"
+ arch="all"
+@@ -47,11 +47,10 @@ subpackages="
+ 	py3-$pkgname:py3
+ 	pipewire-spa-libcamera:_spa_libcamera
+ 	"
++# The tuning files of the Pixel 6 cameras (imx355, imx386, s5kgn1) are derived from Google's camera tuning and
++# are installed by the private package oriole-camera-android, so this package can be shared.
+ _tuning_files="
+ 	hi846.yaml
+-	imx355.yaml
+-	imx386.yaml
+-	s5kgn1.yaml
+ 	imx363.yaml
+ 	imx371.yaml
+ 	imx376.yaml
+@@ -208,9 +207,6 @@ fea61d912e12b3896885aab532ac27a707f80015ceb9be7f70a46410c43945567d3935659b3021a0
+ 4dc757e8d7538f5d7845f85ba2267943c849f4acec4af049127f2f690b0a97b6c81802277782d548b9143511b4b24732e61bcdd867d0fc10fe7196b8eb999533  pipewire-1.6.12.tar.gz
+ 22167a4eceb6d1b40b0b7c45fdf116c71684f5340de7f767535cb8e160ad9d2ae0f00cb3d461f73a344520a48a4641cf46226841d78bee06bfbfd2a91337f754  qcam.desktop
+ 2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+-183a61fca9b8fbc7c009c89536b5d6bf8c118ce5596d1ef7e433a699c62ed1fac327f4548d2d7f5248ff342f33d61f0c52c83128839bd68c2992be55c4e28944  imx355.yaml
+-51e26eb49c368b0b58085850c2f033b4c4eeb2286c259bdf517dbe12f2cd0527a239d93813cc9ad36884ebffcd265bbda82036175475d5e617827f5c28d6b4df  imx386.yaml
+-fd7a623b9626d7d9af26d1fdd0fb8563d30b382223d957cc2ac6284b5fe98c34155bb7b0e510140dd606ef2dc4477b58fee57da447a76222110ad7c22893c50d  s5kgn1.yaml
+ 285c6d0d712df341c0117c3762ddc139f53f44e6be36c3388d1a62696429175e2916f392163131e21f410c3676f02f5d125f375171f45f8d82ad278aa5076c62  imx363.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx371.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx376.yaml
+-- 
+2.56.1
+

@@ -1,0 +1,100 @@
+From fee8378762f3766e690077faea45827d0ca4eff1 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 14 Oct 2026 00:00:00 +0000
+Subject: [PATCH 045/262] local: linux-postmarketos-gs101: soc-ranges um das
+ PCIe-Fenster erweitern (C.1), pkgrel 31
+
+---
+ .../0008-dts-gs101-display.patch              | 23 ++++++++++++++-----
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 ++--
+ 2 files changed, 19 insertions(+), 8 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch b/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
+index 65108974a8..39b51722bd 100644
+--- a/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
++++ b/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
+@@ -131,10 +131,21 @@ index 92fb591b3..f7a671695 100644
+  	ts_reset: ts-reset {
+  		samsung,pins = "gpp26-0";
+ diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+-index 1ea03e2a6..df1b2261b 100644
++index 1ea03e2a6..7923f8930 100644
+ --- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+ +++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+-@@ -1747,6 +1747,56 @@ pinctrl_hsi2: pinctrl@14440000 {
++@@ -574,7 +574,9 @@ soc: soc@0 {
++ 		compatible = "simple-bus";
++ 		#address-cells = <1>;
++ 		#size-cells = <1>;
++-		ranges = <0x0 0x0 0x0 0x40000000>;
+++		/* zweiter Eintrag: Config-/MEM-Fenster von PCIe-Kanal 1 (Phase C.1, lokal) */
+++		ranges = <0x0 0x0 0x0 0x40000000>,
+++			 <0x60000000 0x0 0x60000000 0x1000000>;
++ 
++ 		efuse@10000000 {
++ 			compatible = "google,gs101-otp";
++@@ -1747,6 +1749,56 @@ pinctrl_hsi2: pinctrl@14440000 {
+  			interrupts = <GIC_SPI 503 IRQ_TYPE_LEVEL_HIGH 0>;
+  		};
+  
+@@ -191,7 +202,7 @@ index 1ea03e2a6..df1b2261b 100644
+  		ufs_0: ufs@14700000 {
+  			compatible = "google,gs101-ufs";
+  			reg = <0x14700000 0x200>,
+-@@ -1804,6 +1854,9 @@ sysreg_apm: syscon@17420000 {
++@@ -1804,6 +1856,9 @@ sysreg_apm: syscon@17420000 {
+  		pmu_system_controller: system-controller@17460000 {
+  			compatible = "google,gs101-pmu";
+  			reg = <0x17460000 0x10000>;
+@@ -201,7 +212,7 @@ index 1ea03e2a6..df1b2261b 100644
+  			google,pmu-intr-gen-syscon = <&pmu_intr_gen>;
+  
+  			poweroff: syscon-poweroff {
+-@@ -1830,6 +1883,142 @@ reboot-mode {
++@@ -1830,6 +1885,142 @@ reboot-mode {
+  				mode-shutdown-thermal = <0x51>;
+  				mode-shutdown-thermal-battery = <0x51>;
+  			};
+@@ -344,7 +355,7 @@ index 1ea03e2a6..df1b2261b 100644
+  		};
+  
+  		pmu_intr_gen: syscon@17470000 {
+-@@ -1890,6 +2079,52 @@ pinctrl_gsacore: pinctrl@17a80000 {
++@@ -1890,6 +2081,52 @@ pinctrl_gsacore: pinctrl@17a80000 {
+  			status = "disabled";
+  		};
+  
+@@ -397,7 +408,7 @@ index 1ea03e2a6..df1b2261b 100644
+  		cmu_dpu: clock-controller@1c000000 {
+  			compatible = "google,gs101-cmu-dpu";
+  			reg = <0x1c000000 0x10000>;
+-@@ -1899,12 +2134,109 @@ cmu_dpu: clock-controller@1c000000 {
++@@ -1899,12 +2136,109 @@ cmu_dpu: clock-controller@1c000000 {
+  				 <&cmu_top CLK_DOUT_CMU_DPU_BUS>;
+  			clock-names = "oscclk", "bus";
+  			samsung,sysreg = <&sysreg_dpu>;
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index a2ec175d38..332f0a8b4b 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=30
++pkgrel=31
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -89,7 +89,7 @@ sha512sums="
+ ae06db8a08157986870ec96dcbb72c4f60c96fd2dfbaf2b9ff8c9f4b0dcce2728773e0182b514a4ce95830afc282cdeed561192e71467ed567bebb1ed8ff46cc  0005-max17042-kapazitaet-oriole.patch
+ 4caecbd7410e739ead6ba409119709aa71b0de8afc26a7c5216c953f6f0d3e1600bd8189155f4755c789aa615262edf50fbe7c33addc6322e080fc9308742e8b  0006-drm-gs101-display.patch
+ dcc258e73f583d58eb1c3b7ddd7d7884059430129d2ad29cff29c0d0aa51a6083f02948e8cfdbafab07c81d21b75a0da2cb3ef77f84c6b08c6a82cd5fc5e7bb0  0007-drm-panel-samsung-s6e3fc3.patch
+-cb6482b110d2c06a9fcb8203208bdb6f2f3f8f261179c2a800c9a7aba42e33e68e08c400bfaee26fc20ef252cbf21902c27170405527aaeab7c4d21aaedeb989  0008-dts-gs101-display.patch
++3e81acdc1866a2409c6f0ddd185a1c227ad3847f5596c78aadf6ee9270bc1bdb6a068943c36306fc9272e2dfe6dcf2b4581ee7c96dc070844a0692f911f11fc6  0008-dts-gs101-display.patch
+ 786b4c1a9bc891d2e28b83a9f65d79385d155f41cb5c74965b49ef3ba3f03dc6a2ae8cdfd3450f0d992886663b6d6e550e41c66963bcbf60497be0a6b16cade2  0009-pmdomain-gs101.patch
+ d280ed6dd2981af20ebedd05a9de6f50e8803e69b96a129315b600786ee6e1c32149ad60b974830fc2d7095dcc1352b70867c5e72068a3202b0b140cbaf66b39  0010-clk-gs101-cmu-dpu-pm.patch
+ 9914504420627abe3875ce936be69473f37d60a60cb56bd96027d92c83d71c908e5f88a79bcc674b3dcbb280bd347159de1e47d002bb424fd30a5ca391c8815a  0011-pci-gs101.patch
+-- 
+2.56.1
+

@@ -1,0 +1,156 @@
+From a49e8647ee2addb53683836f202b40c4710bce77 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 17 Oct 2026 00:00:00 +0000
+Subject: [PATCH 080/262] =?UTF-8?q?local:=20device-google-oriole:=20WLAN?=
+ =?UTF-8?q?=20im=20Schlaf=20(Hook-Schalter=20WLAN=5FIM=5FSCHLAF,=20NM=20wa?=
+ =?UTF-8?q?ke-on-wlan),=20C2=20zur=C3=BCckstellen,=20udev=20bind=20(S.1b),?=
+ =?UTF-8?q?=20pkgrel=2015?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../90-oriole-wakeup.rules                    |  5 +--
+ .../device-google-oriole/90-oriole-wlan.conf  |  5 +++
+ device/testing/device-google-oriole/APKBUILD  | 12 ++++---
+ .../device-google-oriole/oriole-s2idle.conf   |  4 +++
+ .../device-google-oriole/oriole-s2idle.sleep  | 36 +++++++++++--------
+ 5 files changed, 42 insertions(+), 20 deletions(-)
+ create mode 100644 device/testing/device-google-oriole/oriole-s2idle.conf
+
+diff --git a/device/testing/device-google-oriole/90-oriole-wakeup.rules b/device/testing/device-google-oriole/90-oriole-wakeup.rules
+index 7271eee52a..96de8b1720 100644
+--- a/device/testing/device-google-oriole/90-oriole-wakeup.rules
++++ b/device/testing/device-google-oriole/90-oriole-wakeup.rules
+@@ -1,2 +1,3 @@
+-# Pixel 6 (S.1): Touch (fts) weckt nicht aus s2idle (sonst Aufwachen in der Tasche)
+-ACTION=="add|change", SUBSYSTEM=="spi", DRIVER=="fts", ATTR{power/wakeup}="disabled"
++# Pixel 6 (S.1): Touch (fts) weckt nicht aus s2idle (sonst Aufwachen in der Tasche);
++# auch bei bind, sonst setzt fts_probe nach unbind/bind die Weckquelle wieder (Review S.1)
++ACTION=="add|bind|change", SUBSYSTEM=="spi", DRIVER=="fts", ATTR{power/wakeup}="disabled"
+diff --git a/device/testing/device-google-oriole/90-oriole-wlan.conf b/device/testing/device-google-oriole/90-oriole-wlan.conf
+index da63677f9a..78c2254568 100644
+--- a/device/testing/device-google-oriole/90-oriole-wlan.conf
++++ b/device/testing/device-google-oriole/90-oriole-wlan.conf
+@@ -1,3 +1,8 @@
+ # bcmdhd legt Zusatz-Schnittstellen an, die NetworkManager nicht verwalten soll
+ [keyfile]
+ unmanaged-devices=interface-name:p2p-dev-*;interface-name:aware_nmi*;interface-name:wlan1
++
++# S.1b: Wake-on-WLAN „any“ (0x2) für alle WLAN-Verbindungen – NetworkManager lässt ein
++# Gerät mit WoWLAN beim Einschlafen verbunden; der Chip weckt über wl_host_wake (gpa7-0)
++[connection]
++wifi.wake-on-wlan=2
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 539cc1d3a3..0570791319 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=14
++pkgrel=15
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -27,6 +27,7 @@ source="
+ 	90-google-oriole-suspend.conf
+ 	90-oriole-wakeup.rules
+ 	oriole-s2idle.sleep
++	oriole-s2idle.conf
+ 	oriole-mark-boot-successful
+ 	oriole-mark-boot-successful.service
+ 	90-oriole-wlan.conf
+@@ -48,6 +49,8 @@ package() {
+ 		"$pkgdir"/usr/lib/udev/rules.d/90-oriole-wakeup.rules
+ 	install -Dm755 "$srcdir"/oriole-s2idle.sleep \
+ 		"$pkgdir"/usr/lib/systemd/system-sleep/oriole-s2idle
++	install -Dm644 "$srcdir"/oriole-s2idle.conf \
++		"$pkgdir"/etc/oriole-s2idle.conf
+ 	# A/B-Slot nach dem Start als erfolgreich markieren (wie Android), fest aktiviert
+ 	install -Dm755 "$srcdir"/oriole-mark-boot-successful \
+ 		"$pkgdir"/usr/libexec/oriole-mark-boot-successful
+@@ -69,9 +72,10 @@ a5171dc7a4221a5a63c02820bac1e372c557cee72db9f777099f67eb272595fad6019f876cb47dd1
+ cdfa963f52c21dc4defbce6186b1a5444a825b546226596450d25325e64d84586603b0ac800567cfef29559345eff08cf21679c35cd8acfcd23575de7ab5b9f8  phoc.ini
+ 72b86434432b8107594d88ccb24fa22a53233ef81d25983f267f506c646f27d2ae6c0f7f52110395d8775da1e890ef1dcc6d75642e9b9b0b713a785f3b36eb27  90_google-oriole.gschema.override
+ a46641895f5a89f56cf603fcb8020fca5b9ddb0e404710bfe6bc33c18c6810d42eed6d41417b91c909211b68c418c06574a9e6dd30dd438eebd1db42535702de  90-google-oriole-suspend.conf
+-eb7c409eaebb2ec0d10827f28b13004e187a695046768351c2d37979e4a3c68eb99db4f13e053358df3df526389dd597d6cf889272a6c5c362753082153b4f54  90-oriole-wakeup.rules
+-7bdc03e9e4a2eec07cf789a782fc076336db1ff05bc1e328b4e779b30a6d749ac0c490d0bc8e30df202d229927699d1fc878942826437c36656cd3ec4f7b8a1f  oriole-s2idle.sleep
++a131db05ae5d65f9cd68dcb4d809136a9af62fb5634dd936547f50ef324495aa8a5811652ef5775d221319a4b4d04665213b0fba38ae5e16d04f741b2b1874f1  90-oriole-wakeup.rules
++4350cecb56bc3ce331c240bbc52feb936c35846e6e1a34a4e7fbe63d709fb2ce8f47ecfaff53947bcc865e4090267de601aad0df5e3e12ce659e22f078045c92  oriole-s2idle.sleep
++b2610cdcbbe1a725317ae0aae28f02e8448cfc6616792b71dd1fb003b6d08fe73e488a8a6e831d2e7baf9e46566fd31ea829c04210f19baf6f97b235921eeb3d  oriole-s2idle.conf
+ e0dd4bb2afa043d6695e19cc14dac3b7288675872284aa444ecce87e81c63098f98bc3468b811172e0a86cae70fe9535ce07ef98b2299e93f9a4d9fc5e0f73d7  oriole-mark-boot-successful
+ b202857bc330e79f45e80ec06f4c3779369e2bcb58061c8e2452a457a6179afffab2f1ff3107603c803ec9f1e90332260f3db03f0ddee2b69ce01a4a1092d90d  oriole-mark-boot-successful.service
+-0f8390e5e2ec9f21ff09dc2b78d6f0236f67d25757ef9f4a65db6fac5f78fa4e839ba156a0cc37096696e4a04fe5c58f00f8c8014683bf1fb57d11545c23eb2b  90-oriole-wlan.conf
++3da8d3f3db5297fd0a30fec06a33018d403ce713f822480d145a56bc946c631ec2bc53bcb0aaad3f3202b9a26816e90a62ce4fdff26ef97dcf261340ac40b136  90-oriole-wlan.conf
+ "
+diff --git a/device/testing/device-google-oriole/oriole-s2idle.conf b/device/testing/device-google-oriole/oriole-s2idle.conf
+new file mode 100644
+index 0000000000..cb6feb2fc6
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-s2idle.conf
+@@ -0,0 +1,4 @@
++# Pixel 6 (S.1b): WLAN im Schlaf (gelesen vom Hook /usr/lib/systemd/system-sleep/oriole-s2idle)
++# an  = WLAN bleibt verbunden, eingehende Daten wecken das Handy (Standard)
++# aus = WLAN vor dem Schlaf herunterfahren, danach wieder hoch (Verhalten S.1, Notschalter)
++WLAN_IM_SCHLAF=an
+diff --git a/device/testing/device-google-oriole/oriole-s2idle.sleep b/device/testing/device-google-oriole/oriole-s2idle.sleep
+index 8209d3628a..6b24de9fe6 100644
+--- a/device/testing/device-google-oriole/oriole-s2idle.sleep
++++ b/device/testing/device-google-oriole/oriole-s2idle.sleep
+@@ -1,29 +1,37 @@
+ #!/bin/sh
+-# Pixel 6 (Phase S.1): s2idle sicher machen – läuft über systemd-sleep
++# Pixel 6 (Phasen S.1/S.1b): s2idle sicher machen – läuft über systemd-sleep
+ # (systemctl suspend, Phosh-Leerlauf), nicht bei direktem rtcwake/echo.
+-# 1. CPU-Leerlauf C2 im s2idle: zufälliger Hänger beim Aufwachen (~1 von 10,
+-#    auch mit dem exynos-pmu-Fix) → für die Dauer des Schlafs nur WFI.
+-# 2. WLAN-Firmware trappt nach >30 s im D3 → wlan0 vorher herunterfahren,
+-#    danach wieder hoch (NetworkManager verbindet neu).
++# 1. CPU-Leerlauf C2 im s2idle: zufälliger Hänger beim Aufwachen → für die
++#    Dauer des Schlafs nur WFI; danach die vorherigen Werte zurück.
++# 2. WLAN (S.1b): bleibt standardmäßig verbunden, der Chip weckt über
++#    wl_host_wake. WLAN_IM_SCHLAF=aus in /etc/oriole-s2idle.conf = Verhalten S.1:
++#    wlan0 vorher herunterfahren, danach wieder hoch (NetworkManager verbindet neu).
+ # $1 = pre|post, $2 = suspend|hibernate|…
++WLAN_IM_SCHLAF=an
++[ -r /etc/oriole-s2idle.conf ] && . /etc/oriole-s2idle.conf
+ merker=/run/oriole-s2idle-wlan
+-
+-c2() {
+-	for d in /sys/devices/system/cpu/cpu*/cpuidle/state1/disable; do
+-		echo "$1" > "$d"
+-	done
+-}
++c2merker=/run/oriole-s2idle-c2
+ 
+ [ "$2" = suspend ] || exit 0
+ case "$1" in
+ pre)
+-	c2 1
+-	if ip link show wlan0 2>/dev/null | grep -qE "<([^>]*,)?UP[,>]"; then
++	: > "$c2merker"
++	for d in /sys/devices/system/cpu/cpu*/cpuidle/state1/disable; do
++		echo "$d $(cat "$d")" >> "$c2merker"
++		echo 1 > "$d"
++	done
++	if [ "$WLAN_IM_SCHLAF" = aus ] &&
++	   ip link show wlan0 2>/dev/null | grep -qE "<([^>]*,)?UP[,>]"; then
+ 		ip link set wlan0 down && touch "$merker"
+ 	fi
+ 	;;
+ post)
+-	c2 0
++	if [ -s "$c2merker" ]; then
++		while read -r d v; do
++			echo "$v" > "$d"
++		done < "$c2merker"
++		rm -f "$c2merker"
++	fi
+ 	if [ -e "$merker" ]; then
+ 		rm -f "$merker"
+ 		ip link set wlan0 up
+-- 
+2.56.1
+

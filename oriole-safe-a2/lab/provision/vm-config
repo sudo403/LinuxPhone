@@ -1,0 +1,4 @@
+cp -a /overlay/. /target/
+cp /credential /target/run/lab-password
+chroot /target /bin/sh /etc/oriole-lab-build
+sync

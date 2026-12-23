@@ -1,0 +1,99 @@
+From fb6d995ba593012874e15297c447ffca3ee48c78 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 12 Oct 2026 00:00:00 +0000
+Subject: [PATCH 014/262] local: linux-postmarketos-gs101: panfrost Mali-G78
+ (gs101) erkennen
+
+---
+ .../0001-drm-panfrost-add-Mali-G78.patch      | 51 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 54 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0001-drm-panfrost-add-Mali-G78.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0001-drm-panfrost-add-Mali-G78.patch b/device/testing/linux-postmarketos-gs101/0001-drm-panfrost-add-Mali-G78.patch
+new file mode 100644
+index 0000000000..2bc4bfb7c5
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0001-drm-panfrost-add-Mali-G78.patch
+@@ -0,0 +1,51 @@
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Subject: [PATCH] drm/panfrost: Mali-G78 (gs101) in die Modelltabelle (lokal)
++
++Lokal für das Pixel 6, nicht für upstream.
++
++diff --git a/drivers/gpu/drm/panfrost/panfrost_features.h b/drivers/gpu/drm/panfrost/panfrost_features.h
++index 52f9d69f6..ed3fdce7a 100644
++--- a/drivers/gpu/drm/panfrost/panfrost_features.h
+++++ b/drivers/gpu/drm/panfrost/panfrost_features.h
++@@ -121,6 +121,9 @@ enum panfrost_hw_feature {
++ 	BIT_ULL(HW_FEATURE_IDVS_GROUP_SIZE) | \
++ 	BIT_ULL(HW_FEATURE_CLEAN_ONLY_SAFE))
++ 
+++/* Mali-G78 (tBEx): same set as g57 */
+++#define hw_features_g78 hw_features_g57
+++
++ static inline bool panfrost_has_hw_feature(struct panfrost_device *pfdev,
++ 					   enum panfrost_hw_feature feat)
++ {
++diff --git a/drivers/gpu/drm/panfrost/panfrost_gpu.c b/drivers/gpu/drm/panfrost/panfrost_gpu.c
++index 7d555e63e..bee203c41 100644
++--- a/drivers/gpu/drm/panfrost/panfrost_gpu.c
+++++ b/drivers/gpu/drm/panfrost/panfrost_gpu.c
++@@ -242,6 +242,11 @@ static const struct panfrost_model gpu_models[] = {
++ 	/* MediaTek MT8188 Mali-G57 MC3 */
++ 	GPU_MODEL(g57, 0x9093,
++ 		GPU_REV(g57, 0, 0)),
+++
+++	/* Google Tensor gs101 Mali-G78 MP20: reports 0x9202, which
+++	 * panfrost_model_cmp() masks to 0x9002 before comparing.
+++	 */
+++	GPU_MODEL(g78, 0x9002),
++ 	{0},
++ };
++ 
++diff --git a/drivers/gpu/drm/panfrost/panfrost_issues.h b/drivers/gpu/drm/panfrost/panfrost_issues.h
++index eb60cb836..e13a980ed 100644
++--- a/drivers/gpu/drm/panfrost/panfrost_issues.h
+++++ b/drivers/gpu/drm/panfrost/panfrost_issues.h
++@@ -265,6 +265,11 @@ enum panfrost_hw_issue {
++ #define hw_issues_g57_r0p0 (\
++ 	BIT_ULL(HW_ISSUE_TTRX_3485))
++ 
+++/* Mali-G78 (tBEx): errata known to panfrost that apply to all revisions */
+++#define hw_issues_g78 (\
+++	BIT_ULL(HW_ISSUE_9435) | \
+++	BIT_ULL(HW_ISSUE_TTRX_2968_TTRX_3162))
+++
++ static inline bool panfrost_has_hw_issue(const struct panfrost_device *pfdev,
++ 					 enum panfrost_hw_issue issue)
++ {
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 3b1e8c676d..554abff522 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=2
++pkgrel=3
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -33,6 +33,7 @@ _config="config-$_flavor.$arch"
+ source="
+ 	$pkgname-$_commit.tar.gz::https://gitlab.postmarketos.org/soc/tensor-exynos/linux/-/archive/$_commit/linux-$_commit.tar.gz
+ 	$_config
++	0001-drm-panfrost-add-Mali-G78.patch
+ "
+ builddir="$srcdir/linux-$_commit"
+ _outdir=".output"
+@@ -71,4 +72,5 @@ package() {
+ sha512sums="
+ 10dde8872a1d917254bd713ac3aba7fd288cb4d6ae0c2475b7eb33a055826e67dbe9939e0c38822118d6a62a1761e2b40fcf13a83afd25bde1a58ffd3c772320  linux-postmarketos-gs101-e8f42849a581ea8e915ad0f10c25951e696dc6b5.tar.gz
+ f668b4eaeca4ae4ff67755686cfb81f97b1c276a631d889c940402eefeb3d5e6bf4caa62f50e0d0a2c91c39f065f5f1415f32785cb5b16d80cd7686c22e3bc6c  config-postmarketos-gs101.aarch64
++b49c6ad3b15ac25427495c30126001a304e9a7a87210474c604f897cf78165f52bebec69e847377d0b1c29a2fb571f7f9b88bf748a65b3d6adaf8be980be7f33  0001-drm-panfrost-add-Mali-G78.patch
+ "
+-- 
+2.56.1
+

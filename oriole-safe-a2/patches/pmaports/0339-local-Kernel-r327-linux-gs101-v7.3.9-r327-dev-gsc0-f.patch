@@ -1,0 +1,81 @@
+From 5eae63d90d166753b73ce4a551cdc2c6f08b12e9 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20Kernel=20r327=20(linux-gs101=20v7.3.9-?=
+ =?UTF-8?q?r327):=20/dev/gsc0=20f=C3=BCr=20den=20Titan=20M2,=20UFS-Inline-?=
+ =?UTF-8?q?Verschl=C3=BCsselung=20(FMP)=20an?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ device/testing/linux-postmarketos-gs101/APKBUILD          | 8 ++++----
+ .../config-postmarketos-gs101.aarch64                     | 5 ++++-
+ 2 files changed, 8 insertions(+), 5 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 1edb9668e7..6d11c2512f 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -3,7 +3,7 @@
+ maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3.9
+-pkgrel=326
++pkgrel=327
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -36,7 +36,7 @@ makedepends="
+ # bcmdhd-gs101 and Google's cpif (modem) from cpif-gs101, each with our changes.
+ _config="config-$_flavor.$arch"
+ # tag of linux-gs101 the code comes from (pkgrel can be higher for packaging changes)
+-_tag="7.3.9-r326"
++_tag="7.3.9-r327"
+ _bcmdhd_ver="1.0"
+ _cpif_ver="1.0"
+ source="
+@@ -102,8 +102,8 @@ package() {
+ }
+ 
+ sha512sums="
+-e8de62076ea0c0ebd8fdbc152fbb5fd643d027a9e1ab4a1693d7ad4ae1170b03d257bbbaf178443271fa109dd1189c490b59b46534407b199b26c69e5e50da9d  linux-gs101-7.3.9-r326.tar.gz
++d3fbf80a2f0b15529e3785ae12308757110a8c4e7be98c0c3dacea4d9d8d3615a770857a6bdf0cd3f7bf9d4c8256ec5d16e519e5847f851ffd824faf081e4fc5  linux-gs101-7.3.9-r327.tar.gz
+ 06d4d49edbbc602a3be760b6e15891e8657bebce8d67253f89c1230b1ad45e2ba107887566cfee122c449d38d17e2838ab670bb20959616938ce929968cdcff6  bcmdhd-gs101-1.0.tar.gz
+ b1487743c25dfca6e37b9d1bdf1eb3a08cb4a467a0aaa9ecba68bf9373f1c4af1191e5665c3cd84329e8bf854e58e84c84b36088b7ea0090bdb7a941a88b5f87  cpif-gs101-1.0.tar.gz
+-df59b5cba653f1485b38f5ffa68cc68c936f8a33515c9aa50c418907962f16ea3c0d8e574682707362e455840ccb2f3df8fa58b1a8404bffb820b1fabede476c  config-postmarketos-gs101.aarch64
++42a2055945c4c2ce2deffdc5926f0e4056507297eecc6a076cbb3c0429492f5948909301c942aac449617f113d326705e1badc1643372dfe317ce0786f9cf1dc  config-postmarketos-gs101.aarch64
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64 b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+index 7cfeb34c4b..6c6e6730bc 100644
+--- a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
++++ b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+@@ -881,7 +881,8 @@ CONFIG_BLK_DEV_THROTTLING=y
+ # CONFIG_BLK_CGROUP_IOPRIO is not set
+ CONFIG_BLK_DEBUG_FS=y
+ # CONFIG_BLK_SED_OPAL is not set
+-# CONFIG_BLK_INLINE_ENCRYPTION is not set
++CONFIG_BLK_INLINE_ENCRYPTION=y
++CONFIG_BLK_INLINE_ENCRYPTION_FALLBACK=y
+ 
+ #
+ # Partition Types
+@@ -2248,6 +2249,7 @@ CONFIG_DM_VERITY=m
+ # CONFIG_DM_SWITCH is not set
+ # CONFIG_DM_LOG_WRITES is not set
+ CONFIG_DM_INTEGRITY=m
++CONFIG_DM_INLINECRYPT=y
+ CONFIG_DM_AUDIT=y
+ # CONFIG_DM_VDO is not set
+ # CONFIG_TARGET_CORE is not set
+@@ -5455,6 +5457,7 @@ CONFIG_MMC_SDHCI_XENON=y
+ CONFIG_SCSI_UFSHCD=y
+ # CONFIG_SCSI_UFS_BSG is not set
+ # CONFIG_SCSI_UFS_HWMON is not set
++CONFIG_SCSI_UFS_CRYPTO=y
+ # CONFIG_SCSI_UFSHCD_PCI is not set
+ CONFIG_SCSI_UFSHCD_PLATFORM=y
+ # CONFIG_SCSI_UFS_CDNS_PLATFORM is not set
+-- 
+2.56.1
+

@@ -1,0 +1,191 @@
+From ccedab9f9977662150d1dbf7d54f6e5b87c73112 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 20 Oct 2026 00:00:00 +0000
+Subject: [PATCH 112/262] local: temp/gst-plugins-base: 1.28.7-r100, EGLDisplay
+ fremder wl_display nicht beenden (Patch 0001)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Lokale Kopie von Alpine main/gst-plugins-base 1.28.7-r0. gtk4paintablesink
+leitet aus GTKs wl_display ein GstGLDisplayEGL ab; das war nicht fremd und
+rief beim Abbau eglTerminate() auf GTKs EGLDisplay auf (Mesa liefert für
+dasselbe wl_display denselben Handle) – Snapshot stürzte beim zweiten
+Foto ab. Nachweis per uprobes (eglTerminate aus dem Snapshot-Hauptthread,
+danach jedes eglMakeCurrent 0). Tests aus (brauchen GL im Container).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...e-EGLDisplay-of-a-foreign-wl_display.patch |  46 ++++++++
+ temp/gst-plugins-base/APKBUILD                | 105 ++++++++++++++++++
+ 2 files changed, 151 insertions(+)
+ create mode 100644 temp/gst-plugins-base/0001-gl-egl-keep-the-EGLDisplay-of-a-foreign-wl_display.patch
+ create mode 100644 temp/gst-plugins-base/APKBUILD
+
+diff --git a/temp/gst-plugins-base/0001-gl-egl-keep-the-EGLDisplay-of-a-foreign-wl_display.patch b/temp/gst-plugins-base/0001-gl-egl-keep-the-EGLDisplay-of-a-foreign-wl_display.patch
+new file mode 100644
+index 0000000000..2a18cd5800
+--- /dev/null
++++ b/temp/gst-plugins-base/0001-gl-egl-keep-the-EGLDisplay-of-a-foreign-wl_display.patch
+@@ -0,0 +1,46 @@
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Subject: [PATCH] gl/egl: keep the EGLDisplay of a foreign wl_display alive
++
++gst_gl_display_egl_from_gl_display() returned a non-foreign
++GstGLDisplayEGL for a GstGLDisplayWayland that wraps an application
++wl_display. EGL hands out the same EGLDisplay for the same native display,
++so finalizing it called eglTerminate() on the display GTK uses as well:
++with gtk4paintablesink, GNOME Snapshot crashed on the second photo (every
++later eglMakeCurrent failed). Inherit the foreign flag of the Wayland
++display.
++
++Local patch for the Pixel 6 port, not for upstream.
++---
++diff --git a/gst-libs/gst/gl/egl/gstgldisplay_egl.c b/gst-libs/gst/gl/egl/gstgldisplay_egl.c
++index cabf8b1..e5ddf12 100644
++--- a/gst-libs/gst/gl/egl/gstgldisplay_egl.c
+++++ b/gst-libs/gst/gl/egl/gstgldisplay_egl.c
++@@ -41,6 +41,10 @@
++ #include "gsteglimage.h"
++ #include "gstglmemoryegl.h"
++ 
+++#if GST_GL_HAVE_WINDOW_WAYLAND
+++#include <gst/gl/wayland/gstgldisplay_wayland.h>
+++#endif
+++
++ GST_DEBUG_CATEGORY_STATIC (gst_gl_display_egl_debug);
++ #define GST_CAT_DEFAULT gst_gl_display_egl_debug
++ 
++@@ -420,6 +424,17 @@ gst_gl_display_egl_from_gl_display (GstGLDisplay * display)
++     gst_object_unref (ret);
++     return NULL;
++   }
+++#if GST_GL_HAVE_WINDOW_WAYLAND
+++  /* EGL returns the same EGLDisplay for the same native display, so for an
+++   * application-provided wl_display (e.g. GTK's) it is shared with the
+++   * application: terminating it on finalization would break the
+++   * application's EGL contexts as well (gtk4paintablesink + GTK 4). */
+++  if (GST_IS_GL_DISPLAY_WAYLAND (display) &&
+++      GST_GL_DISPLAY_WAYLAND (display)->foreign_display) {
+++    GST_INFO_OBJECT (ret, "EGLDisplay of foreign wl_display, marking foreign");
+++    ret->foreign_display = TRUE;
+++  }
+++#endif
++   g_object_set_data_full (G_OBJECT (display), GST_GL_DISPLAY_EGL_NAME,
++       gst_object_ref (ret), (GDestroyNotify) gst_object_unref);
++ 
+diff --git a/temp/gst-plugins-base/APKBUILD b/temp/gst-plugins-base/APKBUILD
+new file mode 100644
+index 0000000000..d2ef1491ba
+--- /dev/null
++++ b/temp/gst-plugins-base/APKBUILD
+@@ -0,0 +1,105 @@
++# Lokale Kopie von Alpine main/gst-plugins-base 1.28.7-r0 (Pixel 6, nicht für upstream):
++# Patch 0001 behebt den Snapshot-Absturz beim zweiten Foto (eglTerminate auf GTKs EGLDisplay).
++maintainer="team/alpine-desktop <achill@achill.org>"
++pkgname=gst-plugins-base
++pkgver=1.28.7
++pkgrel=100
++# NOTE: Upgrade together with the whole GStreamer suite &
++# only to even-numbered versions (e.g. 1.18.x, 1.20.x)!
++pkgdesc="GStreamer streaming media framework base plug-ins"
++url="https://gstreamer.freedesktop.org"
++arch="all"
++license="GPL-2.0-or-later AND LGPL-2.0-or-later"
++subpackages="$pkgname-dbg $pkgname-dev $pkgname-doc $pkgname-lang"
++replaces="gst-plugins-base1 gst-plugins-bad"
++makedepends="
++	alsa-lib-dev
++	cdparanoia-dev
++	expat-dev
++	glib-dev
++	gobject-introspection-dev
++	graphene-dev
++	gstreamer-dev
++	libice-dev
++	libogg-dev
++	libsm-dev
++	libtheora-dev
++	libvorbis-dev
++	libxv-dev
++	mesa-dev
++	meson
++	opus-dev
++	orc-compiler
++	orc-dev
++	pango-dev
++	perl
++	wayland-dev
++	wayland-protocols
++	"
++checkdepends="font-dejavu"
++source="https://gstreamer.freedesktop.org/src/gst-plugins-base/gst-plugins-base-$pkgver.tar.xz
++	0001-gl-egl-keep-the-EGLDisplay-of-a-foreign-wl_display.patch
++	"
++ldpath="/usr/lib/gstreamer-1.0"
++# Pixel 6 (lokal): Tests brauchen eine GL-Umgebung, die der Baucontainer nicht hat
++options="!check"
++
++case "$CARCH" in
++# FIXME 32bit: too many tests fail
++# riscv64, s390x: too many tests timeout
++arm*|x86|riscv64|s390x) options="$options !check" ;;
++esac
++
++# secfixes:
++#   1.26.2-r0:
++#     - CVE-2025-47807
++#     - CVE-2025-47808
++#     - CVE-2025-47806
++#   1.24.10-r0:
++#     - CVE-2024-47542
++#     - CVE-2024-47600
++#     - CVE-2024-47538
++#     - CVE-2024-47541
++#     - CVE-2024-47607
++#     - CVE-2024-47615
++#     - CVE-2024-47835
++#   1.18.4-r0:
++#     - CVE-2021-3522
++#   1.16.0-r0:
++#     - CVE-2019-9928
++
++build() {
++	CFLAGS="$CFLAGS -O2" \
++	CXXFLAGS="$CXXFLAGS -O2" \
++	CPPFLAGS="$CPPFLAGS -O2" \
++	abuild-meson \
++		-Db_lto=true \
++		-Dalsa=enabled \
++		-Dintrospection=enabled \
++		-Dpackage-origin="https://alpinelinux.org" \
++		-Dpackage-name="GStreamer base plug-ins (Alpine Linux)" \
++		-Dtests="$(want_check && echo enabled || echo disabled)" \
++		. output
++	meson compile -C output
++}
++
++check() {
++	XDG_RUNTIME_DIR="$tmpdir" \
++	GST_GL_WINDOW=surfaceless \
++	CK_TIMEOUT_MULTIPLIER=20 \
++	meson test -t 10 --print-errorlogs -C output
++}
++
++package() {
++	DESTDIR="$pkgdir" meson install --no-rebuild -C output
++}
++
++doc() {
++	default_doc
++	replaces="${pkgname}1-doc"
++}
++
++sha512sums="
++f9ac8868970ff839d04bb6ea97b6e0eef98856637bc36c1afaa8785bfca371d9b7428db254a0007101b76791f872340f995d48077b8d35f446d3a81f0f046ed3  gst-plugins-base-1.28.7.tar.xz
++4e65572f5de070eb66d4df97a49610bcb827c188d81b3414d82529eca1b0af521ffd836ae15b7ae80a7f34aa8f1808f80a070c3cd8c6215a588e5d1e50a03f61  0001-gl-egl-keep-the-EGLDisplay-of-a-foreign-wl_display.patch
++"
+-- 
+2.56.1
+

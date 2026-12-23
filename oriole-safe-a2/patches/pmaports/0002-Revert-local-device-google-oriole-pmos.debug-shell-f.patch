@@ -1,0 +1,47 @@
+From 928140b0446d3e7b9158a2179d4e896fedaf4346 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 12 Oct 2026 00:00:00 +0000
+Subject: [PATCH 002/262] =?UTF-8?q?Revert=20"local:=20device-google-oriole?=
+ =?UTF-8?q?:=20pmos.debug-shell=20f=C3=BCr=20ersten=20Boot"?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+This reverts commit 3ecafa999221f5753c23fc89e2367aec20cddd04.
+---
+ device/testing/device-google-oriole/APKBUILD            | 4 ++--
+ device/testing/device-google-oriole/kernel-cmdline.conf | 1 -
+ 2 files changed, 2 insertions(+), 3 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index fa22259c0e..1c90feedc3 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=1
++pkgrel=0
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -30,6 +30,6 @@ package() {
+ 
+ sha512sums="
+ 7f52c3a5d477d648dca32d4aad61e62fb625598f15a1fb254975ac5f15fe94a99783517952ddf416427e494c012e466c7033245f958656ee5e27b7117f5dc8d7  deviceinfo
+-1ad20c485fabe2bcfdd31d1e7160b49d922130353830d87a493f801e7b74d473c73117be426dd242a646ce8694a746b85aa8c0059583976e2f2ef396969ee20e  kernel-cmdline.conf
++9ed1246237067259c1e533bbbda28de56836a8ebe2fe9dc079f038552062be6b7daf9e2f46261d293d7eb58fa2d3d52d516f98c309f6adcd01d910a0e436cfcf  kernel-cmdline.conf
+ a5171dc7a4221a5a63c02820bac1e372c557cee72db9f777099f67eb272595fad6019f876cb47dd1bf455eeb3a45a74f215f2e8c44a6e1bf7cf3d7d9f49d98ad  modules-initfs
+ "
+diff --git a/device/testing/device-google-oriole/kernel-cmdline.conf b/device/testing/device-google-oriole/kernel-cmdline.conf
+index c4970a3b8b..0bf29df240 100644
+--- a/device/testing/device-google-oriole/kernel-cmdline.conf
++++ b/device/testing/device-google-oriole/kernel-cmdline.conf
+@@ -1,3 +1,2 @@
+ clk_ignore_unused
+ regulator_ignore_unused
+-pmos.debug-shell
+-- 
+2.56.1
+

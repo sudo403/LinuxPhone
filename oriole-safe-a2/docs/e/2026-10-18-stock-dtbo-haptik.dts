@@ -1,0 +1,50 @@
+// Auszug aus der Stock-dtbo (CP3A.261005.002.A1, dtbo.img Eintrag 0: id 0x20304 rev 0x10000 = unser Board), dtc -I dtb -O dts
+			cs40l25a@43 {
+				compatible = "cirrus,cs40l25a";
+				reg = <0x43>;
+				pinctrl-names = "default";
+				pinctrl-0 = <&{/fragment@72/__overlay__/hapt-amp-irq}>, <&{/fragment@74/__overlay__/hapt-amp-rst}>, <&{/fragment@74/__overlay__/hapt-amp-trig}>;
+				interrupt-parent = <&gpa6>;
+				interrupts = <0x05 0x00 0x00>;
+				reset-gpios = <&gpp24>, <0x00 0x00>;
+				async-suspend;
+				cirrus,fw-id-remap = <0x1400cb>;
+				cirrus,boost-ind-nanohenry = <0x3e8>;
+				cirrus,boost-cap-microfarad = <0x04>;
+				cirrus,boost-ipk-milliamp = <0x1194>;
+				cirrus,boost-ctl-millivolt = <0x1d4c>;
+				cirrus,boost-clab-millivolt = <0x1d4c>;
+				cirrus,boost-ovp-millivolt = <0x2ee0>;
+				cirrus,f0-default = <0x265c50>;
+				cirrus,f0-min = <0x230000>;
+				cirrus,f0-max = "", ")@";
+				cirrus,redc-comp-disable = <0x01>;
+				cirrus,redc-default = <0x50030>;
+				cirrus,redc-min = <0x36a2a>;
+				cirrus,redc-max = <0x51f40>;
+				cirrus,gpio1-rise-index = <0x02>;
+				cirrus,gpio1-fall-index = <0x01>;
+				cirrus,gpio1-fall-timeout = <0xb8ae>;
+				cirrus,gpio1-mode = <0x02>;
+				cirrus,hiber-enable;
+				cirrus,refclk-gpio2 = <0x01>;
+				cirrus,asp-bclk-freq-hz = <0x5dc000>;
+				cirrus,asp-bclk-inv;
+				cirrus,asp-fmt = <0x00>;
+				cirrus,asp-slot-num = <0x02>;
+				cirrus,asp-slot-width = <0x20>;
+				cirrus,asp-samp-width = <0x18>;
+				cirrus,dcm-disable;
+				status = "okay";
+
+				cs40l2x_codec@snd {
+					#sound-dai-cells = <0x01>;
+					compatible = "cs40l2x-codec";
+					status = "okay";
+					phandle = <0x51>;
+				};
+			};
+				cs40l25a@43 {
+					pinctrl-0 = <0x00 0x04 0x08>;
+				};
+			};

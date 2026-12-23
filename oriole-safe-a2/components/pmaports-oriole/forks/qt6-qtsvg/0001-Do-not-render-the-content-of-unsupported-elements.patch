@@ -1,0 +1,53 @@
+From b55cc94bfb1c0215b18f8477a46252419410ddf5 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 12:16:04 +0100
+Subject: [PATCH] Do not render the content of unsupported elements
+
+The children of an element the handler does not know (for example
+<clipPath>, which is not supported) were added to the parent node and
+rendered. A <clipPath> outside of <defs> with a <rect> in it, as in
+recent GNOME app icons, then shows as a black square. Skip the whole
+subtree of an unknown element, as SVG viewers do; the content of <a>,
+which the handler does not know either, is still rendered.
+
+Local change for the Pixel 6 port, not for upstream.
+---
+ src/svg/qsvghandler.cpp | 15 ++++++++++++++-
+ 1 file changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/src/svg/qsvghandler.cpp b/src/svg/qsvghandler.cpp
+index 9a736001..e79b7113 100644
+--- a/src/svg/qsvghandler.cpp
++++ b/src/svg/qsvghandler.cpp
+@@ -3832,6 +3832,18 @@ bool QSvgHandler::startElement(const QString localName, const QXmlStreamAttribut
+     if (!m_skipNodes.isEmpty() && m_skipNodes.top() == Doc)
+         return true;
+ 
++    /*
++     * The content of an element we do not support is not rendered either,
++     * like the element itself. Otherwise the children of an unsupported
++     * container are drawn as if they were part of the document: e.g. the
++     * <rect> inside a <clipPath> outside of <defs>, as in recent GNOME app
++     * icons, is drawn as a black square. (<a> is not skipped, see below.)
++     */
++    if (!m_skipNodes.isEmpty() && m_skipNodes.top() == Unknown) {
++        m_skipNodes.push(Unknown);
++        return true;
++    }
++
+     if (FactoryMethod method = findGroupFactory(localName, options())) {
+         //group
+         if (!m_doc) {
+@@ -3993,7 +4005,8 @@ bool QSvgHandler::startElement(const QString localName, const QXmlStreamAttribut
+         }
+     } else {
+         qCDebug(lcSvgHandler) << "Skipping unknown element" << localName;
+-        m_skipNodes.push(Unknown);
++        // <a> is a transparent container: its content is rendered as before
++        m_skipNodes.push(localName == QLatin1String("a") ? Style : Unknown);
+         return true;
+     }
+ 
+-- 
+2.56.1
+

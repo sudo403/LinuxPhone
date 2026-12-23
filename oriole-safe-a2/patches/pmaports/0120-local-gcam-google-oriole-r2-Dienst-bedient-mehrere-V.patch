@@ -1,0 +1,38 @@
+From 7c70f0cb87bee5d885407037f0ef4fe66c9d998d Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 00:00:00 +0000
+Subject: [PATCH 120/262] local: gcam-google-oriole r2, Dienst bedient mehrere
+ Verbindungen (K.5c)
+
+Die IPA in WirePlumber haelt ihre Verbindung dauerhaft; bisher bekam
+jeder weitere libcamera-Nutzer keine Antwort (Agc-Rueckfall).
+---
+ device/testing/gcam-google-oriole/APKBUILD    |   4 ++--
+ .../gcam-google-oriole/gcam-oriole.tar.gz     | Bin 3297749 -> 3297803 bytes
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/device/testing/gcam-google-oriole/APKBUILD b/device/testing/gcam-google-oriole/APKBUILD
+index c30d914381..88502d3a3d 100644
+--- a/device/testing/gcam-google-oriole/APKBUILD
++++ b/device/testing/gcam-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@
+ # Quellen erzeugt scripts/export-gcam.sh im Projekt-Repo.
+ pkgname=gcam-google-oriole
+ pkgver=1
+-pkgrel=1
++pkgrel=2
+ pkgdesc="Googles Belichtungsregelung (gcam AE) der Pixel-6-Kamera für libcamera (privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+@@ -25,7 +25,7 @@ package() {
+ 	ln -s ../gcam-ae.socket "$s"/sockets.target.wants/gcam-ae.socket
+ }
+ sha512sums="
+-1f41bd1654bf83be273966b967f28e454c3527e29a287e48889a6a236cfdec7d0cb589998be1222a9657b947217a6f5b4c5b8c4348df1b28366eba83da24b9f5  gcam-oriole.tar.gz
++0d5e5827fd8ce3a1f885476b53be7df463fe3b3311ce92013944814ce20492c52eee6b13b3447af48fbae8d6f6c82ea84842b9a8a7887159b771d9fba3dce338  gcam-oriole.tar.gz
+ f31c3dd89b5a9e6baa259aa5b01a3c66f3a1fe01d1c1d700a092c08fa7983ee8bbb9be8f3973f33d765fc53f7ff6a8048146474fe1546d4a0e1ecd904dbe95d2  gcam-ae.socket
+ c9a572701581f4a3f31e85fb7a95c0068ddf39a45b16de76c16a2691788453591af098ae302092df3a4daa992dde2da36b66a621f9c41693dc8bbf18f29f5f0f  gcam-ae.service
+ "
+-- 
+2.56.1
+

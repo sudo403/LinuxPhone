@@ -1,0 +1,118 @@
+From c37221ad8ebb84f07451b6efd980c0d1e35b4ea4 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 14 Oct 2026 00:00:00 +0000
+Subject: [PATCH 065/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20bc?=
+ =?UTF-8?q?m47765=208-Bit-W=C3=B6rter,=20Autoload,=20ssi=5Fdbg=20(G.1),=20?=
+ =?UTF-8?q?pkgrel=2057?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../0013-gps-bcm47765.patch                   | 21 ++++++++++++++-----
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 ++--
+ 2 files changed, 18 insertions(+), 7 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0013-gps-bcm47765.patch b/device/testing/linux-postmarketos-gs101/0013-gps-bcm47765.patch
+index 589d34ace8..e5b6b72c5e 100644
+--- a/device/testing/linux-postmarketos-gs101/0013-gps-bcm47765.patch
++++ b/device/testing/linux-postmarketos-gs101/0013-gps-bcm47765.patch
+@@ -1736,10 +1736,10 @@ index 000000000..682352c3b
+ +}
+ diff --git a/drivers/misc/bcm47765/bcm_gps_spi.c b/drivers/misc/bcm47765/bcm_gps_spi.c
+ new file mode 100644
+-index 000000000..a3b6381ce
++index 000000000..e5c09e5fe
+ --- /dev/null
+ +++ b/drivers/misc/bcm47765/bcm_gps_spi.c
+-@@ -0,0 +1,1643 @@
++@@ -0,0 +1,1652 @@
+ +// SPDX-License-Identifier: GPL-2.0
+ +/* Copyright 2015 Broadcom Corporation
+ + *
+@@ -1798,6 +1798,12 @@ index 000000000..a3b6381ce
+ +static void bcm_on_packet_received(
+ +		void *_priv, unsigned char *data, unsigned int size);
+ +
+++/* Diagnose (lokal): Googles Steuerbefehl „SSI:DEBUG=1“ ist wegen fehlender
+++ * strcmp-Negation in bbd_control() nicht erreichbar */
+++static bool ssi_dbg;
+++module_param(ssi_dbg, bool, 0644);
+++MODULE_PARM_DESC(ssi_dbg, "SPI-Rohbytes protokollieren");
+++
+ +#if IS_ENABLED(CONFIG_SSCOREDUMP)
+ +static void sscd_release(struct device *dev) {
+ +	(void)dev;
+@@ -3195,6 +3201,7 @@ index 000000000..a3b6381ce
+ +		goto err_exit;
+ +
+ +	priv->skip_validity_check = skip_validity_check;
+++	priv->ssi_dbg = ssi_dbg;	/* Diagnose: SPI-Rohbytes ins Kernel-Log */
+ +	priv->spi = spi;
+ +	priv->tx_buf = devm_kmalloc(&spi->dev,
+ +			sizeof(struct bcm_ssi_tx_frame), GFP_KERNEL);
+@@ -3336,6 +3343,7 @@ index 000000000..a3b6381ce
+ +
+ +static const struct spi_device_id bcm_spi_id[] = {
+ +	{"ssp-spi", 0},
+++	{"bcm4775", 0},		/* SPI-Modalias aus "ssp-spi,bcm4775" (lokal) */
+ +	{}
+ +};
+ +MODULE_DEVICE_TABLE(spi, bcm_spi_id);
+@@ -3345,6 +3353,7 @@ index 000000000..a3b6381ce
+ +	{ .compatible = "ssp-spi,bcm4775",},
+ +	{},
+ +};
+++MODULE_DEVICE_TABLE(of, match_table);
+ +#endif
+ +
+ +static const struct dev_pm_ops bcm_spi_pm_ops = {
+@@ -3385,10 +3394,10 @@ index 000000000..a3b6381ce
+ +MODULE_DESCRIPTION("BCM SPI/SSI Driver");
+ diff --git a/drivers/misc/bcm47765/bcm_gps_spi.h b/drivers/misc/bcm47765/bcm_gps_spi.h
+ new file mode 100644
+-index 000000000..cd66f73ae
++index 000000000..3bc18820b
+ --- /dev/null
+ +++ b/drivers/misc/bcm47765/bcm_gps_spi.h
+-@@ -0,0 +1,247 @@
++@@ -0,0 +1,249 @@
+ +/* SPDX-License-Identifier: GPL-2.0
+ + * Copyright 2015 Broadcom Corporation
+ + *
+@@ -3404,7 +3413,9 @@ index 000000000..cd66f73ae
+ +#endif
+ +
+ +#define WORD_BURST_SIZE			4
+-+#define CONFIG_SPI_DMA_BYTES_PER_WORD	4
+++/* Mainline-s3c64xx tauscht bei 32-Bit-Wörtern keine Bytes zurück (Android:
+++ * swap-mode) – deshalb immer 8 Bit (Pixel 6, lokal) */
+++#define CONFIG_SPI_DMA_BYTES_PER_WORD	1
+ +#define CONFIG_SPI_DMA_BITS_PER_WORD	(CONFIG_SPI_DMA_BYTES_PER_WORD * 8)
+ +#define MIN_DMA_SIZE			64
+ +#define DELAY_FOR_SYSTEM_OVERLOADED_MS	100
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 559e33b8e1..c89fc0fee0 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=56
++pkgrel=57
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -113,7 +113,7 @@ bbabaedb4eee22c389b1ea9e34d53960fffc5f42c12b3feeeaaa330d823250e44b3d2914afe888be
+ cd5a8e9e499310915bda99f1f139aab6df082eac838545bd99f3ad86d2ae87a0efbcd4e45e0684dac5cad8a88511535f49d97fd7e249df0feebdf0c3b61c3e65  0010-clk-gs101-cmu-dpu-pm.patch
+ d4a4d49e2af881e52a2efe762ab6736b665426fa4ea5a194110d0649987001cc523ad0f9394764952ca7c4914e64af9c514378fd06a031ebc0bd0d2ee65a5e5d  0011-pci-gs101.patch
+ 7df42935288b09fdee7f83569e568da89e1a1704df429a2501c6caa40e06908d25acffad92fcc89c1286727aac15b2657f61fc63392104bd0d350818c455605b  0012-bluetooth-bcm4389.patch
+-55d7fe6bd5435673d847c53d0327968666f79f80ef612cb0044bf258cde0a01810299ca188f51836bb13a9d95cf9c0c73c7c4fdf7641e1fd5cfb53336c356aa7  0013-gps-bcm47765.patch
++4373bfe07c4739cf934247256ee4cc374337a775660e06a5336b7c420f3d09cbfb47c96ef0bf7bfd6604e3a8f11c50eddae728118bd0a885c82f86fdb051c0f1  0013-gps-bcm47765.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 5199c9ae7bba425c4e0a0c7de4d81a89eb768d365115ae41b0f746993c5f37806a058305ec184765f1370e12d37465bc07c1387266ef3b933ddcba8c5f9d8c03  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

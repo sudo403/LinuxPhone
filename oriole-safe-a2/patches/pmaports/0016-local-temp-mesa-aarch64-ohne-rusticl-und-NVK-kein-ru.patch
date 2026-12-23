@@ -1,0 +1,54 @@
+From 79610f82abd7248a411fa37e62321480b37b533c Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 12 Oct 2026 00:00:00 +0000
+Subject: [PATCH 016/262] local: temp/mesa: aarch64 ohne rusticl und NVK (kein
+ rustc bei crossdirect)
+
+---
+ temp/mesa/APKBUILD | 9 +++++----
+ 1 file changed, 5 insertions(+), 4 deletions(-)
+
+diff --git a/temp/mesa/APKBUILD b/temp/mesa/APKBUILD
+index d2d320297d..de5cafdccd 100644
+--- a/temp/mesa/APKBUILD
++++ b/temp/mesa/APKBUILD
+@@ -122,7 +122,8 @@ x86*|loongarch64)
+ 		"
+ 	;;
+ aarch64)
+-	_vulkan_drivers="$_vulkan_drivers,asahi,broadcom,freedreno,imagination,intel,nouveau,panfrost,virtio"
++	# lokal: ohne nouveau (NVK braucht Rust, crossdirect hat kein rustc)
++	_vulkan_drivers="$_vulkan_drivers,asahi,broadcom,freedreno,imagination,intel,panfrost,virtio"
+ 	subpackages="
+ 		$subpackages
+ 		$pkgname-vulkan-asahi:_vulkan
+@@ -130,7 +131,6 @@ aarch64)
+ 		$pkgname-vulkan-freedreno:_vulkan
+ 		$pkgname-vulkan-imagination:_vulkan
+ 		$pkgname-vulkan-intel:_vulkan
+-		$pkgname-vulkan-nouveau:_vulkan
+ 		$pkgname-vulkan-panfrost:_vulkan
+ 		$pkgname-vulkan-virtio:_vulkan
+ 		"
+@@ -159,7 +159,7 @@ x86)
+ esac
+ 
+ case "$CARCH" in
+-armv7|aarch64|x86|x86_64|loongarch64)
++armv7|x86|x86_64|loongarch64)
+ 	_rusticl=true
+ 	makedepends="
+ 		$makedepends
+@@ -174,7 +174,8 @@ armv7|aarch64|x86|x86_64|loongarch64)
+ 		$pkgname-rusticl
+ 		"
+ 	;;
+-armhf)
++armhf|aarch64)
++	# lokal aarch64: ohne rusticl (kein rustc bei crossdirect)
+ 	# still requires clc for panfrost (https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/32720)
+ 	makedepends="
+ 		$makedepends
+-- 
+2.56.1
+

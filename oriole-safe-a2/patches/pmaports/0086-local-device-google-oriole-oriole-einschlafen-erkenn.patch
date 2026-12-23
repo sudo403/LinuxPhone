@@ -1,0 +1,219 @@
+From 09bf2a2eaba00640fe2a1555e908a9d36a98379a Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 17 Oct 2026 00:00:00 +0000
+Subject: [PATCH 086/262] =?UTF-8?q?local:=20device-google-oriole:=20oriole?=
+ =?UTF-8?q?-einschlafen=20erkennt=20das=20Aufwachen=20=C3=BCber=20Marken?=
+ =?UTF-8?q?=20des=20Sleep-Hooks=20(MONOTONIC=20l=C3=A4uft=20im=20s2idle=20?=
+ =?UTF-8?q?weiter,=20suspend=5Fstats=20erst=20nach=20dem=20Auftauen),=20Te?=
+ =?UTF-8?q?stschalter=20SCHLAF=5FAM=5FKABEL=20(S.1c),=20pkgrel=2018?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ device/testing/device-google-oriole/APKBUILD  |  8 +--
+ .../testing/device-google-oriole/einschlafen  | 71 +++++++++++++++----
+ .../device-google-oriole/oriole-s2idle.conf   |  2 +
+ .../device-google-oriole/oriole-s2idle.sleep  |  5 ++
+ 4 files changed, 68 insertions(+), 18 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 38a3d5e9c9..af1b04269a 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=17
++pkgrel=18
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -86,10 +86,10 @@ cdfa963f52c21dc4defbce6186b1a5444a825b546226596450d25325e64d84586603b0ac800567cf
+ 72b86434432b8107594d88ccb24fa22a53233ef81d25983f267f506c646f27d2ae6c0f7f52110395d8775da1e890ef1dcc6d75642e9b9b0b713a785f3b36eb27  90_google-oriole.gschema.override
+ a46641895f5a89f56cf603fcb8020fca5b9ddb0e404710bfe6bc33c18c6810d42eed6d41417b91c909211b68c418c06574a9e6dd30dd438eebd1db42535702de  90-google-oriole-suspend.conf
+ a131db05ae5d65f9cd68dcb4d809136a9af62fb5634dd936547f50ef324495aa8a5811652ef5775d221319a4b4d04665213b0fba38ae5e16d04f741b2b1874f1  90-oriole-wakeup.rules
+-55e0e64abb40f04e02760a30a3686e05bbf18eb47cc8b875228cacbc2c07e4368a4ee48f54daf07f4f652a9c9037b38ce1c836640697b82569b22974cb0ee1c2  oriole-s2idle.sleep
+-42dbc54b4a22c9e1395dfa125616a1a4d681aff9fd893e1099a752a1cfebe3a24908159c633c9693f11adc2a211a2920bac7ed6454317e74c9db9d6a83797e60  oriole-s2idle.conf
++80b36a9d20b4c965077580e2e119af18ab2f6a58d935e6882fbc4a0c7d1d6644deb5faa56bb37a6018a783b17921dc42b733e4066624e239e17f2e1b4caddc3b  oriole-s2idle.sleep
++a08491fe778eb68605a4d2a83f383446ca990435cb483df2783e9a47ba14463538abf9595ba6d708cac95a71b4f12c3b774950a66840fe433c6cd92da18d8b8d  oriole-s2idle.conf
+ 92ba55bcbc394f5a2de166849a791df26fb02c7f9fee49c7ae44be9e9b1a4155ff892674f71daf24a438e72478cd6725006b405c6861a50d8f24da24e9cc2d23  wlan-schlafmodus
+-a152012e7335f29501bef11a39edcbdfc16a4db7d219e37d062828208ba9333eb033dc5ad5412d8da7f9bd497578210c8df675ff1384a259104dbf6fbe417bf2  einschlafen
++793220b52cee484f6be7a665000c8c3f958d227a7ade0e6fc3c17785139798abc9e7f9ec2561228c8b13ecf300e445018af48fed5b289cf716a893525dae9a46  einschlafen
+ 8119d55475330c9c1685cca4d57b8cb89e1be2f3ab2a4a36f2fab9f48d2622d368f2d8c1fc0b3d897b95495989696fc27889eb5b7c7bcff3eddcb19afbe30c38  oriole-einschlafen.service
+ e0dd4bb2afa043d6695e19cc14dac3b7288675872284aa444ecce87e81c63098f98bc3468b811172e0a86cae70fe9535ce07ef98b2299e93f9a4d9fc5e0f73d7  oriole-mark-boot-successful
+ b202857bc330e79f45e80ec06f4c3779369e2bcb58061c8e2452a457a6179afffab2f1ff3107603c803ec9f1e90332260f3db03f0ddee2b69ce01a4a1092d90d  oriole-mark-boot-successful.service
+diff --git a/device/testing/device-google-oriole/einschlafen b/device/testing/device-google-oriole/einschlafen
+index 394f20dfee..de20ce3e0e 100644
+--- a/device/testing/device-google-oriole/einschlafen
++++ b/device/testing/device-google-oriole/einschlafen
+@@ -7,7 +7,8 @@
+ #   - nach dem Aufwachen aus bleibt (Hintergrund-Wecken): nach SCHLAF_NACH_WECKEN s,
+ #   - vom Nutzer/Leerlauf ausgeschaltet wurde:            nach SCHLAF_NACH_AUS s,
+ # außer ein Programm hält eine logind-Sperre („sleep“, block; z. B. offene SSH-Sitzung,
+-# Medienwiedergabe über gnome-session). Am Kabel nie (wie gsd-power).
++# Medienwiedergabe über gnome-session). Am Kabel nie (wie gsd-power; zum Testen
++# SCHLAF_AM_KABEL=ja).
+ # Einstellungen in /etc/oriole-s2idle.conf (0 = aus), Notschalter:
+ #   systemctl mask --now oriole-einschlafen.service
+ import json
+@@ -16,20 +17,29 @@ import subprocess
+ import time
+ 
+ KONF = '/etc/oriole-s2idle.conf'
++# Marken des Sleep-Hooks (/usr/lib/systemd/system-sleep/oriole-s2idle): „schläft“
++# besteht von pre bis post, „aufgewacht“ wird bei post neu geschrieben
++SCHLAEFT = '/run/oriole-schlaeft'
++AUFGEWACHT = '/run/oriole-aufgewacht'
+ TAKT = 2
+ ANLAUF = 120		# s nach dem Start: nie (Phosh startet, Display-Zustand unklar)
+ 
+ 
+ def einstellungen():
+-	werte = {'SCHLAF_NACH_WECKEN': 20, 'SCHLAF_NACH_AUS': 60}
++	werte = {'SCHLAF_NACH_WECKEN': 20, 'SCHLAF_NACH_AUS': 60, 'SCHLAF_AM_KABEL': 'nein'}
+ 	try:
+ 		with open(KONF) as f:
+ 			for zeile in f:
+ 				schluessel, _, wert = zeile.partition('=')
+ 				schluessel = schluessel.strip()
+-				if schluessel in werte:
++				wert = wert.split('#')[0].strip().strip('"')
++				if schluessel not in werte:
++					continue
++				if isinstance(werte[schluessel], str):
++					werte[schluessel] = wert
++				else:
+ 					try:
+-						werte[schluessel] = int(wert.split('#')[0].strip().strip('"'))
++						werte[schluessel] = int(wert)
+ 					except ValueError:
+ 						pass
+ 	except OSError:
+@@ -79,12 +89,39 @@ def sperren():
+ 		if modus == 'block' and 'sleep' in was.split(':')]
+ 
+ 
+-def schlafdauer():
+-	return time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()
++def schlaf_laeuft():
++	# Zwischen pre- und post-Hook nichts entscheiden: nach dem Auftauen läuft der
++	# Dienst kurz vor dem post-Hook (und vor dem Hochzählen von suspend_stats).
++	# Eine liegengebliebene Marke (systemd-sleep abgestürzt) zählt nur, solange
++	# systemd-suspend.service noch läuft.
++	if not os.path.exists(SCHLAEFT):
++		return False
++	r = subprocess.run(['systemctl', 'show', '-p', 'ActiveState', '--value', 'systemd-suspend.service'],
++			   capture_output=True, text=True)
++	return r.stdout.strip() in ('activating', 'active', 'deactivating')	# Oneshot: „activating“
++
++
++def wachmarke():
++	try:
++		return os.stat(AUFGEWACHT).st_mtime_ns
++	except OSError:
++		return 0
++
++
++def schlafversuche():
++	# Nur fürs Protokoll: gelungene/gescheiterte Schlafversuche. (Auf gs101 läuft
++	# CLOCK_MONOTONIC im s2idle weiter – kein Leerlaufzustand mit enter_s2idle,
++	# also kein tick_freeze –, Aufwachen lässt sich nicht über die Uhren erkennen.)
++	werte = []
++	for zaehler in ('success', 'fail'):
++		with open(f'/sys/power/suspend_stats/{zaehler}') as f:
++			werte.append(int(f.read()))
++	return tuple(werte)
+ 
+ 
+ def main():
+-	geschlafen = schlafdauer()
++	versuche = schlafversuche()
++	marke = wachmarke()
+ 	aus_seit = None		# monotone Zeit, seit der das Display aus ist
+ 	frist = 0
+ 	gemeldet = None
+@@ -92,17 +129,21 @@ def main():
+ 		time.sleep(TAKT)
+ 		jetzt = time.monotonic()
+ 		konf = einstellungen()
+-		dauer = schlafdauer()
+-		if dauer > geschlafen + 1:
+-			print(f'aufgewacht nach {dauer - geschlafen:.0f} s Schlaf', flush=True)
+-			geschlafen = dauer
++		if schlaf_laeuft():
++			continue
++		if wachmarke() != marke:
++			marke = wachmarke()
++			neu = schlafversuche()
++			print(f'aufgewacht (Schlaf +{neu[0] - versuche[0]}, gescheitert +{neu[1] - versuche[1]})',
++			      flush=True)
++			versuche = neu
+ 			aus_seit, frist = jetzt, konf['SCHLAF_NACH_WECKEN']
+ 		if jetzt < ANLAUF or not display_aus():
+ 			aus_seit = None
+ 			continue
+ 		if aus_seit is None:
+ 			aus_seit, frist = jetzt, konf['SCHLAF_NACH_AUS']
+-		if frist <= 0 or jetzt - aus_seit < frist or am_kabel():
++		if frist <= 0 or jetzt - aus_seit < frist or (konf['SCHLAF_AM_KABEL'] != 'ja' and am_kabel()):
+ 			continue
+ 		hemmer = sperren()
+ 		if hemmer:
+@@ -113,8 +154,10 @@ def main():
+ 		gemeldet = None
+ 		print(f'schlafe ein (Display seit {jetzt - aus_seit:.0f} s aus)', flush=True)
+ 		subprocess.run(['systemctl', 'suspend'])
+-		# Scheitert der Schlaf (z. B. Treiber hält eine Wecksperre), nach der
+-		# kurzen Frist erneut versuchen
++		# Bis der Schlaf beginnt, vergehen einige Sekunden; danach erkennt die
++		# Wachmarke das Aufwachen (auch nach einem gescheiterten Versuch, z. B. wegen
++		# einer bcmdhd-Wecksperre) und es wird erneut SCHLAF_NACH_WECKEN gewartet.
++		# Lehnt logind ab, gilt die Frist ebenso.
+ 		aus_seit, frist = time.monotonic(), konf['SCHLAF_NACH_WECKEN']
+ 
+ 
+diff --git a/device/testing/device-google-oriole/oriole-s2idle.conf b/device/testing/device-google-oriole/oriole-s2idle.conf
+index 1636e5e3f1..0e8cc8f024 100644
+--- a/device/testing/device-google-oriole/oriole-s2idle.conf
++++ b/device/testing/device-google-oriole/oriole-s2idle.conf
+@@ -9,3 +9,5 @@ WLAN_IM_SCHLAF=an
+ SCHLAF_NACH_WECKEN=20
+ # Nachdem das Display ausgeschaltet wurde (Power-Taste, Leerlauf):
+ SCHLAF_NACH_AUS=60
++# Nur für Tests: auch am Kabel einschlafen (ja/nein)
++SCHLAF_AM_KABEL=nein
+diff --git a/device/testing/device-google-oriole/oriole-s2idle.sleep b/device/testing/device-google-oriole/oriole-s2idle.sleep
+index a1cea64c92..b533844ef0 100644
+--- a/device/testing/device-google-oriole/oriole-s2idle.sleep
++++ b/device/testing/device-google-oriole/oriole-s2idle.sleep
+@@ -11,6 +11,8 @@
+ #    100 ms, Standard wäre 1 min – dann trennte NM bei frühem Wiedereinschlafen).
+ #    WLAN_IM_SCHLAF=aus in /etc/oriole-s2idle.conf = Verhalten S.1: wlan0 vorher
+ #    herunterfahren, danach wieder hoch.
++# 3. Marken für oriole-einschlafen (S.1c): /run/oriole-schlaeft von pre bis post,
++#    /run/oriole-aufgewacht bei post neu (Dienst erkennt so das Aufwachen).
+ # $1 = pre|post, $2 = suspend|hibernate|…
+ WLAN_IM_SCHLAF=an
+ [ -r /etc/oriole-s2idle.conf ] && . /etc/oriole-s2idle.conf
+@@ -26,6 +28,7 @@ wlan_oben() {
+ [ "$2" = suspend ] || exit 0
+ case "$1" in
+ pre)
++	: > /run/oriole-schlaeft
+ 	: > "$c2merker"
+ 	for d in /sys/devices/system/cpu/cpu*/cpuidle/state1/disable; do
+ 		echo "$d $(cat "$d")" >> "$c2merker"
+@@ -55,6 +58,8 @@ post)
+ 		fi
+ 		python3 "$schlafmodus" 0 >/dev/null 2>&1
+ 	fi
++	touch /run/oriole-aufgewacht
++	rm -f /run/oriole-schlaeft
+ 	;;
+ esac
+ exit 0
+-- 
+2.56.1
+

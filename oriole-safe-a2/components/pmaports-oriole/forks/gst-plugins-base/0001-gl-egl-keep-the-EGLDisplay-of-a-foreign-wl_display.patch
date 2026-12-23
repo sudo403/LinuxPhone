@@ -1,0 +1,46 @@
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Subject: [PATCH] gl/egl: keep the EGLDisplay of a foreign wl_display alive
+
+gst_gl_display_egl_from_gl_display() returned a non-foreign
+GstGLDisplayEGL for a GstGLDisplayWayland that wraps an application
+wl_display. EGL hands out the same EGLDisplay for the same native display,
+so finalizing it called eglTerminate() on the display GTK uses as well:
+with gtk4paintablesink, GNOME Snapshot crashed on the second photo (every
+later eglMakeCurrent failed). Inherit the foreign flag of the Wayland
+display.
+
+Local patch for the Pixel 6 port, not for upstream.
+---
+diff --git a/gst-libs/gst/gl/egl/gstgldisplay_egl.c b/gst-libs/gst/gl/egl/gstgldisplay_egl.c
+index cabf8b1..e5ddf12 100644
+--- a/gst-libs/gst/gl/egl/gstgldisplay_egl.c
++++ b/gst-libs/gst/gl/egl/gstgldisplay_egl.c
+@@ -41,6 +41,10 @@
+ #include "gsteglimage.h"
+ #include "gstglmemoryegl.h"
+ 
++#if GST_GL_HAVE_WINDOW_WAYLAND
++#include <gst/gl/wayland/gstgldisplay_wayland.h>
++#endif
++
+ GST_DEBUG_CATEGORY_STATIC (gst_gl_display_egl_debug);
+ #define GST_CAT_DEFAULT gst_gl_display_egl_debug
+ 
+@@ -420,6 +424,17 @@ gst_gl_display_egl_from_gl_display (GstGLDisplay * display)
+     gst_object_unref (ret);
+     return NULL;
+   }
++#if GST_GL_HAVE_WINDOW_WAYLAND
++  /* EGL returns the same EGLDisplay for the same native display, so for an
++   * application-provided wl_display (e.g. GTK's) it is shared with the
++   * application: terminating it on finalization would break the
++   * application's EGL contexts as well (gtk4paintablesink + GTK 4). */
++  if (GST_IS_GL_DISPLAY_WAYLAND (display) &&
++      GST_GL_DISPLAY_WAYLAND (display)->foreign_display) {
++    GST_INFO_OBJECT (ret, "EGLDisplay of foreign wl_display, marking foreign");
++    ret->foreign_display = TRUE;
++  }
++#endif
+   g_object_set_data_full (G_OBJECT (display), GST_GL_DISPLAY_EGL_NAME,
+       gst_object_ref (ret), (GDestroyNotify) gst_object_unref);
+ 

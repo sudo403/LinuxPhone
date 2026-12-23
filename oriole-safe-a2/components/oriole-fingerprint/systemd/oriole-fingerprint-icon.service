@@ -1,0 +1,22 @@
+[Unit]
+Description=Isolated hardware service under qualification
+RefuseManualStart=yes
+[Service]
+Type=oneshot
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+CapabilityBoundingSet=
+DevicePolicy=closed
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX
+InaccessiblePaths=-/sys/fs/selinux -/sys/kernel/debug
+ExecStart=/bin/false

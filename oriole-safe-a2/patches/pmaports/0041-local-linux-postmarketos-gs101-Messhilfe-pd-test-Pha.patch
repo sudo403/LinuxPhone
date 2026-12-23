@@ -1,0 +1,487 @@
+From 148417587ff260851634689b69d7c3342506127f Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 13 Oct 2026 00:00:00 +0000
+Subject: [PATCH 041/262] local: linux-postmarketos-gs101: Messhilfe pd-test
+ (Phase 5d.2, Vorab-Test 3), pkgrel 27
+
+---
+ .../0006-drm-gs101-display.patch              | 385 +++++++++++++++++-
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 383 insertions(+), 6 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch b/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
+index cded315b31..b54af2a20d 100644
+--- a/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
++++ b/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
+@@ -70,12 +70,12 @@ index 000000000..a6a3c38ce
+ +	default KUNIT_ALL_TESTS
+ diff --git a/drivers/gpu/drm/gs101/Makefile b/drivers/gpu/drm/gs101/Makefile
+ new file mode 100644
+-index 000000000..3886ba068
++index 000000000..997f0dcb6
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/Makefile
+ @@ -0,0 +1,4 @@
+ +# SPDX-License-Identifier: GPL-2.0-only
+-+gs101-drm-y := gs101_drm_drv.o gs101_decon.o gs101_dpp.o gs101_dsim.o gs101_seq.o gs101_dsim_seq.o gs101_decon_seq.o gs101_hw.o
+++gs101-drm-y := gs101_drm_drv.o gs101_decon.o gs101_dpp.o gs101_dsim.o gs101_seq.o gs101_dsim_seq.o gs101_decon_seq.o gs101_hw.o gs101_pdtest.o
+ +gs101-drm-$(CONFIG_DRM_GS101_KUNIT_TEST) += gs101_hw_test.o gs101_seq_test.o gs101_dsim_seq_test.o gs101_decon_seq_test.o
+ +obj-$(CONFIG_DRM_GS101) += gs101-drm.o
+ diff --git a/drivers/gpu/drm/gs101/gs101_decon.c b/drivers/gpu/drm/gs101/gs101_decon.c
+@@ -2433,10 +2433,10 @@ index 000000000..558545beb
+ +MODULE_LICENSE("GPL");
+ diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
+ new file mode 100644
+-index 000000000..cfee81b6e
++index 000000000..2971b574d
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_dsim.c
+-@@ -0,0 +1,797 @@
++@@ -0,0 +1,859 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * DSIM0 – MIPI-DSI-Controller des gs101, DSI-Host für das Panel.
+@@ -2483,6 +2483,7 @@ index 000000000..cfee81b6e
+ +#include "gs101_drm.h"
+ +#include "gs101_dsim_seq.h"
+ +#include "gs101_hw.h"
+++#include "gs101_pdtest.h"
+ +#include "gs101_regs.h"
+ +
+ +/* wie Android MIPI_WR_TIMEOUT: reicht, um auf das erste Bild nach TE-an zu warten */
+@@ -2537,6 +2538,7 @@ index 000000000..cfee81b6e
+ +	unsigned int init_errors;
+ +	struct work_struct recover_work;
+ +	struct dentry *recover_file;
+++	struct dentry *pdtest_file;	/* Vorab-Test 3 Phase 5d.2 */
+ +	unsigned long next_recover;	/* jiffies: frühestens wieder retten */
+ +	unsigned int recover_frames;	/* DECON-Bildende-Zähler bei der letzten Rettung */
+ +	unsigned int recover_streak;	/* Rettungen ohne Bild dazwischen */
+@@ -2802,6 +2804,63 @@ index 000000000..cfee81b6e
+ +	.llseek = noop_llseek,
+ +};
+ +
+++/*
+++ * Phase 5d.2, Vorab-Test 3: DPU/DISP einmal aus und an (gs101_pdtest.c).
+++ * Nur bei Display aus: CRTC inaktiv (unter allen Modeset-Sperren) und DSIM
+++ * gestoppt (unter cmd_lock) – so läuft weder ein Commit noch ein DSI-Befehl.
+++ */
+++static int gs101_dsim_pdtest_show(struct seq_file *s, void *data)
+++{
+++	gs101_pdtest_show(s);
+++	return 0;
+++}
+++
+++static int gs101_dsim_pdtest_open(struct inode *inode, struct file *file)
+++{
+++	return single_open(file, gs101_dsim_pdtest_show, inode->i_private);
+++}
+++
+++static ssize_t gs101_dsim_pdtest_write(struct file *file, const char __user *ubuf,
+++				       size_t len, loff_t *ppos)
+++{
+++	struct gs101_dsim *dsim = ((struct seq_file *)file->private_data)->private;
+++	struct drm_device *drm = dsim->encoder.dev;
+++	struct drm_modeset_acquire_ctx ctx;
+++	bool go;
+++	int ret;
+++
+++	ret = kstrtobool_from_user(ubuf, len, &go);
+++	if (ret)
+++		return ret;
+++	if (!go)
+++		return len;
+++	if (!drm)
+++		return -ENODEV;
+++	DRM_MODESET_LOCK_ALL_BEGIN(drm, ctx, 0, ret);
+++	if (drm_crtc_from_index(drm, 0)->state->active) {
+++		ret = -EBUSY;
+++		goto unlock;
+++	}
+++	scoped_guard(mutex, &dsim->cmd_lock) {
+++		if (dsim->state != GS101_DSIM_OFF)
+++			ret = -EBUSY;
+++		else
+++			ret = gs101_pdtest_run(dsim->dev, dsim->pmu);
+++	}
+++unlock:
+++	DRM_MODESET_LOCK_ALL_END(drm, ctx, ret);
+++	return ret ? ret : len;
+++}
+++
+++static const struct file_operations gs101_dsim_pdtest_fops = {
+++	.owner = THIS_MODULE,
+++	.open = gs101_dsim_pdtest_open,
+++	.read = seq_read,
+++	.write = gs101_dsim_pdtest_write,
+++	.llseek = seq_lseek,
+++	.release = single_release,
+++};
+++
+ +static void gs101_dsim_dump(struct gs101_dsim *dsim, const char *what)
+ +{
+ +	dev_err_ratelimited(dsim->dev,
+@@ -3114,6 +3173,7 @@ index 000000000..cfee81b6e
+ +	struct gs101_dsim *dsim = data;
+ +
+ +	debugfs_remove(dsim->recover_file);
+++	debugfs_remove(dsim->pdtest_file);
+ +	cancel_work_sync(&dsim->recover_work);
+ +}
+ +
+@@ -3217,6 +3277,8 @@ index 000000000..cfee81b6e
+ +	/* erst jetzt: Eine Rettung braucht den angemeldeten Host (Review 5b) */
+ +	dsim->recover_file = debugfs_create_file("recover", 0200, gs101_debugfs_root,
+ +						 dsim, &gs101_dsim_recover_fops);
+++	dsim->pdtest_file = debugfs_create_file("pd-test", 0600, gs101_debugfs_root,
+++						dsim, &gs101_dsim_pdtest_fops);
+ +	return 0;
+ +}
+ +
+@@ -4647,6 +4709,321 @@ index 000000000..ad2cf9ac1
+ +	.test_cases = gs101_hw_cases,
+ +};
+ +kunit_test_suite(gs101_hw_suite);
++diff --git a/drivers/gpu/drm/gs101/gs101_pdtest.c b/drivers/gpu/drm/gs101/gs101_pdtest.c
++new file mode 100644
++index 000000000..a4ce68b0a
++--- /dev/null
+++++ b/drivers/gpu/drm/gs101/gs101_pdtest.c
++@@ -0,0 +1,285 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * Phase 5d.2, Vorab-Test 3 (Spec 5d, Abschnitt 6.2): die Energiedomänen DPU
+++ * und DISP einmal von Hand stromlos schalten und wieder einschalten, nur im
+++ * Zustand „Display aus“. Reine Messhilfe, kein Teil des späteren Treibers.
+++ *
+++ * Ablauf wie Android (cal-if/pmucal_local.c, gs101/flexpmu_cal_local_gs101.h):
+++ * Register sichern (Listen dpu_save/disp_save, dazu die Steuerregister der
+++ * drei S2MPUs) → je Domäne TZPC-SMC „sichern“, CONFIGURATION 0, auf STATUS 0
+++ * warten (erst DPU, dann DISP) → 100 ms aus → DISP an, TZPC-SMC
+++ * „wiederherstellen“, DISP-Liste lesen (Reset-Werte) und zurückschreiben →
+++ * dasselbe für DPU. Am Ende jede Liste noch einmal lesen. Ergebnis als Text
+++ * in debugfs „pd-test“.
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++#include <linux/arm-smccc.h>
+++#include <linux/delay.h>
+++#include <linux/device.h>
+++#include <linux/io.h>
+++#include <linux/ktime.h>
+++#include <linux/regmap.h>
+++#include <linux/seq_buf.h>
+++#include <linux/seq_file.h>
+++#include <linux/slab.h>
+++
+++#include "gs101_pdtest.h"
+++
+++#define PDT_SMC_PREPARE_PD_ONOFF	0x82000410
+++#define PDT_SMC_SAVE			0	/* EXYNOS_GET_IN_PD_DOWN */
+++#define PDT_SMC_RESTORE			1	/* EXYNOS_WAKEUP_PD_DOWN */
+++#define PDT_SMC_TZPC_GROUP		2	/* RUNTIME_PM_TZPC_GROUP */
+++#define PDT_DTZPC_OFFSET		0x204	/* need_smc = DTZPC + 0x204 */
+++
+++#define PDT_PMU_DPU			0x2200	/* DPU_CONFIGURATION, +4 STATUS, +8 STATES */
+++#define PDT_PMU_DISP			0x2280
+++#define PDT_DTZPC_DPU			0x1c010000
+++#define PDT_DTZPC_DISP			0x1c210000
+++#define PDT_POLL_US			10000
+++
+++enum pdt_blk {
+++	B_CMU_DPU, B_SYSREG_DPU, B_DMA, B_S2MPU0, B_S2MPU1, B_S2MPU2,
+++	B_CMU_DISP, B_SYSREG_DISP, B_NUM
+++};
+++
+++static const struct {
+++	const char *name;
+++	phys_addr_t phys;
+++	size_t size;
+++} pdt_blk[B_NUM] = {
+++	[B_CMU_DPU]	= { "CMU_DPU",	   0x1c000000, 0x8000 },
+++	[B_SYSREG_DPU]	= { "SYSREG_DPU",  0x1c020000, 0x1000 },
+++	[B_DMA]		= { "DPU_DMA",	   0x1c0b0000, 0xd000 },
+++	[B_S2MPU0]	= { "S2MPU_DPU0",  0x1c160000, 0x1000 },
+++	[B_S2MPU1]	= { "S2MPU_DPU1",  0x1c170000, 0x1000 },
+++	[B_S2MPU2]	= { "S2MPU_DPU2",  0x1c180000, 0x1000 },
+++	[B_CMU_DISP]	= { "CMU_DISP",	   0x1c200000, 0x8000 },
+++	[B_SYSREG_DISP]	= { "SYSREG_DISP", 0x1c220000, 0x1000 },
+++};
+++
+++struct pdt_reg {
+++	u8 blk;
+++	u16 off;
+++};
+++
+++/*
+++ * Android dpu_save in Listenreihenfolge (ohne die reinen DBG-Lesezeilen),
+++ * danach die S2MPU-Steuerregister: CTRL1, CFG, zuletzt CTRL0 (Freigabe).
+++ * Nur Register, die 2026-10-13 lesbar waren bzw. die Android aus EL1 schreibt.
+++ */
+++static const struct pdt_reg pdt_dpu[] = {
+++	{ B_CMU_DPU, 0x1800 }, { B_CMU_DPU, 0x0600 },
+++	{ B_CMU_DPU, 0x3068 }, { B_CMU_DPU, 0x3064 }, { B_CMU_DPU, 0x3060 },
+++	{ B_CMU_DPU, 0x305c }, { B_CMU_DPU, 0x3058 }, { B_CMU_DPU, 0x3054 },
+++	{ B_CMU_DPU, 0x3050 }, { B_CMU_DPU, 0x304c }, { B_CMU_DPU, 0x3048 },
+++	{ B_CMU_DPU, 0x3044 }, { B_CMU_DPU, 0x3040 }, { B_CMU_DPU, 0x303c },
+++	{ B_CMU_DPU, 0x3038 }, { B_CMU_DPU, 0x3034 }, { B_CMU_DPU, 0x3030 },
+++	{ B_CMU_DPU, 0x302c }, { B_CMU_DPU, 0x3028 }, { B_CMU_DPU, 0x3024 },
+++	{ B_CMU_DPU, 0x3020 }, { B_CMU_DPU, 0x301c }, { B_CMU_DPU, 0x3014 },
+++	{ B_CMU_DPU, 0x3010 }, { B_CMU_DPU, 0x0800 },
+++	{ B_SYSREG_DPU, 0x0104 },
+++	{ B_DMA, 0x0140 }, { B_DMA, 0x1140 }, { B_DMA, 0x2140 }, { B_DMA, 0x3140 },
+++	{ B_DMA, 0x4140 }, { B_DMA, 0x5140 }, { B_DMA, 0xc140 },
+++	{ B_DMA, 0x0f14 }, { B_DMA, 0x2f14 }, { B_DMA, 0x4f14 },
+++	{ B_SYSREG_DPU, 0x0108 },
+++	{ B_S2MPU0, 0x0004 }, { B_S2MPU0, 0x0010 }, { B_S2MPU0, 0x0000 },
+++	{ B_S2MPU1, 0x0004 }, { B_S2MPU1, 0x0010 }, { B_S2MPU1, 0x0000 },
+++	{ B_S2MPU2, 0x0004 }, { B_S2MPU2, 0x0010 }, { B_S2MPU2, 0x0000 },
+++};
+++
+++/* Android disp_save in Listenreihenfolge (ohne DBG-Lesezeilen) */
+++static const struct pdt_reg pdt_disp[] = {
+++	{ B_CMU_DISP, 0x1800 }, { B_CMU_DISP, 0x0600 },
+++	{ B_CMU_DISP, 0x3018 }, { B_CMU_DISP, 0x3014 }, { B_CMU_DISP, 0x3010 },
+++	{ B_CMU_DISP, 0x300c }, { B_CMU_DISP, 0x3008 }, { B_CMU_DISP, 0x3004 },
+++	{ B_CMU_DISP, 0x0800 },
+++	{ B_SYSREG_DISP, 0x0104 }, { B_SYSREG_DISP, 0x0108 },
+++};
+++
+++struct pdt_vals {
+++	u32 before;
+++	u32 after_on;
+++	u32 restored;
+++};
+++
+++static char *pdt_log;		/* letzter Bericht, kmalloc */
+++
+++static int pdt_smc(u32 dtzpc, bool restore)
+++{
+++	struct arm_smccc_res res;
+++
+++	arm_smccc_smc(PDT_SMC_PREPARE_PD_ONOFF,
+++		      restore ? PDT_SMC_RESTORE : PDT_SMC_SAVE,
+++		      dtzpc + PDT_DTZPC_OFFSET, PDT_SMC_TZPC_GROUP,
+++		      0, 0, 0, 0, &res);
+++	return (int)res.a0;
+++}
+++
+++/* CONFIGURATION schreiben, auf STATUS warten; Dauer in µs, < 0 bei Fehler */
+++static long pdt_power(struct regmap *pmu, u32 blk, bool on)
+++{
+++	ktime_t t0 = ktime_get();
+++	unsigned int st;
+++	int ret;
+++
+++	ret = regmap_write(pmu, blk, on ? 1 : 0);
+++	if (ret)
+++		return ret;
+++	for (;;) {
+++		ret = regmap_read(pmu, blk + 4, &st);
+++		if (ret)
+++			return ret;
+++		if ((st & 1) == (on ? 1 : 0))
+++			return ktime_us_delta(ktime_get(), t0);
+++		if (ktime_us_delta(ktime_get(), t0) > PDT_POLL_US)
+++			return -ETIMEDOUT;
+++		usleep_range(50, 100);
+++	}
+++}
+++
+++static void pdt_pmu_state(struct seq_buf *sb, struct regmap *pmu, const char *what)
+++{
+++	unsigned int c = 0, s = 0, st = 0, dc = 0, ds = 0, dst = 0;
+++
+++	regmap_read(pmu, PDT_PMU_DPU, &c);
+++	regmap_read(pmu, PDT_PMU_DPU + 4, &s);
+++	regmap_read(pmu, PDT_PMU_DPU + 8, &st);
+++	regmap_read(pmu, PDT_PMU_DISP, &dc);
+++	regmap_read(pmu, PDT_PMU_DISP + 4, &ds);
+++	regmap_read(pmu, PDT_PMU_DISP + 8, &dst);
+++	seq_buf_printf(sb, "PMU %-12s DPU %x/%x/0x%02x  DISP %x/%x/0x%02x (CONFIGURATION/STATUS/STATES)\n",
+++		       what, c, s, st, dc, ds, dst);
+++}
+++
+++static void pdt_read(void __iomem * const *base, const struct pdt_reg *r,
+++		     size_t n, struct pdt_vals *v, int which)
+++{
+++	size_t i;
+++
+++	for (i = 0; i < n; i++) {
+++		u32 x = readl(base[r[i].blk] + r[i].off);
+++
+++		if (which == 0)
+++			v[i].before = x;
+++		else if (which == 1)
+++			v[i].after_on = x;
+++		else
+++			v[i].restored = x;
+++	}
+++}
+++
+++static void pdt_restore(void __iomem * const *base, const struct pdt_reg *r,
+++			size_t n, const struct pdt_vals *v)
+++{
+++	size_t i;
+++
+++	for (i = 0; i < n; i++)
+++		writel(v[i].before, base[r[i].blk] + r[i].off);
+++}
+++
+++static void pdt_table(struct seq_buf *sb, const struct pdt_reg *r, size_t n,
+++		      const struct pdt_vals *v)
+++{
+++	size_t i;
+++
+++	for (i = 0; i < n; i++)
+++		seq_buf_printf(sb, "%-12s 0x%08llX +0x%04X  vorher 0x%08X  nach-An 0x%08X  zurück 0x%08X%s\n",
+++			       pdt_blk[r[i].blk].name,
+++			       (unsigned long long)pdt_blk[r[i].blk].phys + r[i].off,
+++			       r[i].off, v[i].before, v[i].after_on, v[i].restored,
+++			       v[i].after_on != v[i].before ? "  *" : "");
+++}
+++
+++int gs101_pdtest_run(struct device *dev, struct regmap *pmu)
+++{
+++	struct pdt_vals dpu[ARRAY_SIZE(pdt_dpu)] = {}, disp[ARRAY_SIZE(pdt_disp)] = {};
+++	void __iomem *base[B_NUM] = {};
+++	struct seq_buf sb;
+++	char *log;
+++	long t_dpu_off = 0, t_disp_off = 0, t_disp_on = 0, t_dpu_on = 0;
+++	int smc[4] = { -1, -1, -1, -1 };
+++	int i, ret = 0;
+++
+++	if (!pmu)
+++		return -ENODEV;
+++	log = kzalloc(PAGE_SIZE * 4, GFP_KERNEL);
+++	if (!log)
+++		return -ENOMEM;
+++	seq_buf_init(&sb, log, PAGE_SIZE * 4);
+++
+++	for (i = 0; i < B_NUM; i++) {
+++		base[i] = ioremap(pdt_blk[i].phys, pdt_blk[i].size);
+++		if (!base[i]) {
+++			ret = -ENOMEM;
+++			goto out;
+++		}
+++	}
+++
+++	pdt_pmu_state(&sb, pmu, "vorher");
+++	pdt_read(base, pdt_dpu, ARRAY_SIZE(pdt_dpu), dpu, 0);
+++	pdt_read(base, pdt_disp, ARRAY_SIZE(pdt_disp), disp, 0);
+++
+++	/* aus: erst DPU (Kind), dann DISP; SMC vor CONFIGURATION wie Android */
+++	smc[0] = pdt_smc(PDT_DTZPC_DPU, false);
+++	if (smc[0]) {
+++		ret = -EIO;
+++		seq_buf_printf(&sb, "SMC sichern DPU: %d – abgebrochen, nichts geschaltet\n", smc[0]);
+++		goto report;
+++	}
+++	t_dpu_off = pdt_power(pmu, PDT_PMU_DPU, false);
+++	if (t_dpu_off < 0) {
+++		ret = t_dpu_off;
+++		seq_buf_printf(&sb, "DPU aus: %ld – DPU wieder an\n", t_dpu_off);
+++		pdt_power(pmu, PDT_PMU_DPU, true);
+++		pdt_smc(PDT_DTZPC_DPU, true);
+++		goto report;
+++	}
+++	smc[1] = pdt_smc(PDT_DTZPC_DISP, false);
+++	if (!smc[1])
+++		t_disp_off = pdt_power(pmu, PDT_PMU_DISP, false);
+++	pdt_pmu_state(&sb, pmu, "aus");
+++	msleep(100);
+++
+++	/* an: erst DISP (Eltern), dann DPU; SMC nach STATUS wie Android */
+++	if (!smc[1]) {
+++		t_disp_on = pdt_power(pmu, PDT_PMU_DISP, true);
+++		smc[2] = pdt_smc(PDT_DTZPC_DISP, true);
+++		pdt_read(base, pdt_disp, ARRAY_SIZE(pdt_disp), disp, 1);
+++		pdt_restore(base, pdt_disp, ARRAY_SIZE(pdt_disp), disp);
+++	}
+++	t_dpu_on = pdt_power(pmu, PDT_PMU_DPU, true);
+++	smc[3] = pdt_smc(PDT_DTZPC_DPU, true);
+++	pdt_read(base, pdt_dpu, ARRAY_SIZE(pdt_dpu), dpu, 1);
+++	pdt_restore(base, pdt_dpu, ARRAY_SIZE(pdt_dpu), dpu);
+++
+++	pdt_read(base, pdt_dpu, ARRAY_SIZE(pdt_dpu), dpu, 2);
+++	pdt_read(base, pdt_disp, ARRAY_SIZE(pdt_disp), disp, 2);
+++	pdt_pmu_state(&sb, pmu, "nachher");
+++	if (smc[1] || t_disp_off < 0 || t_disp_on < 0 || t_dpu_on < 0 || smc[2] || smc[3])
+++		ret = -EIO;
+++
+++report:
+++	seq_buf_printf(&sb, "SMC sichern DPU %d, sichern DISP %d, wiederherstellen DISP %d, wiederherstellen DPU %d\n",
+++		       smc[0], smc[1], smc[2], smc[3]);
+++	seq_buf_printf(&sb, "Dauer (µs): DPU aus %ld, DISP aus %ld, DISP an %ld, DPU an %ld\n",
+++		       t_dpu_off, t_disp_off, t_disp_on, t_dpu_on);
+++	seq_buf_printf(&sb, "# DISP-Liste (* = nach dem An anders als vorher)\n");
+++	pdt_table(&sb, pdt_disp, ARRAY_SIZE(pdt_disp), disp);
+++	seq_buf_printf(&sb, "# DPU-Liste und S2MPU\n");
+++	pdt_table(&sb, pdt_dpu, ARRAY_SIZE(pdt_dpu), dpu);
+++	seq_buf_printf(&sb, "Ergebnis %d\n", ret);
+++out:
+++	for (i = 0; i < B_NUM; i++)
+++		if (base[i])
+++			iounmap(base[i]);
+++	kfree(pdt_log);
+++	pdt_log = log;
+++	dev_info(dev, "pd-test: Ergebnis %d (Bericht in debugfs gs101-drm/pd-test)\n", ret);
+++	return ret;
+++}
+++
+++void gs101_pdtest_show(struct seq_file *s)
+++{
+++	seq_puts(s, pdt_log ? pdt_log : "noch kein Lauf: echo 1 > pd-test (nur bei Display aus)\n");
+++}
++diff --git a/drivers/gpu/drm/gs101/gs101_pdtest.h b/drivers/gpu/drm/gs101/gs101_pdtest.h
++new file mode 100644
++index 000000000..b6ab9a5c7
++--- /dev/null
+++++ b/drivers/gpu/drm/gs101/gs101_pdtest.h
++@@ -0,0 +1,18 @@
+++/* SPDX-License-Identifier: GPL-2.0-only */
+++/*
+++ * Phase 5d.2, Vorab-Test 3: DPU/DISP einmal von Hand aus und an (Messhilfe).
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++#ifndef __GS101_PDTEST_H__
+++#define __GS101_PDTEST_H__
+++
+++struct device;
+++struct regmap;
+++struct seq_file;
+++
+++/* nur bei Display aus, unter den Modeset-Sperren und der DSIM-Sperre */
+++int gs101_pdtest_run(struct device *dev, struct regmap *pmu);
+++void gs101_pdtest_show(struct seq_file *s);
+++
+++#endif
+ diff --git a/drivers/gpu/drm/gs101/gs101_regs.h b/drivers/gpu/drm/gs101/gs101_regs.h
+ new file mode 100644
+ index 000000000..9ff3ee631
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index c8683c7b9a..51fe4e0993 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=26
++pkgrel=27
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -85,7 +85,7 @@ sha512sums="
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+ 1cd119ecb7ac5591076e34467be3db3551662e377c6c204be5d43d51864449dfb753f2416372668f04d12ecd303525a1dfdbd9eae8c742ae169cfe1e65b684fd  0004-panfrost-devfreq-gs101.patch
+ ae06db8a08157986870ec96dcbb72c4f60c96fd2dfbaf2b9ff8c9f4b0dcce2728773e0182b514a4ce95830afc282cdeed561192e71467ed567bebb1ed8ff46cc  0005-max17042-kapazitaet-oriole.patch
+-48c9bb5cc94032f4b837987124ac10fa4d5132a992656586a901160088e750911f19f63c2b996740dbb42b7a31a2746fe970a7540ff9ab2f7ff2607526031db4  0006-drm-gs101-display.patch
++dec77cbeee3d416968980fc6bbca7f5cc3b28a4ea0f7d3372ffd53caf6985b817e72a612b7510573d9834746babacfc94f062dd3482212aa7e4cdde621061dbd  0006-drm-gs101-display.patch
+ dcc258e73f583d58eb1c3b7ddd7d7884059430129d2ad29cff29c0d0aa51a6083f02948e8cfdbafab07c81d21b75a0da2cb3ef77f84c6b08c6a82cd5fc5e7bb0  0007-drm-panel-samsung-s6e3fc3.patch
+ 9183193ba0b0d807fbd0a18d70c3fc249da2c4bee8d794f43e1e7e70b9455df28e50df31cf489d19f76d83ecf27d80ac8d0e077174aca9200164d23388d7fc9e  0008-dts-gs101-display.patch
+ 786b4c1a9bc891d2e28b83a9f65d79385d155f41cb5c74965b49ef3ba3f03dc6a2ae8cdfd3450f0d992886663b6d6e550e41c66963bcbf60497be0a6b16cade2  0009-pmdomain-gs101.patch
+-- 
+2.56.1
+

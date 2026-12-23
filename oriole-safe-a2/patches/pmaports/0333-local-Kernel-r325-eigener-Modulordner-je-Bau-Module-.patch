@@ -1,0 +1,106 @@
+From e025b443945e2c1dfb37db330704f9ba3d621b83 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: Kernel r325 (eigener Modulordner je Bau, Module des
+ laufenden Kernels bleiben), oriole-system 1.2.0 (oriole-kernel-update)
+
+---
+ device/testing/linux-postmarketos-gs101/APKBUILD       |  8 ++++++--
+ .../linux-postmarketos-gs101.post-upgrade              |  8 ++++++++
+ .../linux-postmarketos-gs101.pre-upgrade               | 10 ++++++++++
+ device/testing/oriole-system/APKBUILD                  |  4 ++--
+ 4 files changed, 26 insertions(+), 4 deletions(-)
+ create mode 100755 device/testing/linux-postmarketos-gs101/linux-postmarketos-gs101.post-upgrade
+ create mode 100755 device/testing/linux-postmarketos-gs101/linux-postmarketos-gs101.pre-upgrade
+
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index db97c69372..220029c7a4 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -3,13 +3,14 @@
+ maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3.9
+-pkgrel=324
++pkgrel=325
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+ _flavor="postmarketos-gs101"
+ url="https://kernel.org"
+ license="GPL-2.0-only"
++install="$pkgname.pre-upgrade $pkgname.post-upgrade"
+ options="!strip !check !tracedeps pmb:cross-native pmb:kconfigcheck-community"
+ makedepends="
+ 	bison
+@@ -33,7 +34,8 @@ makedepends="
+ # tensor-master e8f42849 + our changes, one commit each), out-of-tree: Google's bcmdhd for the BCM4389 (Wi-Fi) from
+ # bcmdhd-gs101 and Google's cpif (modem) from cpif-gs101, each with our changes.
+ _config="config-$_flavor.$arch"
+-_tag="$pkgver-r$pkgrel"
++# tag of linux-gs101 the code comes from (pkgrel can be higher for packaging changes)
++_tag="7.3.9-r324"
+ _bcmdhd_ver="1.0"
+ _cpif_ver="1.0"
+ source="
+@@ -50,6 +52,8 @@ _outdir=".output"
+ prepare() {
+ 	default_prepare
+ 	cp "$srcdir/config-$_flavor.$CARCH" .config
++	# own module folder per build (7.3.9-gs101-r325 …): after an A/B fallback the old kernel keeps its modules
++	sed -i 's/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-gs101-r'"$pkgrel"'"/' .config
+ 	make ARCH="$_carch" LLVM=1 olddefconfig
+ }
+ 
+diff --git a/device/testing/linux-postmarketos-gs101/linux-postmarketos-gs101.post-upgrade b/device/testing/linux-postmarketos-gs101/linux-postmarketos-gs101.post-upgrade
+new file mode 100755
+index 0000000000..2cf6d6c14f
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/linux-postmarketos-gs101.post-upgrade
+@@ -0,0 +1,8 @@
++#!/bin/sh
++# Put the modules of the running kernel back if the upgrade removed them (see pre-upgrade).
++r=$(uname -r)
++if [ ! -d "/usr/lib/modules/$r" ] && [ -d "/var/lib/oriole-kernel/keep/$r" ]; then
++	cp -a "/var/lib/oriole-kernel/keep/$r" /usr/lib/modules/
++fi
++rm -rf /var/lib/oriole-kernel/keep
++exit 0
+diff --git a/device/testing/linux-postmarketos-gs101/linux-postmarketos-gs101.pre-upgrade b/device/testing/linux-postmarketos-gs101/linux-postmarketos-gs101.pre-upgrade
+new file mode 100755
+index 0000000000..5975e4ae6d
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/linux-postmarketos-gs101.pre-upgrade
+@@ -0,0 +1,10 @@
++#!/bin/sh
++# Keep the modules of the running kernel. A new kernel goes into the other A/B slot (oriole-kernel-update); if it does
++# not boot, the bootloader falls back to the running kernel, which still needs its modules.
++r=$(uname -r)
++if [ -d "/usr/lib/modules/$r" ]; then
++	mkdir -p /var/lib/oriole-kernel/keep
++	rm -rf "/var/lib/oriole-kernel/keep/$r"
++	cp -a "/usr/lib/modules/$r" /var/lib/oriole-kernel/keep/
++fi
++exit 0
+diff --git a/device/testing/oriole-system/APKBUILD b/device/testing/oriole-system/APKBUILD
+index ec764ef355..2f4acaff0f 100644
+--- a/device/testing/oriole-system/APKBUILD
++++ b/device/testing/oriole-system/APKBUILD
+@@ -1,6 +1,6 @@
+ # System services of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-system
+ pkgname=oriole-system
+-pkgver=1.1.0
++pkgver=1.2.0
+ pkgrel=0
+ pkgdesc="Google Pixel 6: suspend like Android, Wi-Fi recovery, charging display, boot marker, haptics calibration"
+ url="https://github.com/Rocho-EL-Locho/oriole-system"
+@@ -18,5 +18,5 @@ package() {
+ }
+ 
+ sha512sums="
+-fe93e92361474bbf225e240ab56f7803dd20979cf447cc17f805d76bc22b28e200c7bf033f338420163416a592a1555fcfcf897060e11b2de289f492767ad0ed  oriole-system-1.1.0.tar.gz
++7e7ba632db58a37f5a5287a6ef264964bf53d94e7de310813dbda4b9dc0aedb8e013b6b15d59412fd1dc93c209a72dc24c7fca898577208e26d3f9767e217540  oriole-system-1.2.0.tar.gz
+ "
+-- 
+2.56.1
+

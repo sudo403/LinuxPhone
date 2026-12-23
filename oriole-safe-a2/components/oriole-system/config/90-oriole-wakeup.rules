@@ -1,0 +1,3 @@
+# Pixel 6: touch (fts) does not wake from s2idle (otherwise the phone wakes in the pocket);
+# also on bind, otherwise fts_probe sets the wakeup source again after unbind/bind
+ACTION=="add|bind|change", SUBSYSTEM=="spi", DRIVER=="fts", ATTR{power/wakeup}="disabled"

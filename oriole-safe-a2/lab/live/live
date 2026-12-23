@@ -1,0 +1,71 @@
+#!/bin/busybox sh
+export PATH=/bin
+set -eu
+tty=/dev/ttyGS0
+note() {
+    echo "<6>oriole-live $*" >/dev/kmsg || :
+    /bin/oriole-xfer "$tty" note "$*" || :
+}
+stop() {
+    trap - EXIT
+    echo "ORIOLE STOP $*" >/dev/console || :
+    while :; do note "STOP $*"; sleep 5; done
+}
+trap 'stop unexpected-exit' EXIT
+# USB_BIND
+size=@SIZE@
+sha=@SHA@
+id=$(cat /proc/sys/kernel/random/boot_id)
+note "BOOT $id"
+mkdir /backing /lower /upper /newroot
+mount -t tmpfs -o size=$((size+4194304)),mode=0700,nodev,nosuid,noexec,noswap tmpfs /backing || stop backing
+file=/backing/nura.sqfs
+mem() { note "MEM $1 $(grep -E '^(MemTotal|MemAvailable|Shmem|SwapTotal|CmaTotal):' /proc/meminfo | tr '\n' ' ')"; }
+mem ready
+# Start forwarding kernel records as soon as the line is reachable.
+(while :; do /bin/oriole-xfer "$tty" printk || :; sleep 2; done) &
+early=$!
+/bin/oriole-xfer "$tty" receive "$size" "$sha" "$file" "$id" || stop "receive-$?"
+test "$(stat -c %s "$file")" = "$size" || stop size
+note "VERIFY $id"
+echo "$sha  $file" | sha256sum -c - >/dev/null || stop checksum
+note "VERIFIED $sha"
+mem received
+mount -o remount,ro,nosuid,nodev,noexec /backing || stop readonly
+test -b /dev/loop0 || stop loop
+losetup -r /dev/loop0 "$file" || stop losetup
+test "$(cat /sys/block/loop0/ro)" = 1 || stop loop-ro
+mount -t squashfs -o ro,nodev /dev/loop0 /lower || stop squashfs
+test -x /lower/usr/lib/systemd/systemd && test -d "/lower/usr/lib/modules/$(uname -r)" || stop root
+mount -t tmpfs -o size=1536m,mode=0700,noswap tmpfs /upper || stop upper
+mkdir /upper/data /upper/work
+mount -t overlay -o lowerdir=/lower,upperdir=/upper/data,workdir=/upper/work overlay /newroot || stop overlay
+note "MOUNTED squashfs loop0 ro overlay tmpfs"
+test "$(wc -l </proc/swaps)" -eq 1 || stop swap
+for dev in /sys/class/block/sd* /sys/class/block/mmcblk*; do [ ! -e "$dev" ] || stop disk; done
+etc=/newroot/etc
+sys=$etc/systemd/system
+mkdir -p "$sys/sysinit.target.wants" "$etc/systemd/journald.conf.d" "$etc/systemd/system-generators" /newroot/usr/local/lib/oriole /newroot/run /newroot/proc /newroot/sys /newroot/dev
+for unit in sshd-unix-local.socket sshd-vsock.socket swap.target postmarketos-zram-swap.service systemd-zram-setup@.service systemd-hibernate-resume.service systemd-pstore.service serial-getty@ttyGS0.service; do ln -sfn /dev/null "$sys/$unit"; done
+for gen in systemd-ssh-generator systemd-gpt-auto-generator systemd-zram-generator zram-generator systemd-hibernate-resume-generator; do ln -sfn /dev/null "$etc/systemd/system-generators/$gen"; done
+printf '[Journal]\nStorage=volatile\nRuntimeMaxUse=64M\nForwardToConsole=no\n' > "$etc/systemd/journald.conf.d/80-oriole.conf"
+cp /bin/oriole-xfer /newroot/usr/local/lib/oriole/oriole-link
+cp /metrics /newroot/usr/local/lib/oriole/metrics
+for n in metrics journal; do
+    cp "/$n.service" "$sys/oriole-$n.service"
+    ln -s "../oriole-$n.service" "$sys/sysinit.target.wants/oriole-$n.service"
+done
+# VM_PROBE
+mkdir -p /run/oriole/base /run/oriole/upper /run/oriole/backing
+mount -o move /lower /run/oriole/base
+mount -o move /upper /run/oriole/upper
+mount -o move /backing /run/oriole/backing
+mem handoff
+note "HANDOFF systemd $id"
+kill "$early" 2>/dev/null || :
+wait "$early" 2>/dev/null || :
+mount -o move /run /newroot/run
+mount -o move /proc /newroot/proc
+mount -o move /sys /newroot/sys
+mount -o move /dev /newroot/dev
+exec switch_root /newroot /usr/lib/systemd/systemd

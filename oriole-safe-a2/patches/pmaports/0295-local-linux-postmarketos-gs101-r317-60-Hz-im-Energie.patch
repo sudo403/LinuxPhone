@@ -1,0 +1,311 @@
+From 648d7b1925dcf9f353b2caf84ebd916210d156eb Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20r317=20?=
+ =?UTF-8?q?=E2=80=93=2060=20Hz=20im=20Energiesparmodus=20und=20bei=20Video?=
+ =?UTF-8?q?s?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../0213-gs101-drm-60hz-sparmodus-video.patch | 256 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 259 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0213-gs101-drm-60hz-sparmodus-video.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0213-gs101-drm-60hz-sparmodus-video.patch b/device/testing/linux-postmarketos-gs101/0213-gs101-drm-60hz-sparmodus-video.patch
+new file mode 100644
+index 0000000000..d23a7e920e
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0213-gs101-drm-60hz-sparmodus-video.patch
+@@ -0,0 +1,256 @@
++From a0b66c939cb681581c354352ba2a52327a6ea32b Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 17 Dec 2026 15:23:59 +0100
++Subject: [PATCH] =?UTF-8?q?drm/gs101:=20h=C3=B6chstens=2060=20Hz=20im=20En?=
++ =?UTF-8?q?ergiesparmodus,=2060=20Hz=20bei=20Videos=20bis=2030=20Bilder/s?=
++ =?UTF-8?q?=20wie=20Android?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ drivers/gpu/drm/gs101/gs101_dsim.c    | 63 ++++++++++++++++++++++++---
++ drivers/gpu/drm/gs101/gs101_hw.c      | 28 ++++++++++++
++ drivers/gpu/drm/gs101/gs101_hw.h      |  8 ++++
++ drivers/gpu/drm/gs101/gs101_hw_test.c | 33 ++++++++++++++
++ 4 files changed, 125 insertions(+), 7 deletions(-)
++
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
++index 1c8bdeb5f..68d669cea 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim.c
++@@ -98,6 +98,19 @@ static int gs101_idle_min_dbv = S6E3FC3_IDLE_MIN_DBV;
++ module_param_named(idle_min_dbv, gs101_idle_min_dbv, int, 0644);
++ MODULE_PARM_DESC(idle_min_dbv, "Leerlauf-Absenkung nur über dieser Panel-Helligkeit (DBV, Vorgabe 146 = Androids untere Zone 11/255; darunter bleibt es bei 90 Hz)");
++ 
+++/*
+++ * Deckel für den Energiesparmodus: höchstens 60 Hz, auch wenn die Oberfläche
+++ * den 90-Hz-Modus eingestellt hat. Wirkt ab dem nächsten Bild; anders als
+++ * nur_60hz bleibt die Modusliste, wie sie ist.
+++ */
+++static bool gs101_hoechstens_60hz;
+++module_param_named(hoechstens_60hz, gs101_hoechstens_60hz, bool, 0644);
+++MODULE_PARM_DESC(hoechstens_60hz, "Energiesparmodus: Panel höchstens 60 Hz, zur Laufzeit umschaltbar");
+++
+++static bool gs101_video_60hz = true;
+++module_param_named(video_60hz, gs101_video_60hz, bool, 0644);
+++MODULE_PARM_DESC(video_60hz, "Bei Videos mit höchstens 30 Bildern/s geht das Panel auf 60 Hz wie unter Android (0 = aus)");
+++
++ /* kürzeste Wartezeit: nicht in das gerade ausgelöste Bild hinein absenken */
++ #define GS101_IDLE_MIN_MS	100
++ 
++@@ -194,6 +207,10 @@ struct gs101_dsim {
++ 	unsigned int idle_auf;		/* vor dem nächsten Bild wieder auf 90 Hz */
++ 	unsigned int idle_dunkel;	/* nicht abgesenkt: untere Helligkeitszone */
++ 	unsigned int idle_fehler;	/* Befehl zum Absenken gescheitert */
+++	/* Videotakt (gs101_video_takt) */
+++	ktime_t bild_zeit;		/* Zeitpunkt des letzten Flushs */
+++	unsigned int video_bilder;	/* langsame Bilder in Folge */
+++	unsigned int video_ab;		/* bei laufendem Video auf 60 Hz abgesenkt */
++ 	struct dentry *hz_file;
++ 	struct dentry *ulps_file;
++ 	unsigned int ulps_ok, ulps_fehler;
++@@ -1221,7 +1238,8 @@ static int gs101_dsim_set_rate(struct gs101_dsim *dsim, unsigned int hz)
++  */
++ static int gs101_dsim_apply_rate(struct gs101_dsim *dsim)
++ {
++-	unsigned int soll = dsim->hz_fest ?: dsim->hz_modus;
+++	unsigned int soll = gs101_rate_soll(dsim->hz_fest, dsim->hz_modus,
+++					    READ_ONCE(gs101_hoechstens_60hz));
++ 	unsigned int p_soll = 0, p_sent = 0, hz, ziel, act;
++ 	int ret = 0, ret2 = 0;
++ 
++@@ -1270,7 +1288,8 @@ static void gs101_dsim_enable_rate(struct gs101_dsim *dsim, unsigned int hz)
++ 		dsim->hz_modus = hz;
++ 		dsim->modus_voll++;
++ 	}
++-	soll = dsim->hz_fest ?: dsim->hz_modus;
+++	soll = gs101_rate_soll(dsim->hz_fest, dsim->hz_modus,
+++			       READ_ONCE(gs101_hoechstens_60hz));
++ 	s6e3fc3_note_refresh(dsim->panel, soll);
++ 	scoped_guard(mutex, &dsim->cmd_lock)
++ 		dsim->hz_soll = soll;
++@@ -1293,6 +1312,33 @@ static unsigned long gs101_dsim_idle_delay(void)
++ 				      GS101_IDLE_MIN_MS));
++ }
++ 
+++/*
+++ * Läuft ein Video mit höchstens 30 Bildern/s, steht oder geht das Panel auf
+++ * 60 Hz – auf demselben Weg wie die Leerlauf-Absenkung (eingestellt bleibt
+++ * 90, untere Helligkeitszone ausgenommen). true: nicht wieder anheben.
+++ */
+++static bool gs101_dsim_video(struct gs101_dsim *dsim)
+++{
+++	unsigned int p_soll = 0, p_sent = 0;
+++	ktime_t jetzt = ktime_get();
+++	s64 abstand = ktime_us_delta(jetzt, dsim->bild_zeit);
+++	bool dunkel;
+++
+++	dsim->bild_zeit = jetzt;
+++	if (!READ_ONCE(gs101_video_60hz) || READ_ONCE(gs101_hoechstens_60hz) ||
+++	    !gs101_idle_wanted(true, dsim->hz_modus, dsim->hz_fest)) {
+++		dsim->video_bilder = 0;
+++		return false;
+++	}
+++	if (!gs101_video_takt(&dsim->video_bilder, abstand))
+++		return false;
+++	if (s6e3fc3_idle_lower(dsim->panel, READ_ONCE(gs101_idle_min_dbv), &dunkel) > 0)
+++		dsim->video_ab++;
+++	/* nur wenn es wirklich abgesenkt ist, sonst den üblichen Weg gehen */
+++	return !s6e3fc3_get_refresh(dsim->panel, &p_soll, &p_sent) &&
+++	       p_soll == GS101_HZ_90 && p_sent == GS101_HZ_60;
+++}
+++
++ /*
++  * Flush des DECON, vor decon_reg_start (Androids decon_atomic_flush →
++  * decon_seamless_mode_set): Bildrate des Modus @hz herstellen und den
++@@ -1314,7 +1360,8 @@ struct gs101_dsim *gs101_dsim_flush_begin(struct drm_crtc *crtc, unsigned int hz
++ 		dsim->hz_modus = hz;
++ 		dsim->modus_nahtlos++;
++ 	}
++-	gs101_dsim_apply_rate(dsim);
+++	if (!gs101_dsim_video(dsim))
+++		gs101_dsim_apply_rate(dsim);
++ 	dsim->last_flush = jiffies;
++ 	if (gs101_idle_wanted(READ_ONCE(gs101_panel_idle), dsim->hz_modus, dsim->hz_fest))
++ 		mod_delayed_work(system_dfl_wq, &dsim->idle_work, gs101_dsim_idle_delay());
++@@ -1395,8 +1442,9 @@ static int gs101_dsim_switch_rate(struct gs101_dsim *dsim, unsigned int hz)
++ 	gs101_hiber_block_exit(hiber);
++ 	scoped_guard(mutex, &dsim->hz_lock) {
++ 		dsim->hz_fest = hz;
++-		soll = dsim->hz_fest ?: dsim->hz_modus;
++ 		ret = gs101_dsim_apply_rate(dsim);
+++		scoped_guard(mutex, &dsim->cmd_lock)
+++			soll = dsim->hz_soll;
++ 	}
++ 	gs101_hiber_unblock_enter(hiber);
++ 	if (!ret)
++@@ -1453,11 +1501,12 @@ static ssize_t gs101_dsim_hz_read(struct file *file, char __user *ubuf, size_t l
++ 
++ 	gs101_dsim_rates(dsim, &soll, &panel_soll, &panel, &hz);
++ 	n = scnprintf(buf, sizeof(buf),
++-		      "eingestellt %u, Panel %u, DSIM %u Hz (Modus %u, von Hand %u, nur_60hz %d, Wechsel %u, Fehler %u, Leerlauf ab %u/auf %u)\n",
+++		      "eingestellt %u, Panel %u, DSIM %u Hz (Modus %u, von Hand %u, nur_60hz %d, höchstens 60 %d, Wechsel %u, Fehler %u, Leerlauf ab %u/auf %u, Video ab %u)\n",
++ 		      soll, panel, hz, READ_ONCE(dsim->hz_modus), READ_ONCE(dsim->hz_fest),
++-		      READ_ONCE(gs101_nur_60hz), READ_ONCE(dsim->hz_wechsel),
+++		      READ_ONCE(gs101_nur_60hz), READ_ONCE(gs101_hoechstens_60hz),
+++		      READ_ONCE(dsim->hz_wechsel),
++ 		      READ_ONCE(dsim->hz_fehler), READ_ONCE(dsim->idle_ab),
++-		      READ_ONCE(dsim->idle_auf));
+++		      READ_ONCE(dsim->idle_auf), READ_ONCE(dsim->video_ab));
++ 	return simple_read_from_buffer(ubuf, len, ppos, buf, n);
++ }
++ 
++diff --git a/drivers/gpu/drm/gs101/gs101_hw.c b/drivers/gpu/drm/gs101/gs101_hw.c
++index ac6f00260..1bc01a629 100644
++--- a/drivers/gpu/drm/gs101/gs101_hw.c
+++++ b/drivers/gpu/drm/gs101/gs101_hw.c
++@@ -144,6 +144,34 @@ bool gs101_idle_wanted(bool panel_idle, unsigned int modus_hz, unsigned int fest
++ 	return panel_idle && !fest_hz && modus_hz == 90;
++ }
++ 
+++/*
+++ * Einzustellende Bildrate: von Hand festgelegt, sonst die des Modus, mit dem
+++ * Deckel (Energiesparmodus, Androids PRIORITY_LOW_POWER_MODE) höchstens 60.
+++ */
+++unsigned int gs101_rate_soll(unsigned int fest_hz, unsigned int modus_hz, bool deckel)
+++{
+++	if (fest_hz)
+++		return fest_hz;
+++	return deckel && modus_hz > 60 ? 60 : modus_hz;
+++}
+++
+++/*
+++ * Spielt gerade ein Video mit höchstens 30 Bildern/s? SurfaceFlinger wählt
+++ * dafür je Inhalt 60 Hz (24, 25 und 30 passen dort so gut wie bei 90). Hier
+++ * zählt der Abstand der Bilder @abstand_us: nach GS101_VIDEO_BILDER
+++ * langsamen in Folge ja, ein schnelles Bild (Bedienung, Animation) beendet
+++ * es sofort. @bilder merkt sich der Aufrufer.
+++ */
+++bool gs101_video_takt(unsigned int *bilder, s64 abstand_us)
+++{
+++	if (abstand_us < GS101_VIDEO_MIN_US)
+++		*bilder = 0;
+++	else if (abstand_us <= GS101_VIDEO_MAX_US && *bilder < GS101_VIDEO_BILDER)
+++		(*bilder)++;
+++
+++	return *bilder >= GS101_VIDEO_BILDER;
+++}
+++
++ /*
++  * Zustand nach Display aus (CAL decon_reg_stop): erst per-frame stoppen,
++  * scheitert das, sofort. Zurückgesetzt wird nur nach einem gelungenen
++diff --git a/drivers/gpu/drm/gs101/gs101_hw.h b/drivers/gpu/drm/gs101/gs101_hw.h
++index e7d856294..49e3c46b4 100644
++--- a/drivers/gpu/drm/gs101/gs101_hw.h
+++++ b/drivers/gpu/drm/gs101/gs101_hw.h
++@@ -150,6 +150,14 @@ unsigned int gs101_rate_act(unsigned int soll, unsigned int panel_soll,
++ unsigned int gs101_rate_dsim_after_panel(unsigned int soll, int panel_ret);
++ bool gs101_idle_wanted(bool panel_idle, unsigned int modus_hz, unsigned int fest_hz);
++ 
+++/* Videotakt: so viele langsame Bilder in Folge, bis das Panel auf 60 Hz geht */
+++#define GS101_VIDEO_BILDER	60
+++#define GS101_VIDEO_MIN_US	28000	/* kürzer: Bedienung oder mehr als 30 Bilder/s */
+++#define GS101_VIDEO_MAX_US	60000	/* länger: Pause, zählt nicht */
+++
+++unsigned int gs101_rate_soll(unsigned int fest_hz, unsigned int modus_hz, bool deckel);
+++bool gs101_video_takt(unsigned int *bilder, s64 abstand_us);
+++
++ enum gs101_frame_cls gs101_frame_cls(u32 us);
++ void gs101_frame_stat(u32 *us, unsigned int n, struct gs101_frame_stat *st);
++ u32 gs101_rdma_size(u32 width, u32 height);
++diff --git a/drivers/gpu/drm/gs101/gs101_hw_test.c b/drivers/gpu/drm/gs101/gs101_hw_test.c
++index 47ffc7ccc..7d72d4dd3 100644
++--- a/drivers/gpu/drm/gs101/gs101_hw_test.c
+++++ b/drivers/gpu/drm/gs101/gs101_hw_test.c
++@@ -200,6 +200,37 @@ static void gs101_test_idle(struct kunit *test)
++ 	KUNIT_EXPECT_TRUE(test, s6e3fc3_idle_dbv_ok(4, 0));
++ }
++ 
+++static void gs101_test_rate_soll(struct kunit *test)
+++{
+++	KUNIT_EXPECT_EQ(test, gs101_rate_soll(0, 90, false), 90);
+++	KUNIT_EXPECT_EQ(test, gs101_rate_soll(0, 90, true), 60);
+++	KUNIT_EXPECT_EQ(test, gs101_rate_soll(0, 60, true), 60);
+++	KUNIT_EXPECT_EQ(test, gs101_rate_soll(0, 60, false), 60);
+++	/* von Hand festgelegt gilt immer (Diagnose) */
+++	KUNIT_EXPECT_EQ(test, gs101_rate_soll(90, 60, true), 90);
+++}
+++
+++static void gs101_test_video_takt(struct kunit *test)
+++{
+++	unsigned int n = 0, i;
+++
+++	/* 24 Bilder/s am 90-Hz-Raster: 33 und 44 ms im Wechsel */
+++	for (i = 1; i < GS101_VIDEO_BILDER; i++)
+++		KUNIT_EXPECT_FALSE(test, gs101_video_takt(&n, i % 2 ? 33333 : 44444));
+++	KUNIT_EXPECT_TRUE(test, gs101_video_takt(&n, 33333));
+++	/* ausgelassenes Bild und Pause ändern nichts */
+++	KUNIT_EXPECT_TRUE(test, gs101_video_takt(&n, 83333));
+++	KUNIT_EXPECT_TRUE(test, gs101_video_takt(&n, 33333));
+++	/* Bedienung: das erste schnelle Bild beendet es, auch am 60-Hz-Raster */
+++	KUNIT_EXPECT_FALSE(test, gs101_video_takt(&n, 16667));
+++	KUNIT_EXPECT_EQ(test, n, 0);
+++	KUNIT_EXPECT_FALSE(test, gs101_video_takt(&n, 33333));
+++	/* nur seltene Bilder (Uhr, Cursor): nie */
+++	n = 0;
+++	for (i = 0; i < 200; i++)
+++		KUNIT_EXPECT_FALSE(test, gs101_video_takt(&n, 500000));
+++}
+++
++ static const struct gs101_layout gs101_full = {
++ 	.fb_width = 1080, .fb_height = 2400, .pitch = 4320, .cpp = 4,
++ 	.src_w = 1080, .src_h = 2400, .mode_w = 1080, .mode_h = 2400,
++@@ -527,6 +558,8 @@ static struct kunit_case gs101_hw_cases[] = {
++ 	KUNIT_CASE(gs101_test_mode_seamless),
++ 	KUNIT_CASE(gs101_test_rate_act),
++ 	KUNIT_CASE(gs101_test_idle),
+++	KUNIT_CASE(gs101_test_rate_soll),
+++	KUNIT_CASE(gs101_test_video_takt),
++ 	KUNIT_CASE(gs101_test_decon_stop_state),
++ 	KUNIT_CASE(gs101_test_decon_decisions),
++ 	KUNIT_CASE(gs101_test_pd_decisions),
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index e5aab42b24..6d986163e0 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=316
++pkgrel=317
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -248,6 +248,7 @@ source="
+ 	0210-cs35l41-boostgrenze-plaetze.patch
+ 	0211-gs101-csis-m1-m6.patch
+ 	0212-samsung-tty-rts-im-schlaf.patch
++	0213-gs101-drm-60hz-sparmodus-video.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ 	cpif-oriole.tar.gz
+@@ -519,6 +520,7 @@ f5ab48a54a414aba92e2441a89a9604634e63c0f4a7785eb8a1f79fbfd225b266e08bb3c2b51c9c2
+ 934d7418db70e893149678964f760cada981730c8ebafdbd1255bc1bce106226009481da4e4b5ede13e4007ef16588c89b5c1e6e4b923449517e3bce1c9c64bc  0210-cs35l41-boostgrenze-plaetze.patch
+ 0a728fc3f753a0479ea44ddb0f1e62d61da0be6357d917e9349c7c930e532c8a2c9ad7a4a70ec07a11e198fdcac2a99766a1cb6c134000f1bc9cda6a02a33ac7  0211-gs101-csis-m1-m6.patch
+ 40c9dff19a61e21c5249a54e0d79344860c255dd11afe63ca278de3cb7c446bf90cfdf6ff5927299f7867f21ef03a2e576992764cb205a101dcb92d410a9889c  0212-samsung-tty-rts-im-schlaf.patch
++49f1f82168d8845e79abae4cda5835631d3b3fff09710b8ffc6b6c81dd80d52b036c8be97f0fa9578c403ef342a0628240b70291c63538fc7d0c65acde792c3b  0213-gs101-drm-60hz-sparmodus-video.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ 65c227ca79a5fe224211ee36dc6203cd78d2121d7ab478762edf8b35193331c220394ba84d3ce971ecccf28a290270356d57a2504ae9c2a9591ec7a9fdea2f5f  cpif-oriole.tar.gz
+-- 
+2.56.1
+

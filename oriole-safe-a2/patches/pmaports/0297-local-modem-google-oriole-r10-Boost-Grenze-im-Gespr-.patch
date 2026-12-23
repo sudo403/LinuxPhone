@@ -1,0 +1,58 @@
+From b8d228b6ad965a564c07bd6315dbee13fd19b4ee Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20modem-google-oriole=20r10:=20Boost-Gre?=
+ =?UTF-8?q?nze=20im=20Gespr=C3=A4ch=20wie=20Android?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/modem-google-oriole/APKBUILD     | 4 ++--
+ device/testing/modem-google-oriole/gespraech.py | 5 +++--
+ 2 files changed, 5 insertions(+), 4 deletions(-)
+
+diff --git a/device/testing/modem-google-oriole/APKBUILD b/device/testing/modem-google-oriole/APKBUILD
+index 54d66775c8..f4c418ae33 100644
+--- a/device/testing/modem-google-oriole/APKBUILD
++++ b/device/testing/modem-google-oriole/APKBUILD
+@@ -3,7 +3,7 @@
+ # Quelle: tools/modem/ und scripts/export-modem.sh im Pixel6-Repo.
+ pkgname=modem-google-oriole
+ pkgver=1
+-pkgrel=9
++pkgrel=10
+ pkgdesc="Modem des Pixel 6: Telefonnetz, mobiles Internet, SMS und Anrufe (privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+@@ -70,7 +70,7 @@ eea7716f6c442e6313eeaa8ecb99f3d8755b95895c4e1b10ca6c4734962e27bed85ecd2a8d7832f9
+ 8e01eef28c2e8696962492d69f082423874875188de1f33334443194b2af354db2f075a12b95e5caf9f20bf8bf0997b8ce633884fb0884e50c4797d334693007  oriole-modem
+ 7e9ad5afcec43da61b90fd0524c084b90c9809280dbcc9e63045fdd66b01c965915201bd172665014c5b6c503e8c790a11426f29ddaa6c81ff3e9ddef2ce6ef9  oriole-callaudio
+ 914dbc6079065a1432d54adfdd1abae8f7659e09f76681acf149855d77b5a0b35a881539f3235e52803b98af7109ce2d1a804a2cee26bf89fcff8e63de0128a1  oriole-ohr
+-9d22314062e4a8ca2c70cbfb767eea15eb764f9f6b4a19228f7fb809df7a4381ee690f898ceca6599c2af3ba53c3b9fb1a24d4d0ee4a163f5247dae22cfb8cdf  gespraech.py
++089d9d07344a6b26c6d73be98bb6aa823d064507a3116ee2a5b277b7f04f34b7e30b2c2a22e023bce11bf85fa4ec1a4370fa9aefccc04027b66b0f433aa8313e  gespraech.py
+ 0b05a97c681ea474a7a977921fd223f3c7f5cb1b4701a81b3ec86ac28cc43d805f6302786ecf3ab5aaf067e0aaadebce77de5872d5c19c71f485d546496827ca  ims.py
+ b8bd92dc86825e332c1bb871f89c06332c5f2338c64fa5384d36fae2d3eea3e4702c0c32655bd30c293b1a3f70cfad59585daec6e974417b1c9f7d5d17719d64  sit.py
+ ee5abed173ec277a025ee09d6860ddf78c218f566dc6b74568aad4027557c85c0687c71a8badaaee0fe8d5397f938fecac2871a5248eca9b02ca3dafcd656ce4  sms.py
+diff --git a/device/testing/modem-google-oriole/gespraech.py b/device/testing/modem-google-oriole/gespraech.py
+index 233123e0f3..3510f85bb6 100644
+--- a/device/testing/modem-google-oriole/gespraech.py
++++ b/device/testing/modem-google-oriole/gespraech.py
+@@ -36,10 +36,11 @@ GESPRAECH = {"Audio DSP Mode": "Telephony", "AoC Modem Downlink ASRC Mode": "ASP
+              "EP4 TX Mixer INTERNAL_MIC_TX": "1"}
+ # Hörer wie voice-handset: oben an ASP (am Lautsprecher-DSP vorbei) mit Verstärkung 6 statt 17, unten stumm. Die Verstärkung
+ # steht zuerst, damit es am Ohr nie laut wird. Lautsprecher wie voice-speaker: nur unten; Sprache liegt einkanalig in Slot 0.
++# Die Stromgrenze des Boost-Wandlers (ab Kernel r316) ist bei Android im Gespräch 3,5 A; unbekannte Regler übergeht mixer().
+ WEGE = {"hoerer": {"L Analog PCM Volume": "6", "L PCM Source": "ASP", "L DSP RX1 Source": "ASPRX1", "L DSP RX2 Source": "ASPRX1",
+-                   "R DSP RX1 Source": "Zero", "R DSP RX2 Source": "Zero"},
++                   "R DSP RX1 Source": "Zero", "R DSP RX2 Source": "Zero", "L Boost Peak Current Limit": "3.50A"},
+         "lautsprecher": {"L DSP RX1 Source": "Zero", "L DSP RX2 Source": "Zero", "L PCM Source": "DSP",
+-                         "R DSP RX1 Source": "ASPRX1", "R DSP RX2 Source": "ASPRX2"}}
++                         "R DSP RX1 Source": "ASPRX1", "R DSP RX2 Source": "ASPRX2", "R Boost Peak Current Limit": "3.50A"}}
+ VORHER = "/run/oriole-gespraech/vorher.json"     # Mixerstand vor dem Gespräch, falls der Dienst mittendrin endet
+ STUFEN_DATEI = "/var/lib/oriole-gespraech/stufen.json"
+ STUFE_VORGABE = 4        # 0…6; Android: 5 von 7 (AudioService: drei Viertel von ro.config.vc_call_vol_steps)
+-- 
+2.56.1
+

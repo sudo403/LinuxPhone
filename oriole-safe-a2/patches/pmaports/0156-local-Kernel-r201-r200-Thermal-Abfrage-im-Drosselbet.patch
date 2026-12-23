@@ -1,0 +1,164 @@
+From 620c7ce2cd3996f3d385568476ea1a0e1daae587 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 12 Nov 2026 00:00:00 +0000
+Subject: [PATCH 156/262] =?UTF-8?q?local:=20Kernel=20r201=20(=3D=20r200,?=
+ =?UTF-8?q?=20Thermal:=20Abfrage=20im=20Drosselbetrieb=2050=20ms,=20passiv?=
+ =?UTF-8?q?e=20Schwellen=20mit=2015=20=C2=B0C=20Hysterese)=20=E2=80=93=20e?=
+ =?UTF-8?q?rst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0102-thermal-gs101-acpm-tmu.patch         | 31 ++++++++++---------
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +--
+ 2 files changed, 19 insertions(+), 16 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0102-thermal-gs101-acpm-tmu.patch b/device/testing/linux-postmarketos-gs101/0102-thermal-gs101-acpm-tmu.patch
+index b4695481da..2a3cd91f38 100644
+--- a/device/testing/linux-postmarketos-gs101/0102-thermal-gs101-acpm-tmu.patch
++++ b/device/testing/linux-postmarketos-gs101/0102-thermal-gs101-acpm-tmu.patch
+@@ -1,4 +1,4 @@
+-From 69fe53ac3dd47e73b46e1a9dee7bf3a16d60bce4 Mon Sep 17 00:00:00 2001
++From 4195b14599f05733fe99aff2fbe8383fe179a558 Mon Sep 17 00:00:00 2001
+ From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Thu, 12 Nov 2026 21:38:33 +0100
+ Subject: [PATCH] =?UTF-8?q?thermal:=20samsung:=20gs101-acpm-tmu:=20SoC-Tem?=
+@@ -18,15 +18,15 @@ Cluster und das GPU-devfreq. Lasttest ohne hardlimit: BIG bis 118 °C.
+ Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+ Claude-Session: (entfernt)
+ ---
+- arch/arm64/boot/dts/exynos/google/gs101.dtsi | 178 +++++++++++++++++++
++ arch/arm64/boot/dts/exynos/google/gs101.dtsi | 181 +++++++++++++++++++
+  drivers/thermal/samsung/Kconfig              |   7 +
+  drivers/thermal/samsung/Makefile             |   1 +
+  drivers/thermal/samsung/gs101-acpm-tmu.c     |  91 ++++++++++
+- 4 files changed, 277 insertions(+)
++ 4 files changed, 280 insertions(+)
+  create mode 100644 drivers/thermal/samsung/gs101-acpm-tmu.c
+ 
+ diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+-index c769400e9..611536486 100644
++index c769400e9..c9d95d2b8 100644
+ --- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+ +++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+ @@ -6,6 +6,7 @@
+@@ -101,7 +101,7 @@ index c769400e9..611536486 100644
+  		};
+  
+  		idle-states {
+-@@ -494,6 +503,174 @@ acpm_ipc: power-management {
++@@ -494,6 +503,177 @@ acpm_ipc: power-management {
+  			#clock-cells = <1>;
+  			mboxes = <&ap2apm_mailbox>;
+  			shmem = <&apm_sram>;
+@@ -122,17 +122,20 @@ index c769400e9..611536486 100644
+ +	 * höchste Drosselstufe (Zahl = max_state des Kühlgeräts: cpu6 16,
+ +	 * cpu4 13, GPU 8 – bei geänderten OPP-Tabellen anpassen). Androids
+ +	 * Abschalten der Kerne bei 108 °C („pause“) ist nicht umgesetzt.
+++	 * Die passive Schwelle hat 15 °C Hysterese: step_wise hält die
+++	 * Drosselstufe, bis die Zone 15 °C unter der Schwelle liegt. Mit
+++	 * 5 °C gab es volle Freigabe und Spitzen bis 120 °C (gemessen, r200).
+ +	 */
+ +	thermal-zones {
+ +		big-thermal {
+-+			polling-delay-passive = <100>;
+++			polling-delay-passive = <50>;
+ +			polling-delay = <2000>;
+ +			thermal-sensors = <&tmu 0>;
+ +
+ +			trips {
+ +				big_passive: passive {
+ +					temperature = <90000>;
+-+					hysteresis = <5000>;
+++					hysteresis = <15000>;
+ +					type = "passive";
+ +				};
+ +
+@@ -166,14 +169,14 @@ index c769400e9..611536486 100644
+ +		};
+ +
+ +		mid-thermal {
+-+			polling-delay-passive = <100>;
+++			polling-delay-passive = <50>;
+ +			polling-delay = <2000>;
+ +			thermal-sensors = <&tmu 1>;
+ +
+ +			trips {
+ +				mid_passive: passive {
+ +					temperature = <90000>;
+-+					hysteresis = <5000>;
+++					hysteresis = <15000>;
+ +					type = "passive";
+ +				};
+ +
+@@ -207,14 +210,14 @@ index c769400e9..611536486 100644
+ +		};
+ +
+ +		little-thermal {
+-+			polling-delay-passive = <100>;
+++			polling-delay-passive = <50>;
+ +			polling-delay = <2000>;
+ +			thermal-sensors = <&tmu 2>;
+ +
+ +			trips {
+ +				little_passive: passive {
+ +					temperature = <95000>;
+-+					hysteresis = <5000>;
+++					hysteresis = <15000>;
+ +					type = "passive";
+ +				};
+ +
+@@ -237,14 +240,14 @@ index c769400e9..611536486 100644
+ +		};
+ +
+ +		g3d-thermal {
+-+			polling-delay-passive = <100>;
+++			polling-delay-passive = <50>;
+ +			polling-delay = <2000>;
+ +			thermal-sensors = <&tmu 3>;
+ +
+ +			trips {
+ +				g3d_passive: passive {
+ +					temperature = <90000>;
+-+					hysteresis = <5000>;
+++					hysteresis = <15000>;
+ +					type = "passive";
+ +				};
+ +
+@@ -276,7 +279,7 @@ index c769400e9..611536486 100644
+  		};
+  	};
+  
+-@@ -2324,6 +2501,7 @@ gpu: gpu@1c500000 {
++@@ -2324,6 +2504,7 @@ gpu: gpu@1c500000 {
+  			compatible = "google,gs101-mali", "arm,mali-valhall-jm";
+  			reg = <0x1c500000 0x5000>;
+  			power-domains = <&pd_embedded_g3d>;
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index a7aa4d6779..fbd1131166 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=200
++pkgrel=201
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -287,7 +287,7 @@ a83fb00a072b1838aec322e6acdff7839ee5918a010f37e182ff290aab8cea009542af8da0c53f9c
+ 01cfc8a8c246d98b0cd63f6ab07de62bcf03a395fdf897cfbf410bf7712aac8be7ecb046035a08306202a1cb0d5a768a9127a11063e069b12e3f218f7137e441  0099-regulator-core-aufraeumen-nach-deep.patch
+ 68b5177123bb595e1bbf7e67d9582266c7a95bf3fc800cc31c4f196bc5affe912ba899507740b0bcedffef78d9a60c8bc5a5dbbb7a4077849a4094ddb01c17d6  0100-clk-gs101-shared1-div4-eltern.patch
+ c730ab54d2d3dd1d40f3e51b2bf2388412f4054aa8b0756bfe1f5060892be54ca1543913d696de849f57b7758be7b5906506ec473bed2b55396e711778409b81  0101-leds-lm3644-taschenlampe.patch
+-d4487092b54535ffe07cda491e1f7ab77756de9b527f974e431e7ade472021542a9cbc9b7dc5334e1b5a30d94874d5475e1139a00a8d51cdcf6b9bd1e202db4d  0102-thermal-gs101-acpm-tmu.patch
++80a2280ecec40d899135b7abe318f1ec2fe9dbc22acc332636e68a9467e6fdbace23e41dde12c11b87cde8711be0f8a10dfb69321ffefe6ca460e36263ff1097  0102-thermal-gs101-acpm-tmu.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

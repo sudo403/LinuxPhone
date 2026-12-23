@@ -1,0 +1,14 @@
+# Pixel 6: on battery, sleep as soon as the display is off (delays in
+# /etc/oriole-suspend.conf). Emergency switch: systemctl mask --now oriole-suspend.service
+# Local to the Pixel 6, not for upstream.
+[Unit]
+Description=Pixel 6: suspend when the display is off
+After=systemd-logind.service
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/lib/oriole-system/oriole-suspend
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

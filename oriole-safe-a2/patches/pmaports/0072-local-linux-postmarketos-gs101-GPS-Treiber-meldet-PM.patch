@@ -1,0 +1,67 @@
+From 3d84103926074421491b79983ec7a1a1b32f3298 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 16 Oct 2026 00:00:00 +0000
+Subject: [PATCH 072/262] local: linux-postmarketos-gs101: GPS-Treiber meldet
+ PM-Notifier ab, pkgrel 61
+
+---
+ .../linux-postmarketos-gs101/0013-gps-bcm47765.patch  | 11 +++++++++--
+ device/testing/linux-postmarketos-gs101/APKBUILD      |  4 ++--
+ 2 files changed, 11 insertions(+), 4 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0013-gps-bcm47765.patch b/device/testing/linux-postmarketos-gs101/0013-gps-bcm47765.patch
+index 2e174a927a..454fafee3a 100644
+--- a/device/testing/linux-postmarketos-gs101/0013-gps-bcm47765.patch
++++ b/device/testing/linux-postmarketos-gs101/0013-gps-bcm47765.patch
+@@ -116,10 +116,10 @@ index 000000000..c8a83a0a2
+ +obj-$(CONFIG_BCM_GPS_PPS_DRIVER) += bbd_pps_gpio.o
+ diff --git a/drivers/misc/bcm47765/bbd.c b/drivers/misc/bcm47765/bbd.c
+ new file mode 100644
+-index 000000000..d30616110
++index 000000000..a4cd56bd0
+ --- /dev/null
+ +++ b/drivers/misc/bcm47765/bbd.c
+-@@ -0,0 +1,891 @@
++@@ -0,0 +1,898 @@
+ +// SPDX-License-Identifier: GPL-2.0
+ +/* Copyright 2014 Broadcom Corporation
+ + *
+@@ -982,6 +982,13 @@ index 000000000..d30616110
+ +	if (!bbd)
+ +		return;
+ +
+++	/*
+++	 * Lokal: bbd_init() meldet den PM-Notifier an, das Original meldet ihn
+++	 * nie ab – nach rmmod sprang jeder Suspend in entladenen Code (Oops in
+++	 * notifier_call_chain, Suspend-Spike 2026-10-16).
+++	 */
+++	unregister_pm_notifier(&bbd->notifier);
+++
+ +#if IS_ENABLED(CONFIG_SENSORS_SSP)
+ +	/* Shutdown SSP first*/
+ +	pssp_driver->shutdown(&dummy_spi);
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index d1a3f990f4..92ea4783f3 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=58
++pkgrel=61
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -113,7 +113,7 @@ bbabaedb4eee22c389b1ea9e34d53960fffc5f42c12b3feeeaaa330d823250e44b3d2914afe888be
+ cd5a8e9e499310915bda99f1f139aab6df082eac838545bd99f3ad86d2ae87a0efbcd4e45e0684dac5cad8a88511535f49d97fd7e249df0feebdf0c3b61c3e65  0010-clk-gs101-cmu-dpu-pm.patch
+ d4a4d49e2af881e52a2efe762ab6736b665426fa4ea5a194110d0649987001cc523ad0f9394764952ca7c4914e64af9c514378fd06a031ebc0bd0d2ee65a5e5d  0011-pci-gs101.patch
+ 7df42935288b09fdee7f83569e568da89e1a1704df429a2501c6caa40e06908d25acffad92fcc89c1286727aac15b2657f61fc63392104bd0d350818c455605b  0012-bluetooth-bcm4389.patch
+-2df5bd18049fc8f0843606c8cdf52fac32b0dac865e96f1724130177000fa69f3399cd4cfcf5dfdc0ba2cddd292818ef6373d26d82474b06cb693b28720a1aaf  0013-gps-bcm47765.patch
++7fa9c972ad06d3249839561603c3214560f8bc081f8bd8fc0943994dc5610b69e4b8f9f3338aee672167fbc7e6bc3ec41c3ef686d708be14803b31c34ceadd27  0013-gps-bcm47765.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 5199c9ae7bba425c4e0a0c7de4d81a89eb768d365115ae41b0f746993c5f37806a058305ec184765f1370e12d37465bc07c1387266ef3b933ddcba8c5f9d8c03  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

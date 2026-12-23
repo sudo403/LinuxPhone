@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 03:33:32 +0100
+Subject: [PATCH] Do not lose sound while recording
+
+Qt's PulseAudio source sets maxlength of the record stream to the size of one
+fragment (1024 samples). If the server gets the next block before the last one
+is on its way to the client, it drops it. About one video in four lost up to
+half of its sound, and the picture ran away from it.
+
+Set PULSE_LATENCY_MSEC: libpulse then replaces the buffer attributes of the
+application, with the largest maxlength and blocks of 50 ms.
+
+Local change for the Pixel 6.
+---
+ src/main.cpp | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/src/main.cpp b/src/main.cpp
+index 8247af2..6bb06ac 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -57,6 +57,11 @@ Q_DECL_EXPORT int main(int argc, char *argv[])
+      *  - ffmpeg -i file.mp4 -vf scale=1280x720 -c:v libx264 -preset ultrafast -crf 28 test.mp4
+      */
+     qputenv("QT_MEDIA_BACKEND", "ffmpeg");
++    // Qt asks PulseAudio for a recording buffer of a single block. The server drops the next one if it comes too early,
++    // which cut seconds out of the sound of some videos. This makes libpulse ask for the largest buffer instead.
++    if (!qEnvironmentVariableIsSet("PULSE_LATENCY_MSEC")) {
++        qputenv("PULSE_LATENCY_MSEC", "50");
++    }
+     // Qt prefers libx264 to the V4L2 encoders. The one of the Google gs101 (Pixel 6) works well, use it.
+     if (!qEnvironmentVariableIsSet("QT_FFMPEG_EXCLUDE_ENCODERS") && hasV4l2Device("gs101-mfc-enc")) {
+         qputenv("QT_FFMPEG_EXCLUDE_ENCODERS", "libx264,libx264rgb,libx265");
+-- 
+2.56.1
+

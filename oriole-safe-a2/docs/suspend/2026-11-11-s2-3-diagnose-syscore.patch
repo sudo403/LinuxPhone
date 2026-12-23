@@ -1,0 +1,154 @@
+diff --git a/arch/arm64/mm/fault.c b/arch/arm64/mm/fault.c
+index 75c3e463d..67f88e487 100644
+--- a/arch/arm64/mm/fault.c
++++ b/arch/arm64/mm/fault.c
+@@ -867,6 +867,8 @@ static int do_bad(unsigned long far, unsigned long esr, struct pt_regs *regs)
+ 	return 1; /* "fault" */
+ }
+ 
++unsigned long gs101_diag_sea_count;
++
+ static int do_sea(unsigned long far, unsigned long esr, struct pt_regs *regs)
+ {
+ 	const struct fault_info *inf;
+@@ -892,6 +894,23 @@ static int do_sea(unsigned long far, unsigned long esr, struct pt_regs *regs)
+ 		 */
+ 		siaddr  = untagged_addr(far);
+ 	}
++	if (!user_mode(regs)) {
++		/*
++		 * DIAGNOSE (S.3, nur RAM, nicht flashen): Busfehler im Kernel
++		 * nur protokollieren und den Zugriff überspringen, damit das
++		 * Gerät beim Zugriff auf eine tote Domäne am Leben bleibt.
++		 */
++		unsigned long n = ++gs101_diag_sea_count;
++
++		if (n <= 60)
++			pr_err("gs101-diag-sea #%lu: pc %pS lr %pS far 0x%lx esr 0x%lx cpu %d %s\n",
++			       n, (void *)regs->pc, (void *)regs->regs[30],
++			       siaddr, esr, raw_smp_processor_id(), current->comm);
++		if (n <= 4)
++			dump_stack();
++		regs->pc += 4;
++		return 0;
++	}
+ 	add_taint(TAINT_MACHINE_CHECK, LOCKDEP_STILL_OK);
+ 	arm64_notify_die(inf->name, regs, inf->sig, inf->code, siaddr, esr);
+ 
+diff --git a/drivers/base/syscore.c b/drivers/base/syscore.c
+index 483adb796..37ccab5e6 100644
+--- a/drivers/base/syscore.c
++++ b/drivers/base/syscore.c
+@@ -14,6 +14,50 @@
+ static LIST_HEAD(syscore_list);
+ static DEFINE_MUTEX(syscore_lock);
+ 
++/*
++ * DIAGNOSE (S.2.3, nur RAM, nicht flashen): einzelne syscore-Einträge beim
++ * Suspend/Resume auslassen. Bit n = n-ter Eintrag in Anmeldereihenfolge;
++ * /sys/module/syscore/parameters/liste zeigt die Reihenfolge.
++ */
++static unsigned long syscore_aus;
++module_param_named(aus, syscore_aus, ulong, 0644);
++
++static unsigned int syscore_pos(struct syscore *ziel)
++{
++	struct syscore *s;
++	unsigned int n = 0;
++
++	list_for_each_entry(s, &syscore_list, node) {
++		if (s == ziel)
++			break;
++		n++;
++	}
++	return n;
++}
++
++static bool syscore_auslassen(struct syscore *s)
++{
++	unsigned int n = syscore_pos(s);
++
++	return n < BITS_PER_LONG && (syscore_aus & BIT(n));
++}
++
++static int syscore_liste_get(char *buf, const struct kernel_param *kp)
++{
++	struct syscore *s;
++	int len = 0, n = 0;
++
++	mutex_lock(&syscore_lock);
++	list_for_each_entry(s, &syscore_list, node)
++		len += scnprintf(buf + len, PAGE_SIZE - len, "%d: %ps / %ps\n", n++,
++				 s->ops->suspend, s->ops->resume);
++	mutex_unlock(&syscore_lock);
++	return len;
++}
++
++static const struct kernel_param_ops syscore_liste_ops = { .get = syscore_liste_get };
++module_param_cb(liste, &syscore_liste_ops, NULL, 0444);
++
+ /**
+  * register_syscore - Register a set of system core operations.
+  * @syscore: System core operations to register.
+@@ -60,7 +104,7 @@ int syscore_suspend(void)
+ 		"Interrupts enabled before system core suspend.\n");
+ 
+ 	list_for_each_entry_reverse(syscore, &syscore_list, node)
+-		if (syscore->ops->suspend) {
++		if (syscore->ops->suspend && !syscore_auslassen(syscore)) {
+ 			pm_pr_dbg("Calling %pS\n", syscore->ops->suspend);
+ 			ret = syscore->ops->suspend(syscore->data);
+ 			if (ret)
+@@ -99,7 +143,7 @@ void syscore_resume(void)
+ 		"Interrupts enabled before system core resume.\n");
+ 
+ 	list_for_each_entry(syscore, &syscore_list, node)
+-		if (syscore->ops->resume) {
++		if (syscore->ops->resume && !syscore_auslassen(syscore)) {
+ 			pm_pr_dbg("Calling %pS\n", syscore->ops->resume);
+ 			syscore->ops->resume(syscore->data);
+ 			WARN_ONCE(!irqs_disabled(),
+diff --git a/drivers/soc/samsung/gs101-sleep.c b/drivers/soc/samsung/gs101-sleep.c
+index 314c8b5af..4437f9115 100644
+--- a/drivers/soc/samsung/gs101-sleep.c
++++ b/drivers/soc/samsung/gs101-sleep.c
+@@ -22,6 +22,7 @@
+ #include <linux/device.h>
+ #include <linux/io.h>
+ #include <linux/module.h>
++#include <linux/reboot.h>
+ #include <linux/regmap.h>
+ #include <linux/smp.h>
+ #include <linux/soc/samsung/exynos-pmu.h>
+@@ -238,12 +239,22 @@ static int gs101_slp_suspend(void *data)
+ 	return 0;
+ }
+ 
++/*
++ * DIAGNOSE (nur RAM, nicht flashen): 1 = sofort nach dem Aufwachen neu
++ * starten (Signal: Firmware und Wecker funktionieren, der Kernel läuft wieder),
++ * 2 = erst nach exit_sleep und dem Zurückschreiben neu starten.
++ */
++static unsigned int gs101_deep_diag;
++module_param(gs101_deep_diag, uint, 0644);
++
+ static void gs101_slp_resume(void *data)
+ {
+ 	unsigned int v;
+ 
+ 	if (!gs101_deep)
+ 		return;
++	if (gs101_deep_diag == 1)
++		emergency_restart();
+ 	if (!regmap_read(gs101_slp_pmu, GS101_SLP_WAKEUP_STAT, &v))
+ 		gs101_deep_wakeup_stat = v;
+ 	if (!regmap_read(gs101_slp_pmu, GS101_SLP_WAKEUP2_STAT, &v))
+@@ -259,6 +270,8 @@ static void gs101_slp_resume(void *data)
+ 	gs101_slp_folge(gs101_slp_exit, ARRAY_SIZE(gs101_slp_exit));
+ 	gs101_slp_zurueckschreiben();
+ 	regmap_write(gs101_slp_pmu, GS101_CPU_INFORM(smp_processor_id()), 0);
++	if (gs101_deep_diag == 2)
++		emergency_restart();
+ 	pr_info("gs101-sleep: aufgewacht, WAKEUP_STAT 0x%08x WAKEUP2_STAT 0x%08x, %u Register, Fehler %u\n",
+ 		gs101_deep_wakeup_stat, gs101_deep_wakeup2_stat, gs101_deep_gesichert,
+ 		gs101_deep_fehler);

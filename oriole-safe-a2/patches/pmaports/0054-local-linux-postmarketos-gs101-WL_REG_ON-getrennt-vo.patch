@@ -1,0 +1,393 @@
+From 95445dc14d856c42896e8ecace6984192d3c6da1 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 14 Oct 2026 00:00:00 +0000
+Subject: [PATCH 054/262] local: linux-postmarketos-gs101: WL_REG_ON getrennt
+ vom Link, bcmdhd ohne BUG_ON-Speicherabzug (C.2), pkgrel 49
+
+---
+ .../0011-pci-gs101.patch                      | 116 ++++++++++++++----
+ .../testing/linux-postmarketos-gs101/APKBUILD |   6 +-
+ .../bcmdhd-oriole.diff                        |  39 ++++--
+ 3 files changed, 123 insertions(+), 38 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0011-pci-gs101.patch b/device/testing/linux-postmarketos-gs101/0011-pci-gs101.patch
+index e166bed14b..7c4174145d 100644
+--- a/device/testing/linux-postmarketos-gs101/0011-pci-gs101.patch
++++ b/device/testing/linux-postmarketos-gs101/0011-pci-gs101.patch
+@@ -256,10 +256,10 @@ index 000000000..1beeb7a87
+ +const struct gs101_pcie_seq gs101_pcie_phy_config = { gs101_pcie_phy_config_ops, ARRAY_SIZE(gs101_pcie_phy_config_ops) };
+ diff --git a/drivers/pci/controller/dwc/pcie-gs101-drv.c b/drivers/pci/controller/dwc/pcie-gs101-drv.c
+ new file mode 100644
+-index 000000000..6d67e0c11
++index 000000000..b463d64e9
+ --- /dev/null
+ +++ b/drivers/pci/controller/dwc/pcie-gs101-drv.c
+-@@ -0,0 +1,711 @@
++@@ -0,0 +1,736 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * PCIe-Controller des Google gs101 (Pixel 6), Kanal 1 (HSI2, „GEN4_1“,
+@@ -386,9 +386,27 @@ index 000000000..6d67e0c11
+ +	writel(on ? v | CMU_OSCCLK_AUTO_GATING : v & ~CMU_OSCCLK_AUTO_GATING, p->cmu);
+ +}
+ +
+++/*
+++ * WL_REG_ON (Regler vpcie) getrennt vom Link (C.2): bcmdhd lässt die Firmware
+++ * bei „wlan0 down“ weiterlaufen („WiFi-Accel“) und schaltet nur den Link –
+++ * wie Samsungs exynos_pcie_pm_suspend, das WL_REG_ON nicht anfasst.
+++ */
+++int gs101_pcie_chip_power(struct gs101_pcie *p, bool on)
+++{
+++	int ret;
+++
+++	if (on == p->chip_on)
+++		return 0;
+++	ret = on ? regulator_enable(p->vpcie) : regulator_disable(p->vpcie);	/* an: 200 ms (DT) */
+++	if (!ret)
+++		p->chip_on = on;
+++	return ret;
+++}
+++
+ +/* Schritte 1–4 (Spec 3.3): Regler, PHY-Isolation, Takte, OSCCLK-Gating */
+ +static int gs101_pcie_power_on(struct gs101_pcie *p)
+ +{
+++	bool chip_was_on = p->chip_on;
+ +	int ret;
+ +
+ +	ret = regulator_enable(p->vdd18);
+@@ -397,7 +415,7 @@ index 000000000..6d67e0c11
+ +	ret = regulator_enable(p->vdd085);
+ +	if (ret)
+ +		goto err_vdd18;
+-+	ret = regulator_enable(p->vpcie);	/* WL_REG_ON, 200 ms Startverzögerung im DT */
+++	ret = gs101_pcie_chip_power(p, true);	/* WL_REG_ON; schon an: nichts */
+ +	if (ret)
+ +		goto err_vdd085;
+ +	ret = regmap_update_bits(p->pmu, p->pmu_off, PMU_PHY_BYPASS, PMU_PHY_BYPASS);
+@@ -413,7 +431,8 @@ index 000000000..6d67e0c11
+ +err_isol:
+ +	regmap_update_bits(p->pmu, p->pmu_off, PMU_PHY_BYPASS, 0);
+ +err_vpcie:
+-+	regulator_disable(p->vpcie);
+++	if (!chip_was_on)
+++		gs101_pcie_chip_power(p, false);
+ +err_vdd085:
+ +	regulator_disable(p->vdd085);
+ +err_vdd18:
+@@ -429,7 +448,6 @@ index 000000000..6d67e0c11
+ +	gs101_pcie_osc_gating(p, true);		/* Bootloader-Zustand */
+ +	clk_bulk_disable_unprepare(p->num_clks, p->clks);
+ +	regmap_update_bits(p->pmu, p->pmu_off, PMU_PHY_BYPASS, 0);
+-+	regulator_disable(p->vpcie);
+ +	regulator_disable(p->vdd085);
+ +	regulator_disable(p->vdd18);
+ +	p->powered = false;
+@@ -645,6 +663,13 @@ index 000000000..6d67e0c11
+ +	gs101_pcie_power_off(p);
+ +}
+ +
+++/* Link und Chip aus: Remove, Shutdown, gescheiterter Probe */
+++static void gs101_pcie_all_off(struct gs101_pcie *p)
+++{
+++	gs101_pcie_link_off(p);
+++	gs101_pcie_chip_power(p, false);
+++}
+++
+ +static irqreturn_t gs101_pcie_irq(int irq, void *data);
+ +
+ +static int gs101_pcie_host_init(struct dw_pcie_rp *pp)
+@@ -657,7 +682,7 @@ index 000000000..6d67e0c11
+ +		return dev_err_probe(p->dev, ret, "Einschalten fehlgeschlagen\n");
+ +	ret = gs101_pcie_core_up(p);
+ +	if (ret) {
+-+		gs101_pcie_link_off(p);
+++		gs101_pcie_all_off(p);
+ +		return dev_err_probe(p->dev, ret, "PHY/Controller-Init fehlgeschlagen\n");
+ +	}
+ +	/*
+@@ -669,7 +694,7 @@ index 000000000..6d67e0c11
+ +		ret = devm_request_irq(p->dev, p->irq, gs101_pcie_irq, IRQF_SHARED,
+ +				       "gs101-pcie", p);
+ +		if (ret) {
+-+			gs101_pcie_link_off(p);
+++			gs101_pcie_all_off(p);
+ +			return dev_err_probe(p->dev, ret, "IRQ %d\n", p->irq);
+ +		}
+ +		p->irq_requested = true;
+@@ -727,7 +752,7 @@ index 000000000..6d67e0c11
+ +
+ +static void gs101_pcie_host_deinit(struct dw_pcie_rp *pp)
+ +{
+-+	gs101_pcie_link_off(to_gs101_pcie(to_dw_pcie_from_pp(pp)));
+++	gs101_pcie_all_off(to_gs101_pcie(to_dw_pcie_from_pp(pp)));
+ +}
+ +
+ +/* kein MSI in C.1 (Android: use-msi = "false"); INTx über interrupt-map */
+@@ -949,7 +974,7 @@ index 000000000..6d67e0c11
+ +	struct gs101_pcie *p = platform_get_drvdata(pdev);
+ +
+ +	if (p)
+-+		gs101_pcie_link_off(p);
+++		gs101_pcie_all_off(p);
+ +}
+ +
+ +static const struct of_device_id gs101_pcie_of_match[] = {
+@@ -973,10 +998,10 @@ index 000000000..6d67e0c11
+ +MODULE_LICENSE("GPL");
+ diff --git a/drivers/pci/controller/dwc/pcie-gs101-exynos.c b/drivers/pci/controller/dwc/pcie-gs101-exynos.c
+ new file mode 100644
+-index 000000000..36c66735a
++index 000000000..6f4ab1d1c
+ --- /dev/null
+ +++ b/drivers/pci/controller/dwc/pcie-gs101-exynos.c
+-@@ -0,0 +1,331 @@
++@@ -0,0 +1,366 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * gs101-PCIe, Kanal 1: Kompatibilitätsschicht für Googles bcmdhd (Phase C.2,
+@@ -1101,18 +1126,12 @@ index 000000000..36c66735a
+ +}
+ +EXPORT_SYMBOL_GPL(exynos_pcie_pm_resume);
+ +
+-+void exynos_pcie_pm_suspend(int ch_num)
+++/* Link aus, Chip bleibt versorgt; Endgerät ohne Treiber entfernen. Unter gs101_pcie_pm_lock. */
+++static void gs101_pcie_suspend_locked(struct gs101_pcie *p)
+ +{
+ +	struct pci_dev *rp, *ep;
+-+	struct gs101_pcie *p;
+ +	unsigned int act;
+ +
+-+	if (gs101_pcie_compat_ch(ch_num))
+-+		return;
+-+	guard(mutex)(&gs101_pcie_pm_lock);
+-+	p = gs101_pcie_inst;
+-+	if (!p)
+-+		return;
+ +	rp = gs101_pcie_rp(p);
+ +	ep = gs101_pcie_ep(rp);
+ +	act = gs101_pcie_suspend_action(READ_ONCE(p->state) == GS101_PCIE_AN, ep,
+@@ -1131,8 +1150,40 @@ index 000000000..36c66735a
+ +	pci_dev_put(ep);
+ +	pci_dev_put(rp);
+ +}
+++
+++/* wie Samsungs exynos_pcie_rc_poweroff: nur der Link, WL_REG_ON bleibt */
+++void exynos_pcie_pm_suspend(int ch_num)
+++{
+++	if (gs101_pcie_compat_ch(ch_num))
+++		return;
+++	guard(mutex)(&gs101_pcie_pm_lock);
+++	if (gs101_pcie_inst)
+++		gs101_pcie_suspend_locked(gs101_pcie_inst);
+++}
+ +EXPORT_SYMBOL_GPL(exynos_pcie_pm_suspend);
+ +
+++/*
+++ * Für bcmdhds dhd_wlan_power(): an = WL_REG_ON an (Link folgt mit
+++ * pm_resume); aus = Link aus wie pm_suspend, dann WL_REG_ON aus – die
+++ * Firmware ist danach weg, das Endgerät ohne Treiber entfernt.
+++ */
+++int gs101_pcie_wlan_power(int ch_num, int on)
+++{
+++	struct gs101_pcie *p;
+++
+++	if (gs101_pcie_compat_ch(ch_num))
+++		return -ENODEV;
+++	guard(mutex)(&gs101_pcie_pm_lock);
+++	p = gs101_pcie_inst;
+++	if (!p)
+++		return -ENODEV;
+++	if (on)
+++		return gs101_pcie_chip_power(p, true);
+++	gs101_pcie_suspend_locked(p);
+++	return gs101_pcie_chip_power(p, false);
+++}
+++EXPORT_SYMBOL_GPL(gs101_pcie_wlan_power);
+++
+ +/* kein ASPM/L1-Substate in C.1/C.2: nichts zu tun */
+ +int exynos_pcie_l1_exit(int ch_num)
+ +{
+@@ -1220,6 +1271,7 @@ index 000000000..36c66735a
+ +	rp = gs101_pcie_rp(p);
+ +	ep = gs101_pcie_ep(rp);
+ +	seq_printf(s, "Zustand    %s\n", READ_ONCE(p->state) == GS101_PCIE_AN ? "an" : "aus");
+++	seq_printf(s, "Chip       %s\n", p->chip_on ? "versorgt" : "stromlos");
+ +	seq_printf(s, "Endgerät   %s\n",
+ +		   !ep ? "keins" : ep->dev.driver ? ep->dev.driver->name : "ohne Treiber");
+ +	seq_printf(s, "An/Aus     %u/%u\n", p->pm_ons, p->pm_offs);
+@@ -1238,7 +1290,7 @@ index 000000000..36c66735a
+ +static ssize_t gs101_pcie_wlan_write(struct file *file, const char __user *ubuf,
+ +				     size_t len, loff_t *ppos)
+ +{
+-+	char buf[8];
+++	char buf[12];
+ +	int ret;
+ +
+ +	if (len >= sizeof(buf))
+@@ -1248,6 +1300,14 @@ index 000000000..36c66735a
+ +	buf[len] = '\0';
+ +	if (sysfs_streq(buf, "aus")) {
+ +		exynos_pcie_pm_suspend(GS101_PCIE_WLAN_CH);
+++	} else if (sysfs_streq(buf, "chip-aus")) {
+++		ret = gs101_pcie_wlan_power(GS101_PCIE_WLAN_CH, 0);
+++		if (ret)
+++			return ret;
+++	} else if (sysfs_streq(buf, "chip-an")) {
+++		ret = gs101_pcie_wlan_power(GS101_PCIE_WLAN_CH, 1);
+++		if (ret)
+++			return ret;
+ +	} else if (sysfs_streq(buf, "an")) {
+ +		ret = exynos_pcie_pm_resume(GS101_PCIE_WLAN_CH);
+ +		if (ret)
+@@ -1946,10 +2006,10 @@ index 000000000..0c73589ea
+ +#endif
+ diff --git a/drivers/pci/controller/dwc/pcie-gs101.h b/drivers/pci/controller/dwc/pcie-gs101.h
+ new file mode 100644
+-index 000000000..bf04d3f7c
++index 000000000..0a2c8b8c8
+ --- /dev/null
+ +++ b/drivers/pci/controller/dwc/pcie-gs101.h
+-@@ -0,0 +1,88 @@
++@@ -0,0 +1,90 @@
+ +/* SPDX-License-Identifier: GPL-2.0-only */
+ +/*
+ + * gs101-PCIe, Kanal 1 (WLAN): gemeinsame Struktur von pcie-gs101-drv.c und
+@@ -2002,7 +2062,8 @@ index 000000000..bf04d3f7c
+ +	struct mutex lock;		/* state; debugfs liest Register nur im Zustand „an“ */
+ +	raw_spinlock_t cfg_lock;	/* Root-Port-Konfigzugriffe gegen Zustandswechsel (C.2); unter pci_lock */
+ +	enum gs101_pcie_state state;	/* der IRQ liest es mit READ_ONCE */
+-+	bool powered;			/* Regler, Isolation, Takte an */
+++	bool powered;			/* PHY-Regler, Isolation, Takte an */
+++	bool chip_on;			/* WL_REG_ON (vpcie); unabhängig vom Link (C.2) */
+ +
+ +	/* Diagnose */
+ +	unsigned int bringups;		/* Link-Aufbauten */
+@@ -2028,7 +2089,8 @@ index 000000000..bf04d3f7c
+ +
+ +/* pcie-gs101-drv.c */
+ +int gs101_pcie_bring_up(struct gs101_pcie *p);
+-+void gs101_pcie_link_off(struct gs101_pcie *p);
+++void gs101_pcie_link_off(struct gs101_pcie *p);		/* Link aus, Chip bleibt versorgt */
+++int gs101_pcie_chip_power(struct gs101_pcie *p, bool on);	/* WL_REG_ON */
+ +
+ +/* pcie-gs101-exynos.c */
+ +int gs101_pcie_compat_init(struct gs101_pcie *p);	/* Probe, vor dw_pcie_host_init() */
+@@ -2040,10 +2102,10 @@ index 000000000..bf04d3f7c
+ +#endif
+ diff --git a/include/linux/exynos-pci-ctrl.h b/include/linux/exynos-pci-ctrl.h
+ new file mode 100644
+-index 000000000..f938ac153
++index 000000000..72ff2674d
+ --- /dev/null
+ +++ b/include/linux/exynos-pci-ctrl.h
+-@@ -0,0 +1,36 @@
++@@ -0,0 +1,38 @@
+ +/* SPDX-License-Identifier: GPL-2.0-only */
+ +/*
+ + * PCIe driver header file for gs101 SoC
+@@ -2077,6 +2139,8 @@ index 000000000..f938ac153
+ +extern int exynos_pcie_l1_exit(int ch_num);
+ +extern int exynos_pcie_register_event(struct exynos_pcie_register_event *reg);
+ +extern int exynos_pcie_deregister_event(struct exynos_pcie_register_event *reg);
+++/* Pixel 6 (C.2): WL_REG_ON für bcmdhds dhd_wlan_power (gehört pcie-gs101) */
+++extern int gs101_pcie_wlan_power(int ch_num, int on);
+ +#endif
+ +
+ +#endif
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index fad46e485c..f91ea227ac 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=48
++pkgrel=49
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -109,7 +109,7 @@ dcc258e73f583d58eb1c3b7ddd7d7884059430129d2ad29cff29c0d0aa51a6083f02948e8cfdbafa
+ 6da606e3a0e7fe7931a226192ffe8cb47a2c24ab39066bf658c6702ffcd55a85474333c0502afc27c34d5475499e402d94d490f380aa9c6a8f1de5d8a93afccd  0008-dts-gs101-display.patch
+ 786b4c1a9bc891d2e28b83a9f65d79385d155f41cb5c74965b49ef3ba3f03dc6a2ae8cdfd3450f0d992886663b6d6e550e41c66963bcbf60497be0a6b16cade2  0009-pmdomain-gs101.patch
+ d280ed6dd2981af20ebedd05a9de6f50e8803e69b96a129315b600786ee6e1c32149ad60b974830fc2d7095dcc1352b70867c5e72068a3202b0b140cbaf66b39  0010-clk-gs101-cmu-dpu-pm.patch
+-f76b61755699a8285db8c8fdca4d5b9a72e2cba1ebbd72cdbd3e370456fc38e5f4c73cb1dc212d440b06f0f7250d685338091e293f44ac78445f2583a89f7aaf  0011-pci-gs101.patch
++d4b30144a267b4513b325305fc5617c4a89f123da4bdd37f7dde1f0cd8bd6ab30d4f23111f0b2364b00883ab0c41edcf8a1a5aac8a4da0c04596add811839f80  0011-pci-gs101.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+-63f8c8582eca1714536adfce968c7eaf5d8c494658cd4f93870f604c0a723ca3a3d44cf67b7876a420faceead46976d781293627d4f70ffb29a42e292d2dd967  bcmdhd-oriole.diff
++5199c9ae7bba425c4e0a0c7de4d81a89eb768d365115ae41b0f746993c5f37806a058305ec184765f1370e12d37465bc07c1387266ef3b933ddcba8c5f9d8c03  bcmdhd-oriole.diff
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff b/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
+index cc9319a9ec..2b07d4572c 100644
+--- a/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
++++ b/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
+@@ -102,10 +102,20 @@ index 59d72d3..2fb7e82 100644
+  	# LB RXP Flow control to avoid OOM
+  	DHDCFLAGS += -DLB_RXP_STOP_THR=500 -DLB_RXP_STRT_THR=499
+ diff --git a/dhd_custom_google.c b/dhd_custom_google.c
+-index c10f23e..c342bcd 100644
++index c10f23e..90f7e1f 100644
+ --- a/dhd_custom_google.c
+ +++ b/dhd_custom_google.c
+-@@ -533,8 +533,9 @@ dhd_wifi_init_gpio(void)
++@@ -56,7 +56,8 @@
++ #define EXYNOS_PCIE_VENDOR_ID 0x144d
++ #if defined(CONFIG_SOC_GOOGLE)
++ #define EXYNOS_PCIE_DEVICE_ID 0xecec
++-#define EXYNOS_PCIE_CH_NUM 0
+++/* Pixel 6/pmOS (C.2): WLAN hängt beim gs101 an Kanal 1; gilt schon vor carddetect (DT ch-num) */
+++#define EXYNOS_PCIE_CH_NUM 1
++ #else
++ #error "Not supported platform"
++ #endif /* CONFIG_SOC_GOOGLE */
++@@ -533,8 +534,9 @@ dhd_wifi_init_gpio(void)
+  
+  	wlan_reg_on = of_get_named_gpio(root_node, WIFI_WL_REG_ON_PROPNAME, 0);
+  	if (!gpio_is_valid(wlan_reg_on)) {
+@@ -117,25 +127,36 @@ index c10f23e..c342bcd 100644
+  	}
+  
+  	/* ========== WLAN_PWR_EN ============ */
+-@@ -602,6 +603,13 @@ dhd_wlan_power(int onoff)
++@@ -602,6 +604,14 @@ dhd_wlan_power(int onoff)
+  	DHD_INFO(("------------------------------------------------\n"));
+  	DHD_INFO(("%s Enter: power %s\n", __func__, onoff ? "on" : "off"));
+  
+ +	if (!gpio_is_valid(wlan_reg_on)) {
+-+		/* Pixel 6/pmOS (C.2): an kommt mit pm_resume (carddetect/plat_pcie_resume) */
+-+		if (!onoff)
+-+			exynos_pcie_pm_suspend(pcie_ch_num);
+-+		return 0;
+++		/*
+++		 * Pixel 6/pmOS (C.2): WL_REG_ON gehört pcie-gs101. Aus = Link aus und
+++		 * Chip stromlos; an = Chip versorgt, der Link folgt mit pm_resume.
+++		 */
+++		return gs101_pcie_wlan_power(pcie_ch_num, onoff);
+ +	}
+ +
+  	if (onoff) {
+  		if (gpio_direction_output(wlan_reg_on, 1)) {
+  			DHD_ERROR(("%s: WL_REG_ON is failed to pull up\n", __FUNCTION__));
+ diff --git a/dhd_linux.c b/dhd_linux.c
+-index cfe031a..a758a9d 100644
++index cfe031a..a9c445d 100644
+ --- a/dhd_linux.c
+ +++ b/dhd_linux.c
+-@@ -10144,8 +10144,9 @@ dhd_bus_start(dhd_pub_t *dhdp)
++@@ -9634,7 +9634,8 @@ dhd_attach(osl_t *osh, struct dhd_bus *bus, uint bus_hdrlen)
++ #ifdef DHD_COREDUMP
++ 	dhd->pub.memdump_enabled = DUMP_MEMFILE;
++ #else
++-	dhd->pub.memdump_enabled = DUMP_MEMFILE_BUGON;
+++	/* Pixel 6/pmOS (C.2): ohne DHD_COREDUMP sonst DUMP_MEMFILE_BUGON (Kernel-BUG bei FW-Trap) */
+++	dhd->pub.memdump_enabled = DUMP_DISABLED;
++ #endif /* DHD_COREDUMP */
++ #endif /* CUSTOMER_HW4_DEBUG */
++ 	/* Check the memdump capability */
++@@ -10144,8 +10145,9 @@ dhd_bus_start(dhd_pub_t *dhdp)
+  
+  #if defined(BCMPCIE_OOB_HOST_WAKE)
+  	dhd_bus_oob_intr_set(dhdp, TRUE);
+-- 
+2.56.1
+

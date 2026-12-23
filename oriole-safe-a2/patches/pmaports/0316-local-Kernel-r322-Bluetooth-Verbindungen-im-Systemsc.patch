@@ -1,0 +1,88 @@
+From cfe8717dbe1a93f555d744d442779ce2197d3281 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH 316/316] =?UTF-8?q?local:=20Kernel=20r322=20(Bluetooth:=20?=
+ =?UTF-8?q?Verbindungen=20im=20Systemschlaf=20halten=20wie=20Android)=20?=
+ =?UTF-8?q?=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ ...18-hci-bcm-4389-verbindung-im-schlaf.patch | 33 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 ++-
+ 2 files changed, 36 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0218-hci-bcm-4389-verbindung-im-schlaf.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0218-hci-bcm-4389-verbindung-im-schlaf.patch b/device/testing/linux-postmarketos-gs101/0218-hci-bcm-4389-verbindung-im-schlaf.patch
+new file mode 100644
+index 0000000000..35bc532c46
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0218-hci-bcm-4389-verbindung-im-schlaf.patch
+@@ -0,0 +1,33 @@
++From f537bec53e5f67075fc4aa49f61448bf2bdcf475 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 17 Dec 2026 20:52:01 +0100
++Subject: [PATCH] Bluetooth: hci_bcm: BCM4389: Verbindungen im Systemschlaf
++ halten wie Android
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ drivers/bluetooth/hci_bcm.c | 8 ++++++++
++ 1 file changed, 8 insertions(+)
++
++diff --git a/drivers/bluetooth/hci_bcm.c b/drivers/bluetooth/hci_bcm.c
++index e55e43702..8c9d00cf8 100644
++--- a/drivers/bluetooth/hci_bcm.c
+++++ b/drivers/bluetooth/hci_bcm.c
++@@ -1770,6 +1770,14 @@ static int bcm_serdev_probe(struct serdev_device *serdev)
++ 			bcmdev->oper_speed = data->max_speed;
++ 	}
++ 
+++	/*
+++	 * BlueZ trennt beim Systemschlaf sonst alle Verbindungen. Unter Android
+++	 * bleiben sie: Der Chip hält sie allein, HOST_WAKE weckt bei Daten, und
+++	 * RTS hält sie im Schlaf zurück (samsung_tty).
+++	 */
+++	if (bcmdev->wie_android)
+++		set_bit(HCI_UART_NO_SUSPEND_NOTIFIER, &bcmdev->serdev_hu.flags);
+++
++ 	err = hci_uart_register_device(&bcmdev->serdev_hu, &bcm_proto);
++ 	if (err)
++ 		return err;
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index e435bb8ee9..d0cd8be5ed 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=321
++pkgrel=322
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -253,6 +253,7 @@ source="
+ 	0215-goodix-fp-fingerabdruck.patch
+ 	0216-panel-s6e3fc3-lhbm.patch
+ 	0217-hci-bcm-4389-sprache-ueber-pcm.patch
++	0218-hci-bcm-4389-verbindung-im-schlaf.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ 	cpif-oriole.tar.gz
+@@ -529,6 +530,7 @@ f5ab48a54a414aba92e2441a89a9604634e63c0f4a7785eb8a1f79fbfd225b266e08bb3c2b51c9c2
+ 3138e5dac99f16f220ff1530514404ebec4f0a525902ab54827e878b41a31ddb786e6882137263a52c859b883ef6e01edc780c83f38cfb42a50f633097166c48  0215-goodix-fp-fingerabdruck.patch
+ 548a11e0a5c7db5006a02a42e7eaf4b444a65e056bedfa8a1f91db49e6ee85cc26e2cb6206e40ef83f2b2a5d8b06f389b8b9892bc392bd60adec153d364ef7d5  0216-panel-s6e3fc3-lhbm.patch
+ 2ee5654927f2270864239f12397472a50163ac5230f505e6c7b7f8af119ddfe22bfddfcfb3e60a0d4466f01e8ef4e4c6e36dfffbbf1e9311af1048c7730e7410  0217-hci-bcm-4389-sprache-ueber-pcm.patch
++dc07a250249d0d535d727495e0aa761120dee9f5fb8e2f24790b761fb750b258bff3fb746588d9600d5b24adc7765826efeb198b287b8320e8b2da7353a20816  0218-hci-bcm-4389-verbindung-im-schlaf.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ 65c227ca79a5fe224211ee36dc6203cd78d2121d7ab478762edf8b35193331c220394ba84d3ce971ecccf28a290270356d57a2504ae9c2a9591ec7a9fdea2f5f  cpif-oriole.tar.gz
+-- 
+2.56.1
+

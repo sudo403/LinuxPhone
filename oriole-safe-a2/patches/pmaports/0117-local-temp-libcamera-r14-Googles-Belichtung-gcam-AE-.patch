@@ -1,0 +1,1287 @@
+From 638a38b931b8082bd03349bd3e1c379a14792788 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 24 Oct 2026 00:00:00 +0000
+Subject: [PATCH 117/262] local: temp/libcamera: r14, Googles Belichtung (gcam
+ AE) als Algorithmus GcamAe (K.5c)
+
+0016 Statistik: 64x48-AE-Raster je Bayer-Kanal + 256x192-Vorschaubild,
+0017 GcamAe (fragt den gcam-AE-Dienst, P-Regler, Googles Zerlegung),
+0018 Digitalverstaerkung des Sensors. imx355.yaml unveraendert (Agc), GcamAe
+erst mit dem Dienst-Paket.
+---
+ ...her-an-exposure-grid-and-a-downscale.patch | 314 +++++++++
+ ...xposure-control-by-the-Pixel-6-gcam-.patch | 660 ++++++++++++++++++
+ ...the-digital-gain-of-the-sensor-local.patch | 239 +++++++
+ temp/libcamera/APKBUILD                       |   8 +-
+ 4 files changed, 1220 insertions(+), 1 deletion(-)
+ create mode 100644 temp/libcamera/0016-software_isp-Gather-an-exposure-grid-and-a-downscale.patch
+ create mode 100644 temp/libcamera/0017-ipa-simple-Add-exposure-control-by-the-Pixel-6-gcam-.patch
+ create mode 100644 temp/libcamera/0018-ipa-simple-Use-the-digital-gain-of-the-sensor-local.patch
+
+diff --git a/temp/libcamera/0016-software_isp-Gather-an-exposure-grid-and-a-downscale.patch b/temp/libcamera/0016-software_isp-Gather-an-exposure-grid-and-a-downscale.patch
+new file mode 100644
+index 0000000000..e9b4cd6ae7
+--- /dev/null
++++ b/temp/libcamera/0016-software_isp-Gather-an-exposure-grid-and-a-downscale.patch
+@@ -0,0 +1,314 @@
++From 9c8b74b2bf424029fd9eedc8d6bd67a82d7a3285 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 24 Oct 2026 22:52:55 +0200
++Subject: [PATCH 16/17] software_isp: Gather an exposure grid and a downscaled
++ image (local)
++
++For the packed 10 bit formats the CPU statistics now also collect, from the
++sampled 2x2 blocks:
++
++- a 64x48 exposure grid per Bayer channel (R, Gr, Gb, B) with the sums and
++  counts of the values below and at or above a saturation level, like the AE
++  statistics of a hardware ISP;
++- a 256x192 downscaled image (sums of R, (Gr + Gb) / 2 and B per pixel and
++  their counts).
++
++The tables mapping the sampled blocks to zone and thumbnail columns are set
++up with the window. The statistics grew to about 500 KB, so the IPA keeps its
++snapshot in its own object instead of on the thread stack (musl threads have
++a small stack) and copies it only for frames with statistics.
++---
++ .../internal/software_isp/swisp_stats.h       |  39 +++++++
++ .../internal/software_isp/swstats_cpu.h       |  14 +++
++ src/ipa/simple/soft_simple.cpp                |  14 ++-
++ src/libcamera/software_isp/swstats_cpu.cpp    | 108 ++++++++++++++++++
++ 4 files changed, 172 insertions(+), 3 deletions(-)
++
++diff --git a/include/libcamera/internal/software_isp/swisp_stats.h b/include/libcamera/internal/software_isp/swisp_stats.h
++index a2be7ac..96c7f50 100644
++--- a/include/libcamera/internal/software_isp/swisp_stats.h
+++++ b/include/libcamera/internal/software_isp/swisp_stats.h
++@@ -48,6 +48,45 @@ struct SwIspStats {
++ 	 * \brief A histogram of luminance values of all the sampled pixels
++ 	 */
++ 	Histogram yHistogram;
+++
+++	/**
+++	 * \brief Size of the exposure statistics grid
+++	 */
+++	static constexpr unsigned int kAeGridWidth = 64;
+++	static constexpr unsigned int kAeGridHeight = 48;
+++	static constexpr unsigned int kAeZones = kAeGridWidth * kAeGridHeight;
+++	/**
+++	 * \brief Values at or above this level (8 bit) count as saturated
+++	 */
+++	static constexpr unsigned int kAeSaturatedLevel = 250;
+++	/**
+++	 * \brief Exposure statistics per zone and Bayer channel (R, Gr, Gb, B)
+++	 *
+++	 * Sums and counts of the sampled pixels below kAeSaturatedLevel and of
+++	 * the saturated ones, in 8 bit with the black level, like the AE
+++	 * statistics of a hardware ISP. Only gathered for some input formats,
+++	 * see aeValid.
+++	 */
+++	std::array<std::array<uint32_t, kAeZones>, 4> aeSum;
+++	std::array<std::array<uint16_t, kAeZones>, 4> aeCount;
+++	std::array<std::array<uint32_t, kAeZones>, 4> aeSatSum;
+++	std::array<std::array<uint16_t, kAeZones>, 4> aeSatCount;
+++	/**
+++	 * \brief Size of the downscaled image
+++	 */
+++	static constexpr unsigned int kThumbWidth = 256;
+++	static constexpr unsigned int kThumbHeight = 192;
+++	/**
+++	 * \brief Downscaled image: sums of R, (Gr + Gb) / 2 and B of the
+++	 * sampled pixels per thumbnail pixel (8 bit, with the black level), and
+++	 * their counts
+++	 */
+++	std::array<std::array<uint16_t, kThumbWidth * kThumbHeight>, 3> thumbSum;
+++	std::array<uint8_t, kThumbWidth * kThumbHeight> thumbCount;
+++	/**
+++	 * \brief True if the exposure grid and the downscaled image are valid
+++	 */
+++	bool aeValid;
++ };
++ 
++ } /* namespace libcamera */
++diff --git a/include/libcamera/internal/software_isp/swstats_cpu.h b/include/libcamera/internal/software_isp/swstats_cpu.h
++index 6fe60e6..0a3c3d1 100644
++--- a/include/libcamera/internal/software_isp/swstats_cpu.h
+++++ b/include/libcamera/internal/software_isp/swstats_cpu.h
++@@ -67,6 +67,7 @@ public:
++ 		    y >= (window_.y + window_.height))
++ 			return;
++ 
+++		setAeRow(y - window_.y);
++ 		(this->*stats0_)(src, stats_[statsBufferIndex]);
++ 	}
++ 
++@@ -104,6 +105,12 @@ private:
++ 	void statsGBRG12PLine0(const uint8_t *src[], SwIspStats &stats);
++ 
++ 	void processBayerFrame2(MappedFrameBuffer &in);
+++
+++	/* Exposure grid and downscaled image, for the packed 10 bit formats */
+++	void setupAeGrid();
+++	void setAeRow(unsigned int y);
+++	void accumulateAe(SwIspStats &stats, unsigned int block, unsigned int r,
+++			  unsigned int gr, unsigned int gb, unsigned int b);
++ 	void processQuadBayerFrame(MappedFrameBuffer &in);
++ 
++ 	processFrameFn processFrame_;
++@@ -125,6 +132,13 @@ private:
++ 	bool quadBayer_;
++ 	BayerFormat::Order quadBayerOrder_ = BayerFormat::RGGB;
++ 
+++	bool aeGrid_ = false;
+++	/* Zone and thumbnail column per sampled block, row offsets per line */
+++	std::vector<uint16_t> aeZoneX_;
+++	std::vector<uint16_t> thumbX_;
+++	unsigned int aeZoneRow_ = 0;
+++	unsigned int thumbRow_ = 0;
+++
++ 	std::vector<SwIspStats> stats_;
++ 	SharedMemObject<SwIspStats> sharedStats_;
++ 	Benchmark bench_;
++diff --git a/src/ipa/simple/soft_simple.cpp b/src/ipa/simple/soft_simple.cpp
++index fb7d53b..f6845bb 100644
++--- a/src/ipa/simple/soft_simple.cpp
+++++ b/src/ipa/simple/soft_simple.cpp
++@@ -76,6 +76,7 @@ private:
++ 	void updateExposure(double exposureMSV);
++ 
++ 	DebayerParams *params_;
+++	std::unique_ptr<SwIspStats> statsCopy_ = std::make_unique<SwIspStats>();
++ 	SwIspStats *stats_;
++ 	std::unique_ptr<CameraSensorHelper> camHelper_;
++ 	ControlInfoMap sensorInfoMap_;
++@@ -349,12 +350,19 @@ void IPASoftSimple::processStats(const uint32_t frame,
++ 	 * (SwStatsCpu); the shared flag stays set, so decide by frame number.
++ 	 */
++ 	static constexpr uint32_t kStatPerNumFrames = 4;
++-	SwIspStats stats = *stats_;
++-	stats.valid = stats_->valid && !(frame % kStatPerNumFrames);
+++	/*
+++	 * Snapshot of the shared statistics. It is large (exposure grid and
+++	 * downscaled image), so it lives in the IPA object rather than on the
+++	 * thread stack, and is only copied for frames with statistics.
+++	 */
+++	const bool statsFrame = stats_->valid && !(frame % kStatPerNumFrames);
+++	if (statsFrame)
+++		*statsCopy_ = *stats_;
+++	statsCopy_->valid = statsFrame;
++ 
++ 	ControlList metadata(controls::controls);
++ 	for (const auto &algo : algorithms())
++-		algo->process(context_, frame, frameContext, &stats, metadata);
+++		algo->process(context_, frame, frameContext, statsCopy_.get(), metadata);
++ 	metadataReady.emit(frame, metadata);
++ 
++ 	/* Sanity check */
++diff --git a/src/libcamera/software_isp/swstats_cpu.cpp b/src/libcamera/software_isp/swstats_cpu.cpp
++index c4dcc7c..e6d1e64 100644
++--- a/src/libcamera/software_isp/swstats_cpu.cpp
+++++ b/src/libcamera/software_isp/swstats_cpu.cpp
++@@ -305,6 +305,8 @@ void SwStatsCpu::statsBGGR10PLine0(const uint8_t *src[], SwIspStats &stats)
++ 		g = src0[x + 1];
++ 		g2 = src1[x];
++ 		r = src1[x + 1];
+++		if (aeGrid_)
+++			accumulateAe(stats, x / 5, r, g2, g, b);
++ 		g = (g + g2) / 2;
++ 		/* Data is already 8 bits, divide by 1 */
++ 		SWSTATS_ACCUMULATE_LINE_STATS(1)
++@@ -331,6 +333,8 @@ void SwStatsCpu::statsGBRG10PLine0(const uint8_t *src[], SwIspStats &stats)
++ 		b = src0[x + 1];
++ 		r = src1[x];
++ 		g2 = src1[x + 1];
+++		if (aeGrid_)
+++			accumulateAe(stats, x / 5, r, g2, g, b);
++ 		g = (g + g2) / 2;
++ 		/* Data is already 8 bits, divide by 1 */
++ 		SWSTATS_ACCUMULATE_LINE_STATS(1)
++@@ -437,6 +441,17 @@ void SwStatsCpu::startFrame(uint32_t frame)
++ 		s.sum_ = RGB<uint64_t>({ 0, 0, 0 });
++ 		s.sumCount_ = 0;
++ 		s.yHistogram.fill(0);
+++		if (aeGrid_) {
+++			for (unsigned int c = 0; c < 4; c++) {
+++				s.aeSum[c].fill(0);
+++				s.aeCount[c].fill(0);
+++				s.aeSatSum[c].fill(0);
+++				s.aeSatCount[c].fill(0);
+++			}
+++			for (auto &plane : s.thumbSum)
+++				plane.fill(0);
+++			s.thumbCount.fill(0);
+++		}
++ 	}
++ }
++ 
++@@ -462,6 +477,33 @@ void SwStatsCpu::finishFrame(uint32_t frame, uint32_t bufferId)
++ 				sharedStats_->yHistogram[j] += s.yHistogram[j];
++ 		}
++ 
+++		sharedStats_->aeValid = aeGrid_;
+++		if (aeGrid_) {
+++			const SwIspStats &first = stats_[0];
+++			sharedStats_->aeSum = first.aeSum;
+++			sharedStats_->aeCount = first.aeCount;
+++			sharedStats_->aeSatSum = first.aeSatSum;
+++			sharedStats_->aeSatCount = first.aeSatCount;
+++			sharedStats_->thumbSum = first.thumbSum;
+++			sharedStats_->thumbCount = first.thumbCount;
+++			for (size_t i = 1; i < stats_.size(); i++) {
+++				const SwIspStats &s = stats_[i];
+++				for (unsigned int c = 0; c < 4; c++) {
+++					for (unsigned int z = 0; z < SwIspStats::kAeZones; z++) {
+++						sharedStats_->aeSum[c][z] += s.aeSum[c][z];
+++						sharedStats_->aeCount[c][z] += s.aeCount[c][z];
+++						sharedStats_->aeSatSum[c][z] += s.aeSatSum[c][z];
+++						sharedStats_->aeSatCount[c][z] += s.aeSatCount[c][z];
+++					}
+++				}
+++				for (unsigned int t = 0; t < s.thumbCount.size(); t++) {
+++					for (unsigned int c = 0; c < 3; c++)
+++						sharedStats_->thumbSum[c][t] += s.thumbSum[c][t];
+++					sharedStats_->thumbCount[t] += s.thumbCount[t];
+++				}
+++			}
+++		}
+++
++ 		sharedStats_->sum_ >>= sumShift_;
++ 	}
++ 
++@@ -572,6 +614,7 @@ int SwStatsCpu::configure(const StreamConfiguration &inputCfg, unsigned int stat
++ 
++ 		/* Skip every 3th and 4th line, sample every other 2x2 block */
++ 		ySkipMask_ = 0x02;
+++		aeGrid_ = bitDepth == 10;
++ 		xShift_ = 0;
++ 		sumShift_ = 0;
++ 		processFrame_ = &SwStatsCpu::processBayerFrame2;
++@@ -637,6 +680,70 @@ void SwStatsCpu::setWindow(const Rectangle &window)
++ 	window_.width = (window_.width > xShift_ ? window_.width - xShift_ : 0);
++ 	window_.width &= ~(patternSize_.width - 1);
++ 	window_.height &= ~(patternSize_.height - 1);
+++
+++	setupAeGrid();
+++}
+++
+++/*
+++ * The exposure grid and the downscaled image take the sampled 2x2 blocks of
+++ * the packed 10 bit formats: every other block of a line (4 pixels apart),
+++ * every other line pair. The tables give the zone and thumbnail column of each
+++ * block, setAeRow() the row offsets of a line.
+++ */
+++void SwStatsCpu::setupAeGrid()
+++{
+++	aeZoneX_.clear();
+++	thumbX_.clear();
+++	if (!aeGrid_ || !window_.width || !window_.height)
+++		return;
+++
+++	const unsigned int blocks = window_.width / 4;
+++	aeZoneX_.resize(blocks);
+++	thumbX_.resize(blocks);
+++	for (unsigned int i = 0; i < blocks; i++) {
+++		aeZoneX_[i] = std::min(4 * i * SwIspStats::kAeGridWidth / window_.width,
+++				       SwIspStats::kAeGridWidth - 1);
+++		thumbX_[i] = std::min(4 * i * SwIspStats::kThumbWidth / window_.width,
+++				      SwIspStats::kThumbWidth - 1);
+++	}
+++}
+++
+++void SwStatsCpu::setAeRow(unsigned int y)
+++{
+++	if (!aeGrid_ || !window_.height)
+++		return;
+++
+++	aeZoneRow_ = std::min(y * SwIspStats::kAeGridHeight / window_.height,
+++			      SwIspStats::kAeGridHeight - 1) *
+++		     SwIspStats::kAeGridWidth;
+++	thumbRow_ = std::min(y * SwIspStats::kThumbHeight / window_.height,
+++			     SwIspStats::kThumbHeight - 1) *
+++		    SwIspStats::kThumbWidth;
+++}
+++
+++void SwStatsCpu::accumulateAe(SwIspStats &stats, unsigned int block, unsigned int r,
+++			      unsigned int gr, unsigned int gb, unsigned int b)
+++{
+++	if (block >= aeZoneX_.size())
+++		return;
+++
+++	const unsigned int zone = aeZoneRow_ + aeZoneX_[block];
+++	const unsigned int values[4] = { r, gr, gb, b };
+++	for (unsigned int c = 0; c < 4; c++) {
+++		if (values[c] >= SwIspStats::kAeSaturatedLevel) {
+++			stats.aeSatSum[c][zone] += values[c];
+++			stats.aeSatCount[c][zone]++;
+++		} else {
+++			stats.aeSum[c][zone] += values[c];
+++			stats.aeCount[c][zone]++;
+++		}
+++	}
+++
+++	const unsigned int t = thumbRow_ + thumbX_[block];
+++	stats.thumbSum[0][t] += r;
+++	stats.thumbSum[1][t] += (gr + gb) / 2;
+++	stats.thumbSum[2][t] += b;
+++	stats.thumbCount[t]++;
++ }
++ 
++ void SwStatsCpu::processBayerFrame2(MappedFrameBuffer &in)
++@@ -656,6 +763,7 @@ void SwStatsCpu::processBayerFrame2(MappedFrameBuffer &in)
++ 		/* linePointers[0] is not used by any stats0_ functions */
++ 		linePointers[1] = src;
++ 		linePointers[2] = src + stride_;
+++		setAeRow(y);
++ 		(this->*stats0_)(linePointers, stats_[0]);
++ 		src += stride_ * 2;
++ 	}
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/0017-ipa-simple-Add-exposure-control-by-the-Pixel-6-gcam-.patch b/temp/libcamera/0017-ipa-simple-Add-exposure-control-by-the-Pixel-6-gcam-.patch
+new file mode 100644
+index 0000000000..ff0b4b88ab
+--- /dev/null
++++ b/temp/libcamera/0017-ipa-simple-Add-exposure-control-by-the-Pixel-6-gcam-.patch
+@@ -0,0 +1,660 @@
++From b2f90f11ee66d917370f072969c31d6014b0a977 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 24 Oct 2026 22:56:21 +0200
++Subject: [PATCH 17/17] ipa: simple: Add exposure control by the Pixel 6 gcam
++ AE (local)
++
++The GcamAe algorithm lets the gcam AE of the Pixel 6 camera HAL
++(libgcam_ae.so, an Android library run by a small service, protocol in
++gcam_ae_protokoll.h) decide the exposure, as the HAL does: from the exposure
++grid of the statistics (black level removed, scaled to 10 bit, lens shading
++corrected per zone) it computes a short and a long total exposure time. The
++short one is smoothed by a proportional controller (kp 0.43, 3 % tolerance)
++and split into exposure time and gain by the library; frames get longer as
++needed down to maxExposureTime. long / short (at most 4) is kept for the tone
++mapping. The Lsc algorithm now also keeps its grid in the active state.
++
++Without an answer from the service the exposure stays as it is.
++---
++ src/ipa/simple/algorithms/gcam_ae.cpp         | 397 ++++++++++++++++++
++ src/ipa/simple/algorithms/gcam_ae.h           |  64 +++
++ src/ipa/simple/algorithms/gcam_ae_protokoll.h |  87 ++++
++ src/ipa/simple/algorithms/lsc.cpp             |   6 +
++ src/ipa/simple/algorithms/meson.build         |   1 +
++ src/ipa/simple/ipa_context.h                  |  15 +
++ 6 files changed, 570 insertions(+)
++ create mode 100644 src/ipa/simple/algorithms/gcam_ae.cpp
++ create mode 100644 src/ipa/simple/algorithms/gcam_ae.h
++ create mode 100644 src/ipa/simple/algorithms/gcam_ae_protokoll.h
++
++diff --git a/src/ipa/simple/algorithms/gcam_ae.cpp b/src/ipa/simple/algorithms/gcam_ae.cpp
++new file mode 100644
++index 0000000..2e23939
++--- /dev/null
+++++ b/src/ipa/simple/algorithms/gcam_ae.cpp
++@@ -0,0 +1,397 @@
+++/* SPDX-License-Identifier: LGPL-2.1-or-later */
+++/*
+++ * Exposure control by the gcam AE of the Pixel 6 camera HAL
+++ */
+++
+++#include "gcam_ae.h"
+++
+++#include <algorithm>
+++#include <chrono>
+++#include <cmath>
+++#include <errno.h>
+++#include <string.h>
+++#include <sys/socket.h>
+++#include <sys/un.h>
+++#include <unistd.h>
+++
+++#include <libcamera/base/log.h>
+++
+++#include <libcamera/control_ids.h>
+++
+++#include "simple/ipa_context.h"
+++
+++namespace libcamera {
+++
+++using namespace std::literals::chrono_literals;
+++
+++LOG_DEFINE_CATEGORY(IPASoftGcamAe)
+++
+++namespace ipa::soft::algorithms {
+++
+++/*
+++ * The Pixel 6 camera HAL lets the gcam AE of libgcam_ae.so decide the
+++ * exposure: from AE statistics (a grid of per Bayer channel sums of the
+++ * unsaturated and saturated pixels, after the lens shading correction, without
+++ * white balance) it computes a short total exposure time (TET = exposure time
+++ * in ms x gain) that keeps the highlights and a long one for the brightness
+++ * of the image. The sensor gets the short TET, smoothed by a proportional
+++ * controller and split into exposure time and gain by the same library; the
+++ * tone mapping brightens the image by long / short.
+++ *
+++ * libgcam_ae.so is an Android (bionic) library: a small service runs it and
+++ * answers over a Unix socket (protocol in gcam_ae_protokoll.h).
+++ *
+++ *   - GcamAe:
+++ *       socket: /run/gcam-ae.sock
+++ *       sensorId: 1
+++ *       uxMode: 5               # third party app
+++ *       minIso: 100
+++ *       fNumber: 2.0
+++ *       minExposureTime: 13     # us
+++ *       maxExposureTime: 66667  # us, preview down to 15 fps
+++ *       kp: 0.43
+++ *       tolerance: 0.03
+++ *       maxHdrRatio: 4.0
+++ *       timeout: 50             # ms
+++ *
+++ * Without an answer from the service the exposure stays as it is.
+++ */
+++GcamAe::~GcamAe()
+++{
+++	disconnectService();
+++}
+++
+++int GcamAe::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningData)
+++{
+++	socketPath_ = tuningData["socket"].get<std::string>("/run/gcam-ae.sock");
+++	sensorId_ = tuningData["sensorId"].get<int>(1);
+++	uxMode_ = tuningData["uxMode"].get<int>(5);
+++	minIso_ = tuningData["minIso"].get<float>(100.0f);
+++	fNumber_ = tuningData["fNumber"].get<float>(2.0f);
+++	minExposureMs_ = tuningData["minExposureTime"].get<float>(13.0f) / 1000.0f;
+++	maxExposureMs_ = tuningData["maxExposureTime"].get<float>(66667.0f) / 1000.0f;
+++	kp_ = tuningData["kp"].get<double>(0.43);
+++	tolerance_ = tuningData["tolerance"].get<double>(0.03);
+++	maxHdrRatio_ = tuningData["maxHdrRatio"].get<double>(4.0);
+++	timeoutMs_ = tuningData["timeout"].get<int>(50);
+++
+++	if (socketPath_.size() >= sizeof(sockaddr_un::sun_path) || kp_ <= 0.0 ||
+++	    maxExposureMs_ <= minExposureMs_) {
+++		LOG(IPASoftGcamAe, Error) << "Invalid tuning data";
+++		return -EINVAL;
+++	}
+++
+++	payload_.resize(GCAM_AE_MAX_ZONEN * 48);
+++
+++	return 0;
+++}
+++
+++int GcamAe::configure(IPAContext &context,
+++		      [[maybe_unused]] const IPAConfigInfo &configInfo)
+++{
+++	context.activeState.gcamAe = {};
+++	context.activeState.gcamAe.hdrRatio = 1.0;
+++	context.activeState.agc.vblank =
+++		context.configuration.agc.vblankDefault.value_or(0);
+++
+++	return 0;
+++}
+++
+++bool GcamAe::connectService()
+++{
+++	if (fd_ >= 0)
+++		return true;
+++
+++	auto now = utils::clock::now();
+++	if (now < nextConnect_)
+++		return false;
+++	nextConnect_ = now + 1s;
+++
+++	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+++	if (fd < 0)
+++		return false;
+++
+++	struct timeval tv = { timeoutMs_ / 1000, (timeoutMs_ % 1000) * 1000 };
+++	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+++	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+++
+++	sockaddr_un addr = {};
+++	addr.sun_family = AF_UNIX;
+++	memcpy(addr.sun_path, socketPath_.c_str(), socketPath_.size() + 1);
+++	if (::connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0) {
+++		LOG(IPASoftGcamAe, Warning)
+++			<< "No gcam AE service at " << socketPath_ << ": "
+++			<< strerror(errno);
+++		close(fd);
+++		return false;
+++	}
+++
+++	fd_ = fd;
+++	LOG(IPASoftGcamAe, Debug) << "Connected to " << socketPath_;
+++	return true;
+++}
+++
+++void GcamAe::disconnectService()
+++{
+++	if (fd_ >= 0)
+++		close(fd_);
+++	fd_ = -1;
+++}
+++
+++bool GcamAe::ask(const gcam_ae_anfrage &request, const void *data, size_t size,
+++		 gcam_ae_antwort &answer)
+++{
+++	if (!connectService())
+++		return false;
+++
+++	auto sendAll = [this](const void *buffer, size_t n) {
+++		const uint8_t *p = static_cast<const uint8_t *>(buffer);
+++		while (n) {
+++			ssize_t r = send(fd_, p, n, MSG_NOSIGNAL);
+++			if (r < 0 && errno == EINTR)
+++				continue;
+++			if (r <= 0)
+++				return false;
+++			p += r;
+++			n -= r;
+++		}
+++		return true;
+++	};
+++
+++	bool ok = sendAll(&request, sizeof(request)) && (!size || sendAll(data, size));
+++
+++	uint8_t *p = reinterpret_cast<uint8_t *>(&answer);
+++	size_t n = sizeof(answer);
+++	while (ok && n) {
+++		ssize_t r = recv(fd_, p, n, 0);
+++		if (r < 0 && errno == EINTR)
+++			continue;
+++		if (r <= 0) {
+++			ok = false;
+++			break;
+++		}
+++		p += r;
+++		n -= r;
+++	}
+++
+++	if (!ok || answer.magie != GCAM_AE_MAGIE) {
+++		LOG(IPASoftGcamAe, Warning) << "No answer from the gcam AE service";
+++		disconnectService();
+++		return false;
+++	}
+++
+++	return true;
+++}
+++
+++void GcamAe::fillRequest(const IPAContext &context, const IPAFrameContext &frameContext,
+++			 gcam_ae_anfrage &request) const
+++{
+++	const auto &config = context.configuration.agc;
+++	const double exposureMs = config.lineDuration.get<std::milli>() *
+++				  frameContext.sensor.exposure;
+++	const double gain = std::max(frameContext.sensor.gain, 1.0);
+++
+++	request = {};
+++	request.magie = GCAM_AE_MAGIE;
+++	request.sensor_id = sensorId_;
+++	request.ux_mode = uxMode_;
+++	request.max_analog_gain = config.againMax;
+++	request.frame_readout_time_ms = -1.0f;
+++	request.min_iso = minIso_;
+++	request.f_number = fNumber_;
+++
+++	/* The TET shown in the viewfinder: short TET times the tone mapping gain. */
+++	const auto &ae = context.activeState.gcamAe;
+++	request.viewfinder_display_tet = ae.shortTet > 0.0
+++						 ? ae.shortTet * ae.hdrRatio
+++						 : exposureMs * gain;
+++	request.max_underexposure = 24.0f;
+++	request.night_factor = -1.0f;
+++	request.exposure_time_ms = exposureMs;
+++	request.gain_applied_so_far = gain;
+++
+++	const auto &wb = context.activeState.awb.gains;
+++	request.wb_rggb[0] = wb.r();
+++	request.wb_rggb[1] = wb.g();
+++	request.wb_rggb[2] = wb.g();
+++	request.wb_rggb[3] = wb.b();
+++	for (unsigned int i = 0; i < 9; i++)
+++		request.rgb2rgb[i] = context.ccmEnabled ? frameContext.ccm[i / 3][i % 3]
+++							: (i % 4 == 0 ? 1.0f : 0.0f);
+++
+++	request.min_exposure_time_ms = minExposureMs_;
+++	request.max_exposure_time_ms = maxExposureMs_;
+++}
+++
+++/*
+++ * The statistics count the 8 bit values with the black level; the service wants
+++ * sums without it, scaled to 10 bit, after the lens shading correction.
+++ */
+++size_t GcamAe::fillStats(const IPAContext &context, const SwIspStats *stats)
+++{
+++	constexpr unsigned int zones = SwIspStats::kAeZones;
+++	const unsigned int black = context.activeState.blc.level;
+++	const auto &lsc = context.activeState.lsc;
+++
+++	uint32_t *sum = reinterpret_cast<uint32_t *>(payload_.data());
+++	uint16_t *count = reinterpret_cast<uint16_t *>(sum + 4 * zones);
+++	uint32_t *satSum = reinterpret_cast<uint32_t *>(count + 4 * zones);
+++	uint16_t *satCount = reinterpret_cast<uint16_t *>(satSum + 4 * zones);
+++
+++	for (unsigned int z = 0; z < zones; z++) {
+++		RGB<float> lscGain{ { 1.0f, 1.0f, 1.0f } };
+++		if (!lsc.gains.empty()) {
+++			const unsigned int zx = z % SwIspStats::kAeGridWidth;
+++			const unsigned int zy = z / SwIspStats::kAeGridWidth;
+++			const unsigned int i = std::lround((zx + 0.5) / SwIspStats::kAeGridWidth *
+++							   (lsc.grid.width - 1));
+++			const unsigned int j = std::lround((zy + 0.5) / SwIspStats::kAeGridHeight *
+++							   (lsc.grid.height - 1));
+++			lscGain = lsc.gains[j * lsc.grid.width + i];
+++		}
+++
+++		for (unsigned int c = 0; c < 4; c++) {
+++			const float g = c == 0 ? lscGain.r() : c == 3 ? lscGain.b() : lscGain.g();
+++			auto scaled = [&](uint32_t s, uint16_t n) {
+++				const int64_t v = static_cast<int64_t>(s) - static_cast<int64_t>(n) * black;
+++				return static_cast<uint32_t>(std::max<int64_t>(v, 0) * 4 * g);
+++			};
+++			sum[c * zones + z] = scaled(stats->aeSum[c][z], stats->aeCount[c][z]);
+++			count[c * zones + z] = stats->aeCount[c][z];
+++			satSum[c * zones + z] = scaled(stats->aeSatSum[c][z], stats->aeSatCount[c][z]);
+++			satCount[c * zones + z] = stats->aeSatCount[c][z];
+++		}
+++	}
+++
+++	return static_cast<size_t>(zones) * 48;
+++}
+++
+++void GcamAe::applyExposure(IPAContext &context, IPAFrameContext &frameContext,
+++			   double exposureMs, double gain)
+++{
+++	const auto &config = context.configuration.agc;
+++	const double lineMs = config.lineDuration.get<std::milli>();
+++
+++	int32_t exposure = std::max<int32_t>(std::lround(exposureMs / lineMs),
+++					     config.exposureMin);
+++	gain = std::clamp(gain, config.againMin, config.againMax);
+++
+++	/* Long exposures need long frames: down to maxExposureMs_ (15 fps). */
+++	if (config.vblankDefault) {
+++		const int32_t height = config.frameLengthDefault - *config.vblankDefault;
+++		const int32_t frameLength = std::clamp(exposure + config.exposureMargin,
+++						       config.frameLengthDefault,
+++						       height + config.vblankMax);
+++		exposure = std::min(exposure, frameLength - config.exposureMargin);
+++		frameContext.sensor.vblank = frameLength - height;
+++	} else {
+++		exposure = std::min(exposure, config.exposureMax);
+++	}
+++
+++	frameContext.sensor.exposure = exposure;
+++	frameContext.sensor.gain = gain;
+++
+++	context.activeState.agc.exposure = exposure;
+++	context.activeState.agc.again = gain;
+++	context.activeState.agc.vblank = frameContext.sensor.vblank;
+++}
+++
+++void GcamAe::process(IPAContext &context,
+++		     [[maybe_unused]] const uint32_t frame,
+++		     IPAFrameContext &frameContext,
+++		     const SwIspStats *stats,
+++		     ControlList &metadata)
+++{
+++	const auto &config = context.configuration.agc;
+++	utils::Duration exposureTime = config.lineDuration * frameContext.sensor.exposure;
+++	metadata.set(controls::ExposureTime, exposureTime.get<std::micro>());
+++	metadata.set(controls::AnalogueGain, frameContext.sensor.gain);
+++	if (config.vblankDefault) {
+++		const int32_t height = config.frameLengthDefault - *config.vblankDefault;
+++		utils::Duration frameDuration = config.lineDuration *
+++						(height + frameContext.sensor.vblank);
+++		metadata.set(controls::FrameDuration, frameDuration.get<std::micro>());
+++	}
+++
+++	if (!context.activeState.agc.valid) {
+++		context.activeState.agc.exposure = frameContext.sensor.exposure;
+++		context.activeState.agc.again = frameContext.sensor.gain;
+++		if (config.vblankDefault)
+++			context.activeState.agc.vblank = frameContext.sensor.vblank;
+++		context.activeState.agc.valid = true;
+++	}
+++
+++	auto hold = [&]() {
+++		frameContext.sensor.exposure = context.activeState.agc.exposure;
+++		frameContext.sensor.gain = context.activeState.agc.again;
+++		frameContext.sensor.vblank = context.activeState.agc.vblank;
+++	};
+++
+++	if (!stats->valid || !stats->aeValid) {
+++		hold();
+++		return;
+++	}
+++
+++	gcam_ae_anfrage request;
+++	fillRequest(context, frameContext, request);
+++	request.art = GCAM_AE_VOLL;
+++	request.zonen_h = SwIspStats::kAeGridWidth;
+++	request.zonen_v = SwIspStats::kAeGridHeight;
+++	request.white_level = (255 - context.activeState.blc.level) * 4;
+++	const size_t size = fillStats(context, stats);
+++
+++	gcam_ae_antwort answer;
+++	if (!ask(request, payload_.data(), size, answer) || answer.rc_process ||
+++	    answer.final_short_tet <= 0.0f) {
+++		if (fd_ >= 0)
+++			LOG(IPASoftGcamAe, Warning) << "gcam AE failed: " << answer.rc_process;
+++		hold();
+++		return;
+++	}
+++
+++	/*
+++	 * Smooth the short TET like the HAL's proportional controller: move
+++	 * by (target / current)^kp, not at all within the tolerance.
+++	 */
+++	auto &ae = context.activeState.gcamAe;
+++	const double current = ae.shortTet > 0.0
+++				       ? ae.shortTet
+++				       : request.exposure_time_ms * request.gain_applied_so_far;
+++	const double ratio = answer.final_short_tet / current;
+++	double next = current;
+++	if (std::abs(ratio - 1.0) > tolerance_)
+++		next = current * std::pow(ratio, kp_);
+++
+++	ae.shortTet = next;
+++	ae.longTet = answer.final_long_tet;
+++	ae.hdrRatio = std::clamp(static_cast<double>(answer.final_long_tet /
+++						     answer.final_short_tet),
+++				 1.0, maxHdrRatio_);
+++
+++	/* Split the TET into exposure time and gain as the HAL does. */
+++	request.art = GCAM_AE_ZERLEGEN;
+++	request.zerlege_tet = next;
+++	gcam_ae_antwort split;
+++	double exposureMs = std::min<double>(next, maxExposureMs_);
+++	double gain = next / exposureMs;
+++	if (ask(request, nullptr, 0, split) && !split.rc_factorize &&
+++	    split.exposure_time_ms > 0.0f) {
+++		exposureMs = split.exposure_time_ms;
+++		gain = split.overall_gain;
+++	}
+++
+++	applyExposure(context, frameContext, exposureMs, gain);
+++
+++	LOG(IPASoftGcamAe, Debug)
+++		<< "short " << answer.final_short_tet << " long " << answer.final_long_tet
+++		<< " brightness " << answer.predicted_image_brightness
+++		<< " -> TET " << next << " = " << exposureMs << " ms x " << gain
+++		<< ", hdr ratio " << ae.hdrRatio
+++		<< " (" << answer.dauer_ms << " ms)";
+++}
+++
+++REGISTER_IPA_ALGORITHM(GcamAe, "GcamAe")
+++
+++} /* namespace ipa::soft::algorithms */
+++
+++} /* namespace libcamera */
++diff --git a/src/ipa/simple/algorithms/gcam_ae.h b/src/ipa/simple/algorithms/gcam_ae.h
++new file mode 100644
++index 0000000..d1799fe
++--- /dev/null
+++++ b/src/ipa/simple/algorithms/gcam_ae.h
++@@ -0,0 +1,64 @@
+++/* SPDX-License-Identifier: LGPL-2.1-or-later */
+++/*
+++ * Exposure control by the gcam AE of the Pixel 6 camera HAL
+++ */
+++
+++#pragma once
+++
+++#include <string>
+++#include <vector>
+++
+++#include <libcamera/base/utils.h>
+++
+++#include "algorithm.h"
+++#include "gcam_ae_protokoll.h"
+++
+++namespace libcamera {
+++
+++namespace ipa::soft::algorithms {
+++
+++class GcamAe : public Algorithm
+++{
+++public:
+++	GcamAe() = default;
+++	~GcamAe();
+++
+++	int init(IPAContext &context, const ValueNode &tuningData) override;
+++	int configure(IPAContext &context, const IPAConfigInfo &configInfo) override;
+++	void process(IPAContext &context, const uint32_t frame,
+++		     IPAFrameContext &frameContext,
+++		     const SwIspStats *stats,
+++		     ControlList &metadata) override;
+++
+++private:
+++	bool connectService();
+++	void disconnectService();
+++	bool ask(const gcam_ae_anfrage &request, const void *data, size_t size,
+++		 gcam_ae_antwort &answer);
+++	void fillRequest(const IPAContext &context, const IPAFrameContext &frameContext,
+++			 gcam_ae_anfrage &request) const;
+++	size_t fillStats(const IPAContext &context, const SwIspStats *stats);
+++	void applyExposure(IPAContext &context, IPAFrameContext &frameContext,
+++			   double exposureMs, double gain);
+++
+++	/* Tuning */
+++	std::string socketPath_;
+++	int sensorId_;
+++	int uxMode_;
+++	float minIso_;
+++	float fNumber_;
+++	float minExposureMs_;
+++	float maxExposureMs_;
+++	double kp_;
+++	double tolerance_;
+++	double maxHdrRatio_;
+++	int timeoutMs_;
+++
+++	int fd_ = -1;
+++	utils::time_point nextConnect_;
+++	std::vector<uint8_t> payload_;
+++};
+++
+++} /* namespace ipa::soft::algorithms */
+++
+++} /* namespace libcamera */
++diff --git a/src/ipa/simple/algorithms/gcam_ae_protokoll.h b/src/ipa/simple/algorithms/gcam_ae_protokoll.h
++new file mode 100644
++index 0000000..058df06
++--- /dev/null
+++++ b/src/ipa/simple/algorithms/gcam_ae_protokoll.h
++@@ -0,0 +1,87 @@
+++/* SPDX-License-Identifier: LGPL-2.1-or-later */
+++/*
+++ * Protokoll zwischen libcamera (Simple-IPA, Algorithmus GcamAe) und dem
+++ * gcam-AE-Dienst, der Googles libgcam_ae.so (Pixel-6-Kamera-HAL) ausführt.
+++ * Lokal für das Pixel 6 (Kamera K.5c), nicht für upstream.
+++ *
+++ * Unix-Stream-Socket, je Anfrage eine Antwort, alles in der Bytefolge des
+++ * Handys (little endian). Auf eine Anfrage folgen direkt die Rasterdaten:
+++ * h_num · v_num Zonen, je Kanal R, Gr, Gb, B zuerst die nicht gesättigten
+++ * Summen (uint32), dann deren Pixelzahlen (uint16), dann die gesättigten
+++ * Summen (uint32) und Pixelzahlen (uint16), jeweils kanalweise als ganze
+++ * Ebenen: sum[4][zonen], cnt[4][zonen], sat_sum[4][zonen], sat_cnt[4][zonen].
+++ * Die Werte sind schwarzwertbereinigt und nach LSC, ohne Weißabgleich.
+++ */
+++
+++#ifndef GCAM_AE_PROTOKOLL_H
+++#define GCAM_AE_PROTOKOLL_H
+++
+++#include <stdint.h>
+++
+++#define GCAM_AE_MAGIE 0x31454147u	/* "GAE1" */
+++#define GCAM_AE_MAX_ZONEN (64 * 48)
+++
+++/* Art der Anfrage */
+++#define GCAM_AE_VOLL 0		/* ProcessAeStats + Zerlegung der kurzen TET, mit Rasterdaten */
+++#define GCAM_AE_ZERLEGEN 1	/* nur RunFactorizeTet für zerlege_tet, ohne Rasterdaten */
+++
+++struct gcam_ae_anfrage {			/* 144 Byte, ohne Füllbytes */
+++	uint32_t magie;
+++	uint32_t art;			/* GCAM_AE_VOLL oder GCAM_AE_ZERLEGEN */
+++	uint32_t zonen_h;		/* bg_region_h_num */
+++	uint32_t zonen_v;		/* bg_region_v_num */
+++	int32_t white_level;		/* Sättigung der Statistik (ohne Schwarzwert) */
+++	uint32_t reserviert;
+++	int64_t timestamp_ns;
+++
+++	/* SensorInfo */
+++	int32_t sensor_id;
+++	int32_t ux_mode;		/* HalUxMode, 5 = Dritt-App */
+++	float max_analog_gain;
+++	float frame_readout_time_ms;
+++	float min_iso;
+++	float f_number;
+++
+++	/* ProcessAeStats */
+++	float viewfinder_display_tet;
+++	float max_underexposure;
+++	float night_factor;
+++	float exposure_time_ms;		/* des Statistik-Bildes */
+++	float gain_applied_so_far;	/* Gesamtverstärkung des Statistik-Bildes, ≥ 1 */
+++	float wb_rggb[4];
+++	float rgb2rgb[9];
+++
+++	/* RunFactorizeTet */
+++	float min_exposure_time_ms;
+++	float max_exposure_time_ms;
+++	float zerlege_tet;		/* nur bei GCAM_AE_ZERLEGEN: zu zerlegende TET */
+++	uint32_t reserviert2;
+++};
+++
+++struct gcam_ae_antwort {			/* 60 Byte */
+++	uint32_t magie;
+++	int32_t rc_process;		/* 0 = ok */
+++	float final_short_tet;
+++	float final_long_tet;
+++	float final_portrait_tet;
+++	float ideal_short_tet;
+++	float ideal_long_tet;
+++	float ideal_portrait_tet;
+++	float predicted_image_brightness;
+++	float log_scene_brightness;
+++	float safe_underexposure;
+++	int32_t rc_factorize;		/* 0 = ok */
+++	float exposure_time_ms;		/* Zerlegung der kurzen TET */
+++	float overall_gain;
+++	float dauer_ms;			/* Rechenzeit im Dienst */
+++};
+++
+++#ifdef __cplusplus
+++static_assert(sizeof(struct gcam_ae_anfrage) == 144, "Layout der Anfrage");
+++static_assert(sizeof(struct gcam_ae_antwort) == 60, "Layout der Antwort");
+++#else
+++_Static_assert(sizeof(struct gcam_ae_anfrage) == 144, "Layout der Anfrage");
+++_Static_assert(sizeof(struct gcam_ae_antwort) == 60, "Layout der Antwort");
+++#endif
+++
+++#endif
++diff --git a/src/ipa/simple/algorithms/lsc.cpp b/src/ipa/simple/algorithms/lsc.cpp
++index 90318d1..fc042a1 100644
++--- a/src/ipa/simple/algorithms/lsc.cpp
+++++ b/src/ipa/simple/algorithms/lsc.cpp
++@@ -206,6 +206,12 @@ void Lsc::prepare(IPAContext &context,
++ 		sequence_ = 1;
++ 	params->lscSequence = sequence_;
++ 
+++	/* The exposure statistics are taken before the correction. */
+++	context.activeState.lsc.grid = Size(DebayerParams::kLscGridWidth,
+++					    DebayerParams::kLscGridHeight);
+++	context.activeState.lsc.gains.assign(params->lscGains.begin(),
+++					     params->lscGains.end());
+++
++ 	LOG(IPASoftLsc, Debug)
++ 		<< "Grid for " << ct << " K (tables " << lo.ct << "/" << hi.ct
++ 		<< "), strength " << strength << " at gain " << gain;
++diff --git a/src/ipa/simple/algorithms/meson.build b/src/ipa/simple/algorithms/meson.build
++index a25e18c..abc514e 100644
++--- a/src/ipa/simple/algorithms/meson.build
+++++ b/src/ipa/simple/algorithms/meson.build
++@@ -6,6 +6,7 @@ soft_simple_ipa_algorithms = files([
++     'agc.cpp',
++     'blc.cpp',
++     'ccm.cpp',
+++    'gcam_ae.cpp',
++     'look.cpp',
++     'lsc.cpp',
++ ])
++diff --git a/src/ipa/simple/ipa_context.h b/src/ipa/simple/ipa_context.h
++index 8b4a9d7..60db45b 100644
++--- a/src/ipa/simple/ipa_context.h
+++++ b/src/ipa/simple/ipa_context.h
++@@ -9,6 +9,7 @@
++ 
++ #include <array>
++ #include <optional>
+++#include <vector>
++ #include <stdint.h>
++ 
++ #include <libcamera/controls.h>
++@@ -52,6 +53,20 @@ struct IPAActiveState {
++ 		bool valid;
++ 	} agc;
++ 
+++	/* Results of the gcam AE: total exposure times (ms x gain) */
+++	struct {
+++		double shortTet;
+++		double longTet;
+++		/* Long over short TET: digital gain of the tone mapping */
+++		double hdrRatio;
+++	} gcamAe;
+++
+++	/* Current lens shading grid over the sensor output frame */
+++	struct {
+++		Size grid;
+++		std::vector<RGB<float>> gains;
+++	} lsc;
+++
++ 	struct {
++ 		uint8_t level;
++ 		int32_t lastExposure;
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/0018-ipa-simple-Use-the-digital-gain-of-the-sensor-local.patch b/temp/libcamera/0018-ipa-simple-Use-the-digital-gain-of-the-sensor-local.patch
+new file mode 100644
+index 0000000000..541c2adf35
+--- /dev/null
++++ b/temp/libcamera/0018-ipa-simple-Use-the-digital-gain-of-the-sensor-local.patch
+@@ -0,0 +1,239 @@
++From bd9de99adb14e1221cd65f1eedb8b6bd4e7285ad Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 24 Oct 2026 22:59:35 +0200
++Subject: [PATCH 18/18] ipa: simple: Use the digital gain of the sensor (local)
++
++Sensors such as the IMX355 have a digital gain control. The pipeline handler
++registers it in the delayed controls, the IPA reads and sends it along with
++the exposure and the analogue gain (default code = unity gain). GcamAe splits
++the gain from the gcam AE into analogue gain first and the rest as digital
++gain up to maxDigitalGain, and reports the total gain to the gcam AE. The Agc
++algorithm keeps the digital gain at unity.
++---
++ src/ipa/simple/algorithms/agc.cpp        |  2 ++
++ src/ipa/simple/algorithms/gcam_ae.cpp    | 21 +++++++++++++++++----
++ src/ipa/simple/algorithms/gcam_ae.h      |  1 +
++ src/ipa/simple/ipa_context.h             |  8 ++++++++
++ src/ipa/simple/soft_simple.cpp           | 23 +++++++++++++++++++++++
++ src/libcamera/pipeline/simple/simple.cpp |  2 ++
++ 6 files changed, 53 insertions(+), 4 deletions(-)
++
++diff --git a/src/ipa/simple/algorithms/agc.cpp b/src/ipa/simple/algorithms/agc.cpp
++index ccfa154..dd5983c 100644
++--- a/src/ipa/simple/algorithms/agc.cpp
+++++ b/src/ipa/simple/algorithms/agc.cpp
++@@ -214,6 +214,7 @@ void Agc::updateExposure(IPAContext &context, IPAFrameContext &frameContext, dou
++ 	context.activeState.agc.exposure = exposure;
++ 	context.activeState.agc.again = again;
++ 	context.activeState.agc.vblank = frameContext.sensor.vblank;
+++	frameContext.sensor.dgain = 1.0;
++ 
++ 	LOG(IPASoftExposure, Debug)
++ 		<< "exposureMSV " << exposureMSV
++@@ -290,6 +291,7 @@ void Agc::process(IPAContext &context,
++ 		frameContext.sensor.exposure = context.activeState.agc.exposure;
++ 		frameContext.sensor.gain = context.activeState.agc.again;
++ 		frameContext.sensor.vblank = context.activeState.agc.vblank;
+++		frameContext.sensor.dgain = 1.0;
++ 		return;
++ 	}
++ 
++diff --git a/src/ipa/simple/algorithms/gcam_ae.cpp b/src/ipa/simple/algorithms/gcam_ae.cpp
++index 2e23939..2db96f7 100644
++--- a/src/ipa/simple/algorithms/gcam_ae.cpp
+++++ b/src/ipa/simple/algorithms/gcam_ae.cpp
++@@ -52,6 +52,7 @@ namespace ipa::soft::algorithms {
++  *       kp: 0.43
++  *       tolerance: 0.03
++  *       maxHdrRatio: 4.0
+++ *       maxDigitalGain: 4.0     # of the sensor, beyond the analogue gain
++  *       timeout: 50             # ms
++  *
++  * Without an answer from the service the exposure stays as it is.
++@@ -73,6 +74,7 @@ int GcamAe::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningDa
++ 	kp_ = tuningData["kp"].get<double>(0.43);
++ 	tolerance_ = tuningData["tolerance"].get<double>(0.03);
++ 	maxHdrRatio_ = tuningData["maxHdrRatio"].get<double>(4.0);
+++	maxDigitalGain_ = tuningData["maxDigitalGain"].get<double>(4.0);
++ 	timeoutMs_ = tuningData["timeout"].get<int>(50);
++ 
++ 	if (socketPath_.size() >= sizeof(sockaddr_un::sun_path) || kp_ <= 0.0 ||
++@@ -189,7 +191,7 @@ void GcamAe::fillRequest(const IPAContext &context, const IPAFrameContext &frame
++ 	const auto &config = context.configuration.agc;
++ 	const double exposureMs = config.lineDuration.get<std::milli>() *
++ 				  frameContext.sensor.exposure;
++-	const double gain = std::max(frameContext.sensor.gain, 1.0);
+++	const double gain = std::max(frameContext.sensor.gain * frameContext.sensor.dgain, 1.0);
++ 
++ 	request = {};
++ 	request.magie = GCAM_AE_MAGIE;
++@@ -274,7 +276,12 @@ void GcamAe::applyExposure(IPAContext &context, IPAFrameContext &frameContext,
++ 
++ 	int32_t exposure = std::max<int32_t>(std::lround(exposureMs / lineMs),
++ 					     config.exposureMin);
++-	gain = std::clamp(gain, config.againMin, config.againMax);
+++
+++	/* Analogue gain first, the rest as digital gain of the sensor. */
+++	const double again = std::clamp(gain, config.againMin, config.againMax);
+++	double dgain = 1.0;
+++	if (config.dgainUnity)
+++		dgain = std::clamp(gain / again, 1.0, std::min(maxDigitalGain_, config.dgainMax));
++ 
++ 	/* Long exposures need long frames: down to maxExposureMs_ (15 fps). */
++ 	if (config.vblankDefault) {
++@@ -289,10 +296,12 @@ void GcamAe::applyExposure(IPAContext &context, IPAFrameContext &frameContext,
++ 	}
++ 
++ 	frameContext.sensor.exposure = exposure;
++-	frameContext.sensor.gain = gain;
+++	frameContext.sensor.gain = again;
+++	frameContext.sensor.dgain = dgain;
++ 
++ 	context.activeState.agc.exposure = exposure;
++-	context.activeState.agc.again = gain;
+++	context.activeState.agc.again = again;
+++	context.activeState.agc.dgain = dgain;
++ 	context.activeState.agc.vblank = frameContext.sensor.vblank;
++ }
++ 
++@@ -306,6 +315,7 @@ void GcamAe::process(IPAContext &context,
++ 	utils::Duration exposureTime = config.lineDuration * frameContext.sensor.exposure;
++ 	metadata.set(controls::ExposureTime, exposureTime.get<std::micro>());
++ 	metadata.set(controls::AnalogueGain, frameContext.sensor.gain);
+++	metadata.set(controls::DigitalGain, frameContext.sensor.dgain);
++ 	if (config.vblankDefault) {
++ 		const int32_t height = config.frameLengthDefault - *config.vblankDefault;
++ 		utils::Duration frameDuration = config.lineDuration *
++@@ -316,6 +326,7 @@ void GcamAe::process(IPAContext &context,
++ 	if (!context.activeState.agc.valid) {
++ 		context.activeState.agc.exposure = frameContext.sensor.exposure;
++ 		context.activeState.agc.again = frameContext.sensor.gain;
+++		context.activeState.agc.dgain = frameContext.sensor.dgain;
++ 		if (config.vblankDefault)
++ 			context.activeState.agc.vblank = frameContext.sensor.vblank;
++ 		context.activeState.agc.valid = true;
++@@ -324,6 +335,7 @@ void GcamAe::process(IPAContext &context,
++ 	auto hold = [&]() {
++ 		frameContext.sensor.exposure = context.activeState.agc.exposure;
++ 		frameContext.sensor.gain = context.activeState.agc.again;
+++		frameContext.sensor.dgain = context.activeState.agc.dgain;
++ 		frameContext.sensor.vblank = context.activeState.agc.vblank;
++ 	};
++ 
++@@ -386,6 +398,7 @@ void GcamAe::process(IPAContext &context,
++ 		<< "short " << answer.final_short_tet << " long " << answer.final_long_tet
++ 		<< " brightness " << answer.predicted_image_brightness
++ 		<< " -> TET " << next << " = " << exposureMs << " ms x " << gain
+++		<< " (sensor " << frameContext.sensor.gain << " x " << frameContext.sensor.dgain << ")"
++ 		<< ", hdr ratio " << ae.hdrRatio
++ 		<< " (" << answer.dauer_ms << " ms)";
++ }
++diff --git a/src/ipa/simple/algorithms/gcam_ae.h b/src/ipa/simple/algorithms/gcam_ae.h
++index d1799fe..cad0658 100644
++--- a/src/ipa/simple/algorithms/gcam_ae.h
+++++ b/src/ipa/simple/algorithms/gcam_ae.h
++@@ -52,6 +52,7 @@ private:
++ 	double kp_;
++ 	double tolerance_;
++ 	double maxHdrRatio_;
+++	double maxDigitalGain_;
++ 	int timeoutMs_;
++ 
++ 	int fd_ = -1;
++diff --git a/src/ipa/simple/ipa_context.h b/src/ipa/simple/ipa_context.h
++index 60db45b..26825ff 100644
++--- a/src/ipa/simple/ipa_context.h
+++++ b/src/ipa/simple/ipa_context.h
++@@ -39,6 +39,12 @@ struct IPASessionConfiguration {
++ 		int32_t vblankMax;
++ 		int32_t frameLengthDefault;
++ 		int32_t exposureMargin;
+++		/*
+++		 * Digital gain of the sensor, if it has the control: code for
+++		 * unity gain and largest gain.
+++		 */
+++		std::optional<int32_t> dgainUnity;
+++		double dgainMax;
++ 	} agc;
++ 	struct {
++ 		std::optional<uint8_t> level;
++@@ -49,6 +55,7 @@ struct IPAActiveState {
++ 	struct {
++ 		int32_t exposure;
++ 		double again;
+++		double dgain;
++ 		int32_t vblank;
++ 		bool valid;
++ 	} agc;
++@@ -94,6 +101,7 @@ struct IPAFrameContext : public FrameContext {
++ 	struct {
++ 		int32_t exposure;
++ 		double gain;
+++		double dgain;
++ 		int32_t vblank;
++ 	} sensor;
++ 
++diff --git a/src/ipa/simple/soft_simple.cpp b/src/ipa/simple/soft_simple.cpp
++index f6845bb..945354e 100644
++--- a/src/ipa/simple/soft_simple.cpp
+++++ b/src/ipa/simple/soft_simple.cpp
++@@ -226,6 +226,20 @@ int IPASoftSimple::configure(const IPAConfigInfo &configInfo)
++ 	 * the dark. The sensor keeps the exposure a margin below the frame
++ 	 * length; derive it from the limits of the configured mode.
++ 	 */
+++	/*
+++	 * The sensor's digital gain can extend the gain beyond the analogue
+++	 * one. The default code of the control is taken as unity gain.
+++	 */
+++	const auto dgainInfo = sensorInfoMap_.find(V4L2_CID_DIGITAL_GAIN);
+++	if (dgainInfo != sensorInfoMap_.end()) {
+++		int32_t unity = dgainInfo->second.def().get<int32_t>();
+++		if (unity > 0) {
+++			context_.configuration.agc.dgainUnity = unity;
+++			context_.configuration.agc.dgainMax =
+++				static_cast<double>(dgainInfo->second.max().get<int32_t>()) / unity;
+++		}
+++	}
+++
++ 	const auto vblankInfo = sensorInfoMap_.find(V4L2_CID_VBLANK);
++ 	if (vblankInfo != sensorInfoMap_.end()) {
++ 		int32_t vblank = vblankInfo->second.def().get<int32_t>();
++@@ -340,6 +354,11 @@ void IPASoftSimple::processStats(const uint32_t frame,
++ 		sensorControls.get(V4L2_CID_EXPOSURE).get<int32_t>();
++ 	int32_t again = sensorControls.get(V4L2_CID_ANALOGUE_GAIN).get<int32_t>();
++ 	frameContext.sensor.gain = camHelper_ ? camHelper_->gain(again) : again;
+++	frameContext.sensor.dgain = 1.0;
+++	if (context_.configuration.agc.dgainUnity && sensorControls.contains(V4L2_CID_DIGITAL_GAIN))
+++		frameContext.sensor.dgain =
+++			static_cast<double>(sensorControls.get(V4L2_CID_DIGITAL_GAIN).get<int32_t>()) /
+++			*context_.configuration.agc.dgainUnity;
++ 	if (context_.configuration.agc.vblankDefault)
++ 		frameContext.sensor.vblank = sensorControls.contains(V4L2_CID_VBLANK)
++ 						     ? sensorControls.get(V4L2_CID_VBLANK).get<int32_t>()
++@@ -380,6 +399,10 @@ void IPASoftSimple::processStats(const uint32_t frame,
++ 		  static_cast<int32_t>(camHelper_ ? camHelper_->gainCode(againNew) : againNew));
++ 	if (context_.configuration.agc.vblankDefault)
++ 		ctrls.set(V4L2_CID_VBLANK, frameContext.sensor.vblank);
+++	if (context_.configuration.agc.dgainUnity)
+++		ctrls.set(V4L2_CID_DIGITAL_GAIN,
+++			  static_cast<int32_t>(std::lround(frameContext.sensor.dgain *
+++							   *context_.configuration.agc.dgainUnity)));
++ 
++ 	setSensorControls.emit(ctrls);
++ }
++diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
++index be8bc11..877acf3 100644
++--- a/src/libcamera/pipeline/simple/simple.cpp
+++++ b/src/libcamera/pipeline/simple/simple.cpp
++@@ -577,6 +577,8 @@ SimpleCameraData::SimpleCameraData(SimplePipelineHandler *pipe,
++ 	 */
++ 	if (sensor_->controls().count(V4L2_CID_VBLANK))
++ 		params[V4L2_CID_VBLANK] = { delays.vblankDelay, true };
+++	if (sensor_->controls().count(V4L2_CID_DIGITAL_GAIN))
+++		params[V4L2_CID_DIGITAL_GAIN] = { delays.gainDelay, false };
++ 	delayedCtrls_ = std::make_unique<DelayedControls>(sensor_->device(), params);
++ 
++ 	LOG(SimplePipeline, Debug)
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/APKBUILD b/temp/libcamera/APKBUILD
+index 6b06e2d58a..a95668d578 100644
+--- a/temp/libcamera/APKBUILD
++++ b/temp/libcamera/APKBUILD
+@@ -3,7 +3,7 @@ maintainer="Robert Mader <robert.mader@collabora.com>"
+ pkgname=libcamera
+ _pkgver=0.7.2
+ pkgver=9999$_pkgver
+-pkgrel=12
++pkgrel=14
+ pkgdesc="Linux camera framework"
+ url="https://libcamera.org/"
+ arch="all"
+@@ -73,6 +73,9 @@ source="https://gitlab.freedesktop.org/camera/libcamera/-/archive/v$_pkgver/libc
+ 	0013-software_isp-Add-a-tone-curve-and-a-colour-lookup-ta.patch
+ 	0014-ipa-simple-Control-the-vertical-blanking-of-the-sens.patch
+ 	0015-ipa-simple-agc-Protect-highlights-and-use-longer-fra.patch
++	0016-software_isp-Gather-an-exposure-grid-and-a-downscale.patch
++	0017-ipa-simple-Add-exposure-control-by-the-Pixel-6-gcam-.patch
++	0018-ipa-simple-Use-the-digital-gain-of-the-sensor-local.patch
+ 	qcam.desktop
+ 	$_tuning_files
+ 	"
+@@ -202,6 +205,9 @@ aec3d24ea9be2701d7ad325ea506268c5e9a24411d3919cb78d88f7a04a702853b24e7f329854dc3
+ 273c325aa8dcb5c547991975c8070d755eed6b2b2ecbcc4df6fe74ccf57978eb11fb25098ec198fc274c031e6557cc7e1ebc787b9050244d7da8436d1bea9008  0013-software_isp-Add-a-tone-curve-and-a-colour-lookup-ta.patch
+ 8a5d0fdd319e4c26f5103e7e503ea869f3d0340765b4ec571b4b03fe3147586ce31fc311cb9967e49ad16ded159763ed530f2dc747a10b62f54d1a7faf164528  0014-ipa-simple-Control-the-vertical-blanking-of-the-sens.patch
+ 5f9576f61ae29b417e54d06cf053ae4a72e788e40033689b982104608d8a7452922b83e1bf403a56c32c45d9384254fae1d6383e445dcec5433980d146b7c63a  0015-ipa-simple-agc-Protect-highlights-and-use-longer-fra.patch
++6934891934e72477225302181fa77df9d4ae15ff70056437e220465eed518fd7e16d038d8cda4441273b98861d983e5072d8ba73d721f59e3400fbc2f36880b3  0016-software_isp-Gather-an-exposure-grid-and-a-downscale.patch
++799298888ccd22913cae8692c07019859a93c890013f54844a75e3f752791b7355ebcd06fc01c9558aa3d1a24960f28448f17b79555a1817daa58975a412567f  0017-ipa-simple-Add-exposure-control-by-the-Pixel-6-gcam-.patch
++ff2db063f6fe9eb7ed9c291dd55bc8c9840c1f6567c9af23bab611603b4056fcf0dd97f53b7eaf4669e5e459ff8d624bba581f5c4e07574424acda2ab7875efb  0018-ipa-simple-Use-the-digital-gain-of-the-sensor-local.patch
+ 22167a4eceb6d1b40b0b7c45fdf116c71684f5340de7f767535cb8e160ad9d2ae0f00cb3d461f73a344520a48a4641cf46226841d78bee06bfbfd2a91337f754  qcam.desktop
+ 2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+ 65a7bc404f1d77f0ba49ea503ff0ce692914d20edb852a6e1a55edc1b5a439980dd567c250866ba926631de2ff1a43f0988f2993d4d82d297a41f7bd7c133fc6  imx355.yaml
+-- 
+2.56.1
+

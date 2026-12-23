@@ -1,0 +1,110 @@
+From d90da55b8a575b77c78df5b05f93c3cc8f9a83d9 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 00:00:00 +0000
+Subject: [PATCH 181/262] =?UTF-8?q?local:=20Kernel=20r237=20(=3D=20r229=20?=
+ =?UTF-8?q?+=20Link-Reset=20vor=20der=20UTMI-Init=20wie=20Android)=20?=
+ =?UTF-8?q?=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0125-phy-gs101-link-reset-vor-init.patch  | 54 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 57 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0125-phy-gs101-link-reset-vor-init.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0125-phy-gs101-link-reset-vor-init.patch b/device/testing/linux-postmarketos-gs101/0125-phy-gs101-link-reset-vor-init.patch
+new file mode 100644
+index 0000000000..bdf3d4474a
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0125-phy-gs101-link-reset-vor-init.patch
+@@ -0,0 +1,54 @@
++From 3efbae456bafb319593e1eb23a184de01b73d847 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 23 Nov 2026 17:15:22 +0100
++Subject: [PATCH] phy: exynos5-usbdrd: gs101: Link-Reset als erster Schritt der
++ UTMI-Init wie Android (lokal)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Lokal für das Pixel 6, nicht für upstream.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++---
++ drivers/phy/samsung/phy-exynos5-usbdrd.c | 24 ++++++++++++++++++++++++
++ 1 file changed, 24 insertions(+)
++
++diff --git a/drivers/phy/samsung/phy-exynos5-usbdrd.c b/drivers/phy/samsung/phy-exynos5-usbdrd.c
++index 8711a3b62..c3c9b3292 100644
++--- a/drivers/phy/samsung/phy-exynos5-usbdrd.c
+++++ b/drivers/phy/samsung/phy-exynos5-usbdrd.c
++@@ -1735,6 +1735,30 @@ static int exynos5_usbdrd_gs101_phy_init(struct phy *phy)
++ 			return ret;
++ 		}
++ 	}
+++	/*
+++	 * Lokal (Pixel 6, S.2.3): wie Android als erster Schritt der UTMI-Init
+++	 * der Link-Reset (exynos_usbdrd_utmi_init():
+++	 * phy_exynos_usb_v3p1_link_sw_reset(), vor dem Aufheben der
+++	 * Isolation). Mainline setzt den Link nur in phy_exit zurück; beim
+++	 * ersten Init aus dem Zustand des Bootloaders verriegelte die PLL der
+++	 * USB3-PMA sonst nicht, sobald CMU_HSI0 an der Domäne hängt (r229).
+++	 */
+++	if (inst->phy_cfg->id == EXYNOS5_DRDPHY_UTMI) {
+++		ret = clk_bulk_prepare_enable(phy_drd->drv_data->n_clks,
+++					      phy_drd->clks);
+++		if (!ret) {
+++			u32 reg = readl(phy_drd->reg_phy + EXYNOS850_DRD_CLKRST);
+++
+++			reg |= CLKRST_LINK_SW_RST;
+++			writel(reg, phy_drd->reg_phy + EXYNOS850_DRD_CLKRST);
+++			usleep_range(10, 15);
+++			reg &= ~CLKRST_LINK_SW_RST;
+++			writel(reg, phy_drd->reg_phy + EXYNOS850_DRD_CLKRST);
+++			clk_bulk_disable_unprepare(phy_drd->drv_data->n_clks,
+++						   phy_drd->clks);
+++		}
+++	}
+++
++ 	/*
++ 	 * ... and ungate power via PMU. Without this here, we get an SError
++ 	 * trying to access PMA registers
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 3e990001e4..aa787f3594 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=229
++pkgrel=237
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -160,6 +160,7 @@ source="
+ 	0122-clk-gs101-cmu-hsi0-runtime-pm.patch
+ 	0123-pmdomain-gs101-hsi0-regler-spaet.patch
+ 	0124-dts-gs101-hsi0-ohne-supply.patch
++	0125-phy-gs101-link-reset-vor-init.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -332,6 +333,7 @@ b99069df6ef46aadf505a3e4b0df916052d85d0a8747435ceba6b7525464f8b489a8f4f27aec3bb9
+ ed984c9c70bacde0f0a8949f1418e44c566cf54e3f119620c6325b1ef097c5ce00630ac1f4f8f9c8905364d47cac74de3a1132f6a12c850ac8a2fc6d688a2f45  0122-clk-gs101-cmu-hsi0-runtime-pm.patch
+ 53aa24ea589a91900b123a746c7301250f9bf314ea967cd3dcdc6c0d2ed39963a3e326ca6c5ab796f95ce6212136338e22272f59004b1e15b9ba8f2cecf395ea  0123-pmdomain-gs101-hsi0-regler-spaet.patch
+ f006cbc9d48c01b79dde105e543ec8b85cdcfd40931e6985abfc5d7df1860613103b137803b75e1e1c41579d93db406cafb8dfbdd82b47d13759c72ee5db0de3  0124-dts-gs101-hsi0-ohne-supply.patch
++4a7494aed385bb8ac11c280528ace33bdfad677e57aa44c67905a30ce40e4138c4765ed327634c3bca7ef24ba899ff3daa909ba9f740889c87af82f6840f4d21  0125-phy-gs101-link-reset-vor-init.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

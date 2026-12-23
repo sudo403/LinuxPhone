@@ -1,0 +1,297 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 02:21:40 +0100
+Subject: [PATCH] Record the frames of the camera with their own times
+
+A timer sent the latest frame to the encoder, always the same QVideoFrame
+object. The encoder keeps references to it, so its times changed while it
+was still waiting in the queue: frames with equal time stamps, "Failed to
+write packet" and files without a moov atom. Slow cameras also sent the same
+frame several times, fast ones lost frames.
+
+Send each frame of the camera once, as an object of its own and with the time
+of its capture. Leave out frames if the camera is faster than the selected
+frame rate.
+
+Local change for the Pixel 6.
+---
+ src/plasmacamera.h          |  2 +-
+ src/plasmacamera/worker.cpp |  6 ++-
+ src/plasmacamera/worker.h   |  3 +-
+ src/plasmacameramanager.cpp | 81 ++++++++++++++++++-------------------
+ src/plasmacameramanager.h   | 24 +++++++----
+ 5 files changed, 64 insertions(+), 52 deletions(-)
+
+diff --git a/src/plasmacamera.h b/src/plasmacamera.h
+index 1d5ebfb..ad67ada 100644
+--- a/src/plasmacamera.h
++++ b/src/plasmacamera.h
+@@ -181,7 +181,7 @@ Q_SIGNALS:
+      * While it would make the most sense to switch the libcamera config to StillCapture
+      * for higher quality capture it requires restarting the camera which is simply too slow
+      */
+-    void viewFinderFrame(const QImage &frame); // connect to this to get new frames
++    void viewFinderFrame(const QImage &frame, qint64 timestamp); // connect to this to get new frames, timestamp in microseconds
+     void stillCaptureFrames(const QQueue<QImage> &frames); // connect to this to get captures
+ 
+     // Focus
+diff --git a/src/plasmacamera/worker.cpp b/src/plasmacamera/worker.cpp
+index 7bf14e5..33d7b40 100644
+--- a/src/plasmacamera/worker.cpp
++++ b/src/plasmacamera/worker.cpp
+@@ -242,7 +242,7 @@ void Worker::processRequestDataAndEmit()
+     }
+ 
+     // Emit view finder frame, m_image is moved for performance
+-    Q_EMIT viewFinderFrame(std::move(m_image));
++    Q_EMIT viewFinderFrame(std::move(m_image), m_imageTimestamp);
+ }
+ 
+ void Worker::processRequestData()
+@@ -267,6 +267,10 @@ void Worker::processRequestData()
+     libcamera::FrameBuffer *buffer = request->buffers().at(m_stream);
+     Image *image = m_mappedBuffers[buffer].get();
+ 
++    // Time of the capture
++    const auto sensorTimestamp = request->metadata().get(libcamera::controls::SensorTimestamp);
++    m_imageTimestamp = sensorTimestamp.value_or(buffer->metadata().timestamp) / 1000;
++
+     // Load frame into m_image
+     size_t size = buffer->metadata().planes()[0].bytesused;
+     if (getNativeFormats().contains(m_format)) {
+diff --git a/src/plasmacamera/worker.h b/src/plasmacamera/worker.h
+index d2664b6..f95bd1c 100644
+--- a/src/plasmacamera/worker.h
++++ b/src/plasmacamera/worker.h
+@@ -49,7 +49,7 @@ Q_SIGNALS:
+     // TODO: https://stackoverflow.com/questions/8455887/stack-object-qt-signal-and-parameter-as-reference
+     //		- might not work properly for QQueue unless copy constructor is done recursively
+     //		- it looks like slots with queued connection might work really nicely?
+-    void viewFinderFrame(const QImage &frame); // connect to this to get new frames
++    void viewFinderFrame(const QImage &frame, qint64 timestamp); // connect to this to get new frames, timestamp in microseconds
+     void stillCaptureFrames(const QQueue<QImage> &frames); // connect to this to get captures
+ 
+ public Q_SLOTS:
+@@ -144,6 +144,7 @@ private:
+     QSize m_videoSize;
+     QSize m_size;
+     QImage m_image;
++    qint64 m_imageTimestamp = 0; // microseconds
+     Converter m_converter;
+     libcamera::PixelFormat m_format;
+ 
+diff --git a/src/plasmacameramanager.cpp b/src/plasmacameramanager.cpp
+index d801664..a87e493 100644
+--- a/src/plasmacameramanager.cpp
++++ b/src/plasmacameramanager.cpp
+@@ -27,7 +27,6 @@ PlasmaCameraManager::PlasmaCameraManager(QObject *parent)
+ 
+     // m_session links m_videoInput and m_audioInput to m_recorder
+     m_session.setVideoFrameInput(&m_videoInput);
+-    connect(&m_videoFrameTimer, &QTimer::timeout, this, &PlasmaCameraManager::processVideoFrame);
+     connect(&m_orientationSensor, &QOrientationSensor::readingChanged, this, &PlasmaCameraManager::updateFromOrientationSensor);
+ 
+     m_orientationSensor.start();
+@@ -174,7 +173,8 @@ void PlasmaCameraManager::startRecordingVideo()
+     }
+ 
+     m_droppedFrames = false; // reset
+-    m_frameRecordingCount = 0; // reset frame count for correct timestamps
++    m_videoStartTimestamp.reset();
++    m_nextVideoFrameTime = 0;
+ 
+     // Set the correct rotation metadata prior to recording
+     QMediaMetaData metaData;
+@@ -192,8 +192,6 @@ void PlasmaCameraManager::stopRecordingVideo()
+     }
+     m_recorder->stop();
+     setIsSavingVideo(true);
+-
+-    m_videoFrameTimer.stop();
+ }
+ 
+ int PlasmaCameraManager::captureImage()
+@@ -306,12 +304,6 @@ void PlasmaCameraManager::setRecorder(QMediaRecorder *recorder)
+ 
+     m_session.setRecorder(recorder);
+     connect(m_recorder, &QMediaRecorder::recorderStateChanged, this, [this]() {
+-        if (m_recorder->recorderState() == QMediaRecorder::RecordingState) {
+-            m_videoFrameTimer.start();
+-        } else {
+-            m_videoFrameTimer.stop();
+-        }
+-
+         // Once the recorder changes to any state, it no longer is saving video
+         // - Saving video happens in the gap between calling m_recorder->stop() and stopping state
+         setIsSavingVideo(false);
+@@ -379,9 +371,6 @@ void PlasmaCameraManager::updateRecorderSettings()
+     // Set the frame rate (let recorder decide)
+     // m_recorder->setVideoFrameRate(m_videoRecordingFps);
+     m_recorder->setVideoFrameRate(0);
+-
+-    // Set frame timer polling rate
+-    m_videoFrameTimer.setInterval(static_cast<int>(1000.0f / m_videoRecordingFps));
+ }
+ 
+ void PlasmaCameraManager::setAudioInput(QAudioInput *audioInput)
+@@ -531,13 +520,22 @@ void PlasmaCameraManager::setIsSavingVideo(bool isSavingVideo)
+     Q_EMIT isRecordingVideoChanged();
+ }
+ 
+-void PlasmaCameraManager::processViewfinderFrame(const QImage &image)
++void PlasmaCameraManager::processViewfinderFrame(const QImage &image, qint64 timestamp)
+ {
+     if (image.isNull()) {
+         return;
+     }
+ 
+-    m_currentFrame = image;
++    // Add to sink
++    m_videoSink->setVideoFrame(createVideoFrame(image));
++
++    if (isRecordingVideo()) {
++        recordVideoFrame(image, timestamp);
++    }
++}
++
++QVideoFrame PlasmaCameraManager::createVideoFrame(const QImage &image) const
++{
+     QVideoFrame frame = QVideoFrame(image);
+ 
+     // Do software rotation
+@@ -560,12 +558,33 @@ void PlasmaCameraManager::processViewfinderFrame(const QImage &image)
+     // Mirror output if requested
+     frame.setMirrored(m_plasmaCamera->mirrorOutput());
+ 
+-    // Add to sink
+-    m_videoSink->setVideoFrame(frame);
++    return frame;
++}
+ 
+-    // Set as video frame for video recording
+-    m_videoFrame = std::move(frame);
+-    m_frameRecorded = false;
++void PlasmaCameraManager::recordVideoFrame(const QImage &image, qint64 timestamp)
++{
++    if (!m_videoStartTimestamp) {
++        m_videoStartTimestamp = timestamp;
++    }
++    const qint64 time = timestamp - *m_videoStartTimestamp;
++
++    // Leave out frames if the camera is faster than the chosen frame rate, allow for some jitter
++    const qint64 frameLength = qRound64(1000.0 * 1000.0 / m_videoRecordingFps);
++    if (time < m_nextVideoFrameTime - frameLength / 8) {
++        return;
++    }
++    m_nextVideoFrameTime = qMax(m_nextVideoFrameTime + frameLength, time);
++
++    // The encoder keeps a reference to the frame, so each one needs its own object
++    QVideoFrame frame = createVideoFrame(image);
++    frame.setStartTime(time);
++    frame.setEndTime(time + frameLength);
++
++    // The frame is lost if the encoder is too slow, the others keep their times
++    if (!m_videoInput.sendVideoFrame(frame) && !m_droppedFrames) {
++        m_droppedFrames = true;
++        Q_EMIT framesDropped();
++    }
+ }
+ 
+ void PlasmaCameraManager::processCaptureImage(const QQueue<QImage> &frames)
+@@ -651,28 +670,6 @@ void PlasmaCameraManager::writeExifData(const QString &fileName)
+     }
+ }
+ 
+-void PlasmaCameraManager::processVideoFrame()
+-{
+-    // Set the time in the video that the frame should show up.
+-    // This allows for frames to be dropped without impacting video speed.
+-    // TODO: This causes severe frame corruption on devices that drop frames, how do we make it smoother?
+-    int frameLengthMicroseconds = qRound(1000.0 * 1000.0 / m_videoRecordingFps);
+-    m_videoFrame.setStartTime(m_frameRecordingCount * frameLengthMicroseconds);
+-    m_videoFrame.setEndTime((m_frameRecordingCount + 1) * frameLengthMicroseconds - 1);
+-
+-    // Attempt to send frame
+-    bool success = m_videoInput.sendVideoFrame(m_videoFrame);
+-    if (success) {
+-        m_frameRecorded = true;
+-    } else {
+-        if (!m_droppedFrames) {
+-            Q_EMIT framesDropped();
+-            m_droppedFrames = true;
+-        }
+-    }
+-    m_frameRecordingCount++;
+-}
+-
+ void PlasmaCameraManager::updateFromOrientationSensor()
+ {
+     QOrientationReading *reading = m_orientationSensor.reading();
+diff --git a/src/plasmacameramanager.h b/src/plasmacameramanager.h
+index abd0465..97035bb 100644
+--- a/src/plasmacameramanager.h
++++ b/src/plasmacameramanager.h
+@@ -9,6 +9,8 @@
+ #include <QQmlEngine>
+ #include <QtMultimedia>
+ 
++#include <optional>
++
+ #include <libcamera/libcamera.h>
+ #include <libcamera/camera_manager.h>
+ #include <libcamera/version.h>
+@@ -221,9 +223,8 @@ private Q_SLOTS:
+     void setSettings(const Settings &settings);
+ 
+     // image processing
+-    void processViewfinderFrame(const QImage &image);
++    void processViewfinderFrame(const QImage &image, qint64 timestamp);
+     void processCaptureImage(const QQueue<QImage> &frames);
+-    void processVideoFrame();
+     void updateFromOrientationSensor();
+ 
+     void setIsSavingVideo(bool isSavingVideo);
+@@ -256,6 +257,16 @@ private:
+ 
+     int captureImageInternal();
+ 
++    /*!
++     * Turn an image of the camera into a frame with the right orientation.
++     */
++    QVideoFrame createVideoFrame(const QImage &image) const;
++
++    /*!
++     * Add an image of the camera to the video, timestamp in microseconds.
++     */
++    void recordVideoFrame(const QImage &image, qint64 timestamp);
++
+     /*!
+      * The amount of degrees to rotate the final output frame by.
+      * This adds the camera orientation and the device orientation degrees together.
+@@ -279,14 +290,9 @@ private:
+     // preview and video recording
+     PlasmaCamera *m_plasmaCamera = nullptr;
+ 
+-    QImage m_currentFrame;
+-    QVideoFrame m_videoFrame;
+     QVideoSink *m_videoSink = nullptr;
+-    int m_frameRecordingCount = 0;
+-    bool m_frameRecorded = false;
+ 
+     QMediaCaptureSession m_session;
+-    QTimer m_videoFrameTimer;
+     QMediaFormat m_format;
+     QVideoFrameInput m_videoInput;
+     QMediaRecorder *m_recorder = nullptr;
+@@ -309,4 +315,8 @@ private:
+ 
+     bool m_isSavingVideo = false;
+     bool m_droppedFrames = false;
++
++    // Times in microseconds: the first frame of the video, and the earliest time in the video for the next one
++    std::optional<qint64> m_videoStartTimestamp;
++    qint64 m_nextVideoFrameTime = 0;
+ };
+-- 
+2.56.1
+

@@ -1,0 +1,42 @@
+From bf3990c7f26bea875b0a874783bdcbef7a28a31f Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 14 Oct 2026 00:00:00 +0000
+Subject: [PATCH 056/262] local: firmware-google-oriole-bt:
+ BCM4389C1-Bluetooth-Firmware aus dem Stock-Image (C.3), 0395-r0
+
+---
+ .../firmware-google-oriole-bt/APKBUILD        |  20 ++++++++++++++++++
+ .../testing/firmware-google-oriole-bt/BCM.hcd | Bin 0 -> 474858 bytes
+ 2 files changed, 20 insertions(+)
+ create mode 100644 device/testing/firmware-google-oriole-bt/APKBUILD
+ create mode 100644 device/testing/firmware-google-oriole-bt/BCM.hcd
+
+diff --git a/device/testing/firmware-google-oriole-bt/APKBUILD b/device/testing/firmware-google-oriole-bt/APKBUILD
+new file mode 100644
+index 0000000000..807b6e1b18
+--- /dev/null
++++ b/device/testing/firmware-google-oriole-bt/APKBUILD
+@@ -0,0 +1,20 @@
++# Lokal und privat: Bluetooth-Firmware (Patchram) aus dem Stock-Image des Pixel 6
++# (Android 17 CP3A.261005.002.A1, /vendor/firmware/brcm/BCM.hcd). Nicht veröffentlichen.
++pkgname=firmware-google-oriole-bt
++pkgver=0395
++pkgrel=0
++pkgdesc="BCM4389C1-Bluetooth-Firmware des Pixel 6 (Stock, privat)"
++url="https://developers.google.com/android/images"
++arch="aarch64"
++license="proprietary"
++options="!check !strip !archcheck !tracedeps pmb:cross-native"
++source="BCM.hcd"
++
++package() {
++	# btbcm sucht zuerst brcm/BCM.<Board>.hcd (Board = Wurzel-Compatible)
++	install -Dm644 "$srcdir"/BCM.hcd \
++		"$pkgdir"/usr/lib/firmware/brcm/BCM.google,gs101-oriole.hcd
++}
++sha512sums="
++8bb72ee413b621ed041f505f8426968a9052d91853d76bc810cab804ff7c97c61ae3ae0af7e99a8449c003b6811f3fd99dd7ded1e57f622c0456ad7954e15905  BCM.hcd
++"
+-- 
+2.56.1
+

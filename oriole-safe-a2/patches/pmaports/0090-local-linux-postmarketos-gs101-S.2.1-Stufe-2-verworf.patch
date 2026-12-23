@@ -1,0 +1,30 @@
+From 44be8d5774d1feb97b8d1bffa12a68dd2317f0a6 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 18 Oct 2026 00:00:00 +0000
+Subject: [PATCH 090/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20S.?=
+ =?UTF-8?q?2.1=20Stufe=202=20verworfen=20=E2=80=93=20Stand=20wie=20r71=20(?=
+ =?UTF-8?q?nur=20Shader-Dom=C3=A4ne=20embedded=5Fg3d),=20pkgrel=2076?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ device/testing/linux-postmarketos-gs101/APKBUILD | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 1e5278d575..0379327ed0 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=71
++pkgrel=76
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+-- 
+2.56.1
+

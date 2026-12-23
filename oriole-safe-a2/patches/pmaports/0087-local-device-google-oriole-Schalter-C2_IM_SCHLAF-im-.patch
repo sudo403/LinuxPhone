@@ -1,0 +1,78 @@
+From 378affeacc3a4ef9cc84387c41e86d74055cffb2 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 17 Oct 2026 00:00:00 +0000
+Subject: [PATCH 087/262] local: device-google-oriole: Schalter C2_IM_SCHLAF im
+ Sleep-Hook (S.2-Messungen, Standard aus), pkgrel 19
+
+---
+ device/testing/device-google-oriole/APKBUILD            | 6 +++---
+ device/testing/device-google-oriole/oriole-s2idle.conf  | 2 ++
+ device/testing/device-google-oriole/oriole-s2idle.sleep | 4 +++-
+ 3 files changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index af1b04269a..5b078ac06e 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=18
++pkgrel=19
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -86,8 +86,8 @@ cdfa963f52c21dc4defbce6186b1a5444a825b546226596450d25325e64d84586603b0ac800567cf
+ 72b86434432b8107594d88ccb24fa22a53233ef81d25983f267f506c646f27d2ae6c0f7f52110395d8775da1e890ef1dcc6d75642e9b9b0b713a785f3b36eb27  90_google-oriole.gschema.override
+ a46641895f5a89f56cf603fcb8020fca5b9ddb0e404710bfe6bc33c18c6810d42eed6d41417b91c909211b68c418c06574a9e6dd30dd438eebd1db42535702de  90-google-oriole-suspend.conf
+ a131db05ae5d65f9cd68dcb4d809136a9af62fb5634dd936547f50ef324495aa8a5811652ef5775d221319a4b4d04665213b0fba38ae5e16d04f741b2b1874f1  90-oriole-wakeup.rules
+-80b36a9d20b4c965077580e2e119af18ab2f6a58d935e6882fbc4a0c7d1d6644deb5faa56bb37a6018a783b17921dc42b733e4066624e239e17f2e1b4caddc3b  oriole-s2idle.sleep
+-a08491fe778eb68605a4d2a83f383446ca990435cb483df2783e9a47ba14463538abf9595ba6d708cac95a71b4f12c3b774950a66840fe433c6cd92da18d8b8d  oriole-s2idle.conf
++742dda127daf53b990fefe1fbbd7ddcad4f68e466cf46af28c10aa689fce1c2d49a45972d9785eadea8e66ca13fd736f08caa867bb47e7d17d5ea5d30b25846a  oriole-s2idle.sleep
++ed4b8bed92e4c5c4bb805194f922ab704453b9da9c9c99cb1ac88aaf050bcdb48b4c32d7825e2d7eee12e4e9e149cd37843946816be980459dd6da857c7250da  oriole-s2idle.conf
+ 92ba55bcbc394f5a2de166849a791df26fb02c7f9fee49c7ae44be9e9b1a4155ff892674f71daf24a438e72478cd6725006b405c6861a50d8f24da24e9cc2d23  wlan-schlafmodus
+ 793220b52cee484f6be7a665000c8c3f958d227a7ade0e6fc3c17785139798abc9e7f9ec2561228c8b13ecf300e445018af48fed5b289cf716a893525dae9a46  einschlafen
+ 8119d55475330c9c1685cca4d57b8cb89e1be2f3ab2a4a36f2fab9f48d2622d368f2d8c1fc0b3d897b95495989696fc27889eb5b7c7bcff3eddcb19afbe30c38  oriole-einschlafen.service
+diff --git a/device/testing/device-google-oriole/oriole-s2idle.conf b/device/testing/device-google-oriole/oriole-s2idle.conf
+index 0e8cc8f024..7e43b3bfc8 100644
+--- a/device/testing/device-google-oriole/oriole-s2idle.conf
++++ b/device/testing/device-google-oriole/oriole-s2idle.conf
+@@ -11,3 +11,5 @@ SCHLAF_NACH_WECKEN=20
+ SCHLAF_NACH_AUS=60
+ # Nur für Tests: auch am Kabel einschlafen (ja/nein)
+ SCHLAF_AM_KABEL=nein
++# S.2-Messungen: CPU-Leerlauf C2 im Schlaf (aus = nur WFI, sicher; an = C2, selten Hänger)
++C2_IM_SCHLAF=aus
+diff --git a/device/testing/device-google-oriole/oriole-s2idle.sleep b/device/testing/device-google-oriole/oriole-s2idle.sleep
+index b533844ef0..85e7b0fd02 100644
+--- a/device/testing/device-google-oriole/oriole-s2idle.sleep
++++ b/device/testing/device-google-oriole/oriole-s2idle.sleep
+@@ -3,6 +3,7 @@
+ # (systemctl suspend, Phosh-Leerlauf), nicht bei direktem rtcwake/echo.
+ # 1. CPU-Leerlauf C2 im s2idle: zufälliger Hänger beim Aufwachen → für die
+ #    Dauer des Schlafs nur WFI; danach die vorherigen Werte zurück.
++#    C2_IM_SCHLAF=an in /etc/oriole-s2idle.conf lässt C2 an (S.2-Messungen).
+ # 2. WLAN (S.1b, WLAN_IM_SCHLAF=an, Standard): bleibt verbunden, der Chip weckt
+ #    über wl_host_wake. Vor dem Schlaf bcmdhd-Schlafmodus (Paketfilter: nur Unicast
+ #    weckt; ARP-Offload; DTIM-Sparen). Nach dem Schlaf WoWLAN kurz aus, sonst trennt
+@@ -15,6 +16,7 @@
+ #    /run/oriole-aufgewacht bei post neu (Dienst erkennt so das Aufwachen).
+ # $1 = pre|post, $2 = suspend|hibernate|…
+ WLAN_IM_SCHLAF=an
++C2_IM_SCHLAF=aus
+ [ -r /etc/oriole-s2idle.conf ] && . /etc/oriole-s2idle.conf
+ merker=/run/oriole-s2idle-wlan
+ c2merker=/run/oriole-s2idle-c2
+@@ -32,7 +34,7 @@ pre)
+ 	: > "$c2merker"
+ 	for d in /sys/devices/system/cpu/cpu*/cpuidle/state1/disable; do
+ 		echo "$d $(cat "$d")" >> "$c2merker"
+-		echo 1 > "$d"
++		[ "$C2_IM_SCHLAF" = an ] || echo 1 > "$d"
+ 	done
+ 	if [ "$WLAN_IM_SCHLAF" = aus ]; then
+ 		wlan_oben && ip link set wlan0 down && touch "$merker"
+-- 
+2.56.1
+

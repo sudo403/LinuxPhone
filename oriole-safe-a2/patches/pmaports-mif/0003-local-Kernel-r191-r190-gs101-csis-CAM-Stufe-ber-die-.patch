@@ -1,0 +1,251 @@
+From ff4a354a4dbb43cae748884979ac80feda813b59 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 12 Nov 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20Kernel=20r191=20(=3D=20r190=20+=20gs10?=
+ =?UTF-8?q?1-csis:=20CAM-Stufe=20=C3=BCber=20die=20ACPM-Firmware=20wie=20A?=
+ =?UTF-8?q?ndroid)=20=E2=80=93=20nur=20RAM-Test,=20nicht=20geflasht?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Behebt den Kamera-Reset bei Display aus (DPU/DISP stromlos): 92 von 92
+Kamerastarts im Wechsel ohne pd_keep.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0096-media-gs101-csis-cam-dvfs.patch      | 192 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 195 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0096-media-gs101-csis-cam-dvfs.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0096-media-gs101-csis-cam-dvfs.patch b/device/testing/linux-postmarketos-gs101/0096-media-gs101-csis-cam-dvfs.patch
+new file mode 100644
+index 0000000000..1ddea6d455
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0096-media-gs101-csis-cam-dvfs.patch
+@@ -0,0 +1,192 @@
++From 2c4660cff738725814b54f9635c19911d3dfcdfb Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 12 Nov 2026 14:46:52 +0100
++Subject: [PATCH] =?UTF-8?q?media:=20gs101-csis:=20CAM-Stufe=20=C3=BCber=20?=
++ =?UTF-8?q?die=20ACPM-Firmware=20wie=20Android=20(lokal)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Der Treiber stellte den CSIS-Bustakt je Stream direkt in CMU_TOP um
++(Mux und Teiler von CLKCMU_CSIS_BUS). Die DVFS-Domäne CAM der
++ACPM-Firmware blieb dabei auf 67 MHz, also auf der niedrigsten
++Spannungsstufe. Bei eingeschaltetem Display hält die Domäne DISP die
++gemeinsame Versorgung hoch genug; sind DPU und DISP stromlos, läuft der
++CSIS-Block mit 465 MHz (GN1) unterversorgt: synchronous external abort
++beim Registerzugriff, das Handy startet neu (2026-11-12).
++
++Android setzt die Stufe über PM-QoS CAM (devfreq CAM, ACPM_DVFS_CAM,
++67000 bis 664000 kHz); die Firmware stellt Spannung, Mux und Teiler
++gemeinsam. Der Treiber setzt die Stufe jetzt über den ACPM-Takt
++"dvfs" und geht nach dem Stream auf 67000 kHz zurück. Ohne den Takt
++im DT bleibt der alte Weg.
++
++Gemessen (Display aus, DPU/DISP stromlos): CAM 664 MHz 8 von 8 Streams
++gut, CAM 67 MHz mit 465 MHz Bustakt Reset.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../exynos/google/gs101-oriole-camera.dtsi    |  9 +++--
++ .../platform/samsung/gs101-csis/gs101_csis.h  |  1 +
++ .../samsung/gs101-csis/gs101_csis_drv.c       |  9 +++++
++ .../samsung/gs101-csis/gs101_csis_hw.h        |  3 ++
++ .../samsung/gs101-csis/gs101_csis_stream.c    | 38 ++++++++++++++++---
++ 5 files changed, 51 insertions(+), 9 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index 40737f829..9712785e7 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -198,12 +198,15 @@ csis: csis@1a440000 {
++ 			 <&cmu_top CLK_FOUT_SHARED3_PLL>,
++ 			 <&cmu_top CLK_DOUT_CMU_SHARED0_DIV4>,
++ 			 <&cmu_top CLK_DOUT_CMU_SHARED1_DIV4>,
++-			 <&cmu_top CLK_DOUT_CMU_SHARED2_DIV2>;
+++			 <&cmu_top CLK_DOUT_CMU_SHARED2_DIV2>,
+++			 <&acpm_ipc GS101_CLK_ACPM_DVFS_CAM>;
++ 		clock-names = "bus", "bus_mux", "bus_div", "shared3",
++-			      "shared0_div4", "shared1_div4", "shared2_div2";
+++			      "shared0_div4", "shared1_div4", "shared2_div2",
+++			      "dvfs";
++ 		/*
++ 		 * Android: CSIS-Bus in der DVFS-Domäne CAM (ECT), Stufe je
++-		 * Stream (Treiber, K.6c). Die Reset-Vorgabe /6 (66,56 MHz) ist
+++		 * Stream über den ACPM-Takt „dvfs“ (Firmware stellt Spannung,
+++		 * Mux und Teiler). Die Reset-Vorgabe /6 (66,56 MHz) ist
++ 		 * zu langsam für den Datenweg (K.3 r125); bis zum ersten Stream
++ 		 * die Boot-Stufe NM von VDD_INT (PLL_SHARED2_DIV2 / 1).
++ 		 */
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++index 8f0713e0c..06f5ec632 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++@@ -75,6 +75,7 @@ struct gs101_csis {
++ 	struct clk *bus_clk;			/* CMU_TOP CSIS_BUS */
++ 	struct clk *bus_mux, *bus_div;		/* Stufenwahl, NULL: fester Takt */
++ 	struct clk *bus_parent[8];		/* Mux-Eingänge der CAM-Stufen */
+++	struct clk *dvfs;			/* ACPM-DVFS-Domäne CAM, NULL: Mux/Teiler von Hand */
++ 	int irq[GS101_CSIS_LINKS];
++ 	unsigned int link_id;			/* benutzter Link */
++ 
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++index 9e60f3668..336ecba54 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++@@ -95,6 +95,15 @@ static int gs101_csis_get_bus_clks(struct gs101_csis *c)
++ 	};
++ 	unsigned int i;
++ 
+++	/*
+++	 * Android stellt die CAM-Stufe über die ACPM-Firmware (PM-QoS CAM):
+++	 * sie setzt Spannung und CLKCMU_CSIS_BUS gemeinsam. Mux und Teiler
+++	 * allein lassen die Spannung auf der 67-MHz-Stufe – bei stromlosem
+++	 * DISP reicht sie nicht für 465 MHz (externer Abbruch, 2026-11-12).
+++	 */
+++	c->dvfs = devm_clk_get_optional(c->dev, "dvfs");
+++	if (IS_ERR(c->dvfs))
+++		return dev_err_probe(c->dev, PTR_ERR(c->dvfs), "Takt dvfs\n");
++ 	c->bus_mux = devm_clk_get_optional(c->dev, "bus_mux");
++ 	if (IS_ERR(c->bus_mux))
++ 		return dev_err_probe(c->dev, PTR_ERR(c->bus_mux), "Takt bus_mux\n");
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++index 6ae6e93b5..d659a12d1 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++@@ -51,6 +51,9 @@ struct gs101_csis_bus_level {
++ 	u8 div;			/* Teiler - 1 */
++ };
++ 
+++/* Ruhestufe der DVFS-Domäne CAM (Android devfreq CAM: Minimum) */
+++#define GS101_CSIS_BUS_IDLE_KHZ	67000
+++
++ const struct gs101_csis_bus_level *gs101_csis_bus_level(u64 need_hz);
++ u64 gs101_csis_bus_need(u64 pixel_rate, u64 link_freq, unsigned int lanes, bool cphy, u32 bpp);
++ u32 gs101_csis_cmn_ctrl(u32 old, unsigned int lanes, bool cphy, bool enable);
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++index 72fc92430..c1fc23c63 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++@@ -403,17 +403,23 @@ static int gs101_csis_set_bus(struct gs101_csis *c, s64 freq)
++ 	int ret;
++ 
++ 	c->stream_bus_khz = 0;
++-	if (!c->bus_mux)
+++	if (!c->dvfs && !c->bus_mux)
++ 		return 0;
++ 	ctrl = v4l2_ctrl_find(c->sensor->ctrl_handler, V4L2_CID_PIXEL_RATE);
++ 	if (ctrl)
++ 		pixel_rate = v4l2_ctrl_g_ctrl_int64(ctrl);
++ 	lv = gs101_csis_bus_level(gs101_csis_bus_need(pixel_rate, freq, c->stream_lanes,
++ 						      c->stream_cphy, 10));
++-	parent = c->bus_parent[lv->parent];
++-	ret = clk_set_parent(c->bus_mux, parent);
++-	if (!ret)
++-		ret = clk_set_rate(c->bus_div, clk_get_rate(parent) / (lv->div + 1));
+++	if (c->dvfs) {
+++		/* Firmware stellt Spannung, Mux und Teiler (wie Android) */
+++		ret = clk_set_rate(c->dvfs, (unsigned long)lv->khz * 1000);
+++	} else {
+++		parent = c->bus_parent[lv->parent];
+++		ret = clk_set_parent(c->bus_mux, parent);
+++		if (!ret)
+++			ret = clk_set_rate(c->bus_div,
+++					   clk_get_rate(parent) / (lv->div + 1));
+++	}
++ 	if (ret) {
++ 		dev_err(c->dev, "CSIS-Bustakt %u kHz: %d\n", lv->khz, ret);
++ 		return ret;
++@@ -422,6 +428,22 @@ static int gs101_csis_set_bus(struct gs101_csis *c, s64 freq)
++ 	return 0;
++ }
++ 
+++/*
+++ * Nach dem Stream zurück auf Androids Ruhestufe der Domäne CAM
+++ * (devfreq CAM: freq_info Minimum 67000 kHz). Erst nach dem Abschalten des
+++ * Blocks aufrufen: 67 MHz sind für den Datenweg zu langsam (K.3 r125).
+++ */
+++static void gs101_csis_bus_idle(struct gs101_csis *c)
+++{
+++	int ret;
+++
+++	if (!c->dvfs)
+++		return;
+++	ret = clk_set_rate(c->dvfs, GS101_CSIS_BUS_IDLE_KHZ * 1000UL);
+++	if (ret)
+++		dev_warn(c->dev, "CAM-Ruhestufe: %d\n", ret);
+++}
+++
++ /*
++  * PD-Strom des aktiven Sensors für das Bildformat width x height (K.6e):
++  * Eintrag auf VC 1 mit RAW10 im Frame-Deskriptor, Größe als Breite | Höhe
++@@ -534,8 +556,10 @@ static int gs101_csis_stream_on(struct gs101_csis *c, const struct v4l2_mbus_fra
++ 		return ret;
++ 
++ 	ret = gs101_csis_power(c, true);
++-	if (ret)
+++	if (ret) {
+++		gs101_csis_bus_idle(c);
++ 		return ret;
+++	}
++ 	base = c->link[c->stream_link];
++ 
++ 	ret = gs101_csis_hal_power_up(c);
++@@ -615,6 +639,7 @@ static int gs101_csis_stream_on(struct gs101_csis *c, const struct v4l2_mbus_fra
++ err_power:
++ 	gs101_csis_hal_stop(c);
++ 	gs101_csis_power(c, false);
+++	gs101_csis_bus_idle(c);
++ 	return ret;
++ }
++ 
++@@ -649,6 +674,7 @@ static void gs101_csis_stream_off(struct gs101_csis *c)
++ 	gs101_csis_hw_stop(c);
++ 	gs101_csis_hal_stop(c);
++ 	gs101_csis_power(c, false);
+++	gs101_csis_bus_idle(c);
++ 	c->streaming = false;
++ 	dev_info(c->dev, "Stream aus: FS %llu FE %llu IRQs %llu\n", c->fs, c->fe, c->irqs);
++ }
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 140a9bb813..e2bcf97c9f 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=190
++pkgrel=191
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -127,6 +127,7 @@ source="
+ 	0089-dts-oriole-cs35l41-gpio2-irq.patch
+ 	0094-soc-samsung-gs101-mif.patch
+ 	0095-soc-samsung-gs101-mif-int.patch
++	0096-media-gs101-csis-cam-dvfs.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -266,6 +267,7 @@ aa6afad2572f422e4d5ec5a236e242b219e2d31ca9a4a0f0de7234166847162f4526e20311e60675
+ 302c6255bfe1929a255486d18ec57e8610723ab6dd8f6ee78d5b88a63fd22c57bd4a80e056a9ca552e1c3580c44fbb6fea0a9705b0fdeb4bd6a65b1d7dab057e  0089-dts-oriole-cs35l41-gpio2-irq.patch
+ f638e7322f01b8da119520fb917b176e2eab54e655bc500e0e3297771ab232d338c424ff15496de5bd64de334d4dd45c14e8f0ec9f1aef1736f509c9d1121427  0094-soc-samsung-gs101-mif.patch
+ 15fb199e11f87dbc9c4f7c3ad28aa818b4159cc1c04db396d16b0c8437aa9eac0008e86cbf0519f148eb983af9f402da9d8c19c9c6e342294e57af3d0401b5cc  0095-soc-samsung-gs101-mif-int.patch
++a6c66bb235704f1bb802474a1645c9dacbfcd58ec1cad308c4bde97046c54a33e831401dd1fa6a0f02f3b5ba45eb3f381ad7587ca69eca385c09ba0cb300ae0f  0096-media-gs101-csis-cam-dvfs.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.0
+

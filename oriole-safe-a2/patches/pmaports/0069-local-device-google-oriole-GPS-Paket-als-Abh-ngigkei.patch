@@ -1,0 +1,37 @@
+From bcd713abab9102197adbbc778910ac76f8b2ca5a Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 15 Oct 2026 00:00:00 +0000
+Subject: [PATCH 069/262] =?UTF-8?q?local:=20device-google-oriole:=20GPS-Pa?=
+ =?UTF-8?q?ket=20als=20Abh=C3=A4ngigkeit,=20pkgrel=2012?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ device/testing/device-google-oriole/APKBUILD | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 4599a25f98..80e7399b44 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=11
++pkgrel=12
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -11,6 +11,7 @@ depends="
+ 	android-tools
+ 	firmware-google-oriole-bt
+ 	firmware-google-oriole-wlan
++	gnss-google-oriole
+ 	linux-postmarketos-gs101
+ 	pipewire-spa-bluez
+ 	postmarketos-base
+-- 
+2.56.1
+

@@ -1,0 +1,106 @@
+From bf90241649c3278e56fa4999a9dcd60106852517 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 00:00:00 +0000
+Subject: [PATCH 240/262] =?UTF-8?q?local:=20Kernel=20r282=20(UFS:=20PHY-Hi?=
+ =?UTF-8?q?bern8-Werte=20vor=20dem=20Takt-Stopp=20wie=20Android)=20?=
+ =?UTF-8?q?=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ ...0163-ufs-exynos-h8-phy-vor-taktstopp.patch | 52 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 55 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0163-ufs-exynos-h8-phy-vor-taktstopp.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0163-ufs-exynos-h8-phy-vor-taktstopp.patch b/device/testing/linux-postmarketos-gs101/0163-ufs-exynos-h8-phy-vor-taktstopp.patch
+new file mode 100644
+index 0000000000..f377195a2d
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0163-ufs-exynos-h8-phy-vor-taktstopp.patch
+@@ -0,0 +1,52 @@
++From 7c2f704896cbdc24ac724e54a6c30835e6ed75c5 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Wed, 2 Dec 2026 12:57:46 +0100
++Subject: [PATCH] ufs: exynos: PHY-Hibern8-Werte vor dem Takt-Stopp wie Android
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Androids exynos_ufs_hibern8_notify schreibt beim Eintritt in Hibern8 zuerst
++die PHY-Werte (ufs_cal_post_h8_enter: PLL- und Treiberabschaltung in
++PMA_COMN 0x00/0x04/0x20, TRSV 0x888/0x918, Squelch 0x988/0x994) und stoppt
++erst danach die Takte (exynos_ufs_gate_clk). Mainline stoppte zuerst die
++Takte – REFCLK_STOP nimmt der PHY den Referenztakt –, und schrieb die
++Hibern8-Werte danach per phy_notify_state.
++
++Gemessen (r281): L3M/L4M (Analogversorgung der UFS-PHY) ziehen unter Linux
++in Hibern8 125/65 mW, mit aktiver Verbindung 178/74 mW, im Bootloader-
++Zustand ohne Linux-UFS-Treiber ~22/7 mW.
++
++Lokal, nicht upstream.
++---
++ drivers/ufs/host/ufs-exynos.c | 11 +++++++++--
++ 1 file changed, 9 insertions(+), 2 deletions(-)
++
++diff --git a/drivers/ufs/host/ufs-exynos.c b/drivers/ufs/host/ufs-exynos.c
++index 51639ea30..cd4d8752a 100644
++--- a/drivers/ufs/host/ufs-exynos.c
+++++ b/drivers/ufs/host/ufs-exynos.c
++@@ -1708,11 +1708,18 @@ static void exynos_ufs_post_hibern8(struct ufs_hba *hba, enum uic_cmd_dme cmd)
++ 
++ 	if (cmd == UIC_CMD_DME_HIBER_ENTER) {
++ 		ufs->entry_hibern8_t = ktime_get();
+++		/*
+++		 * Lokal (Pixel 6, S.2.3): erst die PHY-Werte für Hibern8 (PLL und
+++		 * Treiber aus), dann die Takte stoppen – wie Androids
+++		 * exynos_ufs_hibern8_notify (ufs_cal_post_h8_enter vor
+++		 * exynos_ufs_gate_clk). Umgekehrt stoppt REFCLK_STOP den
+++		 * Referenztakt der PHY, bevor sie die Abschaltung übernimmt.
+++		 */
+++		phy_notify_state(ufs->phy, phystate);
+++
++ 		exynos_ufs_gate_clks(ufs);
++ 		if (ufs->opts & EXYNOS_UFS_OPT_BROKEN_AUTO_CLK_CTRL)
++ 			exynos_ufs_enable_auto_ctrl_hcc(ufs);
++-
++-		phy_notify_state(ufs->phy, phystate);
++ 	}
++ }
++ 
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 7725c17334..3b4cca0f3d 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=281
++pkgrel=282
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -198,6 +198,7 @@ source="
+ 	0160-gs101-ulps-probe-te-aus.patch
+ 	0161-gs101-ulps-te-fernhalten.patch
+ 	0162-gs101-drm-hibernation.patch
++	0163-ufs-exynos-h8-phy-vor-taktstopp.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -408,6 +409,7 @@ b66552481771fa44670f08ae9e7aa4341ded56a3dac475e6c3c0312ffb3c70751a83c15ce3bfd6ae
+ 5940e859e929c81ac8851497898466d1455e8325efdd6a76b9c369a5e286bd2adec3b96130de20c3ffae98d50ffb6c508737e4abd5c58bea943d75a3f16ebe64  0160-gs101-ulps-probe-te-aus.patch
+ 9fadb2cd768f5d0857413e5dcbd67d4622a2bc18c0887d64edbfc7fec2ba89b619e0528e06ee30ae2bfde0290e353e0635ffbd11552563a887caed0702167056  0161-gs101-ulps-te-fernhalten.patch
+ 75d9447bb94d29ba4fa5e1b768f63387f5ee4c17b8ac25cf917a19a23854397ee28de38bb6d55a665b4f1ed4bff33aff532a15cbfe0d04a8b340b7ba233236c4  0162-gs101-drm-hibernation.patch
++a22192dbdf7f41418bd5a9f5118bfcc51ded4dc6968cd6e76840e835ad1971296dd302f3b68d75de6b9d323bc797333c1d7222dcfb36dcbd4abad0a751b3cc26  0163-ufs-exynos-h8-phy-vor-taktstopp.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

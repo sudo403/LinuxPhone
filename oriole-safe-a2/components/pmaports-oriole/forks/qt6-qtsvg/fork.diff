@@ -1,0 +1,25 @@
+--- a/APKBUILD
++++ b/APKBUILD
+@@ -1,5 +1,8 @@
+ # The group tag is just to easily find this APKBUILD by some scripts for automation
+ # group=qt6
++# Fork of Alpine community/qt6-qtsvg (local change for the Pixel 6, not for upstream):
++# patch 0001 stops drawing the content of unsupported elements; the <clipPath> of recent GNOME app icons showed as a
++# black square in Plasma.
+ pkgname=qt6-qtsvg
+ pkgver=6.12.1
+ pkgrel=0
+@@ -23,7 +26,12 @@
+ 	*_alpha*|*_beta*|*_rc*) _rel=development_releases;;
+ 	*) _rel=official_releases;;
+ esac
+-source="https://download.qt.io/$_rel/qt/${pkgver%.*}/${pkgver/_/-}/submodules/qtsvg-everywhere-src-${pkgver/_/-}.tar.xz"
++source="https://download.qt.io/$_rel/qt/${pkgver%.*}/${pkgver/_/-}/submodules/qtsvg-everywhere-src-${pkgver/_/-}.tar.xz
++	0001-Do-not-render-the-content-of-unsupported-elements.patch
++	"
++# Local change: the module uses Qt's private API and the phone pins it to our repository (@oriole), so it must
++# never sit next to a newer qt6-qtbase: apk then refuses the Qt update until this fork is rebuilt.
++depends="qt6-qtbase~$pkgver"
+ 
+ # secfixes:
+ #   6.5.0-r1:

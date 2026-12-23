@@ -1,0 +1,52 @@
+From 4be443223e36483e23bfd0234d7b087ffc50e45f Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: device-google-oriole r65: Hinweis zur Boost-Grenze
+ berichtigt
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/device-google-oriole/APKBUILD     | 4 ++--
+ device/testing/device-google-oriole/oriole-audio | 4 ++--
+ 2 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 0f53978fbf..59e0f2feeb 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=64
++pkgrel=65
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -236,7 +236,7 @@ dccd9facec5d583388f27585abd2aad37c480357a3f9bb76e09c6148591dbe0f9e15b6245b7f7c5b
+ e0dd4bb2afa043d6695e19cc14dac3b7288675872284aa444ecce87e81c63098f98bc3468b811172e0a86cae70fe9535ce07ef98b2299e93f9a4d9fc5e0f73d7  oriole-mark-boot-successful
+ b202857bc330e79f45e80ec06f4c3779369e2bcb58061c8e2452a457a6179afffab2f1ff3107603c803ec9f1e90332260f3db03f0ddee2b69ce01a4a1092d90d  oriole-mark-boot-successful.service
+ 6cd40a5ddb1c57f611fbd869e56bd6c245bbc29f136bf30c4b613fd2f4f56b1596c68acb98b9657b27e828eb776c366ba505104d0e27941fffeff3b8bd0a1b05  90-oriole-wlan.conf
+-7dcf145510d7ef25a711f2132e592e297fd3a206f0c684449882456843552c02ce58a32c2ca92f2b70b796fef0b138e58b57ac88afac74485cb57cb009c97db0  oriole-audio
++8332afa6a0d0db0aae1bd88e06769a6a61397ca73f90aa7534844f0382d909fb640bd0b1b23081931ec231397561e5b07a6e083b635170b203b78fc51382a38b  oriole-audio
+ 028f5beb43d11f769179c5dbe4b2b7e10ab244b10a670bda834087f249db0dbc8ec4548b65304c9744bf3239c554b86ffad9e775ab3e2bc3e202fb81546f0eb8  oriole-audio.service
+ 627eb66de1a549ac711e575debf3bf1531445aae5732a6b0c9542d78f7760abaf5901206ce666e7661d610471128a2062018ad4dd2406e62cfafb8875d5743c9  oriole-sensoren
+ ea152f0c01102c1ed7a8520e5fc20de209f96d72d7e8c21ea142c1826129e17cb1126e5ca58f4c49d4373f235ef62d33a1a7fb911238265d27d246bf5855b2d4  oriole-sensoren.service
+diff --git a/device/testing/device-google-oriole/oriole-audio b/device/testing/device-google-oriole/oriole-audio
+index 70dbc5d8e8..f2b86e3c5b 100644
+--- a/device/testing/device-google-oriole/oriole-audio
++++ b/device/testing/device-google-oriole/oriole-audio
+@@ -154,8 +154,8 @@ set_c 'MIC Record Soft Gain (dB)' 22
+ 
+ set_c 'L Analog PCM Volume' "$verst"
+ set_c 'R Analog PCM Volume' "$verst"
+-# Spulenstrom des Boost-Wandlers begrenzen wie Androids Pfad „speaker“ (ab Kernel r316). Erst hier: Das Laden der
+-# DSP-Firmware setzt ihn auf 3,5 A zurück.
++# Spulenstrom des Boost-Wandlers begrenzen wie Androids Pfad „speaker“ (ab Kernel r318; r316 und r317
++# fielen bei jedem Aufwachen des Verstärkers auf 3,5 A zurück).
+ set_c 'L Boost Peak Current Limit' 1.70A
+ set_c 'R Boost Peak Current Limit' 1.90A
+ 
+-- 
+2.56.1
+

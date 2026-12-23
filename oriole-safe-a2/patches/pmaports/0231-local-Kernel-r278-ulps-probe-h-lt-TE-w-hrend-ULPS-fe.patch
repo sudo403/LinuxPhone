@@ -1,0 +1,893 @@
+From ee87d08d938255354809288a2e7fe74970f45db5 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 00:00:00 +0000
+Subject: [PATCH 231/262] =?UTF-8?q?local:=20Kernel=20r278=20(ulps-probe=20?=
+ =?UTF-8?q?h=C3=A4lt=20TE=20w=C3=A4hrend=20ULPS=20fern)=20=E2=80=93=20erst?=
+ =?UTF-8?q?=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...0161-gs101-ulps-austritt-wiederholen.patch | 247 --------
+ .../0161-gs101-ulps-te-fernhalten.patch       | 580 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   6 +-
+ 3 files changed, 583 insertions(+), 250 deletions(-)
+ delete mode 100644 device/testing/linux-postmarketos-gs101/0161-gs101-ulps-austritt-wiederholen.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0161-gs101-ulps-te-fernhalten.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0161-gs101-ulps-austritt-wiederholen.patch b/device/testing/linux-postmarketos-gs101/0161-gs101-ulps-austritt-wiederholen.patch
+deleted file mode 100644
+index 584e6e7f5a..0000000000
+--- a/device/testing/linux-postmarketos-gs101/0161-gs101-ulps-austritt-wiederholen.patch
++++ /dev/null
+@@ -1,247 +0,0 @@
+-From 29413b19af555076663c30a1c0d0a86c1191a7e4 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+-Date: Fri, 27 Nov 2026 10:00:15 +0100
+-Subject: [PATCH] drm/gs101: gescheiterten ULPS-Austritt einmal wiederholen
+-MIME-Version: 1.0
+-Content-Type: text/plain; charset=UTF-8
+-Content-Transfer-Encoding: 8bit
+-
+-Trifft der Austritt ein TE-Ereignis, geht nur die Taktlane in ULPS und die
+-Datenlanes übernehmen die Anforderung nicht (DPHY_STATUS 0x20f, ~4 % in der
+-ULPS-Probe; mit abgeschaltetem TE-Pin 0 von 200). Android trifft das kaum, weil
+-seine Hibernation-Austritte aus Commits am Vsync kommen. Abweichung von der CAL:
+-bei einem Fehler den halben Eintritt zurücknehmen und den ULPS-Teil einmal
+-wiederholen (gs101_dsim_ulps_retry_seq), Zähler im debugfs. KUnit: Wiederholung
+-aus dem Fehlerzustand, ULPS-Teil gleich dem Ende der Austrittsfolge.
+-
+-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+-Claude-Session: (entfernt)
+----
+- drivers/gpu/drm/gs101/gs101_dsim.c          | 38 +++++++++++++---
+- drivers/gpu/drm/gs101/gs101_dsim_seq.c      | 49 +++++++++++++++++----
+- drivers/gpu/drm/gs101/gs101_dsim_seq.h      |  1 +
+- drivers/gpu/drm/gs101/gs101_dsim_seq_test.c | 42 ++++++++++++++++++
+- 4 files changed, 116 insertions(+), 14 deletions(-)
+-
+-diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
+-index 2e0cad03f..bc6366db2 100644
+---- a/drivers/gpu/drm/gs101/gs101_dsim.c
+-+++ b/drivers/gpu/drm/gs101/gs101_dsim.c
+-@@ -119,10 +119,13 @@ struct gs101_dsim {
+- 	/* Hibernation Schritt 2 (Messhilfe): ULPS-Folgen und Ergebnis der letzten Probe */
+- 	struct gs101_seq_op ulps_in_ops[GS101_SEQ_MAX_OPS];
+- 	struct gs101_seq_op ulps_out_ops[GS101_SEQ_MAX_OPS];
+-+	struct gs101_seq_op ulps_retry_ops[GS101_SEQ_MAX_OPS];
+- 	int n_ulps_in;
+- 	int n_ulps_out;
+-+	int n_ulps_retry;
+- 	struct dentry *ulps_file;
+- 	unsigned int ulps_ok, ulps_fehler;
+-+	unsigned int ulps_wiederholt;	/* Austritte, die erst die Wiederholung schaffte */
+- 	struct {
+- 		u32 dphy_vor, dphy_ulps, dphy_nach, link1_nach, link1_befehl;
+- 		int ret_ein, ret_aus, ret_lesen, ret_nop;
+-@@ -152,6 +155,27 @@ static int gs101_dsim_run(struct gs101_dsim *dsim, const struct gs101_seq_op *op
+- 	return gs101_seq_run(&dsim->seq, ops, n, what, best_effort);
+- }
+- 
+-+/*
+-+ * ULPS-Austritt wie _dsim_exit_ulps_locked() (volle Init, dann ULPS-Teil).
+-+ * Scheitert er, einmal den ULPS-Teil wiederholen (gs101_dsim_ulps_retry_seq:
+-+ * trifft der Austritt ein TE-Ereignis, übernehmen die Datenlanes die
+-+ * Anforderung nicht). Aufrufer hält cmd_lock, D-PHY nicht isoliert.
+-+ */
+-+static int gs101_dsim_ulps_austritt(struct gs101_dsim *dsim)
+-+{
+-+	int ret;
+-+
+-+	lockdep_assert_held(&dsim->cmd_lock);
+-+	ret = gs101_dsim_run(dsim, dsim->ulps_out_ops, dsim->n_ulps_out, "ULPS-Austritt", false);
+-+	if (!ret)
+-+		return 0;
+-+	ret = gs101_dsim_run(dsim, dsim->ulps_retry_ops, dsim->n_ulps_retry,
+-+			     "ULPS-Austritt (Wiederholung)", false);
+-+	if (!ret)
+-+		dsim->ulps_wiederholt++;
+-+	return ret;
+-+}
+-+
+- static void gs101_dsim_te_pins(struct gs101_dsim *dsim, bool on)
+- {
+- 	int ret;
+-@@ -211,8 +235,10 @@ static int gs101_dsim_show(struct seq_file *s, void *data)
+- 	seq_printf(s, "Inits        %u (Fehler %u)\n", dsim->inits, dsim->init_errors);
+- 	seq_printf(s, "Stopps       %u\n", dsim->stops);
+- 	seq_printf(s, "Rettungen    %u (in Folge %u)\n", dsim->recoveries, dsim->recover_streak);
+--	seq_printf(s, "Abläufe      Init %d, Stopp %d, ULPS-Eintritt %d, ULPS-Austritt %d Schritte\n",
+--		   dsim->n_init, dsim->n_stop, dsim->n_ulps_in, dsim->n_ulps_out);
+-+	seq_printf(s, "Abläufe      Init %d, Stopp %d, ULPS-Eintritt %d, ULPS-Austritt %d (Wiederholung %d) Schritte\n",
+-+		   dsim->n_init, dsim->n_stop, dsim->n_ulps_in, dsim->n_ulps_out,
+-+		   dsim->n_ulps_retry);
+-+	seq_printf(s, "ULPS-Austritt erst mit Wiederholung %u\n", dsim->ulps_wiederholt);
+- 	if (dsim->ulps_ok || dsim->ulps_fehler)
+- 		seq_printf(s, "ULPS-Probe   ok %u, Fehler %u; zuletzt DPHY_STATUS vor 0x%08x, im ULPS 0x%08x, nach 0x%08x, LINK_STATUS1 nach Austritt 0x%08x, nach Befehl 0x%08x, Eintritt %d (%lld µs), Austritt %d (%lld µs), NOP %d, Lesen %d (Power-Mode 0x%02x)\n",
+- 			   dsim->ulps_ok, dsim->ulps_fehler, dsim->ulps.dphy_vor, dsim->ulps.dphy_ulps,
+-@@ -617,9 +643,7 @@ static int gs101_dsim_ulps_probe(struct gs101_dsim *dsim, unsigned int ms)
+- 			dsim->phy_isolated = false;
+- 		t0 = ktime_get();
+- 		/* isolierte D-PHY nicht anfassen (Review 5c) */
+--		dsim->ulps.ret_aus = dsim->phy_isolated ? -EIO :
+--			gs101_dsim_run(dsim, dsim->ulps_out_ops, dsim->n_ulps_out,
+--				       "ULPS-Austritt", false);
+-+		dsim->ulps.ret_aus = dsim->phy_isolated ? -EIO : gs101_dsim_ulps_austritt(dsim);
+- 		dsim->ulps.us_aus = ktime_us_delta(ktime_get(), t0);
+- 		dsim->ulps.dphy_nach = readl(dsim->regs + DSIM_DPHY_STATUS);
+- 		dsim->ulps.link1_nach = readl(dsim->regs + DSIM_LINK_STATUS1);
+-@@ -952,6 +976,10 @@ static int gs101_dsim_probe(struct platform_device *pdev)
+- 	if (ret < 0)
+- 		return dev_err_probe(dev, ret, "ULPS-Austritt-Ablauf\n");
+- 	dsim->n_ulps_out = ret;
+-+	ret = gs101_dsim_ulps_retry_seq(dsim->ulps_retry_ops, ARRAY_SIZE(dsim->ulps_retry_ops));
+-+	if (ret < 0)
+-+		return dev_err_probe(dev, ret, "ULPS-Wiederholungs-Ablauf\n");
+-+	dsim->n_ulps_retry = ret;
+- 
+- 	/* Domänen an (Bootloader): Runtime-PM „aktiv“ mit Referenz (Phase 5d.2) */
+- 	ret = gs101_pd_init(&dsim->pd, dev, false);
+-diff --git a/drivers/gpu/drm/gs101/gs101_dsim_seq.c b/drivers/gpu/drm/gs101/gs101_dsim_seq.c
+-index 2f35934ff..df143fb1c 100644
+---- a/drivers/gpu/drm/gs101/gs101_dsim_seq.c
+-+++ b/drivers/gpu/drm/gs101/gs101_dsim_seq.c
+-@@ -337,6 +337,26 @@ int gs101_dsim_ulps_enter_seq(struct gs101_seq_op *ops, size_t max)
+-  * Twakeup, Code 100 µs), beide Anforderungen löschen, dsim_reg_start().
+-  * Die PMU-Isolation schaltet der Treiber vorher selbst aus.
+-  */
+-+/* ULPS verlassen und abwarten, 100 µs, beide Anforderungen löschen (dsim_reg_set_smddi_ulps) */
+-+static void seq_ulps_verlassen(struct gs101_seq *s)
+-+{
+-+	seq_ulps_exit_request(s, true);
+-+	seq_poll(s, GS101_RG_DSIM, DSIM_DPHY_STATUS,
+-+		 DPHY_STATUS_ULPS_DAT | DPHY_STATUS_ULPS_CLK, 0);
+-+	seq_delay(s, 100);
+-+	seq_ulps_request(s, false);
+-+	seq_ulps_exit_request(s, false);
+-+}
+-+
+-+/* ULPS-Teil des Austritts für eine Samsung-DDI: anfordern, abwarten, verlassen, Start */
+-+static void seq_ulps_wecken(struct gs101_seq *s)
+-+{
+-+	seq_ulps_request(s, true);
+-+	seq_ulps_wait_enter(s);
+-+	seq_ulps_verlassen(s);
+-+	seq_start(s);
+-+}
+-+
+- int gs101_dsim_ulps_exit_seq(bool sysreg, struct gs101_seq_op *ops, size_t max)
+- {
+- 	struct gs101_seq s = { .ops = ops, .max = max };
+-@@ -344,15 +364,26 @@ int gs101_dsim_ulps_exit_seq(bool sysreg, struct gs101_seq_op *ops, size_t max)
+- 
+- 	if (ret)
+- 		return ret;
+--	seq_ulps_request(&s, true);
+--	seq_ulps_wait_enter(&s);
+--	seq_ulps_exit_request(&s, true);
+--	seq_poll(&s, GS101_RG_DSIM, DSIM_DPHY_STATUS,
+--		 DPHY_STATUS_ULPS_DAT | DPHY_STATUS_ULPS_CLK, 0);
+--	seq_delay(&s, 100);
+--	seq_ulps_request(&s, false);
+--	seq_ulps_exit_request(&s, false);
+--	seq_start(&s);
+-+	seq_ulps_wecken(&s);
+-+	return seq_end(&s);
+-+}
+-+
+-+/*
+-+ * Wiederholung nach einem gescheiterten ULPS-Austritt (Abweichung von der
+-+ * CAL, 2026-11-27): Trifft der Austritt ein TE-Ereignis, geht nur die
+-+ * Taktlane in ULPS, die Datenlanes übernehmen die Anforderung nicht
+-+ * (DPHY_STATUS 0x20f; mit abgeschaltetem TE-Pin 0 von 200, sonst ~4 %).
+-+ * Android trifft das kaum, seine Austritte kommen aus Commits am Vsync.
+-+ * Erst den halben Eintritt zurücknehmen (Taktlane verlässt ULPS,
+-+ * Anforderungen gelöscht), dann den ULPS-Teil einmal wiederholen – rund
+-+ * 1 ms später ist das TE-Ereignis vorbei. Die Init bleibt stehen.
+-+ */
+-+int gs101_dsim_ulps_retry_seq(struct gs101_seq_op *ops, size_t max)
+-+{
+-+	struct gs101_seq s = { .ops = ops, .max = max };
+-+
+-+	seq_ulps_verlassen(&s);
+-+	seq_ulps_wecken(&s);
+- 	return seq_end(&s);
+- }
+- 
+-diff --git a/drivers/gpu/drm/gs101/gs101_dsim_seq.h b/drivers/gpu/drm/gs101/gs101_dsim_seq.h
+-index 7d8bd02fd..7687b2842 100644
+---- a/drivers/gpu/drm/gs101/gs101_dsim_seq.h
+-+++ b/drivers/gpu/drm/gs101/gs101_dsim_seq.h
+-@@ -39,5 +39,6 @@ int gs101_dsim_stop_seq(bool sysreg, struct gs101_seq_op *ops, size_t max);
+- /* Hibernation (Phase 5, Plan docs/phase5/2026-11-25-decon-hibernation-plan.md, Schritt 1) */
+- int gs101_dsim_ulps_enter_seq(struct gs101_seq_op *ops, size_t max);
+- int gs101_dsim_ulps_exit_seq(bool sysreg, struct gs101_seq_op *ops, size_t max);
+-+int gs101_dsim_ulps_retry_seq(struct gs101_seq_op *ops, size_t max);
+- 
+- #endif
+-diff --git a/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c b/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c
+-index 9fee34c19..6f739a988 100644
+---- a/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c
+-+++ b/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c
+-@@ -558,6 +558,47 @@ static void gs101_test_ulps_exit_is_init(struct kunit *test)
+- 	KUNIT_EXPECT_EQ(test, j, ni);
+- }
+- 
+-+/*
+-+ * Wiederholung nach gescheitertem Austritt (2026-11-27): aus dem Zustand nach dem
+-+ * Fehler (Init gelaufen, ULPS angefordert, nur die Taktlane in ULPS) nimmt die Folge
+-+ * den halben Eintritt zurück, wiederholt den ULPS-Teil und startet. Ihr ULPS-Teil
+-+ * ist das Ende der Austrittsfolge.
+-+ */
+-+static void gs101_test_ulps_retry(struct kunit *test)
+-+{
+-+	u32 st = DPHY_STATUS_ULPS_DAT | DPHY_STATUS_ULPS_CLK;
+-+	u32 req = ESCMODE_TX_ULPS_CLK | ESCMODE_TX_ULPS_DATA;
+-+	u32 ex = ESCMODE_TX_ULPS_CLK_EXIT | ESCMODE_TX_ULPS_DATA_EXIT;
+-+	struct gs101_model *m = model_new(test);
+-+	struct gs101_seq_op *init, *exit, *retry;
+-+	int ni = seq_build(test, true, true, &init);
+-+	int nex = ulps_build(test, false, true, &exit);
+-+	int nr, i, verlassen;
+-+
+-+	retry = kunit_kcalloc(test, GS101_SEQ_MAX_OPS, sizeof(*retry), GFP_KERNEL);
+-+	KUNIT_ASSERT_NOT_NULL(test, retry);
+-+	nr = gs101_dsim_ulps_retry_seq(retry, GS101_SEQ_MAX_OPS);
+-+	KUNIT_ASSERT_GT(test, nr, 0);
+-+
+-+	/* Zustand nach dem Fehler nachstellen */
+-+	model_run(test, m, init, ni);
+-+	m->rg[GS101_RG_DSIM][DSIM_ESCMODE / 4] |= req;
+-+	m->rg[GS101_RG_DSIM][DSIM_DPHY_STATUS / 4] |= DPHY_STATUS_ULPS_CLK;
+-+	model_run(test, m, retry, nr);
+-+	KUNIT_EXPECT_EQ(test, m->rg[GS101_RG_DSIM][DSIM_DPHY_STATUS / 4] & st, 0U);
+-+	KUNIT_EXPECT_EQ(test, m->rg[GS101_RG_DSIM][DSIM_ESCMODE / 4] & (req | ex), 0U);
+-+	KUNIT_EXPECT_TRUE(test, m->rg[GS101_RG_DSIM][DSIM_CLK_CTRL / 4] & CLK_CTRL_TX_REQUEST_HSCLK);
+-+
+-+	/* erst verlassen (Austrittsanforderung vor der ersten neuen ULPS-Anforderung) */
+-+	verlassen = find_op(retry, nr, GS101_RG_DSIM, GS101_OP_RMW, DSIM_ESCMODE, ex, ex);
+-+	KUNIT_EXPECT_EQ(test, verlassen, 0);
+-+	/* ULPS-Teil = Ende der Austrittsfolge */
+-+	KUNIT_ASSERT_GT(test, nex, nr);
+-+	for (i = 5; i < nr; i++)
+-+		KUNIT_EXPECT_EQ_MSG(test, memcmp(&retry[i], &exit[nex - nr + i], sizeof(*retry)), 0,
+-+				    "Wiederholung Schritt %d", i);
+-+}
+-+
+- /* zu kleiner Puffer: Fehler statt Überlauf */
+- static void gs101_test_overflow(struct kunit *test)
+- {
+-@@ -583,6 +624,7 @@ static struct kunit_case gs101_dsim_seq_cases[] = {
+- 	KUNIT_CASE(gs101_test_ulps_enter),
+- 	KUNIT_CASE(gs101_test_ulps_exit),
+- 	KUNIT_CASE(gs101_test_ulps_exit_is_init),
+-+	KUNIT_CASE(gs101_test_ulps_retry),
+- 	KUNIT_CASE(gs101_test_overflow),
+- 	{ }
+- };
+--- 
+-2.56.1
+-
+diff --git a/device/testing/linux-postmarketos-gs101/0161-gs101-ulps-te-fernhalten.patch b/device/testing/linux-postmarketos-gs101/0161-gs101-ulps-te-fernhalten.patch
+new file mode 100644
+index 0000000000..1932c9bfad
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0161-gs101-ulps-te-fernhalten.patch
+@@ -0,0 +1,580 @@
++From 29413b19af555076663c30a1c0d0a86c1191a7e4 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Fri, 27 Nov 2026 10:00:15 +0100
++Subject: [PATCH 1/3] drm/gs101: gescheiterten ULPS-Austritt einmal wiederholen
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Trifft der Austritt ein TE-Ereignis, geht nur die Taktlane in ULPS und die
++Datenlanes übernehmen die Anforderung nicht (DPHY_STATUS 0x20f, ~4 % in der
++ULPS-Probe; mit abgeschaltetem TE-Pin 0 von 200). Android trifft das kaum, weil
++seine Hibernation-Austritte aus Commits am Vsync kommen. Abweichung von der CAL:
++bei einem Fehler den halben Eintritt zurücknehmen und den ULPS-Teil einmal
++wiederholen (gs101_dsim_ulps_retry_seq), Zähler im debugfs. KUnit: Wiederholung
++aus dem Fehlerzustand, ULPS-Teil gleich dem Ende der Austrittsfolge.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/gpu/drm/gs101/gs101_dsim.c          | 38 +++++++++++++---
++ drivers/gpu/drm/gs101/gs101_dsim_seq.c      | 49 +++++++++++++++++----
++ drivers/gpu/drm/gs101/gs101_dsim_seq.h      |  1 +
++ drivers/gpu/drm/gs101/gs101_dsim_seq_test.c | 42 ++++++++++++++++++
++ 4 files changed, 116 insertions(+), 14 deletions(-)
++
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
++index 2e0cad03f..bc6366db2 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim.c
++@@ -119,10 +119,13 @@ struct gs101_dsim {
++ 	/* Hibernation Schritt 2 (Messhilfe): ULPS-Folgen und Ergebnis der letzten Probe */
++ 	struct gs101_seq_op ulps_in_ops[GS101_SEQ_MAX_OPS];
++ 	struct gs101_seq_op ulps_out_ops[GS101_SEQ_MAX_OPS];
+++	struct gs101_seq_op ulps_retry_ops[GS101_SEQ_MAX_OPS];
++ 	int n_ulps_in;
++ 	int n_ulps_out;
+++	int n_ulps_retry;
++ 	struct dentry *ulps_file;
++ 	unsigned int ulps_ok, ulps_fehler;
+++	unsigned int ulps_wiederholt;	/* Austritte, die erst die Wiederholung schaffte */
++ 	struct {
++ 		u32 dphy_vor, dphy_ulps, dphy_nach, link1_nach, link1_befehl;
++ 		int ret_ein, ret_aus, ret_lesen, ret_nop;
++@@ -152,6 +155,27 @@ static int gs101_dsim_run(struct gs101_dsim *dsim, const struct gs101_seq_op *op
++ 	return gs101_seq_run(&dsim->seq, ops, n, what, best_effort);
++ }
++ 
+++/*
+++ * ULPS-Austritt wie _dsim_exit_ulps_locked() (volle Init, dann ULPS-Teil).
+++ * Scheitert er, einmal den ULPS-Teil wiederholen (gs101_dsim_ulps_retry_seq:
+++ * trifft der Austritt ein TE-Ereignis, übernehmen die Datenlanes die
+++ * Anforderung nicht). Aufrufer hält cmd_lock, D-PHY nicht isoliert.
+++ */
+++static int gs101_dsim_ulps_austritt(struct gs101_dsim *dsim)
+++{
+++	int ret;
+++
+++	lockdep_assert_held(&dsim->cmd_lock);
+++	ret = gs101_dsim_run(dsim, dsim->ulps_out_ops, dsim->n_ulps_out, "ULPS-Austritt", false);
+++	if (!ret)
+++		return 0;
+++	ret = gs101_dsim_run(dsim, dsim->ulps_retry_ops, dsim->n_ulps_retry,
+++			     "ULPS-Austritt (Wiederholung)", false);
+++	if (!ret)
+++		dsim->ulps_wiederholt++;
+++	return ret;
+++}
+++
++ static void gs101_dsim_te_pins(struct gs101_dsim *dsim, bool on)
++ {
++ 	int ret;
++@@ -211,8 +235,10 @@ static int gs101_dsim_show(struct seq_file *s, void *data)
++ 	seq_printf(s, "Inits        %u (Fehler %u)\n", dsim->inits, dsim->init_errors);
++ 	seq_printf(s, "Stopps       %u\n", dsim->stops);
++ 	seq_printf(s, "Rettungen    %u (in Folge %u)\n", dsim->recoveries, dsim->recover_streak);
++-	seq_printf(s, "Abläufe      Init %d, Stopp %d, ULPS-Eintritt %d, ULPS-Austritt %d Schritte\n",
++-		   dsim->n_init, dsim->n_stop, dsim->n_ulps_in, dsim->n_ulps_out);
+++	seq_printf(s, "Abläufe      Init %d, Stopp %d, ULPS-Eintritt %d, ULPS-Austritt %d (Wiederholung %d) Schritte\n",
+++		   dsim->n_init, dsim->n_stop, dsim->n_ulps_in, dsim->n_ulps_out,
+++		   dsim->n_ulps_retry);
+++	seq_printf(s, "ULPS-Austritt erst mit Wiederholung %u\n", dsim->ulps_wiederholt);
++ 	if (dsim->ulps_ok || dsim->ulps_fehler)
++ 		seq_printf(s, "ULPS-Probe   ok %u, Fehler %u; zuletzt DPHY_STATUS vor 0x%08x, im ULPS 0x%08x, nach 0x%08x, LINK_STATUS1 nach Austritt 0x%08x, nach Befehl 0x%08x, Eintritt %d (%lld µs), Austritt %d (%lld µs), NOP %d, Lesen %d (Power-Mode 0x%02x)\n",
++ 			   dsim->ulps_ok, dsim->ulps_fehler, dsim->ulps.dphy_vor, dsim->ulps.dphy_ulps,
++@@ -617,9 +643,7 @@ static int gs101_dsim_ulps_probe(struct gs101_dsim *dsim, unsigned int ms)
++ 			dsim->phy_isolated = false;
++ 		t0 = ktime_get();
++ 		/* isolierte D-PHY nicht anfassen (Review 5c) */
++-		dsim->ulps.ret_aus = dsim->phy_isolated ? -EIO :
++-			gs101_dsim_run(dsim, dsim->ulps_out_ops, dsim->n_ulps_out,
++-				       "ULPS-Austritt", false);
+++		dsim->ulps.ret_aus = dsim->phy_isolated ? -EIO : gs101_dsim_ulps_austritt(dsim);
++ 		dsim->ulps.us_aus = ktime_us_delta(ktime_get(), t0);
++ 		dsim->ulps.dphy_nach = readl(dsim->regs + DSIM_DPHY_STATUS);
++ 		dsim->ulps.link1_nach = readl(dsim->regs + DSIM_LINK_STATUS1);
++@@ -952,6 +976,10 @@ static int gs101_dsim_probe(struct platform_device *pdev)
++ 	if (ret < 0)
++ 		return dev_err_probe(dev, ret, "ULPS-Austritt-Ablauf\n");
++ 	dsim->n_ulps_out = ret;
+++	ret = gs101_dsim_ulps_retry_seq(dsim->ulps_retry_ops, ARRAY_SIZE(dsim->ulps_retry_ops));
+++	if (ret < 0)
+++		return dev_err_probe(dev, ret, "ULPS-Wiederholungs-Ablauf\n");
+++	dsim->n_ulps_retry = ret;
++ 
++ 	/* Domänen an (Bootloader): Runtime-PM „aktiv“ mit Referenz (Phase 5d.2) */
++ 	ret = gs101_pd_init(&dsim->pd, dev, false);
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim_seq.c b/drivers/gpu/drm/gs101/gs101_dsim_seq.c
++index 2f35934ff..df143fb1c 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim_seq.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim_seq.c
++@@ -337,6 +337,26 @@ int gs101_dsim_ulps_enter_seq(struct gs101_seq_op *ops, size_t max)
++  * Twakeup, Code 100 µs), beide Anforderungen löschen, dsim_reg_start().
++  * Die PMU-Isolation schaltet der Treiber vorher selbst aus.
++  */
+++/* ULPS verlassen und abwarten, 100 µs, beide Anforderungen löschen (dsim_reg_set_smddi_ulps) */
+++static void seq_ulps_verlassen(struct gs101_seq *s)
+++{
+++	seq_ulps_exit_request(s, true);
+++	seq_poll(s, GS101_RG_DSIM, DSIM_DPHY_STATUS,
+++		 DPHY_STATUS_ULPS_DAT | DPHY_STATUS_ULPS_CLK, 0);
+++	seq_delay(s, 100);
+++	seq_ulps_request(s, false);
+++	seq_ulps_exit_request(s, false);
+++}
+++
+++/* ULPS-Teil des Austritts für eine Samsung-DDI: anfordern, abwarten, verlassen, Start */
+++static void seq_ulps_wecken(struct gs101_seq *s)
+++{
+++	seq_ulps_request(s, true);
+++	seq_ulps_wait_enter(s);
+++	seq_ulps_verlassen(s);
+++	seq_start(s);
+++}
+++
++ int gs101_dsim_ulps_exit_seq(bool sysreg, struct gs101_seq_op *ops, size_t max)
++ {
++ 	struct gs101_seq s = { .ops = ops, .max = max };
++@@ -344,15 +364,26 @@ int gs101_dsim_ulps_exit_seq(bool sysreg, struct gs101_seq_op *ops, size_t max)
++ 
++ 	if (ret)
++ 		return ret;
++-	seq_ulps_request(&s, true);
++-	seq_ulps_wait_enter(&s);
++-	seq_ulps_exit_request(&s, true);
++-	seq_poll(&s, GS101_RG_DSIM, DSIM_DPHY_STATUS,
++-		 DPHY_STATUS_ULPS_DAT | DPHY_STATUS_ULPS_CLK, 0);
++-	seq_delay(&s, 100);
++-	seq_ulps_request(&s, false);
++-	seq_ulps_exit_request(&s, false);
++-	seq_start(&s);
+++	seq_ulps_wecken(&s);
+++	return seq_end(&s);
+++}
+++
+++/*
+++ * Wiederholung nach einem gescheiterten ULPS-Austritt (Abweichung von der
+++ * CAL, 2026-11-27): Trifft der Austritt ein TE-Ereignis, geht nur die
+++ * Taktlane in ULPS, die Datenlanes übernehmen die Anforderung nicht
+++ * (DPHY_STATUS 0x20f; mit abgeschaltetem TE-Pin 0 von 200, sonst ~4 %).
+++ * Android trifft das kaum, seine Austritte kommen aus Commits am Vsync.
+++ * Erst den halben Eintritt zurücknehmen (Taktlane verlässt ULPS,
+++ * Anforderungen gelöscht), dann den ULPS-Teil einmal wiederholen – rund
+++ * 1 ms später ist das TE-Ereignis vorbei. Die Init bleibt stehen.
+++ */
+++int gs101_dsim_ulps_retry_seq(struct gs101_seq_op *ops, size_t max)
+++{
+++	struct gs101_seq s = { .ops = ops, .max = max };
+++
+++	seq_ulps_verlassen(&s);
+++	seq_ulps_wecken(&s);
++ 	return seq_end(&s);
++ }
++ 
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim_seq.h b/drivers/gpu/drm/gs101/gs101_dsim_seq.h
++index 7d8bd02fd..7687b2842 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim_seq.h
+++++ b/drivers/gpu/drm/gs101/gs101_dsim_seq.h
++@@ -39,5 +39,6 @@ int gs101_dsim_stop_seq(bool sysreg, struct gs101_seq_op *ops, size_t max);
++ /* Hibernation (Phase 5, Plan docs/phase5/2026-11-25-decon-hibernation-plan.md, Schritt 1) */
++ int gs101_dsim_ulps_enter_seq(struct gs101_seq_op *ops, size_t max);
++ int gs101_dsim_ulps_exit_seq(bool sysreg, struct gs101_seq_op *ops, size_t max);
+++int gs101_dsim_ulps_retry_seq(struct gs101_seq_op *ops, size_t max);
++ 
++ #endif
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c b/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c
++index 9fee34c19..6f739a988 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c
++@@ -558,6 +558,47 @@ static void gs101_test_ulps_exit_is_init(struct kunit *test)
++ 	KUNIT_EXPECT_EQ(test, j, ni);
++ }
++ 
+++/*
+++ * Wiederholung nach gescheitertem Austritt (2026-11-27): aus dem Zustand nach dem
+++ * Fehler (Init gelaufen, ULPS angefordert, nur die Taktlane in ULPS) nimmt die Folge
+++ * den halben Eintritt zurück, wiederholt den ULPS-Teil und startet. Ihr ULPS-Teil
+++ * ist das Ende der Austrittsfolge.
+++ */
+++static void gs101_test_ulps_retry(struct kunit *test)
+++{
+++	u32 st = DPHY_STATUS_ULPS_DAT | DPHY_STATUS_ULPS_CLK;
+++	u32 req = ESCMODE_TX_ULPS_CLK | ESCMODE_TX_ULPS_DATA;
+++	u32 ex = ESCMODE_TX_ULPS_CLK_EXIT | ESCMODE_TX_ULPS_DATA_EXIT;
+++	struct gs101_model *m = model_new(test);
+++	struct gs101_seq_op *init, *exit, *retry;
+++	int ni = seq_build(test, true, true, &init);
+++	int nex = ulps_build(test, false, true, &exit);
+++	int nr, i, verlassen;
+++
+++	retry = kunit_kcalloc(test, GS101_SEQ_MAX_OPS, sizeof(*retry), GFP_KERNEL);
+++	KUNIT_ASSERT_NOT_NULL(test, retry);
+++	nr = gs101_dsim_ulps_retry_seq(retry, GS101_SEQ_MAX_OPS);
+++	KUNIT_ASSERT_GT(test, nr, 0);
+++
+++	/* Zustand nach dem Fehler nachstellen */
+++	model_run(test, m, init, ni);
+++	m->rg[GS101_RG_DSIM][DSIM_ESCMODE / 4] |= req;
+++	m->rg[GS101_RG_DSIM][DSIM_DPHY_STATUS / 4] |= DPHY_STATUS_ULPS_CLK;
+++	model_run(test, m, retry, nr);
+++	KUNIT_EXPECT_EQ(test, m->rg[GS101_RG_DSIM][DSIM_DPHY_STATUS / 4] & st, 0U);
+++	KUNIT_EXPECT_EQ(test, m->rg[GS101_RG_DSIM][DSIM_ESCMODE / 4] & (req | ex), 0U);
+++	KUNIT_EXPECT_TRUE(test, m->rg[GS101_RG_DSIM][DSIM_CLK_CTRL / 4] & CLK_CTRL_TX_REQUEST_HSCLK);
+++
+++	/* erst verlassen (Austrittsanforderung vor der ersten neuen ULPS-Anforderung) */
+++	verlassen = find_op(retry, nr, GS101_RG_DSIM, GS101_OP_RMW, DSIM_ESCMODE, ex, ex);
+++	KUNIT_EXPECT_EQ(test, verlassen, 0);
+++	/* ULPS-Teil = Ende der Austrittsfolge */
+++	KUNIT_ASSERT_GT(test, nex, nr);
+++	for (i = 5; i < nr; i++)
+++		KUNIT_EXPECT_EQ_MSG(test, memcmp(&retry[i], &exit[nex - nr + i], sizeof(*retry)), 0,
+++				    "Wiederholung Schritt %d", i);
+++}
+++
++ /* zu kleiner Puffer: Fehler statt Überlauf */
++ static void gs101_test_overflow(struct kunit *test)
++ {
++@@ -583,6 +624,7 @@ static struct kunit_case gs101_dsim_seq_cases[] = {
++ 	KUNIT_CASE(gs101_test_ulps_enter),
++ 	KUNIT_CASE(gs101_test_ulps_exit),
++ 	KUNIT_CASE(gs101_test_ulps_exit_is_init),
+++	KUNIT_CASE(gs101_test_ulps_retry),
++ 	KUNIT_CASE(gs101_test_overflow),
++ 	{ }
++ };
++-- 
++2.56.1
++
++
++From 8f2527297bf26149c2f17bf5639fb2e6433d8dd7 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Fri, 27 Nov 2026 10:04:49 +0100
++Subject: [PATCH 2/3] =?UTF-8?q?Revert=20=E2=80=9Edrm/gs101:=20gescheiterte?=
++ =?UTF-8?q?n=20ULPS-Austritt=20einmal=20wiederholen=E2=80=9C?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Am Gerät (r277) wirkungslos: Die Wiederholung scheiterte 2 ms später an derselben
++Stelle. Nach einem TE-Ereignis in der Neueinrichtung steht der DSIM in
++LINK_STATUS1 auf CMD_MODE_STATUS + CMD_LOCK_STATUS (0x06000000) und bleibt
++gesperrt, bis ein Bild kommt.
++
++This reverts commit 29413b19a.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/gpu/drm/gs101/gs101_dsim.c          | 38 +++-------------
++ drivers/gpu/drm/gs101/gs101_dsim_seq.c      | 49 ++++-----------------
++ drivers/gpu/drm/gs101/gs101_dsim_seq.h      |  1 -
++ drivers/gpu/drm/gs101/gs101_dsim_seq_test.c | 42 ------------------
++ 4 files changed, 14 insertions(+), 116 deletions(-)
++
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
++index bc6366db2..2e0cad03f 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim.c
++@@ -119,13 +119,10 @@ struct gs101_dsim {
++ 	/* Hibernation Schritt 2 (Messhilfe): ULPS-Folgen und Ergebnis der letzten Probe */
++ 	struct gs101_seq_op ulps_in_ops[GS101_SEQ_MAX_OPS];
++ 	struct gs101_seq_op ulps_out_ops[GS101_SEQ_MAX_OPS];
++-	struct gs101_seq_op ulps_retry_ops[GS101_SEQ_MAX_OPS];
++ 	int n_ulps_in;
++ 	int n_ulps_out;
++-	int n_ulps_retry;
++ 	struct dentry *ulps_file;
++ 	unsigned int ulps_ok, ulps_fehler;
++-	unsigned int ulps_wiederholt;	/* Austritte, die erst die Wiederholung schaffte */
++ 	struct {
++ 		u32 dphy_vor, dphy_ulps, dphy_nach, link1_nach, link1_befehl;
++ 		int ret_ein, ret_aus, ret_lesen, ret_nop;
++@@ -155,27 +152,6 @@ static int gs101_dsim_run(struct gs101_dsim *dsim, const struct gs101_seq_op *op
++ 	return gs101_seq_run(&dsim->seq, ops, n, what, best_effort);
++ }
++ 
++-/*
++- * ULPS-Austritt wie _dsim_exit_ulps_locked() (volle Init, dann ULPS-Teil).
++- * Scheitert er, einmal den ULPS-Teil wiederholen (gs101_dsim_ulps_retry_seq:
++- * trifft der Austritt ein TE-Ereignis, übernehmen die Datenlanes die
++- * Anforderung nicht). Aufrufer hält cmd_lock, D-PHY nicht isoliert.
++- */
++-static int gs101_dsim_ulps_austritt(struct gs101_dsim *dsim)
++-{
++-	int ret;
++-
++-	lockdep_assert_held(&dsim->cmd_lock);
++-	ret = gs101_dsim_run(dsim, dsim->ulps_out_ops, dsim->n_ulps_out, "ULPS-Austritt", false);
++-	if (!ret)
++-		return 0;
++-	ret = gs101_dsim_run(dsim, dsim->ulps_retry_ops, dsim->n_ulps_retry,
++-			     "ULPS-Austritt (Wiederholung)", false);
++-	if (!ret)
++-		dsim->ulps_wiederholt++;
++-	return ret;
++-}
++-
++ static void gs101_dsim_te_pins(struct gs101_dsim *dsim, bool on)
++ {
++ 	int ret;
++@@ -235,10 +211,8 @@ static int gs101_dsim_show(struct seq_file *s, void *data)
++ 	seq_printf(s, "Inits        %u (Fehler %u)\n", dsim->inits, dsim->init_errors);
++ 	seq_printf(s, "Stopps       %u\n", dsim->stops);
++ 	seq_printf(s, "Rettungen    %u (in Folge %u)\n", dsim->recoveries, dsim->recover_streak);
++-	seq_printf(s, "Abläufe      Init %d, Stopp %d, ULPS-Eintritt %d, ULPS-Austritt %d (Wiederholung %d) Schritte\n",
++-		   dsim->n_init, dsim->n_stop, dsim->n_ulps_in, dsim->n_ulps_out,
++-		   dsim->n_ulps_retry);
++-	seq_printf(s, "ULPS-Austritt erst mit Wiederholung %u\n", dsim->ulps_wiederholt);
+++	seq_printf(s, "Abläufe      Init %d, Stopp %d, ULPS-Eintritt %d, ULPS-Austritt %d Schritte\n",
+++		   dsim->n_init, dsim->n_stop, dsim->n_ulps_in, dsim->n_ulps_out);
++ 	if (dsim->ulps_ok || dsim->ulps_fehler)
++ 		seq_printf(s, "ULPS-Probe   ok %u, Fehler %u; zuletzt DPHY_STATUS vor 0x%08x, im ULPS 0x%08x, nach 0x%08x, LINK_STATUS1 nach Austritt 0x%08x, nach Befehl 0x%08x, Eintritt %d (%lld µs), Austritt %d (%lld µs), NOP %d, Lesen %d (Power-Mode 0x%02x)\n",
++ 			   dsim->ulps_ok, dsim->ulps_fehler, dsim->ulps.dphy_vor, dsim->ulps.dphy_ulps,
++@@ -643,7 +617,9 @@ static int gs101_dsim_ulps_probe(struct gs101_dsim *dsim, unsigned int ms)
++ 			dsim->phy_isolated = false;
++ 		t0 = ktime_get();
++ 		/* isolierte D-PHY nicht anfassen (Review 5c) */
++-		dsim->ulps.ret_aus = dsim->phy_isolated ? -EIO : gs101_dsim_ulps_austritt(dsim);
+++		dsim->ulps.ret_aus = dsim->phy_isolated ? -EIO :
+++			gs101_dsim_run(dsim, dsim->ulps_out_ops, dsim->n_ulps_out,
+++				       "ULPS-Austritt", false);
++ 		dsim->ulps.us_aus = ktime_us_delta(ktime_get(), t0);
++ 		dsim->ulps.dphy_nach = readl(dsim->regs + DSIM_DPHY_STATUS);
++ 		dsim->ulps.link1_nach = readl(dsim->regs + DSIM_LINK_STATUS1);
++@@ -976,10 +952,6 @@ static int gs101_dsim_probe(struct platform_device *pdev)
++ 	if (ret < 0)
++ 		return dev_err_probe(dev, ret, "ULPS-Austritt-Ablauf\n");
++ 	dsim->n_ulps_out = ret;
++-	ret = gs101_dsim_ulps_retry_seq(dsim->ulps_retry_ops, ARRAY_SIZE(dsim->ulps_retry_ops));
++-	if (ret < 0)
++-		return dev_err_probe(dev, ret, "ULPS-Wiederholungs-Ablauf\n");
++-	dsim->n_ulps_retry = ret;
++ 
++ 	/* Domänen an (Bootloader): Runtime-PM „aktiv“ mit Referenz (Phase 5d.2) */
++ 	ret = gs101_pd_init(&dsim->pd, dev, false);
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim_seq.c b/drivers/gpu/drm/gs101/gs101_dsim_seq.c
++index df143fb1c..2f35934ff 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim_seq.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim_seq.c
++@@ -337,26 +337,6 @@ int gs101_dsim_ulps_enter_seq(struct gs101_seq_op *ops, size_t max)
++  * Twakeup, Code 100 µs), beide Anforderungen löschen, dsim_reg_start().
++  * Die PMU-Isolation schaltet der Treiber vorher selbst aus.
++  */
++-/* ULPS verlassen und abwarten, 100 µs, beide Anforderungen löschen (dsim_reg_set_smddi_ulps) */
++-static void seq_ulps_verlassen(struct gs101_seq *s)
++-{
++-	seq_ulps_exit_request(s, true);
++-	seq_poll(s, GS101_RG_DSIM, DSIM_DPHY_STATUS,
++-		 DPHY_STATUS_ULPS_DAT | DPHY_STATUS_ULPS_CLK, 0);
++-	seq_delay(s, 100);
++-	seq_ulps_request(s, false);
++-	seq_ulps_exit_request(s, false);
++-}
++-
++-/* ULPS-Teil des Austritts für eine Samsung-DDI: anfordern, abwarten, verlassen, Start */
++-static void seq_ulps_wecken(struct gs101_seq *s)
++-{
++-	seq_ulps_request(s, true);
++-	seq_ulps_wait_enter(s);
++-	seq_ulps_verlassen(s);
++-	seq_start(s);
++-}
++-
++ int gs101_dsim_ulps_exit_seq(bool sysreg, struct gs101_seq_op *ops, size_t max)
++ {
++ 	struct gs101_seq s = { .ops = ops, .max = max };
++@@ -364,26 +344,15 @@ int gs101_dsim_ulps_exit_seq(bool sysreg, struct gs101_seq_op *ops, size_t max)
++ 
++ 	if (ret)
++ 		return ret;
++-	seq_ulps_wecken(&s);
++-	return seq_end(&s);
++-}
++-
++-/*
++- * Wiederholung nach einem gescheiterten ULPS-Austritt (Abweichung von der
++- * CAL, 2026-11-27): Trifft der Austritt ein TE-Ereignis, geht nur die
++- * Taktlane in ULPS, die Datenlanes übernehmen die Anforderung nicht
++- * (DPHY_STATUS 0x20f; mit abgeschaltetem TE-Pin 0 von 200, sonst ~4 %).
++- * Android trifft das kaum, seine Austritte kommen aus Commits am Vsync.
++- * Erst den halben Eintritt zurücknehmen (Taktlane verlässt ULPS,
++- * Anforderungen gelöscht), dann den ULPS-Teil einmal wiederholen – rund
++- * 1 ms später ist das TE-Ereignis vorbei. Die Init bleibt stehen.
++- */
++-int gs101_dsim_ulps_retry_seq(struct gs101_seq_op *ops, size_t max)
++-{
++-	struct gs101_seq s = { .ops = ops, .max = max };
++-
++-	seq_ulps_verlassen(&s);
++-	seq_ulps_wecken(&s);
+++	seq_ulps_request(&s, true);
+++	seq_ulps_wait_enter(&s);
+++	seq_ulps_exit_request(&s, true);
+++	seq_poll(&s, GS101_RG_DSIM, DSIM_DPHY_STATUS,
+++		 DPHY_STATUS_ULPS_DAT | DPHY_STATUS_ULPS_CLK, 0);
+++	seq_delay(&s, 100);
+++	seq_ulps_request(&s, false);
+++	seq_ulps_exit_request(&s, false);
+++	seq_start(&s);
++ 	return seq_end(&s);
++ }
++ 
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim_seq.h b/drivers/gpu/drm/gs101/gs101_dsim_seq.h
++index 7687b2842..7d8bd02fd 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim_seq.h
+++++ b/drivers/gpu/drm/gs101/gs101_dsim_seq.h
++@@ -39,6 +39,5 @@ int gs101_dsim_stop_seq(bool sysreg, struct gs101_seq_op *ops, size_t max);
++ /* Hibernation (Phase 5, Plan docs/phase5/2026-11-25-decon-hibernation-plan.md, Schritt 1) */
++ int gs101_dsim_ulps_enter_seq(struct gs101_seq_op *ops, size_t max);
++ int gs101_dsim_ulps_exit_seq(bool sysreg, struct gs101_seq_op *ops, size_t max);
++-int gs101_dsim_ulps_retry_seq(struct gs101_seq_op *ops, size_t max);
++ 
++ #endif
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c b/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c
++index 6f739a988..9fee34c19 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c
++@@ -558,47 +558,6 @@ static void gs101_test_ulps_exit_is_init(struct kunit *test)
++ 	KUNIT_EXPECT_EQ(test, j, ni);
++ }
++ 
++-/*
++- * Wiederholung nach gescheitertem Austritt (2026-11-27): aus dem Zustand nach dem
++- * Fehler (Init gelaufen, ULPS angefordert, nur die Taktlane in ULPS) nimmt die Folge
++- * den halben Eintritt zurück, wiederholt den ULPS-Teil und startet. Ihr ULPS-Teil
++- * ist das Ende der Austrittsfolge.
++- */
++-static void gs101_test_ulps_retry(struct kunit *test)
++-{
++-	u32 st = DPHY_STATUS_ULPS_DAT | DPHY_STATUS_ULPS_CLK;
++-	u32 req = ESCMODE_TX_ULPS_CLK | ESCMODE_TX_ULPS_DATA;
++-	u32 ex = ESCMODE_TX_ULPS_CLK_EXIT | ESCMODE_TX_ULPS_DATA_EXIT;
++-	struct gs101_model *m = model_new(test);
++-	struct gs101_seq_op *init, *exit, *retry;
++-	int ni = seq_build(test, true, true, &init);
++-	int nex = ulps_build(test, false, true, &exit);
++-	int nr, i, verlassen;
++-
++-	retry = kunit_kcalloc(test, GS101_SEQ_MAX_OPS, sizeof(*retry), GFP_KERNEL);
++-	KUNIT_ASSERT_NOT_NULL(test, retry);
++-	nr = gs101_dsim_ulps_retry_seq(retry, GS101_SEQ_MAX_OPS);
++-	KUNIT_ASSERT_GT(test, nr, 0);
++-
++-	/* Zustand nach dem Fehler nachstellen */
++-	model_run(test, m, init, ni);
++-	m->rg[GS101_RG_DSIM][DSIM_ESCMODE / 4] |= req;
++-	m->rg[GS101_RG_DSIM][DSIM_DPHY_STATUS / 4] |= DPHY_STATUS_ULPS_CLK;
++-	model_run(test, m, retry, nr);
++-	KUNIT_EXPECT_EQ(test, m->rg[GS101_RG_DSIM][DSIM_DPHY_STATUS / 4] & st, 0U);
++-	KUNIT_EXPECT_EQ(test, m->rg[GS101_RG_DSIM][DSIM_ESCMODE / 4] & (req | ex), 0U);
++-	KUNIT_EXPECT_TRUE(test, m->rg[GS101_RG_DSIM][DSIM_CLK_CTRL / 4] & CLK_CTRL_TX_REQUEST_HSCLK);
++-
++-	/* erst verlassen (Austrittsanforderung vor der ersten neuen ULPS-Anforderung) */
++-	verlassen = find_op(retry, nr, GS101_RG_DSIM, GS101_OP_RMW, DSIM_ESCMODE, ex, ex);
++-	KUNIT_EXPECT_EQ(test, verlassen, 0);
++-	/* ULPS-Teil = Ende der Austrittsfolge */
++-	KUNIT_ASSERT_GT(test, nex, nr);
++-	for (i = 5; i < nr; i++)
++-		KUNIT_EXPECT_EQ_MSG(test, memcmp(&retry[i], &exit[nex - nr + i], sizeof(*retry)), 0,
++-				    "Wiederholung Schritt %d", i);
++-}
++-
++ /* zu kleiner Puffer: Fehler statt Überlauf */
++ static void gs101_test_overflow(struct kunit *test)
++ {
++@@ -624,7 +583,6 @@ static struct kunit_case gs101_dsim_seq_cases[] = {
++ 	KUNIT_CASE(gs101_test_ulps_enter),
++ 	KUNIT_CASE(gs101_test_ulps_exit),
++ 	KUNIT_CASE(gs101_test_ulps_exit_is_init),
++-	KUNIT_CASE(gs101_test_ulps_retry),
++ 	KUNIT_CASE(gs101_test_overflow),
++ 	{ }
++ };
++-- 
++2.56.1
++
++
++From 2e5c1de31206a854199f3a73232de8eae638327f Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Fri, 27 Nov 2026 10:05:13 +0100
++Subject: [PATCH 3/3] =?UTF-8?q?drm/gs101:=20ulps-probe=20h=C3=A4lt=20TE=20?=
++ =?UTF-8?q?w=C3=A4hrend=20ULPS=20und=20Neueinrichtung=20fern?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Trifft ein TE-Ereignis die Neueinrichtung des DSIM beim ULPS-Austritt, steht er
++danach in CMD_MODE + CMD_LOCK (LINK_STATUS1 0x06000000), die Datenlanes nehmen
++keine ULPS-Anforderung an, erst ein Bild löst die Sperre (~4 % der Austritte;
++Wiederholung wirkungslos). Mit TE-Pin aus 0 von 200. Die Probe schaltet den TE-Pin
++jetzt vor dem Eintritt ab und nach dem Start wieder an (ersetzt die Messhilfe
++ulps_probe_te_aus); die Testbefehle laufen danach mit TE an. Abweichung von
++Android, dessen Austritte am Vsync liegen.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/gpu/drm/gs101/gs101_dsim.c | 26 ++++++++++++--------------
++ 1 file changed, 12 insertions(+), 14 deletions(-)
++
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
++index 2e0cad03f..9a5dd7134 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim.c
++@@ -61,13 +61,6 @@ MODULE_PARM_DESC(lp_cmds, "DSI-Befehle im LP- statt HS-Modus senden (Notschalter
++ 
++ static bool dsim_keep;
++ module_param(dsim_keep, bool, 0644);
++-/*
++- * Messhilfe (2026-11-27): ulps-probe mit abgeschaltetem TE-Pin. Klärt, ob die
++- * gescheiterten ULPS-Austritte (DPHY_STATUS 0x20f: Datenlanes übernehmen die
++- * ULPS-Anforderung nicht) mit dem TE-Takt zusammenhängen.
++- */
++-static bool ulps_probe_te_aus;
++-module_param(ulps_probe_te_aus, bool, 0644);
++ MODULE_PARM_DESC(dsim_keep, "DSIM bei Display aus nie stoppen (Verhalten 5a, Notschalter Spec 5b 4.8)");
++ 
++ enum gs101_dsim_state {
++@@ -601,8 +594,16 @@ static int gs101_dsim_ulps_probe(struct gs101_dsim *dsim, unsigned int ms)
++ 			break;
++ 		}
++ 		memset(&dsim->ulps, 0, sizeof(dsim->ulps));
++-		if (ulps_probe_te_aus)
++-			gs101_dsim_te_pins(dsim, false);
+++		/*
+++		 * TE vom DSIM fernhalten, solange er im ULPS ist und neu
+++		 * eingerichtet wird (Abweichung von Android, 2026-11-27): Trifft
+++		 * ein TE-Ereignis die Neueinrichtung, steht der DSIM danach in
+++		 * CMD_MODE + CMD_LOCK (LINK_STATUS1 0x06000000), die Datenlanes
+++		 * nehmen keine ULPS-Anforderung an und erst ein Bild löst die
+++		 * Sperre (~4 % der Austritte; mit TE aus 0 von 200). Android
+++		 * trifft das kaum, seine Austritte kommen aus Commits am Vsync.
+++		 */
+++		gs101_dsim_te_pins(dsim, false);
++ 		dsim->ulps.dphy_vor = readl(dsim->regs + DSIM_DPHY_STATUS);
++ 		t0 = ktime_get();
++ 		/* wie dsim_reg_stop_and_enter_ulps(): die CAL läuft auch nach einem Fehler weiter */
++@@ -623,6 +624,8 @@ static int gs101_dsim_ulps_probe(struct gs101_dsim *dsim, unsigned int ms)
++ 		dsim->ulps.us_aus = ktime_us_delta(ktime_get(), t0);
++ 		dsim->ulps.dphy_nach = readl(dsim->regs + DSIM_DPHY_STATUS);
++ 		dsim->ulps.link1_nach = readl(dsim->regs + DSIM_LINK_STATUS1);
+++		/* nach dem Start stört TE nicht mehr (die Testbefehle unten laufen mit TE an) */
+++		gs101_dsim_te_pins(dsim, true);
++ 		ret = dsim->ulps.ret_ein ?: dsim->ulps.ret_aus;
++ 		if (dsim->ulps.ret_aus) {
++ 			/*
++@@ -647,11 +650,6 @@ static int gs101_dsim_ulps_probe(struct gs101_dsim *dsim, unsigned int ms)
++ 		dsim->ulps.link1_befehl = readl(dsim->regs + DSIM_LINK_STATUS1);
++ 	ret = dsim->ulps.ret_nop ?: dsim->ulps.ret_lesen;
++ unlock:
++-	/* TE-Pin erst nach den Testbefehlen wieder an: TE-an sperrt Befehle bis zum ersten Bild */
++-	if (ulps_probe_te_aus) {
++-		scoped_guard(mutex, &dsim->cmd_lock)
++-			gs101_dsim_te_pins(dsim, true);
++-	}
++ 	DRM_MODESET_LOCK_ALL_END(drm, ctx, ret);
++ 
++ 	scoped_guard(mutex, &dsim->cmd_lock) {
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 453da459d0..45e5ed8ece 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=277
++pkgrel=278
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -196,7 +196,7 @@ source="
+ 	0158-gs101-pctrlsel-protokoll.patch
+ 	0159-gs101-seq-zuletzt-gelesen.patch
+ 	0160-gs101-ulps-probe-te-aus.patch
+-	0161-gs101-ulps-austritt-wiederholen.patch
++	0161-gs101-ulps-te-fernhalten.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -405,7 +405,7 @@ b66552481771fa44670f08ae9e7aa4341ded56a3dac475e6c3c0312ffb3c70751a83c15ce3bfd6ae
+ 68270bab352895bd80eaedb58491d7e81c5daedfa84ae119d27dcf5d5e9551fe36eae2d8cfb2f04d166d98eef0162f3c54201584d38e81fbaac09ae8d9f101ac  0158-gs101-pctrlsel-protokoll.patch
+ 6f63fa828111de99b0d2d965a304fd654f90e039688ccbb61e4c576bcf4805eb7a9cbc4b67aead0adfd9eabe8f288f470a2fbf824a0a9f035e7a55aa402e360e  0159-gs101-seq-zuletzt-gelesen.patch
+ 5940e859e929c81ac8851497898466d1455e8325efdd6a76b9c369a5e286bd2adec3b96130de20c3ffae98d50ffb6c508737e4abd5c58bea943d75a3f16ebe64  0160-gs101-ulps-probe-te-aus.patch
+-90011648283eb4dfe54fc253dc60f61ae4d2dea5099dd2a7d9c8e946f8a9a948e9dd6d029ebc34258e95262c1edb9ce2b596b1deed53911eee0abb6979f11240  0161-gs101-ulps-austritt-wiederholen.patch
++9fadb2cd768f5d0857413e5dcbd67d4622a2bc18c0887d64edbfc7fec2ba89b619e0528e06ee30ae2bfde0290e353e0635ffbd11552563a887caed0702167056  0161-gs101-ulps-te-fernhalten.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

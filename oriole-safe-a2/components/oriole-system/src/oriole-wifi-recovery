@@ -1,0 +1,418 @@
+#!/usr/bin/python3
+# oriole-wifi-recovery - Pixel 6: restart WiFi after a driver or connection error, like Android
+#
+# After a firmware crash, a link drop or a timeout, bcmdhd does not clean up by itself.
+# It only remembers that the chip must be powered off at the next switch-on, and reports "HANG"
+# (nl80211, vendor event 0x001018/33). Under Android the framework then restarts WiFi, here this service does.
+#
+# Model (AOSP, packages/modules/Wifi and hardware/broadcom/wlan):
+#   SetRestartHandler -> SelfRecovery.onSubsystemRestart -> ActiveModeWarden.recoveryRestartWifi:
+#     WiFi off, wait 2 s (config_wifi_framework_recovery_timeout_delay), WiFi on; no upper limit
+#   Start fails: at most two further attempts per hour (config_wifiMaxNativeFailureSelfRecoveryPerHour)
+#   WifiLastResortWatchdog: if all known networks in range fail seven times each and one of them had
+#     been connected once before, WiFi restarts (before that TRIGGER_SSR: chip really powered off). After that only again after a
+#     successful connection or, after 2 h at the earliest, on a new network.
+#
+# "Off" and "on" here is the property Managed in NetworkManager: it tears down wpa_supplicant and the interface
+# (dhd_stop) and builds them up again (dhd_open), without touching the user's WiFi switch.
+#
+# Tests on the device, WiFi is gone for a few seconds afterwards:
+#   oriole-wifi-recovery probe	the driver considers the bus dead, the firmware keeps running
+#   oriole-wifi-recovery crash	the firmware really crashes
+# Emergency switch: systemctl disable --now oriole-wifi-recovery
+import ctypes
+import fcntl
+import os
+import socket
+import struct
+import sys
+import time
+
+IFACE = 'wlan0'
+MARKER = '/run/oriole-wifi-recovery'	# exists while NetworkManager has released WiFi
+
+WAIT = 2			# s between off and on
+START_ATTEMPTS_PER_HOUR = 2
+FAILURE_LIMIT = 7
+NEW_NETWORK_LOCKOUT = 2 * 3600
+ENABLE_TIMEOUT = 30		# dhd_open loads the firmware and retries by itself up to five times
+
+# NMDeviceState, NMDeviceStateReason
+PREPARE, ACTIVATED, FAILED = 40, 100, 120
+# Authentication (8-11) and address (5, 15-17). As with Android these do not count: wrong password (7), network not found (53)
+COUNTS = {5, 8, 9, 10, 11, 15, 16, 17}
+
+
+def report(text):
+	print(text, flush=True)
+
+
+def boot_time():
+	return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+# --- nl80211 -------------------------------------------------------------------------------------------------------
+
+NETLINK_GENERIC, SOL_NETLINK, NETLINK_ADD_MEMBERSHIP = 16, 270, 1
+NLMSG_ERROR, NLM_F_REQUEST, NLM_F_ACK = 2, 1, 4
+GENL_ID_CTRL, CTRL_CMD_GETFAMILY = 16, 3
+CTRL_ATTR_FAMILY_ID, CTRL_ATTR_FAMILY_NAME, CTRL_ATTR_MCAST_GROUPS = 1, 2, 7
+NL80211_CMD_VENDOR = 103
+ATTR_IFINDEX, ATTR_VENDOR_ID, ATTR_VENDOR_SUBCMD, ATTR_VENDOR_DATA = 3, 195, 196, 197
+OUI_BRCM, BRCM_VENDOR_EVENT_HANGED = 0x001018, 33
+OUI_GOOGLE, WIFI_SUBCMD_TRIGGER_SSR = 0x001A11, 0x2160
+
+
+def parse_attributes(data):
+	"""Netlink attributes as {type: content}; a truncated end is discarded."""
+	values, i = {}, 0
+	while i + 4 <= len(data):
+		length, typ = struct.unpack_from('=HH', data, i)
+		if length < 4 or i + length > len(data):
+			break
+		values[typ & 0x3fff] = data[i + 4:i + length]
+		i += (length + 3) & ~3
+	return values
+
+
+def make_attribute(typ, content):
+	return struct.pack('=HH', len(content) + 4, typ) + content + b'\0' * (-len(content) % 4)
+
+
+def messages(data):
+	"""(type, content) per netlink message"""
+	i = 0
+	while i + 16 <= len(data):
+		length, typ = struct.unpack_from('=IH', data, i)
+		if length < 16 or i + length > len(data):
+			break
+		yield typ, data[i + 16:i + length]
+		i += (length + 3) & ~3
+
+
+def is_hang(content):
+	"""Does this nl80211 message (from genlmsghdr on) report the crash?"""
+	if len(content) < 4 or content[0] != NL80211_CMD_VENDOR:
+		return False
+	a = parse_attributes(content[4:])
+	return (a.get(ATTR_VENDOR_ID) == struct.pack('=I', OUI_BRCM) and
+		a.get(ATTR_VENDOR_SUBCMD) == struct.pack('=I', BRCM_VENDOR_EVENT_HANGED))
+
+
+class Nl80211:
+	def __init__(self):
+		self.s = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW | socket.SOCK_CLOEXEC, NETLINK_GENERIC)
+		self.s.bind((0, 0))
+		self.s.settimeout(5)
+		a = parse_attributes(self.request(GENL_ID_CTRL, CTRL_CMD_GETFAMILY, make_attribute(CTRL_ATTR_FAMILY_NAME, b'nl80211\0'))[4:])
+		self.family = struct.unpack('=H', a[CTRL_ATTR_FAMILY_ID])[0]
+		self.groups = {}
+		for g in parse_attributes(a[CTRL_ATTR_MCAST_GROUPS]).values():
+			g = parse_attributes(g)
+			self.groups[g[1].rstrip(b'\0').decode()] = struct.unpack('=I', g[2])[0]
+
+	def request(self, typ, command, data, flags=0):
+		content = struct.pack('=BBH', command, 1, 0) + data
+		self.s.send(struct.pack('=IHHII', 16 + len(content), typ, NLM_F_REQUEST | flags, 1, 0) + content)
+		for t, reply in messages(self.s.recv(65536)):
+			if t != NLMSG_ERROR:
+				return reply
+			error = -struct.unpack_from('=i', reply)[0]
+			if error:
+				raise OSError(error, os.strerror(error))
+		return b''
+
+	def listen(self):
+		self.s.setsockopt(SOL_NETLINK, NETLINK_ADD_MEMBERSHIP, self.groups['vendor'])
+		self.s.setblocking(False)
+
+	def hang_read(self):
+		"""Read everything pending; True if the crash message was among it"""
+		found = False
+		while True:
+			try:
+				data = self.s.recv(65536)
+			except BlockingIOError:
+				return found
+			except OSError as e:	# ENOBUFS: messages lost, the rest keeps coming
+				report(f'nl80211: {e}')
+				return found
+			for typ, content in messages(data):
+				found |= typ == self.family and is_hang(content)
+
+
+def schedule_chip_power_off():
+	"""Like the HAL (wifi_trigger_subsystem_restart): at the next off/on the chip is powered off."""
+	try:
+		nl = Nl80211()
+		nl.request(nl.family, NL80211_CMD_VENDOR,
+			   make_attribute(ATTR_IFINDEX, struct.pack('=I', socket.if_nametoindex(IFACE))) +
+			   make_attribute(ATTR_VENDOR_ID, struct.pack('=I', OUI_GOOGLE)) +
+			   make_attribute(ATTR_VENDOR_SUBCMD, struct.pack('=I', WIFI_SUBCMD_TRIGGER_SSR)) +
+			   make_attribute(ATTR_VENDOR_DATA, b''), NLM_F_ACK)
+	except OSError as e:
+		report(f'TRIGGER_SSR: {e}')
+
+
+# --- Interface -----------------------------------------------------------------------------------------------------
+
+def is_up():
+	try:
+		with open(f'/sys/class/net/{IFACE}/flags') as f:
+			return bool(int(f.read(), 16) & 1)
+	except (OSError, ValueError):
+		return False
+
+
+def bring_down():
+	SIOCGIFFLAGS, SIOCSIFFLAGS = 0x8913, 0x8914
+	with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+		name = IFACE.encode()
+		flags = struct.unpack_from('16sH', fcntl.ioctl(s, SIOCGIFFLAGS, struct.pack('16sH14x', name, 0)))[1]
+		fcntl.ioctl(s, SIOCSIFFLAGS, struct.pack('16sH14x', name, flags & ~1))
+
+
+# Google's test command with HANG_REASON_BUS_DOWN (takes effect at the next packet) and HANG_REASON_DONGLE_TRAP
+TESTS = {'probe': b'MAKE_HANG 0x8004', 'crash': b'MAKE_HANG 0x8002'}
+
+
+def private_command(command):
+	"""Android's private commands to bcmdhd (like wifi-sleep-mode)"""
+	buffer = ctypes.create_string_buffer(command, 64)
+	priv = ctypes.create_string_buffer(struct.pack('=Qii', ctypes.addressof(buffer), len(command) + 1, 64), 16)
+	with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+		fcntl.ioctl(s, 0x89F1, struct.pack('16sQ16x', IFACE.encode(), ctypes.addressof(priv)))
+		s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, IFACE.encode())
+		s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+		s.sendto(b'', ('255.255.255.255', 9))
+
+
+# --- Android's WifiLastResortWatchdog ------------------------------------------------------------------------------
+
+class LastResortWatchdog:
+	def __init__(self):
+		self.failures = {}	# connection profile -> failed attempts since the last connection
+		self.locked_since = None
+		self.known = set()
+
+	def connected(self):
+		self.failures.clear()
+		self.locked_since = None
+
+	def networks(self, visible, now):
+		"""Known networks in range; a new one lifts the lock after 2 h"""
+		new = set(visible) - self.known
+		self.known = set(visible)
+		if new and self.locked_since is not None and now - self.locked_since >= NEW_NETWORK_LOCKOUT:
+			self.connected()
+
+	def failed(self, network, visible, was_connected, now):
+		"""True = restart now. was_connected(network): was the network ever connected?"""
+		self.failures[network] = self.failures.get(network, 0) + 1
+		self.networks(set(visible) | {network}, now)
+		if self.locked_since is not None:
+			return False
+		if any(self.failures.get(n, 0) < FAILURE_LIMIT for n in self.known):
+			return False
+		if not any(was_connected(n) for n in self.known):
+			return False
+		self.locked_since = now
+		return True
+
+
+class StartAttempts:
+	"""Failed starts: at most two new attempts within an hour"""
+	def __init__(self):
+		self.times = []
+
+	def one_more(self, now):
+		self.times = [t for t in self.times if now - t <= 3600]
+		if len(self.times) >= START_ATTEMPTS_PER_HOUR:
+			return False
+		self.times.append(now)
+		return True
+
+
+# --- Service -------------------------------------------------------------------------------------------------------
+
+NM = 'org.freedesktop.NetworkManager'
+NM_PATH = '/org/freedesktop/NetworkManager'
+
+
+class Service:
+	def __init__(self, gio, glib, bus, nl):
+		self.Gio, self.GLib, self.bus, self.nl = gio, glib, bus, nl
+		self.watchdog = LastResortWatchdog()
+		self.starts = StartAttempts()
+		self.network = None	# profile of the running connection attempt
+		self.sequence = None	# running restart
+		self.hang = False	# HANG during the restart
+		self.inhibitor = None	# sleep inhibitor (file descriptor)
+
+		signal = lambda name, callback, arg0=None, interface=f'{NM}.Device': bus.signal_subscribe(
+			NM, interface, name, None, arg0, gio.DBusSignalFlags.NONE, callback)
+		signal('StateChanged', self.state)
+		signal('PropertiesChanged', self.properties, f'{NM}.Device', 'org.freedesktop.DBus.Properties')
+		glib.io_add_watch(nl.s.fileno(), glib.PRIORITY_DEFAULT, glib.IOCondition.IN, self.netlink)
+		if os.path.exists(MARKER):	# service died in the middle of a restart
+			self.restart('interrupted restart')
+
+	def call(self, path, interface, method, args=None, target=NM, timeout=5000):
+		return self.bus.call_sync(target, path, interface, method, args, None,
+					  self.Gio.DBusCallFlags.NONE, timeout, None).unpack()
+
+	def read(self, path, interface, name):
+		return self.call(path, 'org.freedesktop.DBus.Properties', 'Get',
+				 self.GLib.Variant('(ss)', (interface, name)))[0]
+
+	def device(self):
+		return self.call(NM_PATH, NM, 'GetDeviceByIpIface', self.GLib.Variant('(s)', (IFACE,)))[0]
+
+	def managed(self, value):
+		# NetworkManager only answers on switching on once dhd_open is done
+		self.call(self.device(), 'org.freedesktop.DBus.Properties', 'Set',
+			  self.GLib.Variant('(ssv)', (f'{NM}.Device', 'Managed', self.GLib.Variant('b', value))),
+			  timeout=ENABLE_TIMEOUT * 1000)
+
+	def was_connected(self, profile):
+		try:
+			return self.call(profile, f'{NM}.Settings.Connection',
+					 'GetSettings')[0]['connection'].get('timestamp', 0) > 0
+		except self.GLib.Error:
+			return False
+
+	# Events
+
+	def netlink(self, fd, condition):
+		if self.nl.hang_read():
+			self.hang = True
+			self.restart('driver reports HANG')
+		return True
+
+	def state(self, bus, sender, path, interface, signal, args):
+		new, old, reason = args.unpack()
+		try:
+			if path != self.device():
+				return
+			if new == PREPARE:
+				active = self.read(path, f'{NM}.Device', 'ActiveConnection')
+				self.network = self.read(active, f'{NM}.Connection.Active', 'Connection') if active != '/' else None
+			elif new == ACTIVATED:
+				self.watchdog.connected()
+			elif new == FAILED and old != ACTIVATED and reason in COUNTS and self.network and not self.sequence:
+				visible = self.read(path, f'{NM}.Device', 'AvailableConnections')
+				if self.watchdog.failed(self.network, visible, self.was_connected, boot_time()):
+					self.restart(f'all networks in range fail (last reason {reason})', powered_off=True)
+		except self.GLib.Error as e:	# device or profile gone meanwhile
+			report(f'NetworkManager: {e.message}')
+
+	def properties(self, bus, sender, path, interface, signal, args):
+		if self.watchdog.locked_since is None:
+			return
+		new = args.unpack()[1].get('AvailableConnections')
+		try:
+			if new is not None and path == self.device():
+				self.watchdog.networks(new, boot_time())
+		except self.GLib.Error:
+			pass
+
+	# Restart: a generator that yields waiting times in seconds between the steps
+
+	def restart(self, reason, powered_off=False):
+		if self.sequence:
+			return
+		report(f'restarting WiFi: {reason}')
+		self.sequence = self.steps(powered_off)
+		self.advance()
+
+	def advance(self):
+		try:
+			self.GLib.timeout_add(int(next(self.sequence) * 1000), self.advance)
+		except StopIteration:
+			self.sequence = None
+		except (self.GLib.Error, OSError) as e:
+			report(f'restart aborted: {e}')
+			self.sequence = None
+		if not self.sequence:
+			self.sleep_inhibitor(False)
+		return False
+
+	def steps(self, powered_off):
+		# like Android's shouldEnableSta: WiFi switched off by the user or released stays off
+		if not self.read(NM_PATH, NM, 'WirelessEnabled'):
+			report('WiFi is switched off, nothing to do')
+			return
+		if not os.path.exists(MARKER) and not self.read(self.device(), f'{NM}.Device', 'Managed'):
+			report('NetworkManager does not manage WiFi, nothing to do')
+			return
+		self.sleep_inhibitor(True)
+		while True:
+			if powered_off:
+				schedule_chip_power_off()
+			open(MARKER, 'w').close()
+			# Shut down ourselves first: on releasing, NetworkManager resets the MAC address and brings a still
+			# running interface back up for that (seen on the device 2026-12-17).
+			self.attempt(bring_down)
+			self.attempt(lambda: self.managed(False))
+			yield 0.5
+			if is_up():
+				self.attempt(bring_down)
+			yield WAIT
+			self.hang = False
+			try:
+				self.managed(True)
+			except self.GLib.Error as e:
+				report(f'Switching on: {e.message}')
+			os.unlink(MARKER)
+			begin = time.monotonic()
+			while not is_up() and time.monotonic() - begin < ENABLE_TIMEOUT:
+				yield 0.2
+			if is_up() and not self.hang:
+				report('WiFi is running again')
+				return
+			if not self.read(NM_PATH, NM, 'WirelessEnabled'):
+				report('WiFi switched off meanwhile')
+				return
+			if not self.starts.one_more(boot_time()):
+				report('WiFi does not start, giving up (switch WiFi off and on by hand)')
+				return
+			report('WiFi does not start, retrying')
+			powered_off = True
+
+	def attempt(self, step):
+		"""After an error it carries on anyway: otherwise WiFi would stay released"""
+		try:
+			step()
+		except (self.GLib.Error, OSError) as e:
+			report(f'Switching off: {e}')
+
+	def sleep_inhibitor(self, on):
+		if self.inhibitor is not None:
+			os.close(self.inhibitor)
+			self.inhibitor = None
+		if not on:
+			return
+		try:
+			_, descriptors = self.bus.call_with_unix_fd_list_sync(
+				'org.freedesktop.login1', '/org/freedesktop/login1', 'org.freedesktop.login1.Manager', 'Inhibit',
+				self.GLib.Variant('(ssss)', ('sleep', 'oriole-wifi-recovery', 'WiFi is restarting', 'block')),
+				None, self.Gio.DBusCallFlags.NONE, 5000, None, None)
+			self.inhibitor = descriptors.get(0)
+		except self.GLib.Error as e:	# logind is just finishing a sleep; the restart works anyway
+			report(f'without sleep inhibitor: {e.message}')
+
+
+def main():
+	if len(sys.argv) > 1:
+		return private_command(TESTS[sys.argv[1]])
+	from gi.repository import Gio, GLib
+	nl = Nl80211()
+	nl.listen()
+	service = Service(Gio, GLib, Gio.bus_get_sync(Gio.BusType.SYSTEM, None), nl)
+	report('ready')
+	GLib.MainLoop().run()
+	return service
+
+
+if __name__ == '__main__':
+	main()

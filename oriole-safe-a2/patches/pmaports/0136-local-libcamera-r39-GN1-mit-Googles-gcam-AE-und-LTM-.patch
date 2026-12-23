@@ -1,0 +1,36 @@
+From 956f6920c36a0f2657e3f9b5ad049c2ef747b902 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 00:00:00 +0000
+Subject: [PATCH 136/262] local: libcamera r39 (GN1 mit Googles gcam-AE und
+ LTM) (K.6d)
+
+---
+ temp/libcamera/APKBUILD    |  4 ++--
+ temp/libcamera/s5kgn1.yaml | 23 +++++++++++++++++------
+ 2 files changed, 19 insertions(+), 8 deletions(-)
+
+diff --git a/temp/libcamera/APKBUILD b/temp/libcamera/APKBUILD
+index 0f75f15b5c..cd59e403be 100644
+--- a/temp/libcamera/APKBUILD
++++ b/temp/libcamera/APKBUILD
+@@ -3,7 +3,7 @@ maintainer="Robert Mader <robert.mader@collabora.com>"
+ pkgname=libcamera
+ _pkgver=0.7.2
+ pkgver=9999$_pkgver
+-pkgrel=38
++pkgrel=39
+ pkgdesc="Linux camera framework"
+ url="https://libcamera.org/"
+ arch="all"
+@@ -258,7 +258,7 @@ aced7b34490ff810cc5bbd567de0213f2f7cb39cdefde82a4ce1e9ee7262d5f1884b4bac642eb275
+ 2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+ 183a61fca9b8fbc7c009c89536b5d6bf8c118ce5596d1ef7e433a699c62ed1fac327f4548d2d7f5248ff342f33d61f0c52c83128839bd68c2992be55c4e28944  imx355.yaml
+ 51e26eb49c368b0b58085850c2f033b4c4eeb2286c259bdf517dbe12f2cd0527a239d93813cc9ad36884ebffcd265bbda82036175475d5e617827f5c28d6b4df  imx386.yaml
+-949a5737c368094cc6fbd1ecaf80eb30944ab5eca88de8f0d9f14a4ad0124093bf2f082bd000327f60260f841c016fa7371ba63ca5fe0127058132716092dbce  s5kgn1.yaml
++183b4499eeb467ae1366f90319467232468cd91881f2d1cdb7c50e8ccb5bc632d91994fdc4fc1fdbda313fa94f1bc20dd22b313234180dc25e1c1922ca913017  s5kgn1.yaml
+ 285c6d0d712df341c0117c3762ddc139f53f44e6be36c3388d1a62696429175e2916f392163131e21f410c3676f02f5d125f375171f45f8d82ad278aa5076c62  imx363.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx371.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx376.yaml
+-- 
+2.56.1
+

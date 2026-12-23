@@ -1,0 +1,105 @@
+From 27a3044bc8287dd19bcc471361075c9a78842468 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH 312/314] =?UTF-8?q?local:=20Kernel=20r321=20(Bluetooth:=20?=
+ =?UTF-8?q?Sprache=20wahlweise=20=C3=BCber=20PCM=20zum=20Audio-DSP)=20?=
+ =?UTF-8?q?=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../0217-hci-bcm-4389-sprache-ueber-pcm.patch | 50 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 53 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0217-hci-bcm-4389-sprache-ueber-pcm.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0217-hci-bcm-4389-sprache-ueber-pcm.patch b/device/testing/linux-postmarketos-gs101/0217-hci-bcm-4389-sprache-ueber-pcm.patch
+new file mode 100644
+index 0000000000..caa90cda6a
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0217-hci-bcm-4389-sprache-ueber-pcm.patch
+@@ -0,0 +1,50 @@
++From 76af1333d97a1ffd169e9773d547ed2c87386ca6 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 17 Dec 2026 19:53:13 +0100
++Subject: [PATCH] =?UTF-8?q?Bluetooth:=20hci=5Fbcm:=20BCM4389:=20Sprache=20?=
++ =?UTF-8?q?wahlweise=20=C3=BCber=20PCM=20zum=20Audio-DSP=20(data=20path=20?=
++ =?UTF-8?q?1)=20wie=20Android?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ drivers/bluetooth/hci_bcm.c | 14 ++++++++++++++
++ 1 file changed, 14 insertions(+)
++
++diff --git a/drivers/bluetooth/hci_bcm.c b/drivers/bluetooth/hci_bcm.c
++index 4c2cec667..e55e43702 100644
++--- a/drivers/bluetooth/hci_bcm.c
+++++ b/drivers/bluetooth/hci_bcm.c
++@@ -1704,6 +1704,19 @@ static struct platform_driver bcm_driver = {
++ 	},
++ };
++ 
+++/*
+++ * Sprache (SCO) beim BCM4389 nicht über HCI, sondern über die PCM-Leitungen zum
+++ * Audio-DSP (AoC), wie Androids ESCO_DATA_PATH_PCM in esco_parameters.cc. Die
+++ * Firmware ist darauf eingestellt, HCI_Configure_Data_Path schickt Android nicht
+++ * (get_codec_config_data bleibt leer, wie bei hci_qca). Gewählt wird der Weg je
+++ * Verbindung mit der Socketoption BT_CODEC.
+++ */
+++static int bcm_get_data_path_id(struct hci_dev *hdev, __u8 *data_path_id)
+++{
+++	*data_path_id = 1;
+++	return 0;
+++}
+++
++ static int bcm_serdev_probe(struct serdev_device *serdev)
++ {
++ 	struct bcm_device *bcmdev;
++@@ -1766,6 +1779,7 @@ static int bcm_serdev_probe(struct serdev_device *serdev)
++ 
++ 		hci_set_quirk(hdev, HCI_QUIRK_NON_PERSISTENT_SETUP);
++ 		hdev->shutdown = bcm_aus;
+++		hdev->get_data_path_id = bcm_get_data_path_id;
++ 	}
++ 
++ 	return 0;
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 9b598f21fe..e435bb8ee9 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=320
++pkgrel=321
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -252,6 +252,7 @@ source="
+ 	0214-cs35l41-boostgrenze-behalten.patch
+ 	0215-goodix-fp-fingerabdruck.patch
+ 	0216-panel-s6e3fc3-lhbm.patch
++	0217-hci-bcm-4389-sprache-ueber-pcm.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ 	cpif-oriole.tar.gz
+@@ -527,6 +528,7 @@ f5ab48a54a414aba92e2441a89a9604634e63c0f4a7785eb8a1f79fbfd225b266e08bb3c2b51c9c2
+ 741b8f7c1b7ba0fd38595882a61d22cdb30c8c27c0e811b495be23451a3fcd56116c6b03163e35827630e8cfb579cd5956e74a161207705622b5dba5238403bd  0214-cs35l41-boostgrenze-behalten.patch
+ 3138e5dac99f16f220ff1530514404ebec4f0a525902ab54827e878b41a31ddb786e6882137263a52c859b883ef6e01edc780c83f38cfb42a50f633097166c48  0215-goodix-fp-fingerabdruck.patch
+ 548a11e0a5c7db5006a02a42e7eaf4b444a65e056bedfa8a1f91db49e6ee85cc26e2cb6206e40ef83f2b2a5d8b06f389b8b9892bc392bd60adec153d364ef7d5  0216-panel-s6e3fc3-lhbm.patch
++2ee5654927f2270864239f12397472a50163ac5230f505e6c7b7f8af119ddfe22bfddfcfb3e60a0d4466f01e8ef4e4c6e36dfffbbf1e9311af1048c7730e7410  0217-hci-bcm-4389-sprache-ueber-pcm.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ 65c227ca79a5fe224211ee36dc6203cd78d2121d7ab478762edf8b35193331c220394ba84d3ce971ecccf28a290270356d57a2504ae9c2a9591ec7a9fdea2f5f  cpif-oriole.tar.gz
+-- 
+2.56.1
+

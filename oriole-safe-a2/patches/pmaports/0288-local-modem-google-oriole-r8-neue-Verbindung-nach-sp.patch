@@ -1,0 +1,68 @@
+From 606fea391edecc2f7879eccb02f67b1b022baf74 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH 288/293] =?UTF-8?q?local:=20modem-google-oriole=20r8:=20ne?=
+ =?UTF-8?q?ue=20Verbindung=20nach=20sp=C3=A4tem=20Trennen=20nicht=20abr?=
+ =?UTF-8?q?=C3=A4umen?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/modem-google-oriole/APKBUILD     |  2 +-
+ device/testing/modem-google-oriole/oriole-modem | 10 +++++++---
+ 2 files changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/device/testing/modem-google-oriole/APKBUILD b/device/testing/modem-google-oriole/APKBUILD
+index d8eb3b44e2..b6dd3e3a1b 100644
+--- a/device/testing/modem-google-oriole/APKBUILD
++++ b/device/testing/modem-google-oriole/APKBUILD
+@@ -67,7 +67,7 @@ package() {
+ sha512sums="
+ 124e2f5b73dc87d0b6e9d1476911217d8e6e1bb129b422c33bcfbf58277e8c1684ab242b07fdba8f605711a06fbf120c758057d38663cfb4e2166a44e5e12d98  android-modem-root.tar.gz
+ eea7716f6c442e6313eeaa8ecb99f3d8755b95895c4e1b10ca6c4734962e27bed85ecd2a8d7832f9196c21624bd21ea0d302adf770fb6ab159a82ce9273ac029  props.vorgabe
+-e64a4b055954a9f9683cf52a8dccbea6246529ce10920dd3764f4456908ab96b0731d5b10bedaf5022b0e3205e135f067b8d6aa50d11a79a00d4033ed8eb62fd  oriole-modem
++64554aa7c528b7f1671082dae7879326ae892f402cc989ef63f0c154998e83a6eef1a1a5b8b612af8a41349446f7c3b568f374781577a36cf0e75928495092c5  oriole-modem
+ 7e9ad5afcec43da61b90fd0524c084b90c9809280dbcc9e63045fdd66b01c965915201bd172665014c5b6c503e8c790a11426f29ddaa6c81ff3e9ddef2ce6ef9  oriole-callaudio
+ 914dbc6079065a1432d54adfdd1abae8f7659e09f76681acf149855d77b5a0b35a881539f3235e52803b98af7109ce2d1a804a2cee26bf89fcff8e63de0128a1  oriole-ohr
+ 9d22314062e4a8ca2c70cbfb767eea15eb764f9f6b4a19228f7fb809df7a4381ee690f898ceca6599c2af3ba53c3b9fb1a24d4d0ee4a163f5247dae22cfb8cdf  gespraech.py
+diff --git a/device/testing/modem-google-oriole/oriole-modem b/device/testing/modem-google-oriole/oriole-modem
+index 2593d60ae2..b13c21a2b5 100644
+--- a/device/testing/modem-google-oriole/oriole-modem
++++ b/device/testing/modem-google-oriole/oriole-modem
+@@ -815,7 +815,7 @@ class Dienst:
+         self.zaehler["Bearer"] += 1
+         p = "%s/Bearer/%d" % (WURZEL, self.zaehler["Bearer"] - 1)
+         self.bearer[p] = {"cid": cid, "apn": apn, "art": art, "nutzer": e.get("user", ""), "kennwort": e.get("password", ""),
+-                          "an": False, "baut": False}
++                          "an": False, "baut": False, "lauf": 0}
+         eig = {k: GLib.Variant("s", e[k]) for k in ("apn", "user", "password") if k in e}
+         eig["ip-type"] = GLib.Variant("u", e.get("ip-type", 4))
+         self.bus.neu(p, {"Bearer": {
+@@ -830,6 +830,7 @@ class Dienst:
+         if b["an"]:
+             return
+         b["baut"] = True
++        b["lauf"] += 1
+         self.zustand_rechnen()
+         try:
+             e, r = yield self.kanal.frage(0x600, ims.datenruf(
+@@ -883,9 +884,12 @@ class Dienst:
+     def trennen(self, p):
+         b = self.bearer.get(p)
+         if b and b["an"]:
++            lauf = b["lauf"]
+             yield self.kanal.frage(0x601, bytes([b["cid"], 0]), 30)
+-            self.getrennt(p)
+-            self.zustand_rechnen()
++            # Bleibt die Antwort aus, ist oft schon neu verbunden (0x0604 kam zuerst): diese Verbindung nicht abräumen
++            if b["lauf"] == lauf:
++                self.getrennt(p)
++                self.zustand_rechnen()
+ 
+     def verbindungen(self, b):
+         """0x0604: Liste der Datenverbindungen hat sich geändert (Anzahl, dann Einträge gleicher Länge)"""
+-- 
+2.56.1
+

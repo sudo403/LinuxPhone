@@ -1,0 +1,159 @@
+From 709f7b71f2fc5dc1d2e5b7e1591997fef53d09ea Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 12 Nov 2026 00:00:00 +0000
+Subject: [PATCH 158/262] =?UTF-8?q?local:=20Kernel=20r203=20(=3D=20r202=20?=
+ =?UTF-8?q?+=20Thermal:=20Einschaltschwelle=2070=20=C2=B0C,=20Ruheabfrage?=
+ =?UTF-8?q?=200,5=20s)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...-dts-gs101-thermal-einschaltschwelle.patch | 103 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 106 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0103-dts-gs101-thermal-einschaltschwelle.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0103-dts-gs101-thermal-einschaltschwelle.patch b/device/testing/linux-postmarketos-gs101/0103-dts-gs101-thermal-einschaltschwelle.patch
+new file mode 100644
+index 0000000000..b8ecdfdec4
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0103-dts-gs101-thermal-einschaltschwelle.patch
+@@ -0,0 +1,103 @@
++From 2231144d673b7fa1abc24fd8aedcc11da67052cb Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 12 Nov 2026 22:14:04 +0100
++Subject: [PATCH] =?UTF-8?q?arm64:=20dts:=20gs101:=20Thermal-Zonen=20mit=20?=
++ =?UTF-8?q?Einschaltschwelle=2070=20=C2=B0C,=20Ruheabfrage=200,5=20s=20(lo?=
++ =?UTF-8?q?kal)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Bis zur passiven Schwelle fragte Linux nur alle 2 s ab; beim Lastbeginn
++stieg BIG in dieser Zeit bis ~119 °C. Androids Trip bei 70 °C als passive
++Schwelle ohne Kühlgerät schaltet früh auf die schnelle Abfrage (50 ms).
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ arch/arm64/boot/dts/exynos/google/gs101.dtsi | 36 +++++++++++++++++---
++ 1 file changed, 32 insertions(+), 4 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++index c9d95d2b8..febfa672b 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++@@ -527,10 +527,17 @@ tmu: tmu {
++ 	thermal-zones {
++ 		big-thermal {
++ 			polling-delay-passive = <50>;
++-			polling-delay = <2000>;
+++			polling-delay = <500>;
++ 			thermal-sensors = <&tmu 0>;
++ 
++ 			trips {
+++				/* Androids Einschaltschwelle: ab hier Abfrage alle 50 ms */
+++				switch-on {
+++					temperature = <70000>;
+++					hysteresis = <2000>;
+++					type = "passive";
+++				};
+++
++ 				big_passive: passive {
++ 					temperature = <90000>;
++ 					hysteresis = <15000>;
++@@ -568,10 +575,17 @@ map1 {
++ 
++ 		mid-thermal {
++ 			polling-delay-passive = <50>;
++-			polling-delay = <2000>;
+++			polling-delay = <500>;
++ 			thermal-sensors = <&tmu 1>;
++ 
++ 			trips {
+++				/* Androids Einschaltschwelle: ab hier Abfrage alle 50 ms */
+++				switch-on {
+++					temperature = <70000>;
+++					hysteresis = <2000>;
+++					type = "passive";
+++				};
+++
++ 				mid_passive: passive {
++ 					temperature = <90000>;
++ 					hysteresis = <15000>;
++@@ -609,10 +623,17 @@ map1 {
++ 
++ 		little-thermal {
++ 			polling-delay-passive = <50>;
++-			polling-delay = <2000>;
+++			polling-delay = <500>;
++ 			thermal-sensors = <&tmu 2>;
++ 
++ 			trips {
+++				/* Androids Einschaltschwelle: ab hier Abfrage alle 50 ms */
+++				switch-on {
+++					temperature = <70000>;
+++					hysteresis = <2000>;
+++					type = "passive";
+++				};
+++
++ 				little_passive: passive {
++ 					temperature = <95000>;
++ 					hysteresis = <15000>;
++@@ -639,10 +660,17 @@ map0 {
++ 
++ 		g3d-thermal {
++ 			polling-delay-passive = <50>;
++-			polling-delay = <2000>;
+++			polling-delay = <500>;
++ 			thermal-sensors = <&tmu 3>;
++ 
++ 			trips {
+++				/* Androids Einschaltschwelle: ab hier Abfrage alle 50 ms */
+++				switch-on {
+++					temperature = <70000>;
+++					hysteresis = <2000>;
+++					type = "passive";
+++				};
+++
++ 				g3d_passive: passive {
++ 					temperature = <90000>;
++ 					hysteresis = <15000>;
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 744e1eeccb..b076aeeb78 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=202
++pkgrel=203
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -138,6 +138,7 @@ source="
+ 	0100-clk-gs101-shared1-div4-eltern.patch
+ 	0101-leds-lm3644-taschenlampe.patch
+ 	0102-thermal-gs101-acpm-tmu.patch
++	0103-dts-gs101-thermal-einschaltschwelle.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -288,6 +289,7 @@ a83fb00a072b1838aec322e6acdff7839ee5918a010f37e182ff290aab8cea009542af8da0c53f9c
+ 68b5177123bb595e1bbf7e67d9582266c7a95bf3fc800cc31c4f196bc5affe912ba899507740b0bcedffef78d9a60c8bc5a5dbbb7a4077849a4094ddb01c17d6  0100-clk-gs101-shared1-div4-eltern.patch
+ c730ab54d2d3dd1d40f3e51b2bf2388412f4054aa8b0756bfe1f5060892be54ca1543913d696de849f57b7758be7b5906506ec473bed2b55396e711778409b81  0101-leds-lm3644-taschenlampe.patch
+ 9794a34a1eb1df77395191828d23dc278e06439b04f9cf3fb0879d4d8543f7acb4310a092a0c8d2f89889a766bbce590ab9095fa2e5e0fa6f47836a15c3f7f7b  0102-thermal-gs101-acpm-tmu.patch
++2d29eecc46c8721902079d4892bb6bc37deab313102dec1e5afa844d6bbffe7d234b0f9d5b66877f383c4f999012614b924c04d6af90e3d2f190df30910f85b2  0103-dts-gs101-thermal-einschaltschwelle.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

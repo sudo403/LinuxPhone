@@ -1,0 +1,136 @@
+From 343007dde38b7aa00d3f4195eff0abfea9b00364 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 18 Oct 2026 00:00:00 +0000
+Subject: [PATCH 093/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20ex?=
+ =?UTF-8?q?ynos-pmu=20gs101=20=E2=80=93=20Diagnosez=C3=A4hler=20f=C3=BCr?=
+ =?UTF-8?q?=20CPD/SICD=20im=20s2idle=20(S.2.2),=20pkgrel=2078?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../0014-soc-exynos-pmu-s2idle.patch          | 28 +++++++++++++++----
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +--
+ 2 files changed, 24 insertions(+), 8 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0014-soc-exynos-pmu-s2idle.patch b/device/testing/linux-postmarketos-gs101/0014-soc-exynos-pmu-s2idle.patch
+index d51cd7131e..15f8bf582e 100644
+--- a/device/testing/linux-postmarketos-gs101/0014-soc-exynos-pmu-s2idle.patch
++++ b/device/testing/linux-postmarketos-gs101/0014-soc-exynos-pmu-s2idle.patch
+@@ -4,7 +4,7 @@ Subject: [PATCH] soc: samsung: exynos-pmu: CPU_INFORM/Weck-Freigabe auch im s2id
+ Lokal für das Pixel 6, nicht für upstream.
+ 
+ diff --git a/drivers/soc/samsung/exynos-pmu.c b/drivers/soc/samsung/exynos-pmu.c
+-index efccdd63e..936c49f83 100644
++index efccdd63e..ec8bd15b4 100644
+ --- a/drivers/soc/samsung/exynos-pmu.c
+ +++ b/drivers/soc/samsung/exynos-pmu.c
+ @@ -16,8 +16,10 @@
+@@ -30,7 +30,7 @@ index efccdd63e..936c49f83 100644
+  };
+  
+  void __iomem *pmu_base_addr;
+-@@ -227,6 +234,136 @@ EXPORT_SYMBOL_GPL(exynos_get_pmu_regmap_by_phandle);
++@@ -227,6 +234,147 @@ EXPORT_SYMBOL_GPL(exynos_get_pmu_regmap_by_phandle);
+  #define CPU_INFORM_CLEAR	0
+  #define CPU_INFORM_C2		1
+  
+@@ -64,6 +64,14 @@ index efccdd63e..936c49f83 100644
+ +static unsigned int gs101_cpd_zahl, gs101_sicd_zahl;
+ +module_param(gs101_cpd_zahl, uint, 0444);
+ +module_param(gs101_sicd_zahl, uint, 0444);
+++/* Diagnose (S.2.2): s2idle-Durchläufe, CPU_PM_ENTER im s2idle, je CPU gesehen (Bitmaske) */
+++static unsigned int gs101_s2idle_zahl, gs101_eintritt_zahl, gs101_eintritt_maske;
+++static unsigned int gs101_online_maske, gs101_max_idle;
+++module_param(gs101_s2idle_zahl, uint, 0444);
+++module_param(gs101_eintritt_zahl, uint, 0444);
+++module_param(gs101_eintritt_maske, uint, 0444);
+++module_param(gs101_online_maske, uint, 0444);
+++module_param(gs101_max_idle, uint, 0444);
+ +
+ +static int gs101_cluster(unsigned int cpu)
+ +{
+@@ -95,6 +103,9 @@ index efccdd63e..936c49f83 100644
+ +	bool cluster_ruhig = true;
+ +
+ +	__set_bit(cpu, &c->tief_idle);
+++	gs101_online_maske = online;
+++	if (hweight_long(c->tief_idle) > gs101_max_idle)
+++		gs101_max_idle = hweight_long(c->tief_idle);
+ +
+ +	/* CPD: alle Online-Kerne des Clusters ruhen, noch niemand hat gemeldet */
+ +	if (cl && c->tief_cpd[cl] < 0 &&
+@@ -167,7 +178,7 @@ index efccdd63e..936c49f83 100644
+  /*
+   * __gs101_cpu_pmu_ prefix functions are common code shared by CPU PM notifiers
+   * (CPUIdle) and CPU hotplug callbacks. Functions should be called with IRQs
+-@@ -268,6 +405,8 @@ static int gs101_cpu_pmu_online(void)
++@@ -268,6 +416,8 @@ static int gs101_cpu_pmu_online(void)
+  	}
+  
+  	cpu = smp_processor_id();
+@@ -176,16 +187,20 @@ index efccdd63e..936c49f83 100644
+  	__gs101_cpu_pmu_online(cpu);
+  	raw_spin_unlock(&pmu_context->cpupm_lock);
+  
+-@@ -339,6 +478,8 @@ static int gs101_cpu_pmu_offline(void)
++@@ -339,6 +489,12 @@ static int gs101_cpu_pmu_offline(void)
+  	}
+  
+  	__gs101_cpu_pmu_offline(cpu);
+++	if (pmu_context->in_s2idle) {
+++		gs101_eintritt_zahl++;
+++		gs101_eintritt_maske |= BIT(cpu);
+++	}
+ +	if (pmu_context->in_s2idle && gs101_tief)
+ +		gs101_tief_enter(cpu);
+  	raw_spin_unlock(&pmu_context->cpupm_lock);
+  
+  	return NOTIFY_OK;
+-@@ -553,6 +694,21 @@ static int exynos_pmu_probe(struct platform_device *pdev)
++@@ -553,6 +709,22 @@ static int exynos_pmu_probe(struct platform_device *pdev)
+  
+  static int exynos_cpupm_suspend_noirq(struct device *dev)
+  {
+@@ -200,6 +215,7 @@ index efccdd63e..936c49f83 100644
+ +		raw_spin_lock(&pmu_context->cpupm_lock);
+ +		gs101_tief_reset();
+ +		pmu_context->in_s2idle = true;
+++		gs101_s2idle_zahl++;
+ +		raw_spin_unlock(&pmu_context->cpupm_lock);
+ +		return 0;
+ +	}
+@@ -207,7 +223,7 @@ index efccdd63e..936c49f83 100644
+  	raw_spin_lock(&pmu_context->cpupm_lock);
+  	pmu_context->sys_insuspend = true;
+  	raw_spin_unlock(&pmu_context->cpupm_lock);
+-@@ -563,6 +719,8 @@ static int exynos_cpupm_resume_noirq(struct device *dev)
++@@ -563,6 +735,8 @@ static int exynos_cpupm_resume_noirq(struct device *dev)
+  {
+  	raw_spin_lock(&pmu_context->cpupm_lock);
+  	pmu_context->sys_insuspend = false;
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index e9827c3182..d02f0fe25d 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=77
++pkgrel=78
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -117,7 +117,7 @@ a8d696afcb204c8459371b861b88d560484996a9db1fd4536c68be18dcc984b93e28044e42eb5679
+ c07f22c68ea08793f175986eba7406b4235aca91f6665afbe8481d74acbbedd411cc7c05bf9fa5c5e6d90acb8e605632465822b10618b424f6944b07eb2e52d8  0011-pci-gs101.patch
+ 7df42935288b09fdee7f83569e568da89e1a1704df429a2501c6caa40e06908d25acffad92fcc89c1286727aac15b2657f61fc63392104bd0d350818c455605b  0012-bluetooth-bcm4389.patch
+ 7fa9c972ad06d3249839561603c3214560f8bc081f8bd8fc0943994dc5610b69e4b8f9f3338aee672167fbc7e6bc3ec41c3ef686d708be14803b31c34ceadd27  0013-gps-bcm47765.patch
+-ff66c51944f97d20d2aa65186af8d994529695cdd738d215e629723fcccf1f718f2cfd748ec6b7f771f5cf5d79bdd5397f55e4359cc85501714fd61cb49e7372  0014-soc-exynos-pmu-s2idle.patch
++d1d776052ca7dcda281cbc3e05e49e1d9967e86383228a0a71e7992a5f91b72013c0c2450364efae1a0d1a36a0d6e27cb7f3b0e3de0ebd359f1c04f7aec83a0c  0014-soc-exynos-pmu-s2idle.patch
+ 8f2663d45fb2675ee079303727b6c1e4b20ca593a966488626ba57bdf6f1c592f855c769f0c32413822a5d28bbe83d2a7e4afc09ac8e34b999a4ff623a12781e  0015-rtc-s5m-s2mpg10-udr.patch
+ c5f2ba6bf3eca0b2dac2eee3ebc72d186f19a3e7ee859131eb63f97e18d4bc67eb8fad408956b5d88d9a5210069c941d318aeeaf6ba17a5bdd04ac992018092b  0016-pinctrl-gs101-s2idle-filter.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+-- 
+2.56.1
+

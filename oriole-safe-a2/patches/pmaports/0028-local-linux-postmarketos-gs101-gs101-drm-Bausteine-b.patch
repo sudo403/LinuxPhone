@@ -1,0 +1,1264 @@
+From d1e1ebc9027906ffbca43e2fc117ce2f38f79318 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 13 Oct 2026 00:00:00 +0000
+Subject: [PATCH 028/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20gs?=
+ =?UTF-8?q?101-drm=20Bausteine=20(=C3=9Cbernahme),=20pkgrel=2013;=20device?=
+ =?UTF-8?q?-google-oriole:=20cma=3D128M,=20phoc=20DSI-1,=20pkgrel=207?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ device/testing/device-google-oriole/APKBUILD  |    6 +-
+ .../device-google-oriole/kernel-cmdline.conf  |    2 +
+ device/testing/device-google-oriole/phoc.ini  |    8 +-
+ .../0006-drm-gs101-display.patch              | 1052 +++++++++++++++++
+ .../0008-dts-gs101-display.patch              |   81 ++
+ .../testing/linux-postmarketos-gs101/APKBUILD |    8 +-
+ .../config-postmarketos-gs101.aarch64         |    1 +
+ 7 files changed, 1151 insertions(+), 7 deletions(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 753d8d159f..035b8c172c 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=6
++pkgrel=7
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -38,9 +38,9 @@ package() {
+ 
+ sha512sums="
+ 7f52c3a5d477d648dca32d4aad61e62fb625598f15a1fb254975ac5f15fe94a99783517952ddf416427e494c012e466c7033245f958656ee5e27b7117f5dc8d7  deviceinfo
+-8a1197c2ef11f492ef2609d97be8d1f7d96fcf5e0cd07ceef1e5b723f99fd1be1461d81eb710b2a8ad9c86769d92f777c3dffa02f29d0a855c8c4c4a2bb2b784  kernel-cmdline.conf
++423908972388b63a1033d9941404ea10347c8aa92a0ff26b0e5255de66e0751885196084b193cd50f843c28a630cbad1862686dc9831e703a9a979aaef4e6879  kernel-cmdline.conf
+ a5171dc7a4221a5a63c02820bac1e372c557cee72db9f777099f67eb272595fad6019f876cb47dd1bf455eeb3a45a74f215f2e8c44a6e1bf7cf3d7d9f49d98ad  modules-initfs
+-1af55ca370540704a918777215dfbd43b6ea2d01cded42a287a908e1b13e4b28ea6cbfdf6a28b2fc4eeb43fc61608649f4123c326b6cad56c899e1b196f9e9e6  phoc.ini
++cdfa963f52c21dc4defbce6186b1a5444a825b546226596450d25325e64d84586603b0ac800567cfef29559345eff08cf21679c35cd8acfcd23575de7ab5b9f8  phoc.ini
+ 72b86434432b8107594d88ccb24fa22a53233ef81d25983f267f506c646f27d2ae6c0f7f52110395d8775da1e890ef1dcc6d75642e9b9b0b713a785f3b36eb27  90_google-oriole.gschema.override
+ e2900aa61b399696e159758ba9aa7d2c483a9c7e282d2f4e4ad14324f75a8e2e8d1a29e4b2dfb9df9696dfdc096dcf6c6e83724db45238e0e09fc58646a53d17  90-google-oriole-kein-suspend.conf
+ "
+diff --git a/device/testing/device-google-oriole/kernel-cmdline.conf b/device/testing/device-google-oriole/kernel-cmdline.conf
+index 29f6e020f6..c33fad8988 100644
+--- a/device/testing/device-google-oriole/kernel-cmdline.conf
++++ b/device/testing/device-google-oriole/kernel-cmdline.conf
+@@ -1,2 +1,4 @@
+ # clk_ignore_unused und regulator_ignore_unused entfernt (2026-10-13):
+ # kosteten Akku, Display bleibt dank simple-framebuffer-Versorgungen an.
++# Bildpuffer der gs101-Anzeige kommen aus dem CMA-Bereich (Phase 5a)
++cma=128M
+diff --git a/device/testing/device-google-oriole/phoc.ini b/device/testing/device-google-oriole/phoc.ini
+index 8aa7edf03e..776930f148 100644
+--- a/device/testing/device-google-oriole/phoc.ini
++++ b/device/testing/device-google-oriole/phoc.ini
+@@ -1,4 +1,8 @@
+-# Pixel 6 (oriole): simpledrm meldet keine echte Panelgröße (285x635 mm),
+-# daher Skalierung fest setzen. Ersetzt /usr/share/phosh/phoc.ini vollständig.
++# Pixel 6 (oriole): Skalierung fest auf 2.5.
++# Unknown-1 = simpledrm (Rückfall, meldet keine echte Panelgröße),
++# DSI-1 = gs101-drm (Phase 5a). Ersetzt /usr/share/phosh/phoc.ini vollständig.
+ [output:Unknown-1]
+ scale = 2.5
++
++[output:DSI-1]
++scale = 2.5
+diff --git a/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch b/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
+new file mode 100644
+index 0000000000..f693592fd9
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
+@@ -0,0 +1,1052 @@
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Subject: [PATCH] drm/gs101: Anzeigetreiber DECON/DPP/DSIM (lokal)
++
++Lokal für das Pixel 6, nicht für upstream.
++
++diff --git a/drivers/gpu/drm/Kconfig b/drivers/gpu/drm/Kconfig
++index 323422861..3404c51c0 100644
++--- a/drivers/gpu/drm/Kconfig
+++++ b/drivers/gpu/drm/Kconfig
++@@ -323,6 +323,7 @@ source "drivers/gpu/drm/lima/Kconfig"
++ source "drivers/gpu/drm/logicvc/Kconfig"
++ source "drivers/gpu/drm/loongson/Kconfig"
++ source "drivers/gpu/drm/mcde/Kconfig"
+++source "drivers/gpu/drm/gs101/Kconfig"
++ source "drivers/gpu/drm/mediatek/Kconfig"
++ source "drivers/gpu/drm/meson/Kconfig"
++ source "drivers/gpu/drm/mgag200/Kconfig"
++diff --git a/drivers/gpu/drm/Makefile b/drivers/gpu/drm/Makefile
++index e635fcffd..efc3d159f 100644
++--- a/drivers/gpu/drm/Makefile
+++++ b/drivers/gpu/drm/Makefile
++@@ -228,6 +228,7 @@ obj-$(CONFIG_DRM_PANTHOR) += panthor/
++ obj-$(CONFIG_DRM_TYR) += tyr/
++ obj-$(CONFIG_DRM_ASPEED_GFX) += aspeed/
++ obj-$(CONFIG_DRM_MCDE) += mcde/
+++obj-$(CONFIG_DRM_GS101) += gs101/
++ obj-$(CONFIG_DRM_TIDSS) += tidss/
++ obj-y			+= xlnx/
++ obj-y			+= gud/
++diff --git a/drivers/gpu/drm/gs101/.kunitconfig b/drivers/gpu/drm/gs101/.kunitconfig
++new file mode 100644
++index 000000000..b67ab026a
++--- /dev/null
+++++ b/drivers/gpu/drm/gs101/.kunitconfig
++@@ -0,0 +1,7 @@
+++CONFIG_KUNIT=y
+++CONFIG_COMPILE_TEST=y
+++CONFIG_DRM=y
+++CONFIG_OF=y
+++CONFIG_COMMON_CLK=y
+++CONFIG_DRM_GS101=y
+++CONFIG_DRM_GS101_KUNIT_TEST=y
++diff --git a/drivers/gpu/drm/gs101/Kconfig b/drivers/gpu/drm/gs101/Kconfig
++new file mode 100644
++index 000000000..a6a3c38ce
++--- /dev/null
+++++ b/drivers/gpu/drm/gs101/Kconfig
++@@ -0,0 +1,22 @@
+++# SPDX-License-Identifier: GPL-2.0-only
+++# Lokal für das Pixel 6, nicht für upstream.
+++config DRM_GS101
+++	tristate "DRM-Anzeige für Google gs101 (Pixel 6)"
+++	depends on DRM && OF && COMMON_CLK
+++	depends on ARCH_EXYNOS || COMPILE_TEST
+++	select DRM_BRIDGE
+++	select DRM_BRIDGE_CONNECTOR
+++	select DRM_CLIENT_SELECTION
+++	select DRM_DISPLAY_HELPER
+++	select DRM_GEM_DMA_HELPER
+++	select DRM_KMS_HELPER
+++	select DRM_MIPI_DSI
+++	select DRM_PANEL_BRIDGE
+++	help
+++	  DECON0, DPP L0 und DSIM0 des gs101. Übernimmt die vom Bootloader
+++	  eingerichtete Anzeigekette (Phase 5a). Modulname: gs101-drm.
+++
+++config DRM_GS101_KUNIT_TEST
+++	bool "KUnit-Tests der gs101-Anzeigehelfer" if !KUNIT_ALL_TESTS
+++	depends on DRM_GS101=y && KUNIT=y
+++	default KUNIT_ALL_TESTS
++diff --git a/drivers/gpu/drm/gs101/Makefile b/drivers/gpu/drm/gs101/Makefile
++new file mode 100644
++index 000000000..224368894
++--- /dev/null
+++++ b/drivers/gpu/drm/gs101/Makefile
++@@ -0,0 +1,4 @@
+++# SPDX-License-Identifier: GPL-2.0-only
+++gs101-drm-y := gs101_drm_drv.o gs101_decon.o gs101_dpp.o gs101_dsim.o gs101_hw.o
+++gs101-drm-$(CONFIG_DRM_GS101_KUNIT_TEST) += gs101_hw_test.o
+++obj-$(CONFIG_DRM_GS101) += gs101-drm.o
++diff --git a/drivers/gpu/drm/gs101/gs101_decon.c b/drivers/gpu/drm/gs101/gs101_decon.c
++new file mode 100644
++index 000000000..0de32ab2c
++--- /dev/null
+++++ b/drivers/gpu/drm/gs101/gs101_decon.c
++@@ -0,0 +1,127 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * DECON0 – Display-Controller des gs101. Hier: Register abbilden, Takte
+++ * halten, Bootloader-Zustand prüfen. Die CRTC kommt in Aufgabe 5 dazu.
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++#include <linux/clk.h>
+++#include <linux/debugfs.h>
+++#include <linux/io.h>
+++#include <linux/module.h>
+++#include <linux/of.h>
+++#include <linux/platform_device.h>
+++#include <linux/seq_file.h>
+++#include <linux/sysfs.h>
+++
+++#include "gs101_drm.h"
+++#include "gs101_hw.h"
+++#include "gs101_regs.h"
+++
+++struct gs101_decon {
+++	struct device *dev;
+++	void __iomem *main;
+++	void __iomem *win;
+++	void __iomem *wincon;
+++	struct clk_bulk_data *clks;
+++};
+++
+++/* Bildzähler ohne root lesbar: steht er still, wird nichts übertragen */
+++static ssize_t frame_count_show(struct device *dev,
+++				struct device_attribute *attr, char *buf)
+++{
+++	struct gs101_decon *decon = dev_get_drvdata(dev);
+++
+++	return sysfs_emit(buf, "%u\n", readl(decon->main + DECON_FRAME_COUNT));
+++}
+++static DEVICE_ATTR_RO(frame_count);
+++
+++static struct attribute *gs101_decon_attrs[] = {
+++	&dev_attr_frame_count.attr,
+++	NULL
+++};
+++ATTRIBUTE_GROUPS(gs101_decon);
+++
+++static int gs101_decon_show(struct seq_file *s, void *data)
+++{
+++	struct gs101_decon *decon = dev_get_drvdata(s->private);
+++
+++	seq_printf(s, "FRAME_COUNT    %u\n", readl(decon->main + DECON_FRAME_COUNT));
+++	seq_printf(s, "GLOBAL_CON     0x%08x\n", readl(decon->main + DECON_GLOBAL_CON));
+++	seq_printf(s, "TRIG_CON       0x%08x\n", readl(decon->main + DECON_TRIG_CON));
+++	seq_printf(s, "SHD_REG_UP_REQ 0x%08x\n", readl(decon->main + DECON_SHD_REG_UP_REQ));
+++	seq_printf(s, "INT_EN         0x%08x\n", readl(decon->main + DECON_INT_EN));
+++	seq_printf(s, "INT_PEND       0x%08x\n", readl(decon->main + DECON_INT_PEND));
+++	seq_printf(s, "INT_PEND_EXTRA 0x%08x\n", readl(decon->main + DECON_INT_PEND_EXTRA));
+++	return 0;
+++}
+++
+++static int gs101_decon_probe(struct platform_device *pdev)
+++{
+++	struct device *dev = &pdev->dev;
+++	struct gs101_decon_boot boot;
+++	struct gs101_decon *decon;
+++	const char *why;
+++	int ret;
+++
+++	decon = devm_kzalloc(dev, sizeof(*decon), GFP_KERNEL);
+++	if (!decon)
+++		return -ENOMEM;
+++	decon->dev = dev;
+++	platform_set_drvdata(pdev, decon);
+++
+++	decon->main = devm_platform_ioremap_resource_byname(pdev, "main");
+++	if (IS_ERR(decon->main))
+++		return PTR_ERR(decon->main);
+++	decon->win = devm_platform_ioremap_resource_byname(pdev, "win");
+++	if (IS_ERR(decon->win))
+++		return PTR_ERR(decon->win);
+++	decon->wincon = devm_platform_ioremap_resource_byname(pdev, "wincon");
+++	if (IS_ERR(decon->wincon))
+++		return PTR_ERR(decon->wincon);
+++
+++	/*
+++	 * Die cmu_dpu-Takte laufen schon (Bootloader); einschalten erhöht nur
+++	 * den Referenzzähler, damit niemand sie abschaltet.
+++	 */
+++	ret = devm_clk_bulk_get_all_enabled(dev, &decon->clks);
+++	if (ret < 0)
+++		return dev_err_probe(dev, ret, "cmu_dpu-Takte fehlen\n");
+++
+++	boot.global_con = readl(decon->main + DECON_GLOBAL_CON);
+++	boot.data_path = readl(decon->main + DECON_DATA_PATH_CON_0);
+++	boot.wincon = readl(decon->wincon + DECON_WIN_OFFSET(GS101_BOOT_WIN) +
+++			    WINCON_CON_WIN);
+++	boot.win_end = readl(decon->win + DECON_WIN_OFFSET(GS101_BOOT_WIN) +
+++			     WIN_END_POSITION);
+++	ret = gs101_decon_check_boot(&boot, &why);
+++	if (ret)
+++		return dev_err_probe(dev, ret,
+++			"Bootzustand passt nicht: %s (GLOBAL_CON 0x%08x DATA_PATH 0x%08x WINCON 0x%08x WIN_END 0x%08x) - simpledrm bleibt\n",
+++			why, boot.global_con, boot.data_path, boot.wincon,
+++			boot.win_end);
+++
+++	dev_info(dev, "DECON0 Version 0x%08x übernommen (TRIG_CON 0x%08x, Bildzähler %u)\n",
+++		 readl(decon->main + DECON_VERSION),
+++		 readl(decon->main + DECON_TRIG_CON),
+++		 readl(decon->main + DECON_FRAME_COUNT));
+++	debugfs_create_devm_seqfile(dev, "decon", gs101_debugfs_root,
+++				    gs101_decon_show);
+++	return 0;
+++}
+++
+++static const struct of_device_id gs101_decon_of_match[] = {
+++	{ .compatible = "google,gs101-decon" },
+++	{ }
+++};
+++MODULE_DEVICE_TABLE(of, gs101_decon_of_match);
+++
+++struct platform_driver gs101_decon_driver = {
+++	.probe = gs101_decon_probe,
+++	.driver = {
+++		.name = "gs101-decon",
+++		.of_match_table = gs101_decon_of_match,
+++		.dev_groups = gs101_decon_groups,
+++		.suppress_bind_attrs = true,
+++	},
+++};
++diff --git a/drivers/gpu/drm/gs101/gs101_dpp.c b/drivers/gpu/drm/gs101/gs101_dpp.c
++new file mode 100644
++index 000000000..60b4614cf
++--- /dev/null
+++++ b/drivers/gpu/drm/gs101/gs101_dpp.c
++@@ -0,0 +1,112 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * DPP L0 (DPU_DMA + DPP) des gs101: holt das Bild aus dem Speicher. Hier:
+++ * Register abbilden, Takte halten, Bootloader-Zustand prüfen. Die Ebene
+++ * kommt in Aufgabe 5 dazu.
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++#include <linux/clk.h>
+++#include <linux/debugfs.h>
+++#include <linux/dma-mapping.h>
+++#include <linux/io.h>
+++#include <linux/module.h>
+++#include <linux/of.h>
+++#include <linux/platform_device.h>
+++#include <linux/seq_file.h>
+++
+++#include "gs101_drm.h"
+++#include "gs101_hw.h"
+++#include "gs101_regs.h"
+++
+++struct gs101_dpp {
+++	struct device *dev;
+++	void __iomem *dma;
+++	void __iomem *dpp;
+++	struct clk_bulk_data *clks;
+++};
+++
+++static int gs101_dpp_show(struct seq_file *s, void *data)
+++{
+++	struct gs101_dpp *dpp = dev_get_drvdata(s->private);
+++	static const struct {
+++		const char *name;
+++		u32 reg;
+++	} regs[] = {
+++		{ "RDMA_ENABLE     ", RDMA_ENABLE },
+++		{ "RDMA_IN_CTRL_0  ", RDMA_IN_CTRL_0 },
+++		{ "RDMA_SRC_SIZE   ", RDMA_SRC_SIZE },
+++		{ "RDMA_SRC_OFFSET ", RDMA_SRC_OFFSET },
+++		{ "RDMA_IMG_SIZE   ", RDMA_IMG_SIZE },
+++		{ "RDMA_BASEADDR_Y8", RDMA_BASEADDR_Y8 },
+++	};
+++	unsigned int i;
+++
+++	/* Spalte 2 = Schattenregister: das, was die Hardware gerade benutzt */
+++	for (i = 0; i < ARRAY_SIZE(regs); i++)
+++		seq_printf(s, "%s 0x%08x  Schatten 0x%08x\n", regs[i].name,
+++			   readl(dpp->dma + regs[i].reg),
+++			   readl(dpp->dma + DMA_SHD_OFFSET + regs[i].reg));
+++	return 0;
+++}
+++
+++static int gs101_dpp_probe(struct platform_device *pdev)
+++{
+++	struct device *dev = &pdev->dev;
+++	struct gs101_dpp *dpp;
+++	const char *why;
+++	u32 size, base;
+++	int ret;
+++
+++	dpp = devm_kzalloc(dev, sizeof(*dpp), GFP_KERNEL);
+++	if (!dpp)
+++		return -ENOMEM;
+++	dpp->dev = dev;
+++	platform_set_drvdata(pdev, dpp);
+++
+++	dpp->dma = devm_platform_ioremap_resource_byname(pdev, "dma");
+++	if (IS_ERR(dpp->dma))
+++		return PTR_ERR(dpp->dma);
+++	dpp->dpp = devm_platform_ioremap_resource_byname(pdev, "dpp");
+++	if (IS_ERR(dpp->dpp))
+++		return PTR_ERR(dpp->dpp);
+++
+++	/* RDMA_BASEADDR_Y8 hat 32 Bit, die SysMMU bleibt umgangen (Spec 4.1) */
+++	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
+++	if (ret)
+++		return dev_err_probe(dev, ret, "keine 32-Bit-DMA-Maske\n");
+++
+++	ret = devm_clk_bulk_get_all_enabled(dev, &dpp->clks);
+++	if (ret < 0)
+++		return dev_err_probe(dev, ret, "cmu_dpu-Takte fehlen\n");
+++
+++	size = readl(dpp->dma + RDMA_IMG_SIZE);
+++	base = readl(dpp->dma + RDMA_BASEADDR_Y8);
+++	ret = gs101_dpp_check_boot(size, base, &why);
+++	if (ret)
+++		return dev_err_probe(dev, ret,
+++			"Bootzustand passt nicht: %s (IMG_SIZE 0x%08x BASEADDR 0x%08x) - simpledrm bleibt\n",
+++			why, size, base);
+++
+++	dev_info(dev, "DPP L0 Version 0x%08x/0x%08x übernommen, Bild bei 0x%08x\n",
+++		 readl(dpp->dpp + DPP_COM_VERSION),
+++		 readl(dpp->dma + GLB_DPU_DMA_VERSION), base);
+++	debugfs_create_devm_seqfile(dev, "dpp", gs101_debugfs_root,
+++				    gs101_dpp_show);
+++	return 0;
+++}
+++
+++static const struct of_device_id gs101_dpp_of_match[] = {
+++	{ .compatible = "google,gs101-dpp" },
+++	{ }
+++};
+++MODULE_DEVICE_TABLE(of, gs101_dpp_of_match);
+++
+++struct platform_driver gs101_dpp_driver = {
+++	.probe = gs101_dpp_probe,
+++	.driver = {
+++		.name = "gs101-dpp",
+++		.of_match_table = gs101_dpp_of_match,
+++		.suppress_bind_attrs = true,
+++	},
+++};
++diff --git a/drivers/gpu/drm/gs101/gs101_drm.h b/drivers/gpu/drm/gs101/gs101_drm.h
++new file mode 100644
++index 000000000..3d69d5ea3
++--- /dev/null
+++++ b/drivers/gpu/drm/gs101/gs101_drm.h
++@@ -0,0 +1,21 @@
+++/* SPDX-License-Identifier: GPL-2.0-only */
+++/*
+++ * Gemeinsame Deklarationen des gs101-Anzeigetreibers.
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++#ifndef __GS101_DRM_H__
+++#define __GS101_DRM_H__
+++
+++#include <linux/platform_device.h>
+++
+++struct dentry;
+++
+++extern struct platform_driver gs101_decon_driver;
+++extern struct platform_driver gs101_dpp_driver;
+++extern struct platform_driver gs101_dsim_driver;
+++
+++/* debugfs-Verzeichnis „gs101-drm“, angelegt beim Laden des Moduls */
+++extern struct dentry *gs101_debugfs_root;
+++
+++#endif
++diff --git a/drivers/gpu/drm/gs101/gs101_drm_drv.c b/drivers/gpu/drm/gs101/gs101_drm_drv.c
++new file mode 100644
++index 000000000..53370dfe2
++--- /dev/null
+++++ b/drivers/gpu/drm/gs101/gs101_drm_drv.c
++@@ -0,0 +1,35 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * DRM-Treiber für die Anzeige des Google gs101 (Pixel 6), Phase 5a:
+++ * übernimmt die vom Bootloader eingerichtete Kette DECON0 → DSC → DSIM0
+++ * → Panel. Spec: Pixel6-Repo, docs/superpowers/specs/
+++ * 2026-10-13-pixel6-phase5a-display-treiber-design.md
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++#include <linux/debugfs.h>
+++#include <linux/module.h>
+++#include <linux/platform_device.h>
+++
+++#include "gs101_drm.h"
+++
+++struct dentry *gs101_debugfs_root;
+++
+++/* Reihenfolge = Bind-Reihenfolge: DPP (Ebene) vor DECON (CRTC) vor DSIM */
+++static struct platform_driver * const gs101_drivers[] = {
+++	&gs101_dpp_driver,
+++	&gs101_decon_driver,
+++	&gs101_dsim_driver,
+++};
+++
+++static int __init gs101_drm_init(void)
+++{
+++	gs101_debugfs_root = debugfs_create_dir("gs101-drm", NULL);
+++	return platform_register_drivers(gs101_drivers,
+++					 ARRAY_SIZE(gs101_drivers));
+++}
+++/* Kein module_exit: Entladen würde die Takte der laufenden Anzeige abgeben (Spec 4.5). */
+++module_init(gs101_drm_init);
+++
+++MODULE_DESCRIPTION("Google gs101: Anzeige (DECON/DPP/DSIM)");
+++MODULE_LICENSE("GPL");
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
++new file mode 100644
++index 000000000..adeac9ea2
++--- /dev/null
+++++ b/drivers/gpu/drm/gs101/gs101_dsim.c
++@@ -0,0 +1,95 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * DSIM0 – MIPI-DSI-Controller des gs101. Hier: Register abbilden und den
+++ * Bootloader-Zustand prüfen. CMU_DISP hat keinen Mainline-Treiber; die
+++ * Takte bleiben, wie der Bootloader sie gesetzt hat.
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++#include <linux/debugfs.h>
+++#include <linux/io.h>
+++#include <linux/module.h>
+++#include <linux/of.h>
+++#include <linux/platform_device.h>
+++#include <linux/seq_file.h>
+++
+++#include "gs101_drm.h"
+++#include "gs101_hw.h"
+++#include "gs101_regs.h"
+++
+++struct gs101_dsim {
+++	struct device *dev;
+++	void __iomem *regs;
+++};
+++
+++static int gs101_dsim_show(struct seq_file *s, void *data)
+++{
+++	struct gs101_dsim *dsim = dev_get_drvdata(s->private);
+++	static const struct {
+++		const char *name;
+++		u32 reg;
+++	} regs[] = {
+++		{ "VERSION     ", DSIM_VERSION },
+++		{ "LINK_STATUS0", DSIM_LINK_STATUS0 },
+++		{ "LINK_STATUS1", DSIM_LINK_STATUS1 },
+++		{ "LINK_STATUS2", DSIM_LINK_STATUS2 },
+++		{ "LINK_STATUS3", DSIM_LINK_STATUS3 },
+++		{ "MIPI_STATUS ", DSIM_MIPI_STATUS },
+++		{ "ESCMODE     ", DSIM_ESCMODE },
+++		{ "INTSRC      ", DSIM_INTSRC },
+++		{ "FIFOCTRL    ", DSIM_FIFOCTRL },
+++	};
+++	unsigned int i;
+++
+++	for (i = 0; i < ARRAY_SIZE(regs); i++)
+++		seq_printf(s, "%s 0x%08x\n", regs[i].name,
+++			   readl(dsim->regs + regs[i].reg));
+++	return 0;
+++}
+++
+++static int gs101_dsim_probe(struct platform_device *pdev)
+++{
+++	struct device *dev = &pdev->dev;
+++	struct gs101_dsim *dsim;
+++	const char *why;
+++	u32 status1;
+++	int ret;
+++
+++	dsim = devm_kzalloc(dev, sizeof(*dsim), GFP_KERNEL);
+++	if (!dsim)
+++		return -ENOMEM;
+++	dsim->dev = dev;
+++	platform_set_drvdata(pdev, dsim);
+++
+++	dsim->regs = devm_platform_ioremap_resource_byname(pdev, "dsi");
+++	if (IS_ERR(dsim->regs))
+++		return PTR_ERR(dsim->regs);
+++
+++	status1 = readl(dsim->regs + DSIM_LINK_STATUS1);
+++	ret = gs101_dsim_check_boot(status1, &why);
+++	if (ret)
+++		return dev_err_probe(dev, ret,
+++			"Bootzustand passt nicht: %s (LINK_STATUS1 0x%08x) - simpledrm bleibt\n",
+++			why, status1);
+++
+++	dev_info(dev, "DSIM0 Version 0x%08x übernommen (Command-Mode)\n",
+++		 readl(dsim->regs + DSIM_VERSION));
+++	debugfs_create_devm_seqfile(dev, "dsim", gs101_debugfs_root,
+++				    gs101_dsim_show);
+++	return 0;
+++}
+++
+++static const struct of_device_id gs101_dsim_of_match[] = {
+++	{ .compatible = "google,gs101-dsim" },
+++	{ }
+++};
+++MODULE_DEVICE_TABLE(of, gs101_dsim_of_match);
+++
+++struct platform_driver gs101_dsim_driver = {
+++	.probe = gs101_dsim_probe,
+++	.driver = {
+++		.name = "gs101-dsim",
+++		.of_match_table = gs101_dsim_of_match,
+++		.suppress_bind_attrs = true,
+++	},
+++};
++diff --git a/drivers/gpu/drm/gs101/gs101_hw.c b/drivers/gpu/drm/gs101/gs101_hw.c
++new file mode 100644
++index 000000000..f5cdcb3b2
++--- /dev/null
+++++ b/drivers/gpu/drm/gs101/gs101_hw.c
++@@ -0,0 +1,180 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * Hardware-unabhängige Helfer des gs101-Anzeigetreibers (siehe gs101_hw.h).
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++#include <linux/errno.h>
+++#include <linux/minmax.h>
+++#include <drm/drm_fourcc.h>
+++#include <video/mipi_display.h>
+++
+++#include "gs101_hw.h"
+++#include "gs101_regs.h"
+++
+++/* RDMA_SRC_SIZE/RDMA_IMG_SIZE: Höhe in Bit 31:16, Breite in Bit 15:0 */
+++u32 gs101_rdma_size(u32 width, u32 height)
+++{
+++	return ((height & 0xffff) << 16) | (width & 0xffff);
+++}
+++
+++/*
+++ * TRIG_CON wie Android decon_reg_set_trigger() im Hardware-Trigger-Modus:
+++ * entmaskiert = HW_TRIG_EN, maskiert = HW_TRIG_MASK_DECON. Übrige Bits
+++ * (Polarität, Slave-Masken) bleiben wie vom Bootloader gesetzt.
+++ */
+++u32 gs101_trig_con(u32 cur, bool unmask)
+++{
+++	cur &= ~(TRIG_CON_HW_TRIG_EN | TRIG_CON_HW_TRIG_MASK_DECON);
+++	return cur | (unmask ? TRIG_CON_HW_TRIG_EN : TRIG_CON_HW_TRIG_MASK_DECON);
+++}
+++
+++/* Shadow-Update für DECON (global + Kompression) und das Bootloader-Fenster */
+++u32 gs101_shd_up_req(void)
+++{
+++	return SHD_REG_UP_REQ_GLOBAL | SHD_REG_UP_REQ_CMP |
+++	       SHD_REG_UP_REQ_WIN(GS101_BOOT_WIN);
+++}
+++
+++/*
+++ * Formatcode für RDMA_IN_CTRL_0. Offen laut Spec 4.2: Der Bootloader nutzt 0
+++ * mit korrekten Farben für a8r8g8b8 (= DRM ARGB8888), die Android-Tabelle
+++ * nennt 3 bzw. 7. Vorgabe ist die Bootloader-Belegung; die Gegenprobe mit
+++ * Testbild passiert in Aufgabe 5 (debugfs dpp_format_override).
+++ */
+++int gs101_dpp_format(u32 fourcc)
+++{
+++	switch (fourcc) {
+++	case DRM_FORMAT_ARGB8888:
+++		return 0;
+++	case DRM_FORMAT_XRGB8888:
+++		return 4;
+++	default:
+++		return -EINVAL;
+++	}
+++}
+++
+++/*
+++ * Der DPP hat im genutzten Pfad kein Stride-Register: Die Pufferbreite samt
+++ * Polsterung (pitch / 4) steht in RDMA_SRC_SIZE, der sichtbare Bereich in
+++ * RDMA_IMG_SIZE. Verlangt wird ein Vollbild ab (0,0) ohne Skalierung.
+++ */
+++int gs101_dpp_check_layout(const struct gs101_layout *l)
+++{
+++	if (l->cpp != 4 || l->pitch % 4 || l->pitch < l->fb_width * 4)
+++		return -EINVAL;
+++	if (l->src_x || l->src_y || l->src_w != l->mode_w ||
+++	    l->src_h != l->mode_h)
+++		return -EINVAL;
+++	if (l->fb_width < l->mode_w || l->fb_height < l->mode_h)
+++		return -EINVAL;
+++	if (l->pitch / 4 > 0xffff || l->fb_height > 0xffff)
+++		return -EINVAL;
+++	return 0;
+++}
+++
+++int gs101_decon_check_boot(const struct gs101_decon_boot *b, const char **why)
+++{
+++	const u32 need = GLOBAL_CON_DECON_EN | GLOBAL_CON_DECON_EN_F |
+++			 GLOBAL_CON_OPERATION_MODE_CMD;
+++
+++	if ((b->global_con & need) != need) {
+++		*why = "DECON0 aus oder nicht im Command-Mode";
+++		return -ENODEV;
+++	}
+++	if (b->data_path != GS101_BOOT_DATA_PATH) {
+++		*why = "Datenpfad ist nicht DSC0+DSC1 -> DSIM0";
+++		return -ENODEV;
+++	}
+++	if (!(b->wincon & WIN_EN) || WIN_CHMAP_GET(b->wincon) != 0) {
+++		*why = "Fenster 5 nicht aktiv auf Kanal 0";
+++		return -ENODEV;
+++	}
+++	if (b->win_end != (((GS101_MODE_H - 1) << 16) | (GS101_MODE_W - 1))) {
+++		*why = "Fenster 5 nicht im Vollbild";
+++		return -ENODEV;
+++	}
+++	return 0;
+++}
+++
+++int gs101_dpp_check_boot(u32 img_size, u32 base, const char **why)
+++{
+++	if (img_size != gs101_rdma_size(GS101_MODE_W, GS101_MODE_H)) {
+++		*why = "Ebene L0 nicht 1080x2400";
+++		return -ENODEV;
+++	}
+++	if (!base) {
+++		*why = "Ebene L0 ohne Bildadresse";
+++		return -ENODEV;
+++	}
+++	return 0;
+++}
+++
+++int gs101_dsim_check_boot(u32 link_status1, const char **why)
+++{
+++	if (!(link_status1 & LINK_STATUS1_CMD_MODE)) {
+++		*why = "DSIM0 nicht im Command-Mode";
+++		return -ENODEV;
+++	}
+++	return 0;
+++}
+++
+++/* DSIM_PKTHDR: Datentyp | Daten0 << 8 | Daten1 << 16 | BTA; ECC rechnet der DSIM */
+++u32 gs101_dsi_hdr_word(const u8 *hdr, bool bta)
+++{
+++	return hdr[0] | (hdr[1] << 8) | (hdr[2] << 16) | (bta ? PKTHDR_BTA : 0);
+++}
+++
+++/* Bis zu 4 Nutzdaten-Bytes ab @off, little endian, wie sie DSIM_PAYLOAD erwartet */
+++u32 gs101_dsi_payload_word(const u8 *buf, size_t len, size_t off)
+++{
+++	u32 v = 0;
+++	size_t i;
+++
+++	for (i = 0; i < 4 && off + i < len; i++)
+++		v |= (u32)buf[off + i] << (8 * i);
+++	return v;
+++}
+++
+++/*
+++ * Wertet das erste Wort aus DSIM_RXFIFO aus (wie Android dsim_read_data()).
+++ * Kurze Antworten landen direkt in @buf (Rückgabe: Anzahl Bytes). Bei langen
+++ * liefert @long_len die Nutzdatenlänge, begrenzt auf @rx_len; der Aufrufer
+++ * holt sie wortweise mit gs101_dsi_rx_unpack() (Rückgabe 0).
+++ */
+++int gs101_dsi_rx_header(u32 word, u8 *buf, size_t rx_len, size_t *long_len)
+++{
+++	size_t n;
+++
+++	*long_len = 0;
+++	switch (word & 0xff) {
+++	case MIPI_DSI_RX_ACKNOWLEDGE_AND_ERROR_REPORT:
+++		return -EIO;
+++	case MIPI_DSI_RX_END_OF_TRANSMISSION:
+++		return 0;
+++	case MIPI_DSI_RX_DCS_SHORT_READ_RESPONSE_2BYTE:
+++	case MIPI_DSI_RX_GENERIC_SHORT_READ_RESPONSE_2BYTE:
+++		n = min_t(size_t, rx_len, 2);
+++		break;
+++	case MIPI_DSI_RX_DCS_SHORT_READ_RESPONSE_1BYTE:
+++	case MIPI_DSI_RX_GENERIC_SHORT_READ_RESPONSE_1BYTE:
+++		n = min_t(size_t, rx_len, 1);
+++		break;
+++	case MIPI_DSI_RX_DCS_LONG_READ_RESPONSE:
+++	case MIPI_DSI_RX_GENERIC_LONG_READ_RESPONSE:
+++		*long_len = min_t(size_t, rx_len, (word >> 8) & 0xffff);
+++		return 0;
+++	default:
+++		return -EPROTO;
+++	}
+++	gs101_dsi_rx_unpack(word >> 8, buf, n);
+++	return n;
+++}
+++
+++void gs101_dsi_rx_unpack(u32 word, u8 *buf, size_t n)
+++{
+++	size_t i;
+++
+++	for (i = 0; i < n && i < 4; i++)
+++		buf[i] = (word >> (8 * i)) & 0xff;
+++}
++diff --git a/drivers/gpu/drm/gs101/gs101_hw.h b/drivers/gpu/drm/gs101/gs101_hw.h
++new file mode 100644
++index 000000000..5773a7241
++--- /dev/null
+++++ b/drivers/gpu/drm/gs101/gs101_hw.h
++@@ -0,0 +1,51 @@
+++/* SPDX-License-Identifier: GPL-2.0-only */
+++/*
+++ * Hardware-unabhängige Helfer des gs101-Anzeigetreibers: Registerwerte
+++ * berechnen und den Bootloader-Zustand prüfen. Getrennt vom Rest, damit
+++ * KUnit sie ohne Gerät testen kann (gs101_hw_test.c).
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++#ifndef __GS101_HW_H__
+++#define __GS101_HW_H__
+++
+++#include <linux/types.h>
+++
+++/* Feste Anzeige in 5a: Panel S6E3FC3 mit 1080×2400 */
+++#define GS101_MODE_W	1080
+++#define GS101_MODE_H	2400
+++
+++struct gs101_decon_boot {
+++	u32 global_con;		/* DECON_GLOBAL_CON */
+++	u32 data_path;		/* DECON_DATA_PATH_CON_0 */
+++	u32 wincon;		/* WINCON_CON_WIN des Bootloader-Fensters */
+++	u32 win_end;		/* WIN_END_POSITION des Bootloader-Fensters */
+++};
+++
+++struct gs101_layout {
+++	u32 fb_width;
+++	u32 fb_height;
+++	u32 pitch;		/* Bytes je Zeile */
+++	u32 cpp;		/* Bytes je Pixel */
+++	u32 src_x;		/* ganze Pixel */
+++	u32 src_y;
+++	u32 src_w;
+++	u32 src_h;
+++	u32 mode_w;
+++	u32 mode_h;
+++};
+++
+++u32 gs101_rdma_size(u32 width, u32 height);
+++u32 gs101_trig_con(u32 cur, bool unmask);
+++u32 gs101_shd_up_req(void);
+++int gs101_dpp_format(u32 fourcc);
+++int gs101_dpp_check_layout(const struct gs101_layout *l);
+++int gs101_decon_check_boot(const struct gs101_decon_boot *b, const char **why);
+++int gs101_dpp_check_boot(u32 img_size, u32 base, const char **why);
+++int gs101_dsim_check_boot(u32 link_status1, const char **why);
+++u32 gs101_dsi_hdr_word(const u8 *hdr, bool bta);
+++u32 gs101_dsi_payload_word(const u8 *buf, size_t len, size_t off);
+++int gs101_dsi_rx_header(u32 word, u8 *buf, size_t rx_len, size_t *long_len);
+++void gs101_dsi_rx_unpack(u32 word, u8 *buf, size_t n);
+++
+++#endif
++diff --git a/drivers/gpu/drm/gs101/gs101_hw_test.c b/drivers/gpu/drm/gs101/gs101_hw_test.c
++new file mode 100644
++index 000000000..6151593a2
++--- /dev/null
+++++ b/drivers/gpu/drm/gs101/gs101_hw_test.c
++@@ -0,0 +1,209 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * KUnit-Tests der hardware-unabhängigen Helfer (gs101_hw.c).
+++ * Erwartungswerte aus den Register-Dumps (Pixel6-Repo,
+++ * docs/phase5/2026-10-13-regdump-*.txt) und der MIPI-DSI-Paketdefinition.
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++#include <kunit/test.h>
+++#include <linux/errno.h>
+++#include <drm/drm_fourcc.h>
+++
+++#include "gs101_hw.h"
+++
+++static void gs101_test_rdma_size(struct kunit *test)
+++{
+++	KUNIT_EXPECT_EQ(test, gs101_rdma_size(1080, 2400), 0x09600438U);
+++	/* auf 64 Byte gepolsterte Zeile: 4352 / 4 = 1088 Pixel */
+++	KUNIT_EXPECT_EQ(test, gs101_rdma_size(1088, 2400), 0x09600440U);
+++}
+++
+++static void gs101_test_trig_con(struct kunit *test)
+++{
+++	/* 0x3061 = Hook 00-enable-fb.sh (Dauerübertragung), 0x3070 = maskiert */
+++	KUNIT_EXPECT_EQ(test, gs101_trig_con(0x3061, false), 0x3070U);
+++	KUNIT_EXPECT_EQ(test, gs101_trig_con(0x3070, true), 0x3061U);
+++	KUNIT_EXPECT_EQ(test, gs101_trig_con(0x3061, true), 0x3061U);
+++	KUNIT_EXPECT_EQ(test, gs101_trig_con(0x3070, false), 0x3070U);
+++}
+++
+++static void gs101_test_shd_up_req(struct kunit *test)
+++{
+++	/* GLOBAL | CMP | Fenster 5 */
+++	KUNIT_EXPECT_EQ(test, gs101_shd_up_req(), 0x80100020U);
+++}
+++
+++static void gs101_test_dpp_format(struct kunit *test)
+++{
+++	/* Vorgabe = Bootloader-Belegung; Gegenprobe am Gerät in Aufgabe 5 */
+++	KUNIT_EXPECT_EQ(test, gs101_dpp_format(DRM_FORMAT_ARGB8888), 0);
+++	KUNIT_EXPECT_EQ(test, gs101_dpp_format(DRM_FORMAT_XRGB8888), 4);
+++	KUNIT_EXPECT_EQ(test, gs101_dpp_format(DRM_FORMAT_RGB565), -EINVAL);
+++}
+++
+++static const struct gs101_layout gs101_full = {
+++	.fb_width = 1080, .fb_height = 2400, .pitch = 4320, .cpp = 4,
+++	.src_w = 1080, .src_h = 2400, .mode_w = 1080, .mode_h = 2400,
+++};
+++
+++static void gs101_test_layout(struct kunit *test)
+++{
+++	struct gs101_layout l = gs101_full;
+++
+++	KUNIT_EXPECT_EQ(test, gs101_dpp_check_layout(&l), 0);
+++
+++	l.pitch = 4352;		/* Polsterung durch panfrost */
+++	KUNIT_EXPECT_EQ(test, gs101_dpp_check_layout(&l), 0);
+++
+++	l = gs101_full;
+++	l.pitch = 4322;		/* kein Vielfaches von 4 */
+++	KUNIT_EXPECT_EQ(test, gs101_dpp_check_layout(&l), -EINVAL);
+++
+++	l = gs101_full;
+++	l.pitch = 4316;		/* kürzer als eine Zeile */
+++	KUNIT_EXPECT_EQ(test, gs101_dpp_check_layout(&l), -EINVAL);
+++
+++	l = gs101_full;
+++	l.cpp = 2;
+++	KUNIT_EXPECT_EQ(test, gs101_dpp_check_layout(&l), -EINVAL);
+++
+++	l = gs101_full;
+++	l.src_x = 8;
+++	KUNIT_EXPECT_EQ(test, gs101_dpp_check_layout(&l), -EINVAL);
+++
+++	l = gs101_full;
+++	l.src_w = 540;
+++	KUNIT_EXPECT_EQ(test, gs101_dpp_check_layout(&l), -EINVAL);
+++
+++	l = gs101_full;
+++	l.fb_height = 1200;
+++	KUNIT_EXPECT_EQ(test, gs101_dpp_check_layout(&l), -EINVAL);
+++}
+++
+++/* Bootloader-Werte aus regdump-1 */
+++static const struct gs101_decon_boot gs101_boot = {
+++	.global_con = 0x113, .data_path = 0xB1,
+++	.wincon = 0x1, .win_end = 0x095F0437,
+++};
+++
+++static void gs101_test_decon_boot(struct kunit *test)
+++{
+++	struct gs101_decon_boot b = gs101_boot;
+++	const char *why = NULL;
+++
+++	KUNIT_EXPECT_EQ(test, gs101_decon_check_boot(&b, &why), 0);
+++
+++	b.global_con = 0x013;	/* Video-Mode */
+++	KUNIT_EXPECT_EQ(test, gs101_decon_check_boot(&b, &why), -ENODEV);
+++	KUNIT_EXPECT_NOT_NULL(test, why);
+++
+++	b = gs101_boot;
+++	b.global_con = 0x110;	/* DECON aus */
+++	KUNIT_EXPECT_EQ(test, gs101_decon_check_boot(&b, &why), -ENODEV);
+++
+++	b = gs101_boot;
+++	b.data_path = 0xA1;
+++	KUNIT_EXPECT_EQ(test, gs101_decon_check_boot(&b, &why), -ENODEV);
+++
+++	b = gs101_boot;
+++	b.wincon = 0x11;	/* Kanal 1 */
+++	KUNIT_EXPECT_EQ(test, gs101_decon_check_boot(&b, &why), -ENODEV);
+++
+++	b = gs101_boot;
+++	b.wincon = 0x0;		/* Fenster aus */
+++	KUNIT_EXPECT_EQ(test, gs101_decon_check_boot(&b, &why), -ENODEV);
+++
+++	b = gs101_boot;
+++	b.win_end = 0x04AF0437;	/* halbe Höhe */
+++	KUNIT_EXPECT_EQ(test, gs101_decon_check_boot(&b, &why), -ENODEV);
+++}
+++
+++static void gs101_test_dpp_boot(struct kunit *test)
+++{
+++	const char *why = NULL;
+++
+++	KUNIT_EXPECT_EQ(test, gs101_dpp_check_boot(0x09600438, 0xFAC00000, &why), 0);
+++	KUNIT_EXPECT_EQ(test, gs101_dpp_check_boot(0x09600438, 0, &why), -ENODEV);
+++	KUNIT_EXPECT_EQ(test, gs101_dpp_check_boot(0x04B00438, 0xFAC00000, &why), -ENODEV);
+++}
+++
+++static void gs101_test_dsim_boot(struct kunit *test)
+++{
+++	const char *why = NULL;
+++
+++	KUNIT_EXPECT_EQ(test, gs101_dsim_check_boot(0x06000351, &why), 0);
+++	KUNIT_EXPECT_EQ(test, gs101_dsim_check_boot(0x02000351, &why), -ENODEV);
+++}
+++
+++static void gs101_test_dsi_hdr(struct kunit *test)
+++{
+++	/* DCS-Long-Write mit 3 Byte (0x51 + 2 Byte Helligkeit) */
+++	static const u8 wr[4] = { 0x39, 0x03, 0x00, 0x00 };
+++	/* DCS-Read 0x0A (Power-Mode), mit Bus-Turnaround */
+++	static const u8 rd[4] = { 0x06, 0x0a, 0x00, 0x00 };
+++
+++	KUNIT_EXPECT_EQ(test, gs101_dsi_hdr_word(wr, false), 0x00000339U);
+++	KUNIT_EXPECT_EQ(test, gs101_dsi_hdr_word(rd, true), 0x01000a06U);
+++}
+++
+++static void gs101_test_dsi_payload(struct kunit *test)
+++{
+++	static const u8 p[] = { 0x51, 0x03, 0xff, 0xaa, 0xbb };
+++
+++	KUNIT_EXPECT_EQ(test, gs101_dsi_payload_word(p, 5, 0), 0xAAFF0351U);
+++	KUNIT_EXPECT_EQ(test, gs101_dsi_payload_word(p, 5, 4), 0x000000BBU);
+++	KUNIT_EXPECT_EQ(test, gs101_dsi_payload_word(p, 3, 0), 0x00FF0351U);
+++}
+++
+++static void gs101_test_dsi_rx(struct kunit *test)
+++{
+++	u8 buf[4] = { };
+++	size_t ll = 99;
+++
+++	/* DCS-Short-Read, 1 Byte (Power-Mode 0x9C) */
+++	KUNIT_EXPECT_EQ(test, gs101_dsi_rx_header(0x00009C21, buf, 1, &ll), 1);
+++	KUNIT_EXPECT_EQ(test, buf[0], 0x9C);
+++	KUNIT_EXPECT_EQ(test, ll, 0);
+++
+++	/* DCS-Short-Read, 2 Byte */
+++	KUNIT_EXPECT_EQ(test, gs101_dsi_rx_header(0x00347A22, buf, 2, &ll), 2);
+++	KUNIT_EXPECT_EQ(test, buf[0], 0x7A);
+++	KUNIT_EXPECT_EQ(test, buf[1], 0x34);
+++
+++	/* DCS-Long-Read, Wortzahl 3 bzw. 16 (auf rx_len begrenzt) */
+++	KUNIT_EXPECT_EQ(test, gs101_dsi_rx_header(0x0000031C, buf, 3, &ll), 0);
+++	KUNIT_EXPECT_EQ(test, ll, 3);
+++	KUNIT_EXPECT_EQ(test, gs101_dsi_rx_header(0x0000101C, buf, 3, &ll), 0);
+++	KUNIT_EXPECT_EQ(test, ll, 3);
+++
+++	/* Acknowledge-and-Error-Report bzw. unbekannter Typ */
+++	KUNIT_EXPECT_EQ(test, gs101_dsi_rx_header(0x00000002, buf, 1, &ll), -EIO);
+++	KUNIT_EXPECT_EQ(test, gs101_dsi_rx_header(0x0000002F, buf, 1, &ll), -EPROTO);
+++
+++	gs101_dsi_rx_unpack(0x00C3B2A1, buf, 3);
+++	KUNIT_EXPECT_EQ(test, buf[0], 0xA1);
+++	KUNIT_EXPECT_EQ(test, buf[1], 0xB2);
+++	KUNIT_EXPECT_EQ(test, buf[2], 0xC3);
+++}
+++
+++static struct kunit_case gs101_hw_cases[] = {
+++	KUNIT_CASE(gs101_test_rdma_size),
+++	KUNIT_CASE(gs101_test_trig_con),
+++	KUNIT_CASE(gs101_test_shd_up_req),
+++	KUNIT_CASE(gs101_test_dpp_format),
+++	KUNIT_CASE(gs101_test_layout),
+++	KUNIT_CASE(gs101_test_decon_boot),
+++	KUNIT_CASE(gs101_test_dpp_boot),
+++	KUNIT_CASE(gs101_test_dsim_boot),
+++	KUNIT_CASE(gs101_test_dsi_hdr),
+++	KUNIT_CASE(gs101_test_dsi_payload),
+++	KUNIT_CASE(gs101_test_dsi_rx),
+++	{ }
+++};
+++
+++static struct kunit_suite gs101_hw_suite = {
+++	.name = "gs101-drm-hw",
+++	.test_cases = gs101_hw_cases,
+++};
+++kunit_test_suite(gs101_hw_suite);
++diff --git a/drivers/gpu/drm/gs101/gs101_regs.h b/drivers/gpu/drm/gs101/gs101_regs.h
++new file mode 100644
++index 000000000..50111cd79
++--- /dev/null
+++++ b/drivers/gpu/drm/gs101/gs101_regs.h
++@@ -0,0 +1,88 @@
+++/* SPDX-License-Identifier: GPL-2.0-only */
+++/*
+++ * Register der gs101-Anzeigekette – nur die benutzten.
+++ * Quelle: Android kernel/google-modules/display, samsung/cal_9845/regs-*.h.
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++#ifndef __GS101_REGS_H__
+++#define __GS101_REGS_H__
+++
+++#include <linux/bits.h>
+++
+++/* DECON0 „main“ (0x1C300000) */
+++#define DECON_VERSION			0x0000
+++#define DECON_FRAME_COUNT		0x0004
+++#define DECON_GLOBAL_CON		0x0020
+++#define  GLOBAL_CON_OPERATION_MODE_CMD	BIT(8)
+++#define  GLOBAL_CON_DECON_EN		BIT(1)
+++#define  GLOBAL_CON_DECON_EN_F		BIT(0)
+++#define DECON_TRIG_CON			0x0030
+++#define  TRIG_CON_HW_TRIG_MASK_DECON	BIT(4)
+++#define  TRIG_CON_HW_TRIG_EN		BIT(0)
+++#define DECON_SHD_REG_UP_REQ		0x0050
+++#define  SHD_REG_UP_REQ_GLOBAL		BIT(31)
+++#define  SHD_REG_UP_REQ_CMP		BIT(20)
+++#define  SHD_REG_UP_REQ_WIN(w)		BIT(w)
+++#define DECON_INT_EN			0x0060
+++#define  INT_EN_FRAME_DONE		BIT(13)
+++#define  INT_EN_FRAME_START		BIT(12)
+++#define  INT_EN_MASTER			BIT(0)
+++#define DECON_INT_PEND			0x0070
+++#define  INT_PEND_FRAME_DONE		BIT(13)
+++#define  INT_PEND_FRAME_START		BIT(12)
+++#define DECON_INT_PEND_EXTRA		0x0074
+++#define DECON_DATA_PATH_CON_0		0x0200
+++
+++/* DECON „win“ (0x1C310000) und „wincon“ (0x1C330000), je Fenster 0x1000 */
+++#define DECON_WIN_OFFSET(w)		(0x1000 * (w))
+++#define WIN_END_POSITION		0x0010
+++#define WINCON_CON_WIN			0x0000
+++#define  WIN_CHMAP_GET(v)		(((v) >> 4) & 0x7)
+++#define  WIN_EN				BIT(0)
+++
+++/* Vom Bootloader benutztes Fenster und dessen Datenpfad DSC0+DSC1 → DSIM0 */
+++#define GS101_BOOT_WIN			5
+++#define GS101_BOOT_DATA_PATH		0xB1
+++
+++/* DPU_DMA, Ebene L0 (0x1C0B0000) */
+++#define RDMA_ENABLE			0x0000
+++#define RDMA_IN_CTRL_0			0x0008
+++#define  IDMA_IMG_FORMAT_MASK		GENMASK(13, 8)
+++#define  IDMA_IMG_FORMAT(v)		((v) << 8)
+++#define RDMA_SRC_SIZE			0x0010
+++#define RDMA_SRC_OFFSET			0x0014
+++#define RDMA_IMG_SIZE			0x0018
+++#define RDMA_BASEADDR_Y8		0x0040
+++#define DMA_SHD_OFFSET			0x0400
+++#define GLB_DPU_DMA_VERSION		0x0F00
+++
+++/* DPP, Ebene L0 (0x1C0D0000) */
+++#define DPP_COM_VERSION			0x0000
+++
+++/* DSIM0 (0x1C2C0000) – RXFIFO (0x60) nie „zum Anschauen“ lesen: Lesen entnimmt */
+++#define DSIM_VERSION			0x0000
+++#define DSIM_LINK_STATUS0		0x0008
+++#define DSIM_LINK_STATUS1		0x000C
+++#define  LINK_STATUS1_CMD_MODE		BIT(26)
+++#define DSIM_LINK_STATUS2		0x0010
+++#define DSIM_LINK_STATUS3		0x0014
+++#define DSIM_MIPI_STATUS		0x0018
+++#define DSIM_ESCMODE			0x002C
+++#define  ESCMODE_CMD_LPDT		BIT(7)
+++#define DSIM_INTSRC			0x0050
+++#define  INTSRC_SFR_PL_FIFO_EMPTY	BIT(29)
+++#define  INTSRC_SFR_PH_FIFO_EMPTY	BIT(28)
+++#define  INTSRC_RX_DATA_DONE		BIT(18)
+++#define DSIM_PKTHDR			0x0058
+++#define  PKTHDR_BTA			BIT(24)
+++#define DSIM_PAYLOAD			0x005C
+++#define DSIM_RXFIFO			0x0060
+++#define DSIM_FIFOCTRL			0x0068
+++#define  FIFOCTRL_EMPTY_RX		BIT(12)
+++#define  FIFOCTRL_FULL_PH_SFR		BIT(11)
+++#define  FIFOCTRL_EMPTY_PH_SFR		BIT(10)
+++#define  FIFOCTRL_FULL_PL_SFR		BIT(9)
+++#define  FIFOCTRL_EMPTY_PL_SFR		BIT(8)
+++
+++#endif
+diff --git a/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch b/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
+new file mode 100644
+index 0000000000..217bd1703b
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
+@@ -0,0 +1,81 @@
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Subject: [PATCH] arm64: dts: gs101: Anzeigekette und Panel (lokal)
++
++Lokal für das Pixel 6, nicht für upstream.
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
++index 6df720304..1df8e93fa 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
++@@ -73,3 +73,15 @@ &spitouch {
++ 	fts,x-max = <1080>;
++ 	fts,y-max = <2400>;
++ };
+++
+++&decon0 {
+++	status = "okay";
+++};
+++
+++&dpp0 {
+++	status = "okay";
+++};
+++
+++&dsim0 {
+++	status = "okay";
+++};
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++index 1ea03e2a6..fa64cb549 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++@@ -1907,6 +1907,51 @@ sysreg_dpu: syscon@1c020000 {
++ 			clocks = <&cmu_dpu CLK_GOUT_DPU_SYSREG_DPU_PCLK>;
++ 		};
++ 
+++		dpp0: dpp@1c0b0000 {
+++			compatible = "google,gs101-dpp";
+++			reg = <0x1c0b0000 0x1000>, <0x1c0d0000 0x1000>;
+++			reg-names = "dma", "dpp";
+++			interrupts = <GIC_SPI 354 IRQ_TYPE_LEVEL_HIGH 0>,
+++				     <GIC_SPI 361 IRQ_TYPE_LEVEL_HIGH 0>;
+++			interrupt-names = "dma", "dpp";
+++			clocks = <&cmu_dpu CLK_GOUT_DPU_PCLK>,
+++				 <&cmu_dpu CLK_GOUT_DPU_CLK_DPU_BUSP_CLK>,
+++				 <&cmu_dpu CLK_GOUT_DPU_CLK_DPU_BUSD_CLK>,
+++				 <&cmu_dpu CLK_GOUT_DPU_DPUF_ACLK_DMA>,
+++				 <&cmu_dpu CLK_GOUT_DPU_DPUF_ACLK_DPP>;
+++			clock-names = "pclk", "busp", "busd", "aclk_dma", "aclk_dpp";
+++			status = "disabled";
+++		};
+++
+++		dsim0: dsi@1c2c0000 {
+++			compatible = "google,gs101-dsim";
+++			reg = <0x1c2c0000 0x300>, <0x1c2e0100 0x700>,
+++			      <0x1c2e0000 0x100>;
+++			reg-names = "dsi", "dphy", "dphy-bias";
+++			interrupts = <GIC_SPI 345 IRQ_TYPE_LEVEL_HIGH 0>;
+++			#address-cells = <1>;
+++			#size-cells = <0>;
+++			status = "disabled";
+++		};
+++
+++		decon0: display-controller@1c300000 {
+++			compatible = "google,gs101-decon";
+++			reg = <0x1c300000 0x6000>, <0x1c310000 0x6000>,
+++			      <0x1c320000 0x10000>, <0x1c330000 0x6000>;
+++			reg-names = "main", "win", "sub", "wincon";
+++			interrupts = <GIC_SPI 338 IRQ_TYPE_LEVEL_HIGH 0>,
+++				     <GIC_SPI 337 IRQ_TYPE_LEVEL_HIGH 0>,
+++				     <GIC_SPI 336 IRQ_TYPE_LEVEL_HIGH 0>;
+++			interrupt-names = "frame_start", "frame_done", "extra";
+++			clocks = <&cmu_dpu CLK_GOUT_DPU_PCLK>,
+++				 <&cmu_dpu CLK_GOUT_DPU_CLK_DPU_BUSP_CLK>,
+++				 <&cmu_dpu CLK_GOUT_DPU_CLK_DPU_BUSD_CLK>,
+++				 <&cmu_dpu CLK_GOUT_DPU_DPUF_ACLK_DMA>,
+++				 <&cmu_dpu CLK_GOUT_DPU_DPUF_ACLK_DPP>;
+++			clock-names = "pclk", "busp", "busd", "aclk_dma", "aclk_dpp";
+++			status = "disabled";
+++		};
+++
++ 		cmu_top: clock-controller@1e080000 {
++ 			compatible = "google,gs101-cmu-top";
++ 			reg = <0x1e080000 0x10000>;
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 52bf2d4fae..793f2ad65f 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=12
++pkgrel=13
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -38,6 +38,8 @@ source="
+ 	0003-dts-gs101-gpu-acpm-takt.patch
+ 	0004-panfrost-devfreq-gs101.patch
+ 	0005-max17042-kapazitaet-oriole.patch
++	0006-drm-gs101-display.patch
++	0008-dts-gs101-display.patch
+ "
+ builddir="$srcdir/linux-$_commit"
+ _outdir=".output"
+@@ -75,10 +77,12 @@ package() {
+ 
+ sha512sums="
+ 10dde8872a1d917254bd713ac3aba7fd288cb4d6ae0c2475b7eb33a055826e67dbe9939e0c38822118d6a62a1761e2b40fcf13a83afd25bde1a58ffd3c772320  linux-postmarketos-gs101-e8f42849a581ea8e915ad0f10c25951e696dc6b5.tar.gz
+-f668b4eaeca4ae4ff67755686cfb81f97b1c276a631d889c940402eefeb3d5e6bf4caa62f50e0d0a2c91c39f065f5f1415f32785cb5b16d80cd7686c22e3bc6c  config-postmarketos-gs101.aarch64
++fdd5987c172a3de3267dd2a8a53d998662d138bed9b5b4358512a775a7fdca58a94099661d60e5188df875ea8232f75e0d0f4e6be901e5b7061e80fd05ab3bce  config-postmarketos-gs101.aarch64
+ 638480308b5bd515a216218b6d034ad4fc834a645e8ca0c834cde6364315a0c0dd594092e71b13b799d4cfd754d9ff4ae80fce548d7d48e1a9108140f4b6298d  0001-drm-panfrost-add-Mali-G78.patch
+ 6b5aad02af7f041d992708f2d87f1b77f0bd36302f9f2bafc3ab9140ab8905fc1454f932d521a25decf3c15ef3912712a25a4af8f6ca56b967fb46e85668a9d8  0002-drm-sysfb-cache-sync.patch
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+ 1cd119ecb7ac5591076e34467be3db3551662e377c6c204be5d43d51864449dfb753f2416372668f04d12ecd303525a1dfdbd9eae8c742ae169cfe1e65b684fd  0004-panfrost-devfreq-gs101.patch
+ ae06db8a08157986870ec96dcbb72c4f60c96fd2dfbaf2b9ff8c9f4b0dcce2728773e0182b514a4ce95830afc282cdeed561192e71467ed567bebb1ed8ff46cc  0005-max17042-kapazitaet-oriole.patch
++90f932ffa1840375a51b429fa4c0c43a0036709e865bdeeac872e2651596b8b80acc0f9c68cb10b7e005fb1a92afd17987aaac6397e400f400e65000fa0d09bd  0006-drm-gs101-display.patch
++9c4f3de39184acd1dde7bba114410ecea9609a126917349a440e8cc1eac23c44f64d1fdb33179e6dbca5b742f63786a1cb0faf150b3033c9b5278eef9c66ac91  0008-dts-gs101-display.patch
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64 b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+index 5fd1275414..2d03cc2bf9 100644
+--- a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
++++ b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+@@ -8003,3 +8003,4 @@ CONFIG_MEMTEST=y
+ 
+ CONFIG_IO_URING_ZCRX=y
+ CONFIG_IO_URING_BPF=y
++CONFIG_DRM_GS101=m
+-- 
+2.56.1
+

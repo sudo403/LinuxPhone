@@ -1,0 +1,30 @@
+# SDD ledger — plan: docs/superpowers/plans/2026-10-13-pixel6-phase5b-dsim-dphy.md
+Spec: docs/superpowers/specs/2026-10-13-pixel6-phase5b-dsim-dphy-design.md
+Setup: Ruling: Arbeitsteilung „Code hier, Bauen dort“ (Nutzer: […]) – Code im Laptop-Baum linux/ (x1), per rsync auf den Baurechner; KUnit, W=1, Kernel-Commit, Paketbau und pmaports-Commit dort (Zweig local/x1-akku); Laptop-Zweig local/5b per git am nachgezogen; Kernel-Commits in beiden Bäumen, Inhaltsgleichheit per git diff gs101-basis HEAD geprüft — Kosten falls falsch: zwei Bäume laufen auseinander (bei jedem Commit geprüft, gleich)
+Setup: Ruling: kein Worktree, Arbeit auf main (Pixel6-Repo), wie 5a
+Setup: Ruling: sudo auf dem Handy führt Claude selbst aus (Nutzer gab die PIN frei); Flashen weiter nur mit ausdrücklicher Freigabe
+Task 0: Laptop x1 eingerichtet – pmaports local/5b (32 Patches), linux/ aus Tarball + 0001–0008; Ruling: core.abbrev=9 im Kernel-Baum, sonst weichen die index-Zeilen des Exports ab (Inhalt gleich) — Kosten falls falsch: keine; tmux/qemu auf dem Laptop nicht nötig (Bauen auf dem Baurechner)
+Task 1: complete (SYSREG_DISP 0x1C221008 = 0x00000001, Fall A, kein Hänger; Bit 0 M_RESETN_M0 = 1, Bit 4 SEL_RESET_DPHY0 = 0)
+Task 2: complete (Kernel d2e874b75 Baurechner / fb51be8d2 Laptop; tests: KUnit RED „No rule … gs101_dsim_seq.o“ → GREEN 21/21 im ersten Anlauf, W=1 sauber)
+Task 2: Ruling: Plan-Codeblöcke per Zeilennummern der Zaun-Zeilen (grep -n '^```') wörtlich übernommen; erster Versuch lag eine Zeile daneben (Zeilenzählung der Read-Ansicht) und wurde verworfen — Kosten falls falsch: keine (geprüft: keine Zäune in den Dateien)
+Task 3: Pre-flight: PMU 0x3eb8 liegt im schreibbaren Regmap-Bereich GS101_PHY_CTRL_USB20…UFS; disp_te_pri_on/off und pmu_system_controller im DT vorhanden; kein Knoten bei 0x1C221000
+Task 3: complete (Kernel dea236053, pmaports 0dc1ac48c3, r19; tests: KUnit 21/21, W=1 + DTB sauber, Gerät: Probe „PMU ja, SYSREG ja, TE-pinctrl ja, Init 119/Stopp 22“, kein SMC failed, dsim-regs 581 Zeilen = Dump bis auf LINK_STATUS1/INTSRC, 3× Aus/An übernommen/0/0)
+Task 4: Pre-flight: Reihenfolge im Baum geprüft – DECON atomic_enable maskiert nur Trigger (erstes Bild erst im Flush), Panel disable (DSI an) → Encoder disable → Panel unprepare (ohne DSI)
+Task 4: complete (Kernel a4d014fbd, pmaports f0b0feec64, r20; tests: KUnit 21/21, W=1, Gerät: dsim_keep → übernommen/0/0; Stopp (0) PLL_CON0 0x202/STAT0 0/MC_GNR 0; erste eigene Init PLL_STAT0 1; Register nach Init = Dump bis auf LINK_STATUS1/INTSRC; Display aus 237 mA (r18 243); 20 Zyklen mit Helligkeits- + Leseschleife 0 Fehler; Phosh-Leerlauf ok; glmark2 857)
+Task 4: Ruling: erster Strommessversuch ungültig (Kabel nach ~50 s wieder gesteckt, vor dem ersten Messwert) → wiederholt mit Dauer statt Uhrzeit in der Anleitung — Kosten falls falsch: keine
+Task 4: Ruling: Abnahme 6 Stillstand 0–2 Bilder/10 s statt 0 — Gegenprobe drm.debug=0x10 über 20 s: 2 Bilder = 2 Atomic-Commits von phoc (am Kabel, vermutlich Ladeanzeige); Treiber überträgt nur bei Commit (Pfad seit 5a unverändert) → erfüllt — Kosten falls falsch: unnötige Übertragungen kämen vom Treiber (widerlegt durch Zählung)
+Task 5: complete (Kernel 3f4dcd3d3, pmaports b30480e146, r21; tests: KUnit 21/21, W=1, Gerät: Panel-Status, Helligkeit 0 → 4 gesendet, Rettung bei an 4× ok, bei aus bleibt aus, 5× Aus/An 0 Fehler)
+Task 5: Ruling: Panel-Status nach Boot „an“ statt im Plan erwartet „übernommen“ — der Übernahme-Zweig in enable läuft schon beim Binden und setzt adopted zurück; korrekt — Kosten falls falsch: keine
+Task 6: Ruling: Stabilität (Abnahme 8) nur ~50 s Nutzung statt 15 min (laut Journal) – Nutzer: […]; zusammen mit 35+ Zyklen, Stresstest und Rettungen ohne Fehler — Kosten falls falsch: seltene Fehler (Wächter, CMA-Leck) zeigen sich erst im Alltag → Journal später prüfen
+Task 6: Ruling: Neustart/Ausschalten (Review-Fokus 3) über den Bootloader-Bildschirm geprüft statt über pmOS-Boot – Rootfs hatte r21-Module bei geflashtem r18 (5a-Stolperfalle); (a) aus→reboot bootloader, (b) aus→poweroff→Power+Leiser, (c) an→reboot bootloader: Fastboot-Bild jedes Mal sichtbar; pmOS-Boot mit Bild nach dem Flashen (r21, r22) bestätigt — Kosten falls falsch: keine
+Task 6: complete (Notbremse ok, Abnahme 0–9 ✅, r21 geflasht #22; ungeplantes Ausschalten danach = Phosh-Menü (gnome-session poweroff), kein Treiberfehler)
+Final review: opus-Reviewer, Kernel b9e9917..bdc0c0ac7 — 1 Critical, 1 Important, 5 Minor; Verdikt „With fixes“.
+Final: Critical (Rettung per suspend/resume: drm_mode_config_reset ohne Sperren → UAF mit phoc-Commits; sperrfreies Fenster) → behoben: ein Sperrsatz, duplicate_state/disable_all/commit_duplicated_state, Prüfung Herunterfahren/CRTC aktiv unter den Sperren; Gerät r22: 3× recover während glmark2-Vollbild ok, kein WARNING/Oops
+Final: Important (Stopp bricht am ersten Zeitlimit ab, PLL bleibt an) → behoben: Stopp „best effort“, erster Fehler zurück, Init bricht weiter ab; nicht provozierbar getestet (Link hing nie)
+Final: Minor (Rettungsbudget: CRTC-aktiv-Prüfung, erzwungene zählen) → behoben (Budget zurück bei nichts zu tun; erzwungene ohne Budget)
+Final: Minor (Panel-Übernahme-Lesen ohne ctx->lock) → behoben
+Final: minor (deferred): D-PHY-Lesepfade (dsim, dsim-regs, log_stop) hängen am Zustand statt an der tatsächlichen Isolation; phy_power ohne Rückgabewert → 5c/5d
+Final: minor (deferred): debugfs recover nicht devm und vor host_register angelegt, kein cancel_work_sync (heute unerreichbar: kein module_exit, suppress_bind_attrs) → 5c
+Final: minor (deferred): KUnit-Modell setzt SWRST auf 0 statt gemessener Resetwerte (dsim-regs-r20-aus.txt); gs101_dsim_run selbst ungetestet; Fall „STOPSTATE bleibt 0“ fehlt → 5c
+Final: Reviewer „nicht beurteilt“: SYSREG-Semantik (CAL nicht lokal), Lesbarkeit isolierter D-PHY, Teilung PMU-Bit M4M4, DECON/DSIMIF nach SWRST, TE-Pin elektrisch, phoc-Verhalten bei Rettung (auf dem Gerät: ok), Messmethodik
+Final: complete — r22 geflasht (#23), Kernel 52c66d317 (Baurechner) / b564dca3b (Laptop), pmaports 7855e025f7, 36 Patches

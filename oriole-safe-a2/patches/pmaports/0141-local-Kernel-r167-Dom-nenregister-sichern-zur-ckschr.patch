@@ -1,0 +1,1296 @@
+From 0e7daf3bc004b3327af5924141f3c19535aed8a7 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 10 Nov 2026 00:00:00 +0000
+Subject: [PATCH 141/262] =?UTF-8?q?local:=20Kernel=20r167=20(Dom=C3=A4nenr?=
+ =?UTF-8?q?egister=20sichern/zur=C3=BCckschreiben=20und=20UFS=20spm=5Flvl?=
+ =?UTF-8?q?=205=20wie=20Android,=20CSIS-Stopp=20wie=20die=20HAL)=20(S.3)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...omain-gs101-sichern-zurueckschreiben.patch | 968 ++++++++++++++++++
+ .../0082-ufs-exynos-gs101-spm-lvl-5.patch     |  46 +
+ .../0083-pmdomain-gs101-debugfs.patch         |  68 ++
+ .../0084-pmdomain-gs101-states-melden.patch   |  38 +
+ .../0085-gs101-csis-hal-stopp.patch           |  80 ++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  12 +-
+ 6 files changed, 1211 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0081-pmdomain-gs101-sichern-zurueckschreiben.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0082-ufs-exynos-gs101-spm-lvl-5.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0083-pmdomain-gs101-debugfs.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0084-pmdomain-gs101-states-melden.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0085-gs101-csis-hal-stopp.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0081-pmdomain-gs101-sichern-zurueckschreiben.patch b/device/testing/linux-postmarketos-gs101/0081-pmdomain-gs101-sichern-zurueckschreiben.patch
+new file mode 100644
+index 0000000000..c03c98ea29
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0081-pmdomain-gs101-sichern-zurueckschreiben.patch
+@@ -0,0 +1,968 @@
++From 991608c7f20b4e1ad088c2bdbb2d1e8ff3add071 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 10 Nov 2026 14:09:46 +0100
++Subject: [PATCH 1/2] =?UTF-8?q?pmdomain:=20samsung:=20gs101:=20Register=20?=
++ =?UTF-8?q?vor=20dem=20Aus=20sichern,=20nach=20dem=20An=20zur=C3=BCckschre?=
++ =?UTF-8?q?iben=20wie=20Android=20(S.3)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Android (cal-if pmucal_local.c) sichert vor jedem Aus einer Energiedomäne
++die Liste *_save aus flexpmu_cal_local_gs101.h (CMU, SYSREG) und schreibt
++sie nach jedem An zurück. Ohne das steht die CMU nach dem An auf
++Reset-Werten und das nächste Aus bleibt im PMU hängen (CONFIGURATION 0,
++STATUS 1, STATES 0x11/0x12). Genau das passiert nach jedem System-Suspend:
++genpd schaltet in resume_noirq jede Domäne mit Geräten ein und danach
++wieder aus. Gemessen auf r162: csis, pdp und itp hängen nach einem
++s2idle; bei DPU/DISP friert das nächste Einschalten das Gerät ein
++(bisher mit gs101_drm.pd_keep=1 umgangen).
++
++- Listen für die 15 Domänen aus Androids Tabelle erzeugt
++  (scripts/gen-gs101-pd-cal.py im Projekt-Repo), einschließlich
++  CHECK_SKIP/WAIT (PLL TPU) und der bedingten Schreibzugriffe vor dem Aus
++  (TNR).
++- Reihenfolge wie Android: sichern, TZPC-SMC, Aus bzw. An, TZPC-SMC,
++  zurückschreiben.
++- Warten auf STATUS: Die Schleife meldete nach zehn Fehlversuchen Erfolg
++  (u32 lief über) und beim zehnten Treffer fälschlich ein Zeitlimit; jetzt
++  regmap_read_poll_timeout mit 5 ms wie pmucal_rae_wait.
++
++Lokal für das Pixel 6, nicht für upstream.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../pmdomain/samsung/exynos-pd-gs101-cal.h    | 594 ++++++++++++++++++
++ drivers/pmdomain/samsung/exynos-pm-domains.c  | 247 +++++++-
++ 2 files changed, 819 insertions(+), 22 deletions(-)
++ create mode 100644 drivers/pmdomain/samsung/exynos-pd-gs101-cal.h
++
++diff --git a/drivers/pmdomain/samsung/exynos-pd-gs101-cal.h b/drivers/pmdomain/samsung/exynos-pd-gs101-cal.h
++new file mode 100644
++index 000000000..a40d88f49
++--- /dev/null
+++++ b/drivers/pmdomain/samsung/exynos-pd-gs101-cal.h
++@@ -0,0 +1,594 @@
+++/* SPDX-License-Identifier: GPL-2.0 */
+++/*
+++ * Erzeugt von scripts/gen-gs101-pd-cal.py aus Androids
+++ * cal-if/gs101/flexpmu_cal_local_gs101.h – nicht von Hand ändern.
+++ */
+++
+++static const struct gs101_pd_cal_op gs101_cal_dpu_save[] = {
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c001800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_DPU_BUSP */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c000600, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_DPU_BUS_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c003068, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSREG_DPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c003064, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_DPUD2_QCH_S2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c003060, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_DPUD2_QCH_S1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c00305c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_DPUD1_QCH_S2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c003058, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_DPUD1_QCH_S1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c003054, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_DPUD0_QCH_S2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c003050, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_DPUD0_QCH_S1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c00304c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_DPU2_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c003048, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_DPU1_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c003044, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_DPU0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c003040, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_DPUD2_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c00303c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_DPUD1_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c003038, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_DPUD0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c003034, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D2_DPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c003030, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D1_DPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c00302c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D0_DPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c003028, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_P_DPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c003024, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GPC_DPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c003020, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_D_TZPC_DPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c00301c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_DPU_CMU_DPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c003014, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_DPUF_QCH_DPU_DPP */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c003010, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_DPUF_QCH_DPU_DMA */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c000800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* DPU_CMU_DPU_CONTROLLER_OPTION */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c020104, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_DPU_BUS_COMPONENT_DRCG_EN */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c0b0140, 0xffffffff, 0x00000000, 0, 0, 0 }, /* DPU_DMA_L0_RDMA_DYNAMIC_GATING_EN  */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c0b1140, 0xffffffff, 0x00000000, 0, 0, 0 }, /* DPU_DMA_L1_RDMA_DYNAMIC_GATING_EN  */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c0b2140, 0xffffffff, 0x00000000, 0, 0, 0 }, /* DPU_DMA_L2_RDMA_DYNAMIC_GATING_EN  */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c0b3140, 0xffffffff, 0x00000000, 0, 0, 0 }, /* DPU_DMA_L3_RDMA_DYNAMIC_GATING_EN  */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c0b4140, 0xffffffff, 0x00000000, 0, 0, 0 }, /* DPU_DMA_L4_RDMA_DYNAMIC_GATING_EN  */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c0b5140, 0xffffffff, 0x00000000, 0, 0, 0 }, /* DPU_DMA_L5_RDMA_DYNAMIC_GATING_EN  */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c0bc140, 0xffffffff, 0x00000000, 0, 0, 0 }, /* DPU_DMA_L12_WDMA_DYNAMIC_GATING_EN */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c0b0f14, 0xffffffff, 0x00000000, 0, 0, 0 }, /* DPU_DMA_L0_GLB_GLB_CGEN  */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c0b2f14, 0xffffffff, 0x00000000, 0, 0, 0 }, /* DPU_DMA_L2_GLB_GLB_CGEN  */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c0b4f14, 0xffffffff, 0x00000000, 0, 0, 0 }, /* DPU_DMA_L4_GLB_GLB_CGEN  */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c020108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_DPU_MEMCLK */
+++};
+++
+++static const struct gs101_pd_cal_op gs101_cal_disp_save[] = {
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c201800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_DISP_BUSP */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c200600, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_DISP_BUS_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c203018, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSREG_DISP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c203014, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_P_DISP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c203010, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GPC_DISP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c20300c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_D_TZPC_DISP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c203008, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_DPUB_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c203004, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_DISP_CMU_DISP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c200800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* DISP_CMU_DISP_CONTROLLER_OPTION */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c220104, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_DISP_BUS_COMPONENT_DRCG_EN */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c220108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_DISP_MEMCLK */
+++};
+++
+++static const struct gs101_pd_cal_op gs101_cal_g2d_save[] = {
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c601800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_G2D_BUSP */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c600610, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_G2D_MSCL_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c600600, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_G2D_G2D_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c603064, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSREG_G2D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c603060, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D2_G2D_QCH_1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c60305c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D2_G2D_QCH_0 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c603058, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D1_G2D_QCH_1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c603054, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D1_G2D_QCH_0 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c603050, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D0_G2D_QCH_1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c60304c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D0_G2D_QCH_0 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c603048, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D2_G2D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c603044, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D1_G2D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c603040, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D0_G2D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c60303c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D2_G2D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c603038, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D1_G2D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c603034, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D0_G2D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c603030, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D1_G2D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c60302c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D0_G2D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c603028, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_ACEL_D2_G2D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c603024, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_P_G2D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c603020, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_JPEG_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c60301c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GPC_G2D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c603018, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_G2D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c603014, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_G2D_CMU_G2D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c603010, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_D_TZPC_G2D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c600800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* G2D_CMU_G2D_CONTROLLER_OPTION */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c620104, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_G2D_BUS_COMPONENT_DRCG_EN */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c620108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_G2D_MEMCLK */
+++};
+++
+++static const struct gs101_pd_cal_op gs101_cal_mfc_save[] = {
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c801800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_MFC_BUSP */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c800600, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_MFC_MFC_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c80304c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSREG_MFC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c803048, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D1_MFC_QCH_1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c803044, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D1_MFC_QCH_0 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c803040, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D0_MFC_QCH_1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c80303c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D0_MFC_QCH_0 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c803038, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D1_MFC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c803034, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D0_MFC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c803030, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_RSTNSYNC_CLK_MFC_BUSD_SW_RESET_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c80302c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D1_MFC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c803028, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D0_MFC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c803024, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_MFC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c803020, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_MFC_CMU_MFC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c80301c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D1_MFC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c803018, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D0_MFC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c803014, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_P_MFC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c803010, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GPC_MFC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c80300c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_D_TZPC_MFC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c800800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* MFC_CMU_MFC_CONTROLLER_OPTION */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c820104, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_MFC_BUS_COMPONENT_DRCG_EN */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c820108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_MFC_MEMCLK */
+++};
+++
+++static const struct gs101_pd_cal_op gs101_cal_csis_save[] = {
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a401800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_CSIS_BUSP */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a400600, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_CSIS_BUS_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a403110, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSREG_CSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a40310c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D1_CSIS_QCH_S2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a403108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D1_CSIS_QCH_S1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a403104, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D0_CSIS_QCH_S2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a403100, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D0_CSIS_QCH_S1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030fc, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D1_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030f8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030f4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_ZSL2_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030f0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_ZSL1_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030ec, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_ZSL0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030e8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_STRP2_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030e4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_STRP1_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030e0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_STRP0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030dc, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_CSIS_DMA3_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030d8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_CSIS_DMA2_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030d4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_CSIS_DMA1_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030d0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_CSIS_DMA0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030cc, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D1_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030c8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030c4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_MIPI_PHY_LINK_WRAP_QCH_CSIS7 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030c0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_MIPI_PHY_LINK_WRAP_QCH_CSIS6 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030bc, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_MIPI_PHY_LINK_WRAP_QCH_CSIS5 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030b8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_MIPI_PHY_LINK_WRAP_QCH_CSIS4 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030b4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_MIPI_PHY_LINK_WRAP_QCH_CSIS3 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030b0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_MIPI_PHY_LINK_WRAP_QCH_CSIS2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030ac, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_MIPI_PHY_LINK_WRAP_QCH_CSIS1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030a8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_MIPI_PHY_LINK_WRAP_QCH_CSIS0 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030a4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D1_CSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a4030a0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D0_CSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a40309c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_VO_CSISPDP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a403098, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF2_CSISPDP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a403094, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF1_CSISPDP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a403090, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF0_CSISPDP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a40308c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_P_CSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a403088, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_D_PDPCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a403084, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_ZOTF2_IPPCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a403080, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_ZOTF1_IPPCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a40307c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_ZOTF0_IPPCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a403078, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_VO_MCSCCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a403074, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_SOTF2_IPPCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a403070, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_SOTF1_IPPCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a40306c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_SOTF0_IPPCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a403068, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF2_PDPCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a403064, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF1_PDPCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a403060, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF0_PDPCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a40305c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GPC_CSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a403058, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_D_TZPC_CSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a403054, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_CSIS_CMU_CSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a403050, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_CSISX8_QCH_EBUF */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a40304c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_CSISX8_QCH_CSIS_DMA */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a403048, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_CSISX8_QCH_C2_CSIS */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a400800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CSIS_CMU_CSIS_CONTROLLER_OPTION */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a420104, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_CSIS_BUS_COMPONENT_DRCG_EN */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a420108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_CSIS_MEMCLK */
+++};
+++
+++static const struct gs101_pd_cal_op gs101_cal_pdp_save[] = {
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa01800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_PDP_BUSP */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa00610, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_PDP_VRA_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa00600, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_PDP_BUS_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa030d0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_VRA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa030cc, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSREG_PDP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa030c8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_VRA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa030c4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_PDP_STAT_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa030c0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_VRA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa030bc, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_PDP_STAT1_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa030b8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_PDP_STAT0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa030b4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_PDP_AF1_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa030b0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_PDP_AF0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa030ac, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_VRA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa030a8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PDP_TOP_QCH_PDP_TOP */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa030a4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PDP_TOP_QCH_C2_PDP */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa030a0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PDP_CMU_PDP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa0309c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D_PDPDNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa03098, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D_PDPCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa03094, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_YOTF1_PDPG3AA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa03090, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_YOTF0_PDPG3AA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa0308c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_VO_PDPIPP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa03088, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF2_PDPIPP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa03084, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF2_PDPG3AA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa03080, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF2_PDPCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa0307c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF1_PDPIPP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa03078, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF1_PDPG3AA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa03074, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF1_PDPCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa03070, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF0_PDPIPP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa0306c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF0_PDPG3AA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa03068, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF0_PDPCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa03064, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_P_PDP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa03060, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_VO_CSISPDP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa0305c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF2_CSISPDP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa03058, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF1_CSISPDP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa03054, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF0_CSISPDP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa03050, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GPC_PDP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa0304c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_D_TZPC_PDP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa00800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PDP_CMU_PDP_CONTROLLER_OPTION */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa20104, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_PDP_BUS_COMPONENT_DRCG_EN */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1aa20108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_PDP_MEMCLK */
+++};
+++
+++static const struct gs101_pd_cal_op gs101_cal_dns_save[] = {
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b001800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_DNS_BUSP */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b000600, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_DNS_BUS_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b0030b8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSREG_DNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b0030b4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_DNS_QCH_S2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b0030b0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_DNS_QCH_S1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b0030ac, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_DNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b0030a8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_DNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b0030a4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_DNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b0030a0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D_DNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b00309c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_VO_DNSTNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b003098, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF_DNSGDC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b003094, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF2_DNSMCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b003090, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF2_DNSITP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b00308c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF1_DNSMCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b003088, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF1_DNSITP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b003084, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF0_DNSMCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b003080, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF0_DNSITP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b00307c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_CTL_DNSITP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b003078, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_P_DNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b003074, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_D_PDPDNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b003070, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_D_MCSCDNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b00306c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_D_IPPDNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b003068, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_VO_IPPDNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b003064, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF_ITPDNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b003060, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF_IPPDNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b00305c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_CTL_ITPDNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b003058, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GPC_DNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b003054, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_D_TZPC_DNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b003050, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_DNS_QCH_01 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b00304c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_DNS_QCH_00 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b003048, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_DNS_CMU_DNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b000800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* DNS_CMU_DNS_CONTROLLER_OPTION */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b020104, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_DNS_BUS_COMPONENT_DRCG_EN */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b020108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_DNS_MEMCLK */
+++};
+++
+++static const struct gs101_pd_cal_op gs101_cal_g3aa_save[] = {
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a801800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_G3AA_BUSP */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a800600, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_G3AA_G3AA_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a80306c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSREG_G3AA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a803068, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_G3AA_QCH_S2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a803064, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_G3AA_QCH_S1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a80305c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_G3AA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a803050, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_G3AA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a80304c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D_G3AA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a803044, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_P_G3AA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a803040, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_YOTF1_PDPG3AA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a80303c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_YOTF0_PDPG3AA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a803038, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF2_PDPG3AA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a803034, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF1_PDPG3AA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a803030, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF0_PDPG3AA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a80302c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GPC_G3AA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a803028, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_G3AA_CMU_G3AA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a803024, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_D_TZPC_G3AA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a803000, 0xffffffff, 0x00000000, 0, 0, 0 }, /* DMYQCH_CON_G3AA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a800800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* G3AA_CMU_G3AA_CONTROLLER_OPTION */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a820104, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_G3AA_BUS_COMPONENT_DRCG_EN */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1a820108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_G3AA_MEMCLK */
+++};
+++
+++static const struct gs101_pd_cal_op gs101_cal_ipp_save[] = {
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac01800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_IPP_BUSP */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac00600, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_IPP_BUS_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac03100, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_TNR_A_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030fc, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSREG_IPP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030f8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_IPP_QCH_S2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030f4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_IPP_QCH_S1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030f0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_TNR_MSA1_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030ec, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_TNR_MSA0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030e8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_THSTAT_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030e4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_RGBH2_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030e0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_RGBH1_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030dc, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_RGBH0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030d8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_FDPIG_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030d4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_ALN_STAT_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030d0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_ALIGN3_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030cc, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_ALIGN2_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030c8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_ALIGN1_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030c4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_ALIGN0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030bc, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SIPU_IPP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030b8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_TNR_MSA1_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030b4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_TNR_MSA0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030b0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_THSTAT_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030ac, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_RGBH2_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030a8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_RGBH1_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030a4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_RGBH0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac030a0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_FDPIG_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac0309c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_ALN_STAT_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac03098, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_ALIGN3_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac03094, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_ALIGN2_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac03090, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_ALIGN1_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac0308c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_ALIGN0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac03088, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_MSA_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac03084, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_IPP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac03080, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D_IPP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac0307c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D_IPPDNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac03078, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_ZOTF2_IPPCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac03074, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_ZOTF1_IPPCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac03070, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_ZOTF0_IPPCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac0306c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_VO_IPPDNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac03068, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_SOTF2_IPPCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac03064, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_SOTF1_IPPCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac03060, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_SOTF0_IPPCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac0305c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF_IPPDNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac03058, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_P_IPP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac03054, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_VO_PDPIPP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac03050, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF2_PDPIPP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac0304c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF1_PDPIPP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac03048, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF0_PDPIPP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac03044, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_IPP_CMU_IPP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac03040, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GPC_IPP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac0303c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_D_TZPC_IPP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac00800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* IPP_CMU_IPP_CONTROLLER_OPTION */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac20104, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_IPP_BUS_COMPONENT_DRCG_EN */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ac20108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_IPP_MEMCLK */
+++};
+++
+++static const struct gs101_pd_cal_op gs101_cal_itp_save[] = {
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b401800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_ITP_BUSP */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b400600, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_ITP_BUS_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b403068, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSREG_ITP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b403060, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF_ITPDNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b403058, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_CTL_ITPDNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b403054, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_P_ITP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b403048, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF2_DNSITP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b403044, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF1_DNSITP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b403040, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF0_DNSITP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b40303c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_CTL_DNSITP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b403038, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_ITP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b403034, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_ITP_CMU_ITP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b403030, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GPC_ITP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b40302c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_D_TZPC_ITP_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b400800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* ITP_CMU_ITP_CONTROLLER_OPTION */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b420104, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_ITP_BUS_COMPONENT_DRCG_EN */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b420108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_ITP_MEMCLK */
+++};
+++
+++static const struct gs101_pd_cal_op gs101_cal_mcsc_save[] = {
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b701800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_MCSC_BUSP */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b700610, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_MCSC_MCSC_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b700600, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_MCSC_ITSC_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030f8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSREG_MCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030f4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D2_MCSC_QCH_S2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030f0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D2_MCSC_QCH_S1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030ec, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D1_MCSC_QCH_S2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030e8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D1_MCSC_QCH_S1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030e4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D0_MCSC_QCH_S2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030e0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D0_MCSC_QCH_S1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030dc, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D1_MCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030d8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D1_ITSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030d4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D0_MCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030d0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D0_ITSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030cc, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_D4_MCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030c8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_D3_MCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030c4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_D2_MCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030c0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_D2_ITSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030bc, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_D1_MCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030b8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_D1_ITSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030b4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_D0_MCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030ac, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D1_MCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030a8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D1_ITSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030a4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D0_MCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b7030a0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D0_ITSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b70309c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_MCSC_QCH_CLK */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b703098, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_MCSC_QCH_C2CLK */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b703094, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_MCSC_CMU_MCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b703090, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D_MCSCDNS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b70308c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D2_MCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b703088, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D1_MCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b703084, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D0_MCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b70307c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_VO_MCSCCSIS_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b703078, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF_MCSCTNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b703074, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_INT_ITSCMCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b703070, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_P_MCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b703068, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_VO_GDCMCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b703064, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF_TNRMCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b703060, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF2_DNSMCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b70305c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF1_DNSMCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b703058, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF0_DNSMCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b703054, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_INT_ITSCMCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b703050, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_ITSC_QCH_CLK */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b70304c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_ITSC_QCH_C2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b703048, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GPC_MCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b703044, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_D_TZPC_MCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b703040, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_C2R_MCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b700800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* MCSC_CMU_MCSC_CONTROLLER_OPTION */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b720104, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_MCSC_BUS_COMPONENT_DRCG_EN */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1b720108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_MCSC_MEMCLK */
+++};
+++
+++static const struct gs101_pd_cal_op gs101_cal_gdc_save[] = {
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba01800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_GDC_BUSP */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba00620, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_GDC_SCSC_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba00610, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_GDC_GDC1_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba00600, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_GDC_GDC0_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba030c4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSREG_GDC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba030c0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D2_GDC_QCH_S2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba030bc, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D2_GDC_QCH_S1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba030b8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D1_GDC_QCH_S2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba030b4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D1_GDC_QCH_S1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba030b0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D0_GDC_QCH_S2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba030ac, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D0_GDC_QCH_S1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba030a8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D_SCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba030a4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D1_GDC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba030a0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D0_GDC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba0309c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SCSC_QCH_CLK */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba03098, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SCSC_QCH_C2CLK */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba03094, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_D1_SCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba03090, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_D0_SCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba0308c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D_SCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba03088, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D1_GDC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba03084, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D0_GDC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba03080, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D2_GDC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba0307c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D1_GDC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba03078, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D0_GDC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba03074, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_VO_GDCMCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba0306c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_INT_GDC1SCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba03068, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_INT_GDC0GDC1_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba03064, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_P_GDC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba03060, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_VO_TNRGDC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba0305c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF_TNRGDC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba03058, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF_DNSGDC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba03054, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_INT_GDC1SCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba03050, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_INT_GDC0GDC1_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba0304c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GPC_GDC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba03048, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GDC_CMU_GDC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba03044, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GDC1_QCH_CLK */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba03040, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GDC1_QCH_C2CLK */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba0303c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GDC0_QCH_CLK */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba03038, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GDC0_QCH_C2CLK */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba03034, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_D_TZPC_GDC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba00800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* GDC_CMU_GDC_CONTROLLER_OPTION */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba20104, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_GDC_BUS_COMPONENT_DRCG_EN */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ba20108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_GDC_MEMCLK */
+++};
+++
+++static const struct gs101_pd_cal_op gs101_cal_tnr_save[] = {
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc01800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_TNR_BUSP */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc00600, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_TNR_BUS_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc030e8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_TNR_QCH_C2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc030e4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_TNR_QCH_ACLK */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc030e0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_TNR_CMU_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc030dc, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSREG_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc030d8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D4_TNR_QCH_S2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc030d4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D4_TNR_QCH_S1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc030d0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D3_TNR_QCH_S2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc030cc, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D3_TNR_QCH_S1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc030c8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D2_TNR_QCH_S2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc030c4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D2_TNR_QCH_S1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc030c0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D1_TNR_QCH_S2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc030bc, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D1_TNR_QCH_S1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc030b8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D0_TNR_QCH_S2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc030b4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_D0_TNR_QCH_S1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc030b0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D7_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc030ac, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D6_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc030a8, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D5_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc030a4, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D4_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc030a0, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D3_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc0309c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D2_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc03098, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D1_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc03094, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_D0_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc03090, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_D7_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc0308c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_D6_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc03088, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_D5_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc03084, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_D1_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc03080, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_QE_D0_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc0307c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D7_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc03078, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D6_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc03074, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D5_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc03070, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D4_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc0306c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D3_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc03068, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D2_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc03064, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D1_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc03060, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_D0_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc0305c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D4_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc03058, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D3_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc03054, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D2_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc03050, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D1_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc0304c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D0_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc03048, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_VO_TNRGDC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc03044, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF_TNRMCSC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc03040, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AST_OTF_TNRGDC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc0303c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_P_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc03038, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_VO_DNSTNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc03034, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AST_OTF_MCSCTNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc03030, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GPC_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc0302c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_D_TZPC_TNR_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc00800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* TNR_CMU_TNR_CONTROLLER_OPTION */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc20104, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_TNR_BUS_COMPONENT_DRCG_EN */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1bc20108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_TNR_MEMCLK */
+++};
+++
+++static const struct gs101_pd_cal_op gs101_cal_tnr_pre_off[] = {
+++	{ GS101_CAL_COND_WRITE, 0x1bc030e4, 0x00000007, 0x00000004, 0x10000000, 0xffffffff, 0x09845000 }, /* QCH_CON_TNR_QCH_ACLK */
+++	{ GS101_CAL_COND_WRITE, 0x1bc030e8, 0x00000007, 0x00000004, 0x10000000, 0xffffffff, 0x09845000 }, /* QCH_CON_TNR_QCH_C2 */
+++};
+++
+++static const struct gs101_pd_cal_op gs101_cal_bo_save[] = {
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ca01800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_BO_BUSP */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ca00600, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_BO_BUS_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ca03034, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_UASC_BO_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ca03030, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSREG_BO_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ca0302c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_BO_QCH_S2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ca03028, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_BO_QCH_S1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ca03024, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_BO_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ca03020, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_BO_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ca0301c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D_BO_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ca03018, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_P_BO_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ca03014, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GPC_BO_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ca03010, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_D_TZPC_BO_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ca0300c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_BO_CMU_BO_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ca03000, 0xffffffff, 0x00000000, 0, 0, 0 }, /* DMYQCH_CON_BO_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ca00800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* BO_CMU_BO_CONTROLLER_OPTION */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ca20104, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_BO_BUS_COMPONENT_DRCG_EN */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1ca20108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_BO_MEMCLK */
+++};
+++
+++static const struct gs101_pd_cal_op gs101_cal_tpu_save[] = {
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc00000, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_LOCKTIME_PLL_TPU */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc00108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON2_PLL_TPU */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc00110, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON4_PLL_TPU */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc0180c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_TPU_TPUCTL_DBG */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc01808, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_TPU_TPUCTL */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc01804, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_TPU_TPU */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc01800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_TPU_BUSP */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc00630, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_TPU_UART_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc00620, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_TPU_TPU_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc00610, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_TPU_TPUCTL_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc00600, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_TPU_BUS_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc0010c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON3_PLL_TPU */
+++	{ GS101_CAL_CHECK_SKIP, 0x1cc0010c, 0x80000000, 0x00000000, 0, 0, 0 }, /* PLL_CON3_PLL_TPU */
+++	{ GS101_CAL_WAIT, 0x1cc0010c, 0x20000000, 0x20000000, 0, 0, 0 }, /* PLL_CON3_PLL_TPU */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc00100, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_PLL_TPU */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc00104, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON1_PLL_TPU */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc03068, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_TPU_CMU_TPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc03064, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSREG_TPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc03060, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_TPU_QCH_S2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc0305c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_TPU_QCH_S1 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc03058, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_TPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc03054, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_RSTNSYNC_CLK_TPU_DD_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc03050, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_TPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc0304c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D_TPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc03048, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_ATB_T1_TPUCPUCL0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc03044, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_ATB_T0_TPUCPUCL0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc03040, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_ATB_INT_T1_TPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc0303c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_ATB_INT_T0_TPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc03038, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_P_TPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc03034, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_ATB_INT_T1_TPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc03030, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_ATB_INT_T0_TPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc0302c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GPC_TPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc03028, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_D_TZPC_TPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc03024, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_BUSIF_HPMTPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc03000, 0xffffffff, 0x00000000, 0, 0, 0 }, /* DMYQCH_CON_TPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc00800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* TPU_CMU_TPU_CONTROLLER_OPTION */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc20104, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_TPU_BUS_COMPONENT_DRCG_EN */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1cc20108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_TPU_MEMCLK */
+++};
+++
+++static const struct gs101_pd_cal gs101_pd_cals[] = {
+++	{ 0x2200, gs101_cal_dpu_save, ARRAY_SIZE(gs101_cal_dpu_save), NULL, 0 }, /* dpu */
+++	{ 0x2280, gs101_cal_disp_save, ARRAY_SIZE(gs101_cal_disp_save), NULL, 0 }, /* disp */
+++	{ 0x2300, gs101_cal_g2d_save, ARRAY_SIZE(gs101_cal_g2d_save), NULL, 0 }, /* g2d */
+++	{ 0x2380, gs101_cal_mfc_save, ARRAY_SIZE(gs101_cal_mfc_save), NULL, 0 }, /* mfc */
+++	{ 0x2400, gs101_cal_csis_save, ARRAY_SIZE(gs101_cal_csis_save), NULL, 0 }, /* csis */
+++	{ 0x2480, gs101_cal_pdp_save, ARRAY_SIZE(gs101_cal_pdp_save), NULL, 0 }, /* pdp */
+++	{ 0x2500, gs101_cal_dns_save, ARRAY_SIZE(gs101_cal_dns_save), NULL, 0 }, /* dns */
+++	{ 0x2580, gs101_cal_g3aa_save, ARRAY_SIZE(gs101_cal_g3aa_save), NULL, 0 }, /* g3aa */
+++	{ 0x2600, gs101_cal_ipp_save, ARRAY_SIZE(gs101_cal_ipp_save), NULL, 0 }, /* ipp */
+++	{ 0x2680, gs101_cal_itp_save, ARRAY_SIZE(gs101_cal_itp_save), NULL, 0 }, /* itp */
+++	{ 0x2700, gs101_cal_mcsc_save, ARRAY_SIZE(gs101_cal_mcsc_save), NULL, 0 }, /* mcsc */
+++	{ 0x2780, gs101_cal_gdc_save, ARRAY_SIZE(gs101_cal_gdc_save), NULL, 0 }, /* gdc */
+++	{ 0x2800, gs101_cal_tnr_save, ARRAY_SIZE(gs101_cal_tnr_save), gs101_cal_tnr_pre_off, ARRAY_SIZE(gs101_cal_tnr_pre_off) }, /* tnr */
+++	{ 0x2880, gs101_cal_bo_save, ARRAY_SIZE(gs101_cal_bo_save), NULL, 0 }, /* bo */
+++	{ 0x2900, gs101_cal_tpu_save, ARRAY_SIZE(gs101_cal_tpu_save), NULL, 0 }, /* tpu */
+++};
++diff --git a/drivers/pmdomain/samsung/exynos-pm-domains.c b/drivers/pmdomain/samsung/exynos-pm-domains.c
++index 3b5e84ca2..366ca262d 100644
++--- a/drivers/pmdomain/samsung/exynos-pm-domains.c
+++++ b/drivers/pmdomain/samsung/exynos-pm-domains.c
++@@ -11,6 +11,8 @@
++ 
++ #include <linux/arm-smccc.h>
++ #include <linux/err.h>
+++#include <linux/io.h>
+++#include <linux/iopoll.h>
++ #include <linux/platform_device.h>
++ #include <linux/slab.h>
++ #include <linux/mfd/syscon.h>
++@@ -29,11 +31,54 @@
++ 
++ #define to_exynos_pd(gpd) container_of_const(gpd, struct exynos_pm_domain, pd)
++ 
+++/*
+++ * gs101: Android (cal-if pmucal_local.c) sichert vor jedem Aus einer Domäne
+++ * eine Registerliste (CMU, SYSREG) und schreibt sie nach jedem An zurück.
+++ * Ohne das steht die CMU nach dem An auf Reset-Werten, und das nächste Aus
+++ * bleibt im PMU hängen (STATUS bleibt 1) – so nach jedem System-Suspend, wenn
+++ * genpd die Domänen in der noirq-Phase ein- und danach wieder ausschaltet.
+++ */
+++enum gs101_pd_cal_type {
+++	GS101_CAL_SAVE_RESTORE,	/* vor dem Aus lesen, nach dem An schreiben */
+++	GS101_CAL_CHECK_SKIP,	/* beim Zurückschreiben: stimmt der Wert, nächsten Schritt auslassen */
+++	GS101_CAL_WAIT,		/* beim Zurückschreiben: auf den Wert warten */
+++	GS101_CAL_COND_WRITE,	/* vor dem Aus: schreiben, wenn die Bedingung gilt */
+++};
+++
+++struct gs101_pd_cal_op {
+++	u8 type;
+++	u32 pa;
+++	u32 mask;
+++	u32 value;
+++	u32 cond_pa;
+++	u32 cond_mask;
+++	u32 cond_value;
+++};
+++
+++struct gs101_pd_cal {
+++	u32 pmu_offset;
+++	const struct gs101_pd_cal_op *save;
+++	unsigned int num_save;
+++	const struct gs101_pd_cal_op *pre_off;
+++	unsigned int num_pre_off;
+++};
+++
+++#include "exynos-pd-gs101-cal.h"
+++
+++#define GS101_CAL_WAIT_US	5000	/* wie pmucal_rae_wait() */
+++
+++struct exynos_pd_cal_page {
+++	phys_addr_t pa;
+++	void __iomem *va;
+++};
+++
++ struct exynos_pm_domain_config {
++ 	/* Value for LOCAL_PWR_CFG and STATUS fields for each domain */
++ 	u32 local_pwr_cfg;
++ 	u32 smc_offset;
++ 	bool use_parent_regmap;
+++	const struct gs101_pd_cal *cals;
+++	unsigned int num_cals;
++ };
++ 
++ /*
++@@ -48,6 +93,13 @@ struct exynos_pm_domain {
++ 	u32 configuration_reg;
++ 	u32 status_reg;
++ 	phys_addr_t ac_pa;
+++	/* Sichern/Zurückschreiben wie Android (nur gs101) */
+++	const struct gs101_pd_cal *cal;
+++	struct exynos_pd_cal_page *cal_pages;
+++	unsigned int num_cal_pages;
+++	u32 *cal_saved;
+++	bool *cal_need_restore;
+++	unsigned int cal_restores;
++ };
++ 
++ static int exynos_pd_access_controller_power(struct exynos_pm_domain *pd,
++@@ -66,13 +118,168 @@ static int exynos_pd_access_controller_power(struct exynos_pm_domain *pd,
++ 	return res.a0;
++ }
++ 
+++static void __iomem *exynos_pd_cal_va(struct exynos_pm_domain *pd, u32 pa)
+++{
+++	unsigned int i;
+++
+++	for (i = 0; i < pd->num_cal_pages; i++)
+++		if (pd->cal_pages[i].pa == (pa & PAGE_MASK))
+++			return pd->cal_pages[i].va + offset_in_page(pa);
+++	return NULL;
+++}
+++
+++static int exynos_pd_cal_map(struct exynos_pm_domain *pd, u32 pa)
+++{
+++	struct exynos_pd_cal_page *page;
+++
+++	if (!pa || exynos_pd_cal_va(pd, pa))
+++		return 0;
+++	page = &pd->cal_pages[pd->num_cal_pages];
+++	page->pa = pa & PAGE_MASK;
+++	/* kein request_region: die CMU-/SYSREG-Treiber bilden dieselben Seiten ab */
+++	page->va = devm_ioremap(pd->dev, page->pa, PAGE_SIZE);
+++	if (!page->va)
+++		return -ENOMEM;
+++	pd->num_cal_pages++;
+++	return 0;
+++}
+++
+++static int exynos_pd_cal_init(struct exynos_pm_domain *pd)
+++{
+++	const struct exynos_pm_domain_config *cfg = pd->cfg;
+++	const struct gs101_pd_cal *cal = NULL;
+++	unsigned int i, n;
+++	int ret;
+++
+++	for (i = 0; i < cfg->num_cals; i++)
+++		if (cfg->cals[i].pmu_offset == pd->configuration_reg)
+++			cal = &cfg->cals[i];
+++	if (!cal)
+++		return 0;
+++
+++	n = cal->num_save + 2 * cal->num_pre_off;
+++	pd->cal_pages = devm_kcalloc(pd->dev, n, sizeof(*pd->cal_pages),
+++				     GFP_KERNEL);
+++	pd->cal_saved = devm_kcalloc(pd->dev, cal->num_save,
+++				     sizeof(*pd->cal_saved), GFP_KERNEL);
+++	pd->cal_need_restore = devm_kcalloc(pd->dev, cal->num_save,
+++					    sizeof(*pd->cal_need_restore),
+++					    GFP_KERNEL);
+++	if (!pd->cal_pages || !pd->cal_saved || !pd->cal_need_restore)
+++		return -ENOMEM;
+++
+++	for (i = 0; i < cal->num_save; i++) {
+++		ret = exynos_pd_cal_map(pd, cal->save[i].pa);
+++		if (ret)
+++			return ret;
+++	}
+++	for (i = 0; i < cal->num_pre_off; i++) {
+++		ret = exynos_pd_cal_map(pd, cal->pre_off[i].pa);
+++		if (!ret)
+++			ret = exynos_pd_cal_map(pd, cal->pre_off[i].cond_pa);
+++		if (ret)
+++			return ret;
+++	}
+++	pd->cal = cal;
+++	return 0;
+++}
+++
+++/* Vor dem Aus (Domäne an): wie pmucal_rae_save_seq() */
+++static void exynos_pd_cal_save(struct exynos_pm_domain *pd)
+++{
+++	const struct gs101_pd_cal *cal = pd->cal;
+++	unsigned int i;
+++
+++	if (!cal)
+++		return;
+++	for (i = 0; i < cal->num_save; i++) {
+++		const struct gs101_pd_cal_op *op = &cal->save[i];
+++
+++		if (op->type != GS101_CAL_SAVE_RESTORE)
+++			continue;
+++		pd->cal_saved[i] = readl(exynos_pd_cal_va(pd, op->pa)) & op->mask;
+++		pd->cal_need_restore[i] = true;
+++	}
+++}
+++
+++/* Vor dem Aus: bedingte Schreibzugriffe der Aus-Folge (tnr_off) */
+++static void exynos_pd_cal_pre_off(struct exynos_pm_domain *pd)
+++{
+++	const struct gs101_pd_cal *cal = pd->cal;
+++	unsigned int i;
+++
+++	if (!cal)
+++		return;
+++	for (i = 0; i < cal->num_pre_off; i++) {
+++		const struct gs101_pd_cal_op *op = &cal->pre_off[i];
+++		void __iomem *va = exynos_pd_cal_va(pd, op->pa);
+++		u32 cond = readl(exynos_pd_cal_va(pd, op->cond_pa));
+++
+++		if ((cond & op->cond_mask) != op->cond_value)
+++			continue;
+++		writel((readl(va) & ~op->mask) | (op->value & op->mask), va);
+++	}
+++}
+++
+++/* Nach dem An und dem TZPC-SMC: wie pmucal_rae_restore_seq() */
+++static int exynos_pd_cal_restore(struct exynos_pm_domain *pd)
+++{
+++	const struct gs101_pd_cal *cal = pd->cal;
+++	bool skip = false;
+++	unsigned int i;
+++	u32 val;
+++	int ret;
+++
+++	if (!cal)
+++		return 0;
+++	for (i = 0; i < cal->num_save; i++) {
+++		const struct gs101_pd_cal_op *op = &cal->save[i];
+++		void __iomem *va = exynos_pd_cal_va(pd, op->pa);
+++
+++		if (skip) {
+++			skip = false;
+++			continue;
+++		}
+++		switch (op->type) {
+++		case GS101_CAL_SAVE_RESTORE:
+++			if (!pd->cal_need_restore[i])
+++				break;
+++			pd->cal_need_restore[i] = false;
+++			if (op->mask == U32_MAX)
+++				writel(pd->cal_saved[i], va);
+++			else
+++				writel((readl(va) & ~op->mask) |
+++				       (pd->cal_saved[i] & op->mask), va);
+++			break;
+++		case GS101_CAL_CHECK_SKIP:
+++			skip = (readl(va) & op->mask) == op->value;
+++			break;
+++		case GS101_CAL_WAIT:
+++			ret = readl_poll_timeout_atomic(va, val,
+++					(val & op->mask) == op->value, 1,
+++					GS101_CAL_WAIT_US);
+++			if (ret) {
+++				dev_err(pd->dev,
+++					"Zurückschreiben: Warten auf 0x%08x scheitert (0x%08x)\n",
+++					op->pa, val);
+++				return ret;
+++			}
+++			break;
+++		}
+++	}
+++	pd->cal_restores++;
+++	return 0;
+++}
+++
++ static int exynos_pd_power(struct generic_pm_domain *domain, bool power_on)
++ {
++ 	struct exynos_pm_domain *pd = to_exynos_pd(domain);
++-	u32 timeout, pwr;
++-	int err;
+++	unsigned int val;
+++	u32 pwr;
+++	int err, ret;
++ 
++ 	if (!power_on) {
+++		exynos_pd_cal_save(pd);
++ 		err = exynos_pd_access_controller_power(pd, power_on);
++ 		if (err) {
++ 			dev_err(pd->dev,
++@@ -80,6 +287,7 @@ static int exynos_pd_power(struct generic_pm_domain *domain, bool power_on)
++ 				domain->name, power_on ? "en" : "dis", err);
++ 			return err;
++ 		}
+++		exynos_pd_cal_pre_off(pd);
++ 	}
++ 
++ 	pwr = power_on ? pd->cfg->local_pwr_cfg : 0;
++@@ -91,27 +299,13 @@ static int exynos_pd_power(struct generic_pm_domain *domain, bool power_on)
++ 		return err;
++ 	}
++ 
++-	/* Wait max 1ms */
++-	timeout = 10;
++-	while (timeout-- > 0) {
++-		unsigned int val;
++-
++-		err = regmap_read(pd->regmap, pd->status_reg, &val);
++-		if (err || ((val & pd->cfg->local_pwr_cfg) != pwr)) {
++-			cpu_relax();
++-			usleep_range(80, 100);
++-			continue;
++-		}
++-
++-		break;
++-	}
++-
++-	if (!timeout && !err)
++-		/* Only return timeout if no other error also occurred. */
++-		err = -ETIMEDOUT;
+++	/* Wait max 5ms (wie pmucal_rae_wait) */
+++	err = regmap_read_poll_timeout(pd->regmap, pd->status_reg, val,
+++				       (val & pd->cfg->local_pwr_cfg) == pwr,
+++				       100, 5000);
++ 	if (err) {
++-		dev_err(pd->dev, "Power domain %s %sable failed: %d\n",
++-			domain->name, power_on ? "en" : "dis", err);
+++		dev_err(pd->dev, "Power domain %s %sable failed: %d (status 0x%x)\n",
+++			domain->name, power_on ? "en" : "dis", err, val);
++ 		return err;
++ 	}
++ 
++@@ -123,6 +317,9 @@ static int exynos_pd_power(struct generic_pm_domain *domain, bool power_on)
++ 				domain->name, power_on ? "en" : "dis", err);
++ 			return err;
++ 		}
+++		ret = exynos_pd_cal_restore(pd);
+++		if (ret)
+++			return ret;
++ 	}
++ 
++ 	return err;
++@@ -181,6 +378,8 @@ static const struct exynos_pm_domain_config gs101_cfg = {
++ 	.local_pwr_cfg		= BIT(0),
++ 	.smc_offset		= 0x0204,
++ 	.use_parent_regmap	= true,
+++	.cals			= gs101_pd_cals,
+++	.num_cals		= ARRAY_SIZE(gs101_pd_cals),
++ };
++ 
++ static const struct of_device_id exynos_pm_domain_of_match[] = {
++@@ -324,6 +523,10 @@ static int exynos_pd_probe(struct platform_device *pdev)
++ 	if (ret)
++ 		return ret;
++ 
+++	ret = exynos_pd_cal_init(pd);
+++	if (ret)
+++		return dev_err_probe(dev, ret, "failed to map save/restore registers\n");
+++
++ 	/* get the domain power supply if required */
++ 	pd->supply = devm_regulator_get_optional(dev, "domain");
++ 	if (IS_ERR(pd->supply)) {
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0082-ufs-exynos-gs101-spm-lvl-5.patch b/device/testing/linux-postmarketos-gs101/0082-ufs-exynos-gs101-spm-lvl-5.patch
+new file mode 100644
+index 0000000000..84eb238e6f
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0082-ufs-exynos-gs101-spm-lvl-5.patch
+@@ -0,0 +1,46 @@
++From 81fab3e9009d869348c165bc268d225dc5e96ae7 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 10 Nov 2026 14:09:46 +0100
++Subject: [PATCH 2/2] scsi: ufs: exynos: gs101: spm_lvl 5 wie Android (S.3)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++gs101_ufs_suspend() zieht die Reset-Leitung des Speichers
++(HCI_GPIO_OUT = 0). Android tut dasselbe, setzt aber spm_lvl auf
++UFS_PM_LVL_5 (Link aus, exynos_ufs_override_hba_params). Mit dem
++Kernstandard 3 bleibt der Link in Hibern8, der Speicher steckt beim
++Aufwachen noch im Reset, und jeder Hibern8-Exit scheitert (upmcrs 0x5,
++danach Host-Reset). Per sysfs auf r162 gegengeprüft: Stufe 3 Fehler,
++Stufe 5 zweimal fehlerfrei.
++
++Lokal für das Pixel 6, nicht für upstream.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/ufs/host/ufs-exynos.c | 8 ++++++++
++ 1 file changed, 8 insertions(+)
++
++diff --git a/drivers/ufs/host/ufs-exynos.c b/drivers/ufs/host/ufs-exynos.c
++index b2f65c465..b125528ca 100644
++--- a/drivers/ufs/host/ufs-exynos.c
+++++ b/drivers/ufs/host/ufs-exynos.c
++@@ -240,6 +240,14 @@ static int gs101_ufs_drv_init(struct exynos_ufs *ufs)
++ 	reg = hci_readl(ufs, HCI_IOP_ACG_DISABLE);
++ 	hci_writel(ufs, reg & (~HCI_IOP_ACG_DISABLE_EN), HCI_IOP_ACG_DISABLE);
++ 
+++	/*
+++	 * gs101_ufs_suspend() zieht die Reset-Leitung des Speichers. Das passt
+++	 * nur zu „Link aus“: Android setzt deshalb spm_lvl 5
+++	 * (exynos_ufs_override_hba_params). Mit dem Kernstandard 3 (Hibern8)
+++	 * scheitert jeder Hibern8-Exit nach dem System-Suspend.
+++	 */
+++	hba->spm_lvl = UFS_PM_LVL_5;
+++
++ 	return exynos_ufs_shareability(ufs);
++ }
++ 
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0083-pmdomain-gs101-debugfs.patch b/device/testing/linux-postmarketos-gs101/0083-pmdomain-gs101-debugfs.patch
+new file mode 100644
+index 0000000000..4dc3f84c9c
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0083-pmdomain-gs101-debugfs.patch
+@@ -0,0 +1,68 @@
++From 583f9d95e462324c102f0026ece7c345155667cb Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 10 Nov 2026 14:31:04 +0100
++Subject: [PATCH] =?UTF-8?q?pmdomain:=20samsung:=20gs101:=20debugfs=20exyno?=
++ =?UTF-8?q?s-pd/<Dom=C3=A4ne>=20mit=20den=20gesicherten=20Werten=20(S.3,?=
++ =?UTF-8?q?=20Diagnose)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Lokal für das Pixel 6, nicht für upstream.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/pmdomain/samsung/exynos-pm-domains.c | 22 ++++++++++++++++++++
++ 1 file changed, 22 insertions(+)
++
++diff --git a/drivers/pmdomain/samsung/exynos-pm-domains.c b/drivers/pmdomain/samsung/exynos-pm-domains.c
++index 366ca262d..e2da5a714 100644
++--- a/drivers/pmdomain/samsung/exynos-pm-domains.c
+++++ b/drivers/pmdomain/samsung/exynos-pm-domains.c
++@@ -10,6 +10,7 @@
++ // based power domain support is included.
++ 
++ #include <linux/arm-smccc.h>
+++#include <linux/debugfs.h>
++ #include <linux/err.h>
++ #include <linux/io.h>
++ #include <linux/iopoll.h>
++@@ -144,6 +145,23 @@ static int exynos_pd_cal_map(struct exynos_pm_domain *pd, u32 pa)
++ 	return 0;
++ }
++ 
+++/* debugfs exynos-pd/<Domäne>: zuletzt gesicherte Werte, ohne Hardwarezugriff */
+++static int exynos_pd_cal_show(struct seq_file *s, void *unused)
+++{
+++	struct exynos_pm_domain *pd = s->private;
+++	unsigned int i;
+++
+++	seq_printf(s, "# %s: %u× zurückgeschrieben\n", pd->pd.name,
+++		   pd->cal_restores);
+++	for (i = 0; i < pd->cal->num_save; i++)
+++		if (pd->cal->save[i].type == GS101_CAL_SAVE_RESTORE)
+++			seq_printf(s, "%08x: %08x%s\n", pd->cal->save[i].pa,
+++				   pd->cal_saved[i],
+++				   pd->cal_need_restore[i] ? "" : " (alt)");
+++	return 0;
+++}
+++DEFINE_SHOW_ATTRIBUTE(exynos_pd_cal);
+++
++ static int exynos_pd_cal_init(struct exynos_pm_domain *pd)
++ {
++ 	const struct exynos_pm_domain_config *cfg = pd->cfg;
++@@ -181,6 +199,10 @@ static int exynos_pd_cal_init(struct exynos_pm_domain *pd)
++ 			return ret;
++ 	}
++ 	pd->cal = cal;
+++	debugfs_create_file(pd->pd.name, 0400,
+++			    debugfs_lookup("exynos-pd", NULL) ?:
+++			    debugfs_create_dir("exynos-pd", NULL),
+++			    pd, &exynos_pd_cal_fops);
++ 	return 0;
++ }
++ 
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0084-pmdomain-gs101-states-melden.patch b/device/testing/linux-postmarketos-gs101/0084-pmdomain-gs101-states-melden.patch
+new file mode 100644
+index 0000000000..1a3c2d1eb8
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0084-pmdomain-gs101-states-melden.patch
+@@ -0,0 +1,38 @@
++From b570c628192e5ee52cd482c0f2072ba040066ebd Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 10 Nov 2026 15:01:08 +0100
++Subject: [PATCH] pmdomain: samsung: gs101: STATES bei gescheitertem An/Aus
++ melden (S.3)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Lokal für das Pixel 6, nicht für upstream.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/pmdomain/samsung/exynos-pm-domains.c | 7 +++++--
++ 1 file changed, 5 insertions(+), 2 deletions(-)
++
++diff --git a/drivers/pmdomain/samsung/exynos-pm-domains.c b/drivers/pmdomain/samsung/exynos-pm-domains.c
++index e2da5a714..6dbb92e87 100644
++--- a/drivers/pmdomain/samsung/exynos-pm-domains.c
+++++ b/drivers/pmdomain/samsung/exynos-pm-domains.c
++@@ -326,8 +326,11 @@ static int exynos_pd_power(struct generic_pm_domain *domain, bool power_on)
++ 				       (val & pd->cfg->local_pwr_cfg) == pwr,
++ 				       100, 5000);
++ 	if (err) {
++-		dev_err(pd->dev, "Power domain %s %sable failed: %d (status 0x%x)\n",
++-			domain->name, power_on ? "en" : "dis", err, val);
+++		unsigned int states = 0;
+++
+++		regmap_read(pd->regmap, pd->status_reg + 4, &states);
+++		dev_err(pd->dev, "Power domain %s %sable failed: %d (status 0x%x, states 0x%x)\n",
+++			domain->name, power_on ? "en" : "dis", err, val, states);
++ 		return err;
++ 	}
++ 
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0085-gs101-csis-hal-stopp.patch b/device/testing/linux-postmarketos-gs101/0085-gs101-csis-hal-stopp.patch
+new file mode 100644
+index 0000000000..9a6014d1f4
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0085-gs101-csis-hal-stopp.patch
+@@ -0,0 +1,80 @@
++From db9c9f325aa07b59296e81760737292b267b1d69 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 10 Nov 2026 15:01:08 +0100
++Subject: [PATCH] =?UTF-8?q?media:=20gs101-csis:=20Stopp=20wie=20die=20HAL?=
++ =?UTF-8?q?=20abschlie=C3=9Fen,=20damit=20die=20Dom=C3=A4ne=20abschaltet?=
++ =?UTF-8?q?=20(S.3)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Googles HAL (CsiDriver-Stop) setzt beim Stopp alle acht Links zurück,
++lässt nur QCHANNEL_EN stehen und schreibt DMA_CMN_CLK_CTRL, DMA_CMN_CTRL
++(IP_PROCESSING) und EBUF_CTRL auf 0. Der Treiber ließ IP_PROCESSING aus
++dem Einschaltablauf stehen: Nach einem Stream scheiterte das Aus der
++Domäne CSIS (PMU STATUS bleibt 1, r164: 'Power domain csis disable
++failed: -110').
++
++Lokal für das Pixel 6, nicht für upstream.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../samsung/gs101-csis/gs101_csis_stream.c    | 27 +++++++++++++++++++
++ 1 file changed, 27 insertions(+)
++
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++index 37aa40830..72fc92430 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++@@ -365,6 +365,31 @@ static void gs101_csis_hw_stop(struct gs101_csis *c)
++ 			   GS101_PMU_MIPI_PHY_ISO_BYPASS, 0);
++ }
++ 
+++/*
+++ * Abschluss wie Googles HAL („CsiDriver-Stop“, REA S.3): alle Links
+++ * zurücksetzen und nur QCHANNEL_EN stehen lassen, dann DMA-Takt, DMA-
+++ * Steuerung (IP_PROCESSING) und EBUF auf 0. Bleibt IP_PROCESSING stehen,
+++ * gilt der Block als beschäftigt und die Domäne CSIS schaltet nicht ab
+++ * (PMU STATUS bleibt 1).
+++ */
+++static void gs101_csis_hal_stop(struct gs101_csis *c)
+++{
+++	unsigned int n;
+++	u32 v;
+++
+++	for (n = 0; n < GS101_CSIS_LINKS; n++) {
+++		writel(CSIS_CMN_CTRL_SW_RESET, c->link[n] + CSIS_CMN_CTRL);
+++		if (readl_poll_timeout(c->link[n] + CSIS_CMN_CTRL, v,
+++				       !(v & CSIS_CMN_CTRL_SW_RESET), 10, 20000))
+++			dev_warn(c->dev, "Link %u: SW-Reset beim Stopp hängt\n", n);
+++	}
+++	for (n = 0; n < GS101_CSIS_LINKS; n++)
+++		writel(CSIS_CMN_CTRL_QCHANNEL_EN, c->link[n] + CSIS_CMN_CTRL);
+++	writel(0, c->dma + DMA_CMN_CLK_CTRL);
+++	writel(0, c->dma + DMA_CMN_CTRL);
+++	writel(0, c->ebuf + EBUF_CTRL);
+++}
+++
++ /*
++  * CSIS-Bustakt auf die CAM-Stufe des Streams (Android: DVFS-Domäne CAM über
++  * PM-QoS, K.6c). Ohne Stufentakte im DT bleibt der feste Takt.
++@@ -588,6 +613,7 @@ static int gs101_csis_stream_on(struct gs101_csis *c, const struct v4l2_mbus_fra
++ 	gs101_csis_dma_disarm(c);
++ 	gs101_csis_hw_stop(c);
++ err_power:
+++	gs101_csis_hal_stop(c);
++ 	gs101_csis_power(c, false);
++ 	return ret;
++ }
++@@ -621,6 +647,7 @@ static void gs101_csis_stream_off(struct gs101_csis *c)
++ 	gs101_csis_wait_lp11(c);
++ 	free_irq(c->irq[c->stream_link], c);
++ 	gs101_csis_hw_stop(c);
+++	gs101_csis_hal_stop(c);
++ 	gs101_csis_power(c, false);
++ 	c->streaming = false;
++ 	dev_info(c->dev, "Stream aus: FS %llu FE %llu IRQs %llu\n", c->fs, c->fe, c->irqs);
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 80b77e3c02..82ad9a060a 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=162
++pkgrel=167
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -116,6 +116,11 @@ source="
+ 	0078-ak7377-fokusaktor.patch
+ 	0079-s5kgn1-pd-frame-desc.patch
+ 	0080-gs101-csis-pd-kanal.patch
++	0081-pmdomain-gs101-sichern-zurueckschreiben.patch
++	0082-ufs-exynos-gs101-spm-lvl-5.patch
++	0083-pmdomain-gs101-debugfs.patch
++	0084-pmdomain-gs101-states-melden.patch
++	0085-gs101-csis-hal-stopp.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -244,6 +249,11 @@ c1eb750bc2b36b4df3b8d6d0e757c785f9669fe32e6d1761f506598503d24eea9fc25063671e1911
+ ae71550402f54a0221cf31691cb16b1dab26a347a4de6fad02c57da38f202f8115bc7d73a8265f0b3d386da92b56fa53bdcb9f98bfc4ed16aa1443a7824e9d01  0078-ak7377-fokusaktor.patch
+ 0e227b4f1302b06b8e0e22ae152648a558fac103719a6160d2f53e563ecfdba58864de310dda27dba5b4ce86c2381686b7493ef9784f2499798d6348c0d8b75c  0079-s5kgn1-pd-frame-desc.patch
+ 1562c92e93166902ba90947f172d84a6217d9317fd0d43c7b39e58cab493e7901a92b7ede3a7c55f432e9029ac7736e4dfce7accca2988c3e58590ca4de15658  0080-gs101-csis-pd-kanal.patch
++cff6216970f8e90effc222509f3dad199c5bc48997a675567b60bd6c66af25b70363409da837420fb3027764be27e426162b6fdb6ebcce03b4c33dbc9392fa9b  0081-pmdomain-gs101-sichern-zurueckschreiben.patch
++4f15b0966c2dc6e756c4164214b48e696d9d70d16b6f7f1d7e19b3205a5dd7c96986f937beb7a8009340203df0b1bf499c6c7e7a7d7ea8c19d39721ae863caf3  0082-ufs-exynos-gs101-spm-lvl-5.patch
++af1f2121bb5ce8540d35855156ed41103154c74d6ce0f4ae0de24d377dea5604cf43d6e86c03335762eba8ff71bedc9676b5302b9a1ccbf8f6ac447cea27a0a2  0083-pmdomain-gs101-debugfs.patch
++5871d3c6130e9cc26eb251d79b9babd2384775bd45aa3380076b8db28ab3fb243e4e881b2b000b761aab1c5f393f9f4aab7f97c942012f83102741f3742c0f20  0084-pmdomain-gs101-states-melden.patch
++aa6afad2572f422e4d5ec5a236e242b219e2d31ca9a4a0f0de7234166847162f4526e20311e6067555828cc89f5e14aa87028e560c9abda518cab55dad0d3b2f  0085-gs101-csis-hal-stopp.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

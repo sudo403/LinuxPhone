@@ -1,0 +1,54 @@
+From 1fc97061a304566721a183cf2613889f4553e8f3 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20modem-google-oriole=20r5:=20CallAdded?=
+ =?UTF-8?q?=20auch=20bei=20gew=C3=A4hlten=20Anrufen?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ device/testing/modem-google-oriole/APKBUILD     | 4 ++--
+ device/testing/modem-google-oriole/oriole-modem | 4 +++-
+ 2 files changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/device/testing/modem-google-oriole/APKBUILD b/device/testing/modem-google-oriole/APKBUILD
+index 55460cc85f..423f9552e6 100644
+--- a/device/testing/modem-google-oriole/APKBUILD
++++ b/device/testing/modem-google-oriole/APKBUILD
+@@ -3,7 +3,7 @@
+ # Quelle: tools/modem/ und scripts/export-modem.sh im Pixel6-Repo.
+ pkgname=modem-google-oriole
+ pkgver=1
+-pkgrel=4
++pkgrel=5
+ pkgdesc="Modem des Pixel 6: Telefonnetz, mobiles Internet, SMS und Anrufe (privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+@@ -59,7 +59,7 @@ package() {
+ sha512sums="
+ 124e2f5b73dc87d0b6e9d1476911217d8e6e1bb129b422c33bcfbf58277e8c1684ab242b07fdba8f605711a06fbf120c758057d38663cfb4e2166a44e5e12d98  android-modem-root.tar.gz
+ eea7716f6c442e6313eeaa8ecb99f3d8755b95895c4e1b10ca6c4734962e27bed85ecd2a8d7832f9196c21624bd21ea0d302adf770fb6ab159a82ce9273ac029  props.vorgabe
+-6afbada392f46be70cea8228d0ccaf2e719be95ac9276c7602f9c7c509aff641b97160cc9aa32761250d9000af713be19f6c6e9a10117f7440f8b2c1914b9963  oriole-modem
++f4ee74c43823be49a5426817551a89b28e14fba0d9ffe4d35b3a0d181eec9e0e9ed4aadaf8c397129d63329bc22a0eba9fbfa9337ac4d526930cdd5c78032742  oriole-modem
+ f0f4310bf17f60b7b64aa613689340e4e66d387e78144bd26cc3f8e0b497f2647f0bc0931c2ba70e9b910a5cced95f2e446713aa30614743333ff253aba06da9  oriole-callaudio
+ 528d192eadab4fd9d2654b4cae51f2b48c0d13eec963a7651d246246986fe4e9b8be2e0ca78b0b3d810ee2845fb16e1c1534cc62c68c8cb5cb98013d67bf2475  gespraech.py
+ c4b41a6639dcf7668080d1282e6ed5822912eec892bc4d5005269272f8b4b5d3d0eccf46537f635e10dd7edfad8795c76bd90c1015586ef31442c8e3bb38e1e5  ims.py
+diff --git a/device/testing/modem-google-oriole/oriole-modem b/device/testing/modem-google-oriole/oriole-modem
+index e63e1e4d7f..12862fdad9 100644
+--- a/device/testing/modem-google-oriole/oriole-modem
++++ b/device/testing/modem-google-oriole/oriole-modem
+@@ -955,7 +955,9 @@ class Dienst:
+         n = re.sub(r"[\s()/.-]", "", e.get("number", ""))
+         if not re.fullmatch(r"\+?[0-9*#]{1,40}", n):
+             raise Fehler("Core.InvalidArgs", "Rufnummer")
+-        return self.anruf_neu(n, 2)
++        p = self.anruf_neu(n, 2)
++        self.bus.signal(MODEM, "Modem.Voice", "CallAdded", "(o)", p)    # GNOME Calls wählt erst auf dieses Signal hin
++        return p
+ 
+     def m_Voice_DeleteCall(self, pfad, p):
+         if p not in self.anrufe:
+-- 
+2.56.1
+

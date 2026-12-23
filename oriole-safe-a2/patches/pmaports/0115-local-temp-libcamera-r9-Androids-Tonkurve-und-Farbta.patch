@@ -1,0 +1,689 @@
+From e6bba2cd91d37e9afef2e078ab0854f5d77cba72 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 24 Oct 2026 00:00:00 +0000
+Subject: [PATCH 115/262] local: temp/libcamera: r9, Androids Tonkurve und
+ Farbtabelle (K.5a Teil 2)
+
+0013 neuer Simple-IPA-Algorithmus Look: Tonkurve statt Gamma (256 Werte,
+Wurzel-Abstand) und 17^3-Farbtabelle (CLUT, Cb/Cr-Korrekturen als int8)
+im GPU-Debayer; imx355.yaml um Androids RGB-Tonkurve und die CLUT der
+normalen BV-Stufe ergaenzt (CLUT je R-Index als Teilliste, YAML-Grenze
+1000 Eintraege pro Liste).
+---
+ ...-a-tone-curve-and-a-colour-lookup-ta.patch | 629 ++++++++++++++++
+ temp/libcamera/APKBUILD                       |   6 +-
+ temp/libcamera/imx355.yaml                    | 669 ++++++++++++++++++
+ 3 files changed, 1302 insertions(+), 2 deletions(-)
+ create mode 100644 temp/libcamera/0013-software_isp-Add-a-tone-curve-and-a-colour-lookup-ta.patch
+
+diff --git a/temp/libcamera/0013-software_isp-Add-a-tone-curve-and-a-colour-lookup-ta.patch b/temp/libcamera/0013-software_isp-Add-a-tone-curve-and-a-colour-lookup-ta.patch
+new file mode 100644
+index 0000000000..17055f9872
+--- /dev/null
++++ b/temp/libcamera/0013-software_isp-Add-a-tone-curve-and-a-colour-lookup-ta.patch
+@@ -0,0 +1,629 @@
++From 4c6cf19c434da7795b69d1a1aac4a2844df4ebf1 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 24 Oct 2026 20:37:28 +0200
++Subject: [PATCH 13/13] software_isp: Add a tone curve and a colour lookup
++ table (local)
++
++The simple IPA gets a Look algorithm for the rendering after the colour
++correction as a tuned ISP does it: a tone curve on [0, 1] instead of the
++gamma, and a 17^3 colour lookup table on the tone mapped RGB that gives new
++BT.601 full range Cb/Cr while the luma stays. The tuning lists the table per
++R index (the YAML parser limits the length of a list).
++
++The curve travels in DebayerParams sampled at the squares of 256 evenly
++spaced points, the table as int8 corrections relative to the plain
++conversion with their step; clutStrength fades the corrections out towards
++high analogue gain. The GPU debayer uploads both only when their sequence
++numbers change: the curve as a 256x1 texture read at sqrt(x), the table as
++R slices side by side in a 289x17 texture (GLES 2.0 has no 3D textures),
++interpolated bilinearly in G/B by the GPU and linearly in R by the shader.
++Without a curve the gamma applies as before.
++---
++ .../internal/software_isp/debayer_params.h    |  23 +++
++ src/ipa/simple/algorithms/look.cpp            | 194 ++++++++++++++++++
++ src/ipa/simple/algorithms/look.h              |  54 +++++
++ src/ipa/simple/algorithms/meson.build         |   1 +
++ src/ipa/simple/soft_simple.cpp                |   3 +
++ src/libcamera/shaders/bayer_1x_packed.frag    |  47 ++++-
++ src/libcamera/shaders/bayer_unpacked.frag     |  47 ++++-
++ src/libcamera/software_isp/debayer_egl.cpp    |  71 +++++++
++ src/libcamera/software_isp/debayer_egl.h      |  12 ++
++ 9 files changed, 448 insertions(+), 4 deletions(-)
++ create mode 100644 src/ipa/simple/algorithms/look.cpp
++ create mode 100644 src/ipa/simple/algorithms/look.h
++
++diff --git a/include/libcamera/internal/software_isp/debayer_params.h b/include/libcamera/internal/software_isp/debayer_params.h
++index 3022274..f41d953 100644
++--- a/include/libcamera/internal/software_isp/debayer_params.h
+++++ b/include/libcamera/internal/software_isp/debayer_params.h
++@@ -37,6 +37,29 @@ struct DebayerParams {
++ 	static constexpr unsigned int kLscGridHeight = 25;
++ 	uint32_t lscSequence = 0;
++ 	std::array<RGB<float>, kLscGridWidth * kLscGridHeight> lscGains;
+++
+++	/*
+++	 * Tone curve after the colour correction, used instead of the gamma
+++	 * when toneCurveSequence is not 0: the outputs for the inputs
+++	 * (i / (kToneCurveSize - 1))^2, which keeps the steep start of the
+++	 * curve exact. The GPU debayer uploads it when the number changes.
+++	 */
+++	static constexpr unsigned int kToneCurveSize = 256;
+++	uint32_t toneCurveSequence = 0;
+++	std::array<float, kToneCurveSize> toneCurve;
+++
+++	/*
+++	 * Colour lookup table on the tone mapped RGB: corrections of the
+++	 * BT.601 full range chroma (Cb, Cr) relative to the plain conversion,
+++	 * on a kClutSize^3 grid indexed [R][G][B] (B fastest), in units of
+++	 * clutLsb. clutStrength scales the corrections per frame, 0 means no
+++	 * table. The GPU debayer uploads the grid when clutSequence changes.
+++	 */
+++	static constexpr unsigned int kClutSize = 17;
+++	uint32_t clutSequence = 0;
+++	float clutLsb = 0.0f;
+++	float clutStrength = 0.0f;
+++	std::array<int8_t, kClutSize * kClutSize * kClutSize * 2> clutDelta;
++ };
++ 
++ } /* namespace libcamera */
++diff --git a/src/ipa/simple/algorithms/look.cpp b/src/ipa/simple/algorithms/look.cpp
++new file mode 100644
++index 0000000..1a9328b
++--- /dev/null
+++++ b/src/ipa/simple/algorithms/look.cpp
++@@ -0,0 +1,194 @@
+++/* SPDX-License-Identifier: LGPL-2.1-or-later */
+++/*
+++ * Tone curve and colour lookup table
+++ */
+++
+++#include "look.h"
+++
+++#include <algorithm>
+++#include <cmath>
+++#include <vector>
+++
+++#include <libcamera/base/log.h>
+++#include <libcamera/base/utils.h>
+++
+++#include "simple/ipa_context.h"
+++
+++namespace libcamera {
+++
+++LOG_DEFINE_CATEGORY(IPASoftLook)
+++
+++namespace ipa::soft::algorithms {
+++
+++/*
+++ * The look of the image after the colour correction, as a tuned ISP pipeline
+++ * renders it:
+++ *
+++ *   - Look:
+++ *       # Tone curve on [0, 1], piecewise linear; replaces the gamma
+++ *       toneCurve:
+++ *         x: [ 0.0, ..., 1.0 ]
+++ *         y: [ 0.0, ..., 1.0 ]
+++ *       # New BT.601 full range Cb/Cr for the tone mapped RGB on a
+++ *       # size^3 grid indexed [R][G][B]; Y is kept. One list per R index
+++ *       # with size^2 values, B fastest (the YAML parser limits the length
+++ *       # of a list)
+++ *       clut:
+++ *         size: 17
+++ *         u:
+++ *           - [ ... ]
+++ *         v:
+++ *           - [ ... ]
+++ *       gainFadeStart: 8.0
+++ *       gainFadeEnd: 24.0
+++ *
+++ * The table travels as corrections relative to the plain conversion. Towards
+++ * high analogue gain (dark scenes) the corrections fade out between
+++ * gainFadeStart and gainFadeEnd, they mostly colour the noise there.
+++ */
+++int Look::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningData)
+++{
+++	if (tuningData.contains("toneCurve")) {
+++		int ret = parseToneCurve(tuningData["toneCurve"]);
+++		if (ret)
+++			return ret;
+++	}
+++
+++	if (tuningData.contains("clut")) {
+++		int ret = parseClut(tuningData["clut"]);
+++		if (ret)
+++			return ret;
+++	}
+++
+++	if (!hasToneCurve_ && !hasClut_) {
+++		LOG(IPASoftLook, Error) << "Neither 'toneCurve' nor 'clut' in the tuning data";
+++		return -EINVAL;
+++	}
+++
+++	gainFadeStart_ = tuningData["gainFadeStart"].get<double>(8.0);
+++	gainFadeEnd_ = tuningData["gainFadeEnd"].get<double>(24.0);
+++	if (gainFadeEnd_ <= gainFadeStart_) {
+++		LOG(IPASoftLook, Error) << "gainFadeEnd must be above gainFadeStart";
+++		return -EINVAL;
+++	}
+++
+++	return 0;
+++}
+++
+++int Look::parseToneCurve(const ValueNode &tuningData)
+++{
+++	std::vector<double> x = tuningData["x"].get<std::vector<double>>().value_or(utils::defopt);
+++	std::vector<double> y = tuningData["y"].get<std::vector<double>>().value_or(utils::defopt);
+++	if (x.size() < 2 || x.size() != y.size() ||
+++	    !std::is_sorted(x.begin(), x.end()) || x.front() != 0.0 || x.back() != 1.0) {
+++		LOG(IPASoftLook, Error)
+++			<< "Invalid 'toneCurve', expected 'x' rising from 0 to 1 and as many 'y'";
+++		return -EINVAL;
+++	}
+++
+++	/* Sample at the squares of evenly spaced points, as the shader reads. */
+++	for (unsigned int i = 0; i < toneCurve_.size(); i++) {
+++		double t = static_cast<double>(i) / (toneCurve_.size() - 1);
+++		t *= t;
+++		size_t k = std::upper_bound(x.begin(), x.end(), t) - x.begin();
+++		k = std::clamp<size_t>(k, 1, x.size() - 1);
+++		double f = (t - x[k - 1]) / (x[k] - x[k - 1]);
+++		toneCurve_[i] = std::clamp(y[k - 1] + f * (y[k] - y[k - 1]), 0.0, 1.0);
+++	}
+++
+++	hasToneCurve_ = true;
+++	return 0;
+++}
+++
+++int Look::parseClut(const ValueNode &tuningData)
+++{
+++	constexpr unsigned int n = DebayerParams::kClutSize;
+++	auto size = tuningData["size"].get<unsigned int>();
+++
+++	auto readSlices = [&](const ValueNode &node) {
+++		std::vector<double> values;
+++		for (const auto &slice : node.asList()) {
+++			std::vector<double> s = slice.get<std::vector<double>>().value_or(utils::defopt);
+++			if (s.size() != n * n)
+++				return std::vector<double>{};
+++			values.insert(values.end(), s.begin(), s.end());
+++		}
+++		return values;
+++	};
+++	std::vector<double> u = readSlices(tuningData["u"]);
+++	std::vector<double> v = readSlices(tuningData["v"]);
+++	if (size != n || u.size() != n * n * n || v.size() != n * n * n) {
+++		LOG(IPASoftLook, Error)
+++			<< "Invalid 'clut', expected size " << n << " and "
+++			<< n << " lists of " << n * n << " values in 'u' and 'v'";
+++		return -EINVAL;
+++	}
+++
+++	/* Corrections relative to the plain BT.601 conversion of the grid. */
+++	std::vector<double> delta(n * n * n * 2);
+++	double maxDelta = 0.0;
+++	for (unsigned int i = 0; i < n * n * n; i++) {
+++		double r = static_cast<double>(i / (n * n)) / (n - 1);
+++		double g = static_cast<double>((i / n) % n) / (n - 1);
+++		double b = static_cast<double>(i % n) / (n - 1);
+++		delta[i * 2] = u[i] - (-0.168736 * r - 0.331264 * g + 0.5 * b);
+++		delta[i * 2 + 1] = v[i] - (0.5 * r - 0.418688 * g - 0.081312 * b);
+++		maxDelta = std::max({ maxDelta, std::abs(delta[i * 2]), std::abs(delta[i * 2 + 1]) });
+++	}
+++
+++	clutLsb_ = std::max(maxDelta / 127.0, 1e-6);
+++	for (unsigned int i = 0; i < delta.size(); i++)
+++		clutDelta_[i] = std::clamp<long>(std::lround(delta[i] / clutLsb_), -127, 127);
+++
+++	LOG(IPASoftLook, Debug)
+++		<< "Colour lookup table: largest correction " << maxDelta
+++		<< ", step " << clutLsb_;
+++
+++	hasClut_ = true;
+++	return 0;
+++}
+++
+++int Look::configure([[maybe_unused]] IPAContext &context,
+++		    [[maybe_unused]] const IPAConfigInfo &configInfo)
+++{
+++	update_ = true;
+++	return 0;
+++}
+++
+++void Look::prepare(IPAContext &context,
+++		   [[maybe_unused]] const uint32_t frame,
+++		   [[maybe_unused]] IPAFrameContext &frameContext,
+++		   DebayerParams *params)
+++{
+++	if (hasClut_) {
+++		const double gain = context.activeState.agc.again;
+++		params->clutStrength = std::clamp((gainFadeEnd_ - gain) /
+++							  (gainFadeEnd_ - gainFadeStart_),
+++						  0.0, 1.0);
+++	}
+++
+++	if (!update_)
+++		return;
+++	update_ = false;
+++
+++	/* 0 means no curve or table for the debayer. */
+++	if (++sequence_ == 0)
+++		sequence_ = 1;
+++
+++	if (hasToneCurve_) {
+++		params->toneCurve = toneCurve_;
+++		params->toneCurveSequence = sequence_;
+++	}
+++
+++	if (hasClut_) {
+++		params->clutDelta = clutDelta_;
+++		params->clutLsb = clutLsb_;
+++		params->clutSequence = sequence_;
+++	}
+++}
+++
+++REGISTER_IPA_ALGORITHM(Look, "Look")
+++
+++} /* namespace ipa::soft::algorithms */
+++
+++} /* namespace libcamera */
++diff --git a/src/ipa/simple/algorithms/look.h b/src/ipa/simple/algorithms/look.h
++new file mode 100644
++index 0000000..e19bc6e
++--- /dev/null
+++++ b/src/ipa/simple/algorithms/look.h
++@@ -0,0 +1,54 @@
+++/* SPDX-License-Identifier: LGPL-2.1-or-later */
+++/*
+++ * Tone curve and colour lookup table
+++ */
+++
+++#pragma once
+++
+++#include <array>
+++#include <stdint.h>
+++
+++#include "libcamera/internal/software_isp/debayer_params.h"
+++
+++#include "algorithm.h"
+++
+++namespace libcamera {
+++
+++namespace ipa::soft::algorithms {
+++
+++class Look : public Algorithm
+++{
+++public:
+++	Look() = default;
+++	~Look() = default;
+++
+++	int init(IPAContext &context, const ValueNode &tuningData) override;
+++	int configure(IPAContext &context, const IPAConfigInfo &configInfo) override;
+++	void prepare(IPAContext &context,
+++		     const uint32_t frame,
+++		     IPAFrameContext &frameContext,
+++		     DebayerParams *params) override;
+++
+++private:
+++	int parseToneCurve(const ValueNode &tuningData);
+++	int parseClut(const ValueNode &tuningData);
+++
+++	bool hasToneCurve_ = false;
+++	std::array<float, DebayerParams::kToneCurveSize> toneCurve_;
+++
+++	bool hasClut_ = false;
+++	float clutLsb_ = 0.0f;
+++	std::array<int8_t, DebayerParams::kClutSize * DebayerParams::kClutSize *
+++				   DebayerParams::kClutSize * 2>
+++		clutDelta_;
+++
+++	double gainFadeStart_;
+++	double gainFadeEnd_;
+++
+++	bool update_ = true;
+++	uint32_t sequence_ = 0;
+++};
+++
+++} /* namespace ipa::soft::algorithms */
+++
+++} /* namespace libcamera */
++diff --git a/src/ipa/simple/algorithms/meson.build b/src/ipa/simple/algorithms/meson.build
++index c9f6e55..a25e18c 100644
++--- a/src/ipa/simple/algorithms/meson.build
+++++ b/src/ipa/simple/algorithms/meson.build
++@@ -6,5 +6,6 @@ soft_simple_ipa_algorithms = files([
++     'agc.cpp',
++     'blc.cpp',
++     'ccm.cpp',
+++    'look.cpp',
++     'lsc.cpp',
++ ])
++diff --git a/src/ipa/simple/soft_simple.cpp b/src/ipa/simple/soft_simple.cpp
++index e59f051..a30ae40 100644
++--- a/src/ipa/simple/soft_simple.cpp
+++++ b/src/ipa/simple/soft_simple.cpp
++@@ -165,6 +165,9 @@ int IPASoftSimple::init(const IPASettings &settings,
++ 		params_->contrastExp = 1.0;
++ 		params_->gains = { { 1.0, 1.0, 1.0 } };
++ 		params_->lscSequence = 0;
+++		params_->toneCurveSequence = 0;
+++		params_->clutSequence = 0;
+++		params_->clutStrength = 0.0f;
++ 		/* combinedMatrix is reset for each frame. */
++ 	}
++ 
++diff --git a/src/libcamera/shaders/bayer_1x_packed.frag b/src/libcamera/shaders/bayer_1x_packed.frag
++index 4b90078..1fcb36c 100644
++--- a/src/libcamera/shaders/bayer_1x_packed.frag
+++++ b/src/libcamera/shaders/bayer_1x_packed.frag
++@@ -73,6 +73,11 @@ uniform float contrastExp;
++ uniform sampler2D tex_lsc;
++ uniform vec2 lsc_grid;
++ uniform float lsc_scale;
+++uniform sampler2D tex_tone;
+++uniform float tone_enable;
+++uniform sampler2D tex_clut;
+++uniform float clut_lsb;
+++uniform float clut_strength;
++ 
++ #if defined (QUAD_BAYER)
++ vec2 quad_cell(vec2 pixel)
++@@ -103,6 +108,37 @@ float apply_contrast(float value)
++ 		return 1.0 - 0.5 * pow((1.0 - value) / 0.5, contrastExp);
++ }
++ 
+++/*
+++ * Tone curve, sampled at the square roots of the inputs. Colour lookup
+++ * table: BT.601 full range chroma corrections on a CLUT_SIZE^3 grid of the
+++ * tone mapped RGB, the R slices lie side by side in a 2D texture.
+++ */
+++#define TONE_SIZE 256.0
+++#define CLUT_SIZE 17.0
+++
+++float apply_tone(float value)
+++{
+++	float t = sqrt(clamp(value, 0.0, 1.0)) * (TONE_SIZE - 1.0);
+++	return texture2D(tex_tone, vec2((t + 0.5) / TONE_SIZE, 0.5)).r;
+++}
+++
+++vec3 apply_clut(vec3 rgb)
+++{
+++	float y = dot(rgb, vec3(0.299, 0.587, 0.114));
+++	vec2 uv = vec2(dot(rgb, vec3(-0.168736, -0.331264, 0.5)),
+++	               dot(rgb, vec3(0.5, -0.418688, -0.081312)));
+++	vec3 p = clamp(rgb, 0.0, 1.0) * (CLUT_SIZE - 1.0);
+++	float r0 = min(floor(p.r), CLUT_SIZE - 2.0);
+++	vec2 tc = vec2((r0 * CLUT_SIZE + p.b + 0.5) / (CLUT_SIZE * CLUT_SIZE),
+++	               (p.g + 0.5) / CLUT_SIZE);
+++	vec2 d0 = texture2D(tex_clut, tc).rg;
+++	vec2 d1 = texture2D(tex_clut, tc + vec2(1.0 / CLUT_SIZE, 0.0)).rg;
+++	uv += (mix(d0, d1, p.r - r0) * 255.0 - 128.0) * clut_lsb * clut_strength;
+++	return vec3(y + 1.402 * uv.y,
+++	            y - 0.344136 * uv.x - 0.714136 * uv.y,
+++	            y + 1.772 * uv.x);
+++}
+++
++ void main(void)
++ {
++ 	vec3 rgb;
++@@ -302,8 +338,15 @@ void main(void)
++ 	rgb.g = apply_contrast(rgb.g);
++ 	rgb.b = apply_contrast(rgb.b);
++ 
++-	/* Apply gamma after colour correction */
++-	rgb = pow(rgb, vec3(gamma));
+++	/* Apply the tone curve, or the gamma, after colour correction */
+++	if (tone_enable > 0.5)
+++		rgb = vec3(apply_tone(rgb.r), apply_tone(rgb.g), apply_tone(rgb.b));
+++	else
+++		rgb = pow(rgb, vec3(gamma));
+++
+++	/* Colour lookup table on the tone mapped RGB */
+++	if (clut_strength > 0.0)
+++		rgb = clamp(apply_clut(rgb), 0.0, 1.0);
++ 
++ #if defined (SWAP_BLUE)
++ 	gl_FragColor = vec4(rgb.bgr, 1.0);
++diff --git a/src/libcamera/shaders/bayer_unpacked.frag b/src/libcamera/shaders/bayer_unpacked.frag
++index f6a8a50..8f62d48 100644
++--- a/src/libcamera/shaders/bayer_unpacked.frag
+++++ b/src/libcamera/shaders/bayer_unpacked.frag
++@@ -33,6 +33,11 @@ varying vec2            lscPos;
++ uniform sampler2D       tex_lsc;
++ uniform vec2            lsc_grid;
++ uniform float           lsc_scale;
+++uniform sampler2D       tex_tone;
+++uniform float           tone_enable;
+++uniform sampler2D       tex_clut;
+++uniform float           clut_lsb;
+++uniform float           clut_strength;
++ 
++ float apply_contrast(float value)
++ {
++@@ -43,6 +48,37 @@ float apply_contrast(float value)
++         return 1.0 - 0.5 * pow((1.0 - value) / 0.5, contrastExp);
++ }
++ 
+++/*
+++ * Tone curve, sampled at the square roots of the inputs. Colour lookup
+++ * table: BT.601 full range chroma corrections on a CLUT_SIZE^3 grid of the
+++ * tone mapped RGB, the R slices lie side by side in a 2D texture.
+++ */
+++#define TONE_SIZE 256.0
+++#define CLUT_SIZE 17.0
+++
+++float apply_tone(float value)
+++{
+++    float t = sqrt(clamp(value, 0.0, 1.0)) * (TONE_SIZE - 1.0);
+++    return texture2D(tex_tone, vec2((t + 0.5) / TONE_SIZE, 0.5)).r;
+++}
+++
+++vec3 apply_clut(vec3 rgb)
+++{
+++    float y = dot(rgb, vec3(0.299, 0.587, 0.114));
+++    vec2 uv = vec2(dot(rgb, vec3(-0.168736, -0.331264, 0.5)),
+++                   dot(rgb, vec3(0.5, -0.418688, -0.081312)));
+++    vec3 p = clamp(rgb, 0.0, 1.0) * (CLUT_SIZE - 1.0);
+++    float r0 = min(floor(p.r), CLUT_SIZE - 2.0);
+++    vec2 tc = vec2((r0 * CLUT_SIZE + p.b + 0.5) / (CLUT_SIZE * CLUT_SIZE),
+++                   (p.g + 0.5) / CLUT_SIZE);
+++    vec2 d0 = texture2D(tex_clut, tc).rg;
+++    vec2 d1 = texture2D(tex_clut, tc + vec2(1.0 / CLUT_SIZE, 0.0)).rg;
+++    uv += (mix(d0, d1, p.r - r0) * 255.0 - 128.0) * clut_lsb * clut_strength;
+++    return vec3(y + 1.402 * uv.y,
+++                y - 0.344136 * uv.x - 0.714136 * uv.y,
+++                y + 1.772 * uv.x);
+++}
+++
++ void main(void) {
++     vec3 rgb;
++ 
++@@ -159,8 +195,15 @@ void main(void) {
++     rgb.g = apply_contrast(rgb.g);
++     rgb.b = apply_contrast(rgb.b);
++ 
++-    /* Apply gamma after colour correction */
++-    rgb = pow(rgb, vec3(gamma));
+++    /* Apply the tone curve, or the gamma, after colour correction */
+++    if (tone_enable > 0.5)
+++        rgb = vec3(apply_tone(rgb.r), apply_tone(rgb.g), apply_tone(rgb.b));
+++    else
+++        rgb = pow(rgb, vec3(gamma));
+++
+++    /* Colour lookup table on the tone mapped RGB */
+++    if (clut_strength > 0.0)
+++        rgb = clamp(apply_clut(rgb), 0.0, 1.0);
++ 
++ #if defined (SWAP_BLUE)
++     gl_FragColor = vec4(rgb.bgr, 1.0);
++diff --git a/src/libcamera/software_isp/debayer_egl.cpp b/src/libcamera/software_isp/debayer_egl.cpp
++index 37d92c4..bececca 100644
++--- a/src/libcamera/software_isp/debayer_egl.cpp
+++++ b/src/libcamera/software_isp/debayer_egl.cpp
++@@ -128,6 +128,11 @@ int DebayerEGL::getShaderVariableLocations(void)
++ 	lscUniformDataIn_ = glGetUniformLocation(programId_, "tex_lsc");
++ 	lscGridUniform_ = glGetUniformLocation(programId_, "lsc_grid");
++ 	lscScaleUniform_ = glGetUniformLocation(programId_, "lsc_scale");
+++	toneUniformDataIn_ = glGetUniformLocation(programId_, "tex_tone");
+++	toneEnableUniform_ = glGetUniformLocation(programId_, "tone_enable");
+++	clutUniformDataIn_ = glGetUniformLocation(programId_, "tex_clut");
+++	clutLsbUniform_ = glGetUniformLocation(programId_, "clut_lsb");
+++	clutStrengthUniform_ = glGetUniformLocation(programId_, "clut_strength");
++ 
++ 	textureUniformStep_ = glGetUniformLocation(programId_, "tex_step");
++ 	textureUniformSize_ = glGetUniformLocation(programId_, "tex_size");
++@@ -545,9 +550,73 @@ void DebayerEGL::setShaderVariableValues(eGLImage &eglImageIn, const DebayerPara
++ 	glUniform2fv(lscGridUniform_, 1, lscGrid_);
++ 	glUniform1f(lscScaleUniform_, lscScale_);
++ 
+++	/*
+++	 * Tone curve and colour lookup table
+++	 */
+++	updateLook(params);
+++	glUniform1i(toneUniformDataIn_, toneImage_->texture_unit_uniform_id_);
+++	glUniform1f(toneEnableUniform_, params.toneCurveSequence ? 1.0f : 0.0f);
+++	glUniform1i(clutUniformDataIn_, clutImage_->texture_unit_uniform_id_);
+++	glUniform1f(clutLsbUniform_, params.clutLsb);
+++	glUniform1f(clutStrengthUniform_, params.clutSequence ? params.clutStrength : 0.0f);
+++
++ 	return;
++ }
++ 
+++void DebayerEGL::updateLook(const DebayerParams &params)
+++{
+++	/*
+++	 * Tone curve: kToneCurveSize x 1 texels, the output in all channels.
+++	 * Without a curve a single texel keeps the texture valid, the shader
+++	 * uses the gamma then.
+++	 */
+++	if (!toneImage_ || params.toneCurveSequence != toneCurveSequence_) {
+++		toneCurveSequence_ = params.toneCurveSequence;
+++		unsigned int width = toneCurveSequence_ ? DebayerParams::kToneCurveSize : 1;
+++		std::vector<uint8_t> texels(width * 4, 255);
+++		for (unsigned int i = 0; toneCurveSequence_ && i < width; i++) {
+++			uint8_t value = std::clamp<int>(std::lround(params.toneCurve[i] * 255.0f), 0, 255);
+++			texels[i * 4] = texels[i * 4 + 1] = texels[i * 4 + 2] = value;
+++		}
+++
+++		if (!toneImage_ || toneImage_->width_ != width)
+++			toneImage_ = std::make_unique<eGLImage>(GL_RGBA, width, 1, width * 4,
+++								GL_TEXTURE3, 3);
+++		egl_.createTexture2D(*toneImage_, texels.data());
+++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+++	}
+++
+++	/*
+++	 * Colour lookup table: GLES 2.0 has no 3D textures, the R slices of
+++	 * kClutSize x kClutSize (B across, G down) lie side by side. The
+++	 * corrections are stored offset by 128 in R (Cb) and G (Cr).
+++	 */
+++	if (!clutImage_ || params.clutSequence != clutSequence_) {
+++		clutSequence_ = params.clutSequence;
+++		constexpr unsigned int n = DebayerParams::kClutSize;
+++		unsigned int width = clutSequence_ ? n * n : 1;
+++		unsigned int height = clutSequence_ ? n : 1;
+++		std::vector<uint8_t> texels(width * height * 4, 128);
+++		for (unsigned int i = 0; clutSequence_ && i < n * n * n; i++) {
+++			unsigned int r = i / (n * n), g = (i / n) % n, b = i % n;
+++			unsigned int texel = g * width + r * n + b;
+++			texels[texel * 4] = params.clutDelta[i * 2] + 128;
+++			texels[texel * 4 + 1] = params.clutDelta[i * 2 + 1] + 128;
+++		}
+++
+++		if (!clutImage_ || clutImage_->width_ != width)
+++			clutImage_ = std::make_unique<eGLImage>(GL_RGBA, width, height, width * 4,
+++								GL_TEXTURE4, 4);
+++		egl_.createTexture2D(*clutImage_, texels.data());
+++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+++
+++		LOG(Debayer, Debug) << "Colour lookup table " << width << "x" << height
+++				    << ", sequence " << clutSequence_;
+++	}
+++}
+++
++ void DebayerEGL::updateLensShading(const DebayerParams &params)
++ {
++ 	if (lscImage_ && params.lscSequence == lscSequence_)
++@@ -791,6 +860,8 @@ void DebayerEGL::stop()
++ 	eglImageOutCache_.clear();
++ 	eglImageInCache_.clear();
++ 	lscImage_.reset();
+++	toneImage_.reset();
+++	clutImage_.reset();
++ 
++ 	if (programId_)
++ 		glDeleteProgram(programId_);
++diff --git a/src/libcamera/software_isp/debayer_egl.h b/src/libcamera/software_isp/debayer_egl.h
++index 9666400..3c6268a 100644
++--- a/src/libcamera/software_isp/debayer_egl.h
+++++ b/src/libcamera/software_isp/debayer_egl.h
++@@ -70,6 +70,7 @@ private:
++ 	int getShaderVariableLocations();
++ 	void setShaderVariableValues(eGLImage &eGLImageIn, const DebayerParams &params);
++ 	void updateLensShading(const DebayerParams &params);
+++	void updateLook(const DebayerParams &params);
++ 	int debayerGPU(FrameBuffer *input, FrameBuffer *output, const DebayerParams &params, std::optional<MappedFrameBuffer> *mappedInputBuffer, std::optional<DmaSyncer> *inputBufferDmaSyncer);
++ 
++ 	eGLImage *getCachedInputFrameBuffer(FrameBuffer *input, std::optional<MappedFrameBuffer> *inMapped, std::optional<DmaSyncer> *inDmaSyncer);
++@@ -124,6 +125,17 @@ private:
++ 	GLfloat lscGrid_[2] = { 1.0f, 1.0f };
++ 	GLfloat lscScale_ = 1.0f;
++ 
+++	/* Tone curve (texture unit 3) and colour lookup table (unit 4) */
+++	GLint toneUniformDataIn_;
+++	GLint toneEnableUniform_;
+++	GLint clutUniformDataIn_;
+++	GLint clutLsbUniform_;
+++	GLint clutStrengthUniform_;
+++	std::unique_ptr<eGLImage> toneImage_;
+++	std::unique_ptr<eGLImage> clutImage_;
+++	uint32_t toneCurveSequence_ = 0;
+++	uint32_t clutSequence_ = 0;
+++
++ 	Size nativeOutputSize_;
++ 	Rectangle window_;
++ 	std::unique_ptr<SwStatsCpu> stats_;
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/APKBUILD b/temp/libcamera/APKBUILD
+index 6c558bd183..f5d855bdfc 100644
+--- a/temp/libcamera/APKBUILD
++++ b/temp/libcamera/APKBUILD
+@@ -3,7 +3,7 @@ maintainer="Robert Mader <robert.mader@collabora.com>"
+ pkgname=libcamera
+ _pkgver=0.7.2
+ pkgver=9999$_pkgver
+-pkgrel=8
++pkgrel=9
+ pkgdesc="Linux camera framework"
+ url="https://libcamera.org/"
+ arch="all"
+@@ -70,6 +70,7 @@ source="https://gitlab.freedesktop.org/camera/libcamera/-/archive/v$_pkgver/libc
+ 	0010-ipa-simple-Pass-the-configured-sensor-info-at-config.patch
+ 	0011-ipa-simple-awb-Support-the-Bayesian-AWB-of-libipa-lo.patch
+ 	0012-software_isp-Add-lens-shading-correction-local.patch
++	0013-software_isp-Add-a-tone-curve-and-a-colour-lookup-ta.patch
+ 	qcam.desktop
+ 	$_tuning_files
+ 	"
+@@ -196,9 +197,10 @@ aec3d24ea9be2701d7ad325ea506268c5e9a24411d3919cb78d88f7a04a702853b24e7f329854dc3
+ 56055cb8660d33157989918a34edfbf36d49d2460b74efb40edbec08ecf9f362eaf65c53008b392358952ae588f9e7a0647b0e190b9157a8d495493b96432035  0010-ipa-simple-Pass-the-configured-sensor-info-at-config.patch
+ 6ac521ef65e8f94932f64c8ad3a7a4301746771b88639b05a9eee7cbeb3699c39a7e36f3e106952a23fb49faad77aa66ccdc652f464b64dddd71bd058c2f2a7b  0011-ipa-simple-awb-Support-the-Bayesian-AWB-of-libipa-lo.patch
+ 1ee9f8b84713981389c1a9d9df29a08259673fd03c223c7bf2c77b7f3eed6267a213b928da7cf610d3c6e2c71088e108c4495178f1164582755d57aeb8b4a737  0012-software_isp-Add-lens-shading-correction-local.patch
++273c325aa8dcb5c547991975c8070d755eed6b2b2ecbcc4df6fe74ccf57978eb11fb25098ec198fc274c031e6557cc7e1ebc787b9050244d7da8436d1bea9008  0013-software_isp-Add-a-tone-curve-and-a-colour-lookup-ta.patch
+ 22167a4eceb6d1b40b0b7c45fdf116c71684f5340de7f767535cb8e160ad9d2ae0f00cb3d461f73a344520a48a4641cf46226841d78bee06bfbfd2a91337f754  qcam.desktop
+ 2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+-2e528c166c3c8c4d9451a1e1fda73863275ac6b861867c2f0343e4d47da3f0ede98f350aeac4cb8451dad641443b23ed82ef34cfe899ad7ce50b2cabec8d4f47  imx355.yaml
++b2eea4832fd973e9f4ef4efb488eba6dc1d400902139b91c7739363d99766fc173afe3ad11251ec6be76196d9858a41d5d81c7636f4a9aa10fedac139a03f27b  imx355.yaml
+ 285c6d0d712df341c0117c3762ddc139f53f44e6be36c3388d1a62696429175e2916f392163131e21f410c3676f02f5d125f375171f45f8d82ad278aa5076c62  imx363.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx371.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx376.yaml
+-- 
+2.56.1
+

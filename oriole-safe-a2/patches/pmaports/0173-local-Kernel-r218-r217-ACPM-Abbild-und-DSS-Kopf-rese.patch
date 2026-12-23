@@ -1,0 +1,117 @@
+From 2af4a422bb80266aeadbfb359d26e6e2230f82cd Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 00:00:00 +0000
+Subject: [PATCH 173/262] =?UTF-8?q?local:=20Kernel=20r218=20(=3D=20r217=20?=
+ =?UTF-8?q?+=20ACPM-Abbild=20und=20DSS-Kopf=20reserviert)=20=E2=80=93=20er?=
+ =?UTF-8?q?st=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...-gs101-acpm-dump-dss-kopf-reserviert.patch | 61 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 64 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0111-dts-gs101-acpm-dump-dss-kopf-reserviert.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0111-dts-gs101-acpm-dump-dss-kopf-reserviert.patch b/device/testing/linux-postmarketos-gs101/0111-dts-gs101-acpm-dump-dss-kopf-reserviert.patch
+new file mode 100644
+index 0000000000..2b1f1b30bd
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0111-dts-gs101-acpm-dump-dss-kopf-reserviert.patch
+@@ -0,0 +1,61 @@
++From e0e67a85d0499618ea042f5e56b887fa2ca22281 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 21 Nov 2026 10:35:09 +0100
++Subject: [PATCH] arm64: dts: gs101: ACPM-Abbild und DSS-Kopf reservieren
++ (Absturzbericht der Firmware lesbar) (lokal)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Nach einem Reset legt bl2 das alte APM-SRAM bei 0x90014000 ab, der Debug-Kern
++die Register des APM-Kerns bei 0xd8103000. Beides lag im normalen RAM und
++konnte von Linux überschrieben werden. Android reserviert den DSS-Kopf
++(DSS_HEADER_ADDR) ebenfalls.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ arch/arm64/boot/dts/exynos/google/gs101.dtsi | 20 ++++++++++++++++++++
++ 1 file changed, 20 insertions(+)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++index 674f1eb90..c5014a133 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++@@ -968,6 +968,16 @@ reserved_memory: reserved-memory {
++ 		#size-cells = <1>;
++ 		ranges;
++ 
+++		/*
+++		 * Kopie des APM-SRAM (0x5000–0x40000) vom letzten Start, die bl2
+++		 * nach einem Reset hier ablegt (APM-Adresse a = 0x9000f000 + a):
+++		 * Fehlerrahmen und FlexPMU-Zustand der ACPM-Firmware.
+++		 */
+++		acpm_dump_reserved: acpm-dump@90014000 {
+++			reg = <0x0 0x90014000 0x3b000>;
+++			no-map;
+++		};
+++
++ 		gsa_reserved_protected: gsa@90200000 {
++ 			reg = <0x0 0x90200000 0x400000>;
++ 			no-map;
++@@ -983,6 +993,16 @@ aoc_reserve: aoc@94000000 {
++ 			no-map;
++ 		};
++ 
+++		/*
+++		 * Kopf des debug-snapshot-Bereichs (Android DSS_HEADER_ADDR): der
+++		 * Debug-Kern legt nach einem Reset bei +0x3000 die Register des
+++		 * APM-Kerns ab, der Bootloader wertet sie aus.
+++		 */
+++		dss_header_reserved: dss-header@d8100000 {
+++			reg = <0x0 0xd8100000 0x10000>;
+++			no-map;
+++		};
+++
++ 		abl_reserved: abl@f8800000 {
++ 			reg = <0x0 0xf8800000 0x02000000>;
++ 			no-map;
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 32117483e4..fa9a5002bc 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=217
++pkgrel=218
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -146,6 +146,7 @@ source="
+ 	0108-dts-gs101-thermal-isp-tpu.patch
+ 	0109-clk-gs101-cis-clk1-nicht-kritisch.patch
+ 	0110-aoc-alsa-pfad-folgt-stream.patch
++	0111-dts-gs101-acpm-dump-dss-kopf-reserviert.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -304,6 +305,7 @@ c2e59714008f863f9b49b2d70488f1d27cebba345c96b66c61a04bea20a16fc506096e05f43f2174
+ c58215ab2e2caea5fd887e8c6f9275c659c7c3532cb3d68f46f835f660f09e314c501ddca49a3e1ef1073b2bfae3d056676d705b890a6114a449715a91ef60ee  0108-dts-gs101-thermal-isp-tpu.patch
+ 1fd841707d95ca4a0b09cd8980d138645139784156d660fddcd15a03c47d62278577489eed5fa1598c78fa3419f539686ce97c709ec72b3aeb1f442d6d4f0a68  0109-clk-gs101-cis-clk1-nicht-kritisch.patch
+ 777e76b56ddfd83b7e460a6181f11679313f217a5bd1f095a0146b775cc9eb373fef54e679a22becec61837fc412151dd8627e1bf82069458ee1b87ad16c9bd2  0110-aoc-alsa-pfad-folgt-stream.patch
++9cc5048512543235ee68c9af7b2cb97d6a0164cd1a273c28de09f85f6b31b57d7346f56e5587a18a706bba567046eeca098ffb95d0a9749a792bb32132cf0033  0111-dts-gs101-acpm-dump-dss-kopf-reserviert.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

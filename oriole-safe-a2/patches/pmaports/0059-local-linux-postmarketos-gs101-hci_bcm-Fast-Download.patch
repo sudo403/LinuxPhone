@@ -1,0 +1,112 @@
+From cb891e325b1e2fad5126d94376d86fb9a37954c0 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 14 Oct 2026 00:00:00 +0000
+Subject: [PATCH 059/262] local: linux-postmarketos-gs101: hci_bcm Fast
+ Download wartet auf leere Sendewarteschlange (C.3), pkgrel 52
+
+---
+ .../0012-bluetooth-bcm4389.patch              | 21 +++++++++++--------
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 ++--
+ 2 files changed, 14 insertions(+), 11 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0012-bluetooth-bcm4389.patch b/device/testing/linux-postmarketos-gs101/0012-bluetooth-bcm4389.patch
+index f01caa96b7..67086ce8e6 100644
+--- a/device/testing/linux-postmarketos-gs101/0012-bluetooth-bcm4389.patch
++++ b/device/testing/linux-postmarketos-gs101/0012-bluetooth-bcm4389.patch
+@@ -73,7 +73,7 @@ index 463d59890..3717576fb 100644
+  			bt_dev_info(hdev, "BCM: Patch failed (%d)", err);
+  
+ diff --git a/drivers/bluetooth/hci_bcm.c b/drivers/bluetooth/hci_bcm.c
+-index 9a103db7e..0c63f91fe 100644
++index 9a103db7e..c70b13fd5 100644
+ --- a/drivers/bluetooth/hci_bcm.c
+ +++ b/drivers/bluetooth/hci_bcm.c
+ @@ -56,6 +56,9 @@
+@@ -137,19 +137,22 @@ index 9a103db7e..0c63f91fe 100644
+  static int bcm_setup(struct hci_uart *hu)
+  {
+  	struct bcm_data *bcm = hu->priv;
+-@@ -598,6 +631,19 @@ static int bcm_setup(struct hci_uart *hu)
++@@ -598,6 +631,22 @@ static int bcm_setup(struct hci_uart *hu)
+  	if (!fw_load_done)
+  		return 0;
+  
+ +	if (bcm->dev && bcm->dev->fast_download && hu->serdev) {
+-+		int i;
+++		unsigned long end = jiffies + 30 * HZ;
+ +
+ +		/* Write/Launch RAM liegen noch in der Sendewarteschlange:
+ +		 * erst ganz hinaus, dann die Startzeit des Patches (Android
+ +		 * wartet ebenso), erst danach die Baudrate zurücksetzen.
+++		 * HCI_UART_SENDING taugt dafür nicht – es fällt auch bei
+++		 * vollem TTY-Puffer zwischen zwei Wakeups ab.
+ +		 */
+-+		for (i = 0; i < 30 && hci_uart_wait_until_sent(hu); i++)
+-+			;
+++		while ((!skb_queue_empty(&bcm->txq) || READ_ONCE(hu->tx_skb)) &&
+++		       time_before(jiffies, end))
+++			msleep(20);
+ +		serdev_device_wait_until_sent(hu->serdev, msecs_to_jiffies(500));
+ +		msleep(250);
+ +	}
+@@ -157,7 +160,7 @@ index 9a103db7e..0c63f91fe 100644
+  	/* Init speed if any */
+  	if (bcm->dev && bcm->dev->init_speed)
+  		speed = bcm->dev->init_speed;
+-@@ -639,6 +685,9 @@ static int bcm_setup(struct hci_uart *hu)
++@@ -639,6 +688,9 @@ static int bcm_setup(struct hci_uart *hu)
+  	if (err)
+  		return err;
+  
+@@ -167,7 +170,7 @@ index 9a103db7e..0c63f91fe 100644
+  	/* Some devices ship with the controller default address.
+  	 * Allow the bootloader to set a valid address through the
+  	 * device tree.
+-@@ -1550,6 +1599,8 @@ static int bcm_serdev_probe(struct serdev_device *serdev)
++@@ -1550,6 +1602,8 @@ static int bcm_serdev_probe(struct serdev_device *serdev)
+  		bcmdev->no_early_set_baudrate = data->no_early_set_baudrate;
+  		bcmdev->drive_rts_on_open = data->drive_rts_on_open;
+  		bcmdev->no_uart_clock_set = data->no_uart_clock_set;
+@@ -176,7 +179,7 @@ index 9a103db7e..0c63f91fe 100644
+  		if (data->max_speed && bcmdev->oper_speed > data->max_speed)
+  			bcmdev->oper_speed = data->max_speed;
+  	}
+-@@ -1577,6 +1628,13 @@ static struct bcm_device_data cyw4373a0_device_data = {
++@@ -1577,6 +1631,13 @@ static struct bcm_device_data cyw4373a0_device_data = {
+  	.no_uart_clock_set = true,
+  };
+  
+@@ -190,7 +193,7 @@ index 9a103db7e..0c63f91fe 100644
+  static struct bcm_device_data cyw55572_device_data = {
+  	.max_autobaud_speed = 921600,
+  };
+-@@ -1593,6 +1651,7 @@ static const struct of_device_id bcm_bluetooth_of_match[] = {
++@@ -1593,6 +1654,7 @@ static const struct of_device_id bcm_bluetooth_of_match[] = {
+  	{ .compatible = "brcm,bcm4349-bt", .data = &bcm43438_device_data },
+  	{ .compatible = "brcm,bcm43540-bt", .data = &bcm4354_device_data },
+  	{ .compatible = "brcm,bcm4335a0" },
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 1511a9977e..51c648bf8b 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=51
++pkgrel=52
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -111,7 +111,7 @@ dcc258e73f583d58eb1c3b7ddd7d7884059430129d2ad29cff29c0d0aa51a6083f02948e8cfdbafa
+ 786b4c1a9bc891d2e28b83a9f65d79385d155f41cb5c74965b49ef3ba3f03dc6a2ae8cdfd3450f0d992886663b6d6e550e41c66963bcbf60497be0a6b16cade2  0009-pmdomain-gs101.patch
+ d8afb6b16037827f13f4f08b711fab1601b99951524b9e88bc84f07b4e77d3cd1540125194ac289afaf0d82042a0e59083672efa0031ebcaa295d4088b102d1f  0010-clk-gs101-cmu-dpu-pm.patch
+ d4b30144a267b4513b325305fc5617c4a89f123da4bdd37f7dde1f0cd8bd6ab30d4f23111f0b2364b00883ab0c41edcf8a1a5aac8a4da0c04596add811839f80  0011-pci-gs101.patch
+-7319e415efc43e86e00d93fb6a110bfdf1e807260a595d41d49a4d256c732da142b2b10550708d1b2410e837a5738233b2b6a3ba9efee422367b0ca2d4349a3b  0012-bluetooth-bcm4389.patch
++dfd70a6ae311574e1fb41bb28ab42b52cae3dc713c4df7e889d5c7d00d1203a6e9fd069b5af17a233225f80e9c427198201766c7088e8487022ebeaaeee32652  0012-bluetooth-bcm4389.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 5199c9ae7bba425c4e0a0c7de4d81a89eb768d365115ae41b0f746993c5f37806a058305ec184765f1370e12d37465bc07c1387266ef3b933ddcba8c5f9d8c03  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

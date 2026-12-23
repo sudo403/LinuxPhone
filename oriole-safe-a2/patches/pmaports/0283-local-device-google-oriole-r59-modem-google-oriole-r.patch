@@ -1,0 +1,534 @@
+From 123382d50ffa134b41f21ebbb1b6f3024fcb4d00 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20device-google-oriole=20r59,=20modem-go?=
+ =?UTF-8?q?ogle-oriole=20r6:=20N=C3=A4herungssensor,=20Bildschirm=20im=20G?=
+ =?UTF-8?q?espr=C3=A4ch=20am=20Ohr=20aus?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/device-google-oriole/APKBUILD  |   8 +-
+ device/testing/device-google-oriole/kwinrc    |   4 +
+ .../device-google-oriole/oriole-sensoren      |  64 +++--
+ device/testing/modem-google-oriole/APKBUILD   |  10 +-
+ device/testing/modem-google-oriole/oriole-ohr | 244 ++++++++++++++++++
+ .../modem-google-oriole/oriole-ohr.service    |  14 +
+ 6 files changed, 326 insertions(+), 18 deletions(-)
+ create mode 100644 device/testing/device-google-oriole/kwinrc
+ create mode 100755 device/testing/modem-google-oriole/oriole-ohr
+ create mode 100644 device/testing/modem-google-oriole/oriole-ohr.service
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 15af40b797..b48c857dd4 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=58
++pkgrel=59
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -54,6 +54,7 @@ source="
+ 	sensoren-flach.py
+ 	sensoren-licht.py
+ 	oriole-helligkeit-vorgabe
++	kwinrc
+ 	plasma-kwin_wayland-oriole.conf
+ 	oriole-testboot
+ 	oriole-testboot.service
+@@ -127,6 +128,8 @@ package() {
+ 	install -Dm644 "$srcdir"/sensoren-usf.py "$pkgdir"/usr/lib/oriole/sensoren/usf.py
+ 	install -Dm644 "$srcdir"/sensoren-flach.py "$pkgdir"/usr/lib/oriole/sensoren/flach.py
+ 	install -Dm644 "$srcdir"/sensoren-licht.py "$pkgdir"/usr/lib/oriole/sensoren/licht.py
++	# KWin: Näherungssensor nicht bei dunklem Bildschirm laufen lassen
++	install -Dm644 "$srcdir"/kwinrc "$pkgdir"/etc/xdg/kwinrc
+ 	# Androids Helligkeitskurve als Startwert für KWin (Plasma Mobile)
+ 	install -Dm755 "$srcdir"/oriole-helligkeit-vorgabe "$pkgdir"/usr/lib/oriole/oriole-helligkeit-vorgabe
+ 	install -Dm644 "$srcdir"/plasma-kwin_wayland-oriole.conf \
+@@ -200,7 +203,7 @@ b202857bc330e79f45e80ec06f4c3779369e2bcb58061c8e2452a457a6179afffab2f1ff3107603c
+ 6cd40a5ddb1c57f611fbd869e56bd6c245bbc29f136bf30c4b613fd2f4f56b1596c68acb98b9657b27e828eb776c366ba505104d0e27941fffeff3b8bd0a1b05  90-oriole-wlan.conf
+ 745069661d8f2743db4ae5ff2c91de6f7e9d4966b47ea124abeca3be7c0e88662e455c7594f56d1c2da9e36fa2be00551c99f02165d509728288b2337ffdb43c  oriole-audio
+ 028f5beb43d11f769179c5dbe4b2b7e10ab244b10a670bda834087f249db0dbc8ec4548b65304c9744bf3239c554b86ffad9e775ab3e2bc3e202fb81546f0eb8  oriole-audio.service
+-a0a0b77d59366c47c032b362ec95ce928483c796ed1874cc63ee48a83a7b2ab4b5071f07748e2a709efb8c191969841e7fe9f1b11ff8487aed0a00a33372f71a  oriole-sensoren
++627eb66de1a549ac711e575debf3bf1531445aae5732a6b0c9542d78f7760abaf5901206ce666e7661d610471128a2062018ad4dd2406e62cfafb8875d5743c9  oriole-sensoren
+ ea152f0c01102c1ed7a8520e5fc20de209f96d72d7e8c21ea142c1826129e17cb1126e5ca58f4c49d4373f235ef62d33a1a7fb911238265d27d246bf5855b2d4  oriole-sensoren.service
+ b477e15f95d40672d44e07518537e3e0ae820592614d61fe7aa73e80ca82e97fdf46ef2e4e7b28375a3b1964216da653797237d4a63f1093e9d0fcdeb93f46e1  oriole-sensoren-vorbereiten
+ 5bdb5335afa2b61f3d84af7e9670f9a51f2cddcb71f3d26a6f6a2339036c58205e98589d17decc918bdeeed5b3a9b08d0f21fff3cee81ae86aab2cf8b2d447d4  oriole-sensoren-vorbereiten.service
+@@ -208,6 +211,7 @@ b4e4e892c70d4c6f79cfe22a421d92b82f6bd90c3d723e1c6a84b0b052e550bca80176f9f1ba5adb
+ b38348b91b11f298d0410da5cadbc0614ef6dc1f65ef885b05401d495136bf909f9401f3ad7908c2f92390e7aeeb3d008c5df2ae9ba55142d6ba51fa41aa35d6  sensoren-flach.py
+ b65a850c7e25a13d0b6fc8facf65732d3bd32651f401e938e4eb29e73d9a159e310cdbfc73b4b65d9e228485721d7f362d4c28cdbbff2f092af06aceec90f17d  sensoren-licht.py
+ d07f950a2fdcbcb7780dc428bfaa5660e9f55c8b617fb5e865254d0094938bcfb7ee9a5b4fda113358e0a7882fdc5d4ea66edc3368533e476d37ce9907307895  oriole-helligkeit-vorgabe
++623f66f32d98df16ceeadd7a78ed29ff3ab0bbe4a78a6e05b66fb29c99bcb409a9f0fba15b661600b464e17f26b83fc34b0e8cded5d94ab7cba3cf1dbced0fca  kwinrc
+ 3f31f86fe2d470c5fee0410b3d2cfc469770b10981c244d0d03c954a46c1b87afab2d41d2f3f213464365310ffbb6f17a88ac79359f79daa3bc3e97d7933950e  plasma-kwin_wayland-oriole.conf
+ 8d5da3716e6207c2afcb49b2daf253aadaa11340961a8869c2183698bcfbf288380217bee04f326a41b1835268aef6a327c78f7004480b4445f398f06013c187  oriole-testboot
+ 3dd451b02fda3a334d17c2de589cfb6d39023a6e76262fb86e658e7c87a2a3ef6fe47205658d1275808f6eeb9f18b0099bdd816fc4997f5babf06db03d191bfd  oriole-testboot.service
+diff --git a/device/testing/device-google-oriole/kwinrc b/device/testing/device-google-oriole/kwinrc
+new file mode 100644
+index 0000000000..f96cb5590f
+--- /dev/null
++++ b/device/testing/device-google-oriole/kwinrc
+@@ -0,0 +1,4 @@
++# Pixel 6: KWin ließe sonst den Näherungssensor bei jedem dunklen Bildschirm laufen (Schutz vor Doppeltippen in der Tasche).
++# Doppeltippen weckt hier ohnehin nicht, der Touch ist bei dunklem Bildschirm aus.
++[Wayland]
++DoubleTapWakeup=false
+diff --git a/device/testing/device-google-oriole/oriole-sensoren b/device/testing/device-google-oriole/oriole-sensoren
+index df7d97e456..bf8997c14d 100755
+--- a/device/testing/device-google-oriole/oriole-sensoren
++++ b/device/testing/device-google-oriole/oriole-sensoren
+@@ -3,9 +3,9 @@
+ 
+ Lädt beim Start die Sensor-Einstellungen wie Androids Sensor-HAL in den AoC und bedient danach die D-Bus-Schnittstelle
+ net.hadess.SensorProxy (sonst iio-sensor-proxy), die KWin und Phosh für Bildschirmdrehung und automatische Helligkeit
+-abfragen. Die Lage rechnet der AoC selbst („Device Orientation“, Androids WindowOrientationListener nutzt denselben Sensor)
++abfragen, dazu die Näherung (Bildschirm am Ohr aus). Die Lage rechnet der AoC selbst („Device Orientation“, Androids WindowOrientationListener nutzt denselben Sensor)
+ und meldet sie nur bei Änderung. Das Umgebungslicht kommt vom AoC-Sensor „Auto Brightness“ und wird wie in Android entprellt
+-(licht.py). Linux wacht für beide nicht auf, und sie laufen nur, solange jemand sie angefordert hat.
++(licht.py). Linux wacht für keinen Sensor auf, und sie laufen nur, solange jemand sie angefordert hat.
+ 
+ Skripte: /usr/lib/firmware/oriole-sensoren/registry (samt append/), Werkskalibrierung /var/lib/oriole/sensoren (von
+ oriole-sensoren-vorbereiten aus persist kopiert). Fehlen die Skripte, setzt der Dienst wie früher oriole-aoc-registry nur
+@@ -30,7 +30,10 @@ RECHT = "net.hadess.SensorProxy.claim-sensor"
+ # Android TYPE_DEVICE_ORIENTATION: 0 aufrecht, 1 rechte Kante oben, 2 kopfüber, 3 linke Kante oben
+ LAGEN = {0: "normal", 1: "right-up", 2: "bottom-up", 3: "left-up"}
+ T_LAGE = 0x10
++T_NAEHE = 3                 # TMD3719, meldet in cm: 0 = nah, 5 = frei
+ T_HELLIGKEIT = 0x30         # com.google.sensor.auto_brightness, config_displayLightSensorType des Pixel 6
++NAH_UNTER = 5.0             # cm, Androids TYPICAL_PROXIMITY_THRESHOLD (DisplayPowerProximityStateController)
++FERN_WARTE = 0.25           # s, PROXIMITY_SENSOR_NEGATIVE_DEBOUNCE_DELAY; „nah“ gilt sofort (POSITIVE = 0)
+ SONNE = "/sys/bus/mipi-dsi/devices/*/sonne"     # Sonnenmodus des Panels, Kernel ab r304
+ SONNE_ERNEUT = 30.0         # s
+ KWIN_WARTEZEIT = 2.0        # KWin wartet nach einer Änderung 2 s und nimmt dann den aktuellen Wert (workspace.cpp)
+@@ -203,12 +206,45 @@ class Licht(Sensor):
+         return {"LightLevel": None if lux is None else GLib.Variant("d", round(lux, 2))}
+ 
+ 
++class Naehe(Sensor):
++    """Näherung wie Androids DisplayPowerProximityStateController: nah sofort, fern erst nach 250 ms."""
++
++    def __init__(self, k):
++        super().__init__(k, "Näherungssensor", T_NAEHE, 200_000_000)    # SENSOR_DELAY_NORMAL
++        self.nah, self.uhr = False, None
++
++    def laufen(self, an):
++        super().laufen(an)
++        self.wecker(False)
++        self.nah = False
++
++    def wecker(self, an):
++        if self.uhr is not None:
++            GLib.source_remove(self.uhr)
++        self.uhr = GLib.timeout_add(int(FERN_WARTE * 1000), self.fern) if an else None
++
++    def messwert(self, zahlen):
++        if 0.0 <= zahlen[0] < NAH_UNTER:
++            self.wecker(False)
++            self.nah = True
++        elif self.nah and self.uhr is None:
++            self.wecker(True)
++
++    def fern(self):
++        self.uhr, self.nah = None, False
++        self.melden()
++        return GLib.SOURCE_REMOVE
++
++    def werte(self):
++        return {"ProximityNear": GLib.Variant("b", self.nah)}
++
++
+ class Dienst:
+-    def __init__(self, k, lage, licht):
++    def __init__(self, k, lage, licht, naehe):
+         self.k = k
+-        self.sensoren = {"Accelerometer": lage, "Light": licht}
+-        self.gesendet = {**lage.werte(), **licht.werte()}
+-        licht.melden = self.senden
++        self.sensoren = {"Accelerometer": lage, "Light": licht, "Proximity": naehe}
++        self.gesendet = {**lage.werte(), **licht.werte(), **naehe.werte()}
++        licht.melden = naehe.melden = self.senden
+         self.bus = None
+         self.schleife = GLib.MainLoop()
+         self.fehler = None
+@@ -253,7 +289,7 @@ class Dienst:
+                 "AccelerometerTilt": GLib.Variant("s", "undefined"),
+                 "HasAmbientLight": GLib.Variant("b", self.sensoren["Light"].handle is not None),
+                 "LightLevelUnit": GLib.Variant("s", "lux"),
+-                "HasProximity": GLib.Variant("b", False), "ProximityNear": GLib.Variant("b", False)}
++                "HasProximity": GLib.Variant("b", self.sensoren["Proximity"].handle is not None)}
+         if name in fest:
+             return fest[name]
+         return {n: w for s in self.sensoren.values() for n, w in s.werte().items()}[name]
+@@ -282,9 +318,7 @@ class Dienst:
+ 
+     def ausfuehren(self, methode, sender):
+         an = methode.startswith("Claim")
+-        s = self.sensoren.get(methode.removeprefix("Claim").removeprefix("Release"))
+-        if s is None:               # Näherung: noch nicht angebunden (HasProximity = false)
+-            return
++        s = self.sensoren[methode.removeprefix("Claim").removeprefix("Release")]
+         if not an:
+             self.weg(s, sender)
+         elif sender not in s.kunden:
+@@ -320,13 +354,13 @@ def main():
+     try:
+         k = usf.Klient(usf.AocKanal())
+         voll = registry_laden(k)
+-        lage, licht = Lage(k), Licht(k)
++        sensoren = Lage(k), Licht(k), Naehe(k)
+         if voll:
+-            meldung(", ".join(s.suchen() for s in (lage, licht)))
++            meldung(", ".join(s.suchen() for s in sensoren))
+     except (usf.UsfFehler, OSError) as e:
+         print("oriole-sensoren: %s" % e, file=sys.stderr)
+         return 1
+-    d = Dienst(k, lage, licht)
++    d = Dienst(k, *sensoren)
+     d.starten(Gio.bus_get_sync(Gio.BusType.SYSTEM))
+     for s in (signal.SIGTERM, signal.SIGINT):
+         GLibUnix.signal_add(GLib.PRIORITY_HIGH, s, d.ende)
+@@ -335,8 +369,8 @@ def main():
+         print("oriole-sensoren: %s" % d.fehler, file=sys.stderr)
+         return 1
+     try:
+-        lage.laufen(False)
+-        licht.laufen(False)
++        for s in sensoren:
++            s.laufen(False)
+     except (usf.UsfFehler, OSError):
+         pass
+     return 0
+diff --git a/device/testing/modem-google-oriole/APKBUILD b/device/testing/modem-google-oriole/APKBUILD
+index 423f9552e6..757bd40025 100644
+--- a/device/testing/modem-google-oriole/APKBUILD
++++ b/device/testing/modem-google-oriole/APKBUILD
+@@ -3,7 +3,7 @@
+ # Quelle: tools/modem/ und scripts/export-modem.sh im Pixel6-Repo.
+ pkgname=modem-google-oriole
+ pkgver=1
+-pkgrel=5
++pkgrel=6
+ pkgdesc="Modem des Pixel 6: Telefonnetz, mobiles Internet, SMS und Anrufe (privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+@@ -18,6 +18,7 @@ source="
+ 	props.vorgabe
+ 	oriole-modem
+ 	oriole-callaudio
++	oriole-ohr
+ 	gespraech.py
+ 	ims.py
+ 	sit.py
+@@ -30,6 +31,7 @@ source="
+ 	oriole-modem-firmware.service
+ 	oriole-modem.service
+ 	oriole-gespraech.service
++	oriole-ohr.service
+ 	org.oriole.Gespraech.conf
+ 	org.mobian_project.CallAudio.service
+ 	02_rmnet.nft
+@@ -42,6 +44,10 @@ package() {
+ 	install -Dm755 "$srcdir"/oriole-modem "$l"/oriole-modem
+ 	install -Dm755 "$srcdir"/modem-umgebung "$l"/modem-umgebung
+ 	install -Dm755 "$srcdir"/oriole-callaudio "$l"/oriole-callaudio
++	install -Dm755 "$srcdir"/oriole-ohr "$l"/oriole-ohr
++	install -Dm644 "$srcdir"/oriole-ohr.service "$pkgdir"/usr/lib/systemd/user/oriole-ohr.service
++	mkdir -p "$pkgdir"/usr/lib/systemd/user/graphical-session.target.wants
++	ln -s ../oriole-ohr.service "$pkgdir"/usr/lib/systemd/user/graphical-session.target.wants/oriole-ohr.service
+ 	for f in gespraech.py ims.py sit.py sms.py esim.py cpctl.py at.py logdw.py props.vorgabe; do
+ 		install -Dm644 "$srcdir"/$f "$l"/$f
+ 	done
+@@ -61,6 +67,7 @@ sha512sums="
+ eea7716f6c442e6313eeaa8ecb99f3d8755b95895c4e1b10ca6c4734962e27bed85ecd2a8d7832f9196c21624bd21ea0d302adf770fb6ab159a82ce9273ac029  props.vorgabe
+ f4ee74c43823be49a5426817551a89b28e14fba0d9ffe4d35b3a0d181eec9e0e9ed4aadaf8c397129d63329bc22a0eba9fbfa9337ac4d526930cdd5c78032742  oriole-modem
+ f0f4310bf17f60b7b64aa613689340e4e66d387e78144bd26cc3f8e0b497f2647f0bc0931c2ba70e9b910a5cced95f2e446713aa30614743333ff253aba06da9  oriole-callaudio
++914dbc6079065a1432d54adfdd1abae8f7659e09f76681acf149855d77b5a0b35a881539f3235e52803b98af7109ce2d1a804a2cee26bf89fcff8e63de0128a1  oriole-ohr
+ 528d192eadab4fd9d2654b4cae51f2b48c0d13eec963a7651d246246986fe4e9b8be2e0ca78b0b3d810ee2845fb16e1c1534cc62c68c8cb5cb98013d67bf2475  gespraech.py
+ c4b41a6639dcf7668080d1282e6ed5822912eec892bc4d5005269272f8b4b5d3d0eccf46537f635e10dd7edfad8795c76bd90c1015586ef31442c8e3bb38e1e5  ims.py
+ b8bd92dc86825e332c1bb871f89c06332c5f2338c64fa5384d36fae2d3eea3e4702c0c32655bd30c293b1a3f70cfad59585daec6e974417b1c9f7d5d17719d64  sit.py
+@@ -73,6 +80,7 @@ dd8b2f62de3026d45cda62e023b21ac214a518aa4cf9d52ed1abe74e4f1961b728a592a936429bcb
+ d2360545b88142af554655aed838b51ed2eadfb80dbbeffaf543ec8eee80aba824456376cf5b71896f25da8de7518913a2ff2ffab0c74fd8cc12526fa737e3cc  oriole-modem-firmware.service
+ 735949caa5bdadbcfcddbb4be149ea607993dbc1b4f52aee16ed16aac2fc59204e2aec9253a9096cbd6db8b8e723d9f39fb5a6724cf1b60f28168198f3e9291c  oriole-modem.service
+ fda13e4237643229e3c979955c2738d2b44fa3f4c21323fd21b35c901f60668066715479d16292603d480212cb709e4e8cd71ca216aabea04580d54867b22134  oriole-gespraech.service
++c1203a52da29b318d0ec73183ccce76bfeda48c12782a6de569935d2d64adcab58a0d337212c83ef455057a74cbfb20f5c8f3ce21f460c2c059463490eeaba8f  oriole-ohr.service
+ dccd47b8f1046dcccbfbb184ca4edf1c490d3c2cc3f60252687b1bb05265e7b5924caeca58b37e7323f46ccd0bebe93a90b1ea1926516c858f9dd953f7d57e43  org.oriole.Gespraech.conf
+ 7bed7ed4723bc1c30dc723e8d8de6c2773c197e54298f8a6bf38e9ee5079567561ccc6cec5c5ac4df39dc94e8d74ba5e812685f2ca40ac156be4e1f87ccddbfe  org.mobian_project.CallAudio.service
+ 4b08710ce50b147ab60468405ccd7446c0af8a08c01d1db0419f1ed98f08a7e7cf7312c315d113f8ddd2a1cdc1dd10c2a808accca8710f7ce8e0d236c929a79a  02_rmnet.nft
+diff --git a/device/testing/modem-google-oriole/oriole-ohr b/device/testing/modem-google-oriole/oriole-ohr
+new file mode 100755
+index 0000000000..756346e068
+--- /dev/null
++++ b/device/testing/modem-google-oriole/oriole-ohr
+@@ -0,0 +1,244 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""oriole-ohr: Bildschirm aus, solange das Handy im Gespräch am Ohr liegt (Plasma Mobile; Phosh kann das selbst).
++
++Ablauf wie Android (Telecom ProximitySensorManager, DisplayPowerController): Der Näherungssensor läuft nur im Gespräch über
++den Hörer, nicht bei Freisprechen. Nah = Bildschirm aus, fern = wieder an. Beim Umschalten auf den Lautsprecher geht er sofort
++an, nach dem Auflegen erst, wenn das Handy vom Ohr weg ist.
++
++Gespräche meldet oriole-gespraech, die Näherung oriole-sensoren (net.hadess.SensorProxy, entprellt wie Android).
++"""
++import os
++import signal
++import socket
++import struct
++
++from gi.repository import Gio, GLib, GLibUnix
++
++GESPRAECH, GPFAD = "org.oriole.Gespraech", "/org/oriole/Gespraech"
++SENSOR, SPFAD = "net.hadess.SensorProxy", "/net/hadess/SensorProxy"
++AN, AUS = 0, 3              # org_kde_kwin_dpms.mode
++NACHLAUF = 15               # s: so lange nach dem Auflegen wach bleiben und auf „fern“ warten
++
++
++def meldung(*t):
++    print(*t, flush=True)
++
++
++class Bildschirm:
++    """org_kde_kwin_dpms über einen eigenen kleinen Wayland-Anschluss; nur während eines Gesprächs offen"""
++
++    def __init__(self):
++        p = os.environ.get("WAYLAND_DISPLAY", "wayland-0")
++        self.s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
++        self.s.settimeout(3)
++        self.rest, self.global_, self.zustand, self.offen = b"", [], {}, None
++        try:
++            self.s.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], p))
++            self.ruf(1, 1, struct.pack("<I", 2))                        # wl_display.get_registry
++            self.abgleich(3)
++            verwalter = next((g for g in self.global_ if g[1] == "org_kde_kwin_dpms_manager"), None)
++            if not verwalter:
++                raise OSError("KWin bietet org_kde_kwin_dpms nicht an")
++            self.binden(verwalter, 4)
++            n = 5
++            for g in [g for g in self.global_ if g[1] == "wl_output"]:
++                self.binden(g, n)
++                self.ruf(4, 0, struct.pack("<II", n + 1, n))            # org_kde_kwin_dpms_manager.get
++                self.zustand[n + 1] = None
++                n += 2
++            self.abgleich(n)
++        except BaseException:
++            self.s.close()
++            raise
++
++    def ruf(self, objekt, nummer, daten=b""):
++        self.s.sendall(struct.pack("<II", objekt, (8 + len(daten)) << 16 | nummer) + daten)
++
++    def binden(self, g, neu):
++        t = g[1].encode() + b"\0"
++        self.ruf(2, 0, struct.pack("<II", g[0], len(t)) + t.ljust((len(t) + 3) // 4 * 4, b"\0") + struct.pack("<II", 1, neu))
++
++    def abgleich(self, nummer):
++        self.offen = nummer
++        self.ruf(1, 0, struct.pack("<I", nummer))                       # wl_display.sync
++        while self.offen:
++            self.lesen()
++
++    def lesen(self):
++        d = self.s.recv(65536)
++        if not d:
++            raise OSError("KWin hat die Verbindung geschlossen")
++        self.rest += d
++        while len(self.rest) >= 8:
++            objekt, kopf = struct.unpack_from("<II", self.rest)
++            if len(self.rest) < kopf >> 16:
++                break
++            a, self.rest = self.rest[8:kopf >> 16], self.rest[kopf >> 16:]
++            nummer = kopf & 0xffff
++            if objekt == 1 and nummer == 0:
++                raise OSError("Wayland-Fehler: " + a[12:].rstrip(b"\0").decode(errors="replace"))
++            if objekt == 2 and nummer == 0:
++                n = struct.unpack_from("<I", a, 4)[0]
++                self.global_.append((struct.unpack_from("<I", a)[0], a[8:8 + n - 1].decode()))
++            elif objekt in self.zustand:
++                if nummer == 1:
++                    self.zustand[objekt] = struct.unpack("<I", a)[0]
++            elif objekt == self.offen:                                  # wl_callback.done
++                self.offen = None
++
++    def stellen(self, modus):
++        for o in self.zustand:
++            self.ruf(o, 0, struct.pack("<I", modus))
++            self.zustand[o] = modus
++
++    def zu(self):
++        self.s.close()
++
++
++class Ohr:
++    def __init__(self, system, bildschirm=Bildschirm):
++        self.v, self.neu = system, bildschirm
++        self.schirm = self.quelle = self.uhr = self.sperre = None
++        self.hoerer = self.nah = self.dunkel = self.sensor = False
++        # dunkel: wir haben ausgeschaltet. Schaltet jemand mit der Einschalttaste wieder an, bleibt es dabei.
++        system.signal_subscribe(GESPRAECH, GESPRAECH, "Geaendert", GPFAD, None, 0, lambda c, s, p, i, n, a: self.gespraech(*a.unpack()))
++        system.signal_subscribe(SENSOR, "org.freedesktop.DBus.Properties", "PropertiesChanged", SPFAD, None, 0,
++                                lambda c, s, p, i, n, a: self.naeher(a.unpack()[1].get("ProximityNear")))
++        Gio.bus_watch_name_on_connection(system, GESPRAECH, 0, lambda *_: self.fragen(), lambda *_: self.gespraech(False, False, False))
++        Gio.bus_watch_name_on_connection(system, SENSOR, 0, lambda *_: self.anfordern(), lambda *_: self.sensor_weg())
++
++    def rufen(self, ziel, pfad, iface, methode, args=None, fertig=None):
++        def ende(q, erg):
++            try:
++                w = q.call_finish(erg).unpack()
++            except GLib.Error as e:
++                return meldung(methode, e.message)
++            return fertig and fertig(*w)
++        self.v.call(ziel, pfad, iface, methode, args, None, 0, 5000, None, ende)
++
++    def fragen(self):
++        self.rufen(GESPRAECH, GPFAD, GESPRAECH, "Stand", None, self.gespraech)
++
++    # --- Sensor
++    def anfordern(self):
++        if self.hoerer:
++            self.sensor = True
++            self.rufen(SENSOR, SPFAD, SENSOR, "ClaimProximity", None, lambda *_: self.rufen(
++                SENSOR, SPFAD, "org.freedesktop.DBus.Properties", "Get", GLib.Variant("(ss)", (SENSOR, "ProximityNear")), self.naeher))
++
++    def freigeben(self):
++        if self.sensor:
++            self.sensor = False
++            self.rufen(SENSOR, SPFAD, SENSOR, "ReleaseProximity")
++
++    def sensor_weg(self):
++        self.naeher(False)
++
++    def naeher(self, nah):
++        if nah is None or not self.sensor or nah == self.nah:
++            return
++        self.nah = nah
++        if nah and self.hoerer:
++            self.schalten(False)
++        elif not nah:
++            self.schalten(True)
++            if not self.hoerer:
++                self.ende()
++
++    # --- Gespräch
++    def gespraech(self, ton, laut, _stumm):
++        hoerer = ton and not laut
++        if hoerer == self.hoerer and (hoerer or not ton):
++            return
++        self.hoerer = hoerer
++        if hoerer:
++            self.warten(False)
++            if not self.sensor:
++                self.anfordern()
++            elif self.nah:
++                self.schalten(False)
++        elif ton or not self.nah or not self.dunkel:
++            self.schalten(True)         # Freisprechen: sofort hell; aufgelegt und nicht am Ohr: ist es schon
++            self.ende()
++        else:
++            self.warten(True)           # aufgelegt, noch am Ohr: dunkel bis „fern“
++
++    def warten(self, an):
++        """Das Handy darf in dieser Zeit nicht einschlafen: Der Sensor weckt es nicht, der Bildschirm bliebe aus."""
++        if self.uhr:
++            GLib.source_remove(self.uhr)
++            self.uhr = None
++        if self.sperre is not None:
++            os.close(self.sperre)
++            self.sperre = None
++        if an:
++            self.uhr = GLib.timeout_add_seconds(NACHLAUF, self.abgelaufen)
++            try:
++                _, fds = self.v.call_with_unix_fd_list_sync(
++                    "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "Inhibit",
++                    GLib.Variant("(ssss)", ("sleep", "Telefon", "Warten, bis das Handy vom Ohr weg ist", "block")), None, 0, 2000, None, None)
++                self.sperre = fds.get(0)
++            except GLib.Error as e:
++                meldung("Schlafsperre:", e.message)
++
++    def abgelaufen(self):
++        self.uhr = None
++        self.ende()                     # bleibt dunkel wie nach der Einschalttaste
++        return GLib.SOURCE_REMOVE
++
++    def ende(self):
++        self.warten(False)
++        self.freigeben()
++        self.nah = self.dunkel = False
++        if self.schirm:
++            GLib.source_remove(self.quelle)
++            self.schirm.zu()
++            self.schirm = self.quelle = None
++
++    # --- Bildschirm
++    def schalten(self, an):
++        if an and not self.dunkel:
++            return
++        try:
++            if not self.schirm:
++                self.schirm = self.neu()
++                self.quelle = GLibUnix.fd_add_full(0, self.schirm.s.fileno(), GLib.IOCondition.IN | GLib.IOCondition.HUP, self.wayland)
++            if not an and AN not in self.schirm.zustand.values():
++                return                  # war schon aus
++            self.schirm.stellen(AN if an else AUS)
++            self.dunkel = not an
++            meldung("Bildschirm", "an" if an else "aus")
++        except OSError as e:
++            meldung("Bildschirm:", e)
++            self.verloren()
++
++    def wayland(self, *_):
++        try:
++            self.schirm.lesen()
++        except OSError as e:
++            meldung("Bildschirm:", e)
++            self.quelle = None
++            self.verloren()
++            return GLib.SOURCE_REMOVE
++        if self.dunkel and AN in self.schirm.zustand.values():
++            self.dunkel = False         # Einschalttaste: gilt, bis das Handy einmal vom Ohr weg war
++        return GLib.SOURCE_CONTINUE
++
++    def verloren(self):
++        if self.schirm:
++            if self.quelle:
++                GLib.source_remove(self.quelle)
++            self.schirm.zu()
++        self.schirm = self.quelle = None
++        self.dunkel = False
++
++
++if __name__ == "__main__":
++    schleife = GLib.MainLoop()
++    ohr = Ohr(Gio.bus_get_sync(Gio.BusType.SYSTEM))
++    for sig in (signal.SIGTERM, signal.SIGINT):
++        GLibUnix.signal_add(GLib.PRIORITY_HIGH, sig, schleife.quit)
++    schleife.run()
++    ohr.schalten(True)
++    ohr.ende()
+diff --git a/device/testing/modem-google-oriole/oriole-ohr.service b/device/testing/modem-google-oriole/oriole-ohr.service
+new file mode 100644
+index 0000000000..a8ec67e32e
+--- /dev/null
++++ b/device/testing/modem-google-oriole/oriole-ohr.service
+@@ -0,0 +1,14 @@
++[Unit]
++Description=Pixel 6: Bildschirm im Gespräch am Ohr aus (Plasma Mobile)
++PartOf=graphical-session.target
++After=graphical-session.target
++
++[Service]
++# Phosh wertet den Näherungssensor im Gespräch selbst aus, Plasma Mobile nicht
++ExecCondition=/bin/sh -c 'case "$XDG_CURRENT_DESKTOP" in *KDE*) exit 0;; esac; exit 1'
++ExecStart=/usr/bin/python3 /usr/lib/oriole/modem/oriole-ohr
++Restart=on-failure
++RestartSec=5
++
++[Install]
++WantedBy=graphical-session.target
+-- 
+2.56.1
+

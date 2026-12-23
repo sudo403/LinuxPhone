@@ -1,0 +1,216 @@
+From 0c7c6b68cbbd716a028ae9df46f9ad3a988c977e Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH 275/277] =?UTF-8?q?local:=20device-google-oriole:=20r57=20?=
+ =?UTF-8?q?=E2=80=93=20Sonnenmodus=20des=20Displays=20ab=2010000=20Lux=20w?=
+ =?UTF-8?q?ie=20Android=20(E.4)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+oriole-sensoren fordert ihn über die Datei sonne des Panel-Treibers an (Kernel ab r305);
+Zeitgrenze und 90 Hz überwacht der Kernel.
+---
+ device/testing/device-google-oriole/APKBUILD  | 10 ++---
+ .../oriole-helligkeit-vorgabe                 | 11 +++---
+ .../device-google-oriole/oriole-sensoren      | 37 ++++++++++++++++++-
+ .../oriole-sensoren.service                   |  2 +
+ .../device-google-oriole/sensoren-licht.py    | 21 +++++++++++
+ 5 files changed, 69 insertions(+), 12 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 87903ee39b..225cd5ab1d 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=56
++pkgrel=57
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -199,14 +199,14 @@ b202857bc330e79f45e80ec06f4c3779369e2bcb58061c8e2452a457a6179afffab2f1ff3107603c
+ 6cd40a5ddb1c57f611fbd869e56bd6c245bbc29f136bf30c4b613fd2f4f56b1596c68acb98b9657b27e828eb776c366ba505104d0e27941fffeff3b8bd0a1b05  90-oriole-wlan.conf
+ 8480d8ea4c43366c5855ed3329560e34ebfb4f1b7ce15bed0dc011d0316315560c55ba3c4ad8f65583b3f7419dbcae761e686e4c4054e2b20dffa9e39ecccb79  oriole-audio
+ 028f5beb43d11f769179c5dbe4b2b7e10ab244b10a670bda834087f249db0dbc8ec4548b65304c9744bf3239c554b86ffad9e775ab3e2bc3e202fb81546f0eb8  oriole-audio.service
+-abe32300c437d3dc278fbcac7c338645c2eb53c12ea109137673686429e000ace634d85b5d676e7deb520c4476ce4ca9ac1a5eee7340ed00ede7ae105dfb190f  oriole-sensoren
+-40752d7db1e207a943c944336c6563ff19652a4d5c5d8a4f7f2246170353816ac9ef3acf0f0b1507c03eb226d3f25c46ad99a18c4650368168349ac41e8ebbbb  oriole-sensoren.service
++a0a0b77d59366c47c032b362ec95ce928483c796ed1874cc63ee48a83a7b2ab4b5071f07748e2a709efb8c191969841e7fe9f1b11ff8487aed0a00a33372f71a  oriole-sensoren
++ea152f0c01102c1ed7a8520e5fc20de209f96d72d7e8c21ea142c1826129e17cb1126e5ca58f4c49d4373f235ef62d33a1a7fb911238265d27d246bf5855b2d4  oriole-sensoren.service
+ b477e15f95d40672d44e07518537e3e0ae820592614d61fe7aa73e80ca82e97fdf46ef2e4e7b28375a3b1964216da653797237d4a63f1093e9d0fcdeb93f46e1  oriole-sensoren-vorbereiten
+ 5bdb5335afa2b61f3d84af7e9670f9a51f2cddcb71f3d26a6f6a2339036c58205e98589d17decc918bdeeed5b3a9b08d0f21fff3cee81ae86aab2cf8b2d447d4  oriole-sensoren-vorbereiten.service
+ b4e4e892c70d4c6f79cfe22a421d92b82f6bd90c3d723e1c6a84b0b052e550bca80176f9f1ba5adbc0fd5d46edd6ced153f87ce12cc902f784d41c52762d957e  sensoren-usf.py
+ b38348b91b11f298d0410da5cadbc0614ef6dc1f65ef885b05401d495136bf909f9401f3ad7908c2f92390e7aeeb3d008c5df2ae9ba55142d6ba51fa41aa35d6  sensoren-flach.py
+-bbd3842a2d171ea623e384323422e0bd2fe2bb6259dc43b030639ffe90c5fc8e8efadd22b92bfaaa32b4a575080235c324581fa54e923d720d6dd4bb42c79a39  sensoren-licht.py
+-f6363238c5bd5502ba6f026669e41314a73947953a63da6f80ec28d7249504cf4767eda2439f8aedd92c6e2094c83e5ea538c0c875078f7e3072190f44a7dd04  oriole-helligkeit-vorgabe
++b65a850c7e25a13d0b6fc8facf65732d3bd32651f401e938e4eb29e73d9a159e310cdbfc73b4b65d9e228485721d7f362d4c28cdbbff2f092af06aceec90f17d  sensoren-licht.py
++d07f950a2fdcbcb7780dc428bfaa5660e9f55c8b617fb5e865254d0094938bcfb7ee9a5b4fda113358e0a7882fdc5d4ea66edc3368533e476d37ce9907307895  oriole-helligkeit-vorgabe
+ 3f31f86fe2d470c5fee0410b3d2cfc469770b10981c244d0d03c954a46c1b87afab2d41d2f3f213464365310ffbb6f17a88ac79359f79daa3bc3e97d7933950e  plasma-kwin_wayland-oriole.conf
+ 8d5da3716e6207c2afcb49b2daf253aadaa11340961a8869c2183698bcfbf288380217bee04f326a41b1835268aef6a327c78f7004480b4445f398f06013c187  oriole-testboot
+ 3dd451b02fda3a334d17c2de589cfb6d39023a6e76262fb86e658e7c87a2a3ef6fe47205658d1275808f6eeb9f18b0099bdd816fc4997f5babf06db03d191bfd  oriole-testboot.service
+diff --git a/device/testing/device-google-oriole/oriole-helligkeit-vorgabe b/device/testing/device-google-oriole/oriole-helligkeit-vorgabe
+index e3cc7a0d94..3e112fbd18 100755
+--- a/device/testing/device-google-oriole/oriole-helligkeit-vorgabe
++++ b/device/testing/device-google-oriole/oriole-helligkeit-vorgabe
+@@ -10,13 +10,12 @@ import json
+ import os
+ import sys
+ 
+-# framework-res-Overlay: config_autoBrightnessLevels (davor 0) und config_autoBrightnessDisplayValuesNits
+-LUX = (0, 1, 2, 3, 4, 8, 12, 20, 33, 55, 90, 148, 245, 403, 665, 1097, 1808, 2981, 5000, 10000, 20000)
+-NITS = (5.139054775, 9.962018967, 18.34823036, 21.55068207, 24.01677895, 30.62162209, 35.09486389, 41.22496414, 47.67607117,
+-        55.73002243, 66.24126434, 79.67613983, 98.04727173, 125.1222, 161.6875153, 208.4885559, 264.8221436, 327.8974304,
+-        401.1676636, 750.0, 900.0)
++H = os.path.dirname(os.path.realpath(__file__))
++sys.path[:0] = [H, os.path.join(H, "sensoren")]
++from licht import LUX, NITS  # noqa: E402
++
+ # displayconfig screenBrightnessMap: 2…500 Nits im Normalbereich, linear auf die Panelstufen 4…2047. Darüber beginnt der
+-# Sonnenmodus (HBM), den unser Panel-Treiber nicht freigibt; dort bleibt es bei 100 %.
++# Sonnenmodus (HBM); den schaltet oriole-sensoren dazu, KWin steht dann auf 100 %.
+ NITS_MIN, NITS_MAX, STUFE_MIN, STUFE_MAX = 2.0, 500.0, 4, 2047
+ 
+ 
+diff --git a/device/testing/device-google-oriole/oriole-sensoren b/device/testing/device-google-oriole/oriole-sensoren
+index 56aa3cba14..df7d97e456 100755
+--- a/device/testing/device-google-oriole/oriole-sensoren
++++ b/device/testing/device-google-oriole/oriole-sensoren
+@@ -11,6 +11,7 @@ Skripte: /usr/lib/firmware/oriole-sensoren/registry (samt append/), Werkskalibri
+ oriole-sensoren-vorbereiten aus persist kopiert). Fehlen die Skripte, setzt der Dienst wie früher oriole-aoc-registry nur
+ die Marke / loaded=1, damit der Speicher im Tiefschlaf abschaltet.
+ """
++import glob
+ import os
+ import signal
+ import socket
+@@ -19,7 +20,7 @@ import time
+ 
+ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+ import usf  # noqa: E402
+-from licht import Umgebungslicht  # noqa: E402
++from licht import Umgebungslicht, sonnenstufe  # noqa: E402
+ from gi.repository import Gio, GLib, GLibUnix  # noqa: E402
+ 
+ REGISTRY = os.environ.get("SENSOR_REGISTRY", "/usr/lib/firmware/oriole-sensoren/registry")
+@@ -30,6 +31,8 @@ RECHT = "net.hadess.SensorProxy.claim-sensor"
+ LAGEN = {0: "normal", 1: "right-up", 2: "bottom-up", 3: "left-up"}
+ T_LAGE = 0x10
+ T_HELLIGKEIT = 0x30         # com.google.sensor.auto_brightness, config_displayLightSensorType des Pixel 6
++SONNE = "/sys/bus/mipi-dsi/devices/*/sonne"     # Sonnenmodus des Panels, Kernel ab r304
++SONNE_ERNEUT = 30.0         # s
+ KWIN_WARTEZEIT = 2.0        # KWin wartet nach einer Änderung 2 s und nimmt dann den aktuellen Wert (workspace.cpp)
+ 
+ XML = """<node><interface name="net.hadess.SensorProxy">
+@@ -140,6 +143,7 @@ class Licht(Sensor):
+     def __init__(self, k):
+         super().__init__(k, "Lichtsensor", T_HELLIGKEIT, 1_000_000_000)
+         self.regler = self.uhr = None
++        self.sonne, self.sonne_grund, self.sonne_uhr = 0, None, None
+ 
+     def laufen(self, an):
+         if an and self.abo is None:
+@@ -148,9 +152,39 @@ class Licht(Sensor):
+         if not an:
+             self.regler = None
+             self.wecker(None)
++            self.sonne_stellen()
+ 
+     def messwert(self, zahlen):
+         self.wecker(self.regler.messwert(time.monotonic(), max(zahlen[0], 0.0)))
++        self.sonne_stellen()
++
++    def sonne_stellen(self, erneut=False):
++        """Sonnenmodus wie Androids HighBrightnessModeController: nur mit automatischer Helligkeit ab 10000 Lux. Das Panel
++        schaltet ihn erst ein, wenn die Helligkeit ganz oben steht, und nur bei 90 Hz und innerhalb von 5 in 30 Minuten. Es
++        beendet ihn auch von selbst; solange es hell bleibt, wird er deshalb alle 30 s neu angefordert."""
++        stufe = sonnenstufe(self.regler.lux if self.regler else None)
++        if stufe == self.sonne and not erneut:
++            return
++        pfad = (glob.glob(SONNE) or [None])[0]
++        if pfad is None:
++            return
++        grund = None
++        try:
++            with open(pfad, "w") as f:
++                f.write(str(stufe))
++        except OSError as e:        # EBUSY: Zeit aufgebraucht, EAGAIN: Display noch nicht an
++            grund = e.strerror
++        if bool(stufe) != bool(self.sonne) or (erneut and grund != self.sonne_grund):
++            meldung("Sonnenmodus %s" % ("gewünscht, Stufe %d%s" % (stufe, ", geht gerade nicht: " + grund if grund else "")
++                                        if stufe else "aus"))
++        self.sonne, self.sonne_grund = stufe, grund
++        if self.sonne_uhr is not None and not erneut:
++            GLib.source_remove(self.sonne_uhr)
++        self.sonne_uhr = GLib.timeout_add(int(SONNE_ERNEUT * 1000), self.sonne_erneut) if stufe else None
++
++    def sonne_erneut(self):
++        self.sonne_stellen(erneut=True)
++        return GLib.SOURCE_REMOVE
+ 
+     def wecker(self, warte):
+         if self.uhr is not None:
+@@ -160,6 +194,7 @@ class Licht(Sensor):
+     def nachpruefen(self):
+         self.uhr = None
+         self.wecker(self.regler.pruefen(time.monotonic()))
++        self.sonne_stellen()
+         self.melden()
+         return GLib.SOURCE_REMOVE
+ 
+diff --git a/device/testing/device-google-oriole/oriole-sensoren.service b/device/testing/device-google-oriole/oriole-sensoren.service
+index d98b56e6dc..617b046a0b 100644
+--- a/device/testing/device-google-oriole/oriole-sensoren.service
++++ b/device/testing/device-google-oriole/oriole-sensoren.service
+@@ -22,6 +22,8 @@ PrivateTmp=true
+ PrivateNetwork=true
+ ProtectKernelModules=true
+ ProtectKernelTunables=true
++# Sonnenmodus des Panels (Datei sonne am DSI-Gerät)
++ReadWritePaths=-/sys/devices/platform/soc@0/1c2c0000.dsi
+ ProtectControlGroups=true
+ NoNewPrivileges=true
+ CapabilityBoundingSet=
+diff --git a/device/testing/device-google-oriole/sensoren-licht.py b/device/testing/device-google-oriole/sensoren-licht.py
+index 510a6aa0dd..5fba5e0102 100644
+--- a/device/testing/device-google-oriole/sensoren-licht.py
++++ b/device/testing/device-google-oriole/sensoren-licht.py
+@@ -15,6 +15,16 @@ LANG, KURZ = 5.0, 0.05                      # ambientLightHorizonLong/Short
+ VORAUS = 0.1                                # AMBIENT_LIGHT_PREDICTION_TIME_MILLIS
+ TAKT = 0.25                                 # config_autoBrightnessLightSensorRate
+ 
++# Helligkeitskurve: config_autoBrightnessLevels (davor 0) und config_autoBrightnessDisplayValuesNits
++LUX = (0, 1, 2, 3, 4, 8, 12, 20, 33, 55, 90, 148, 245, 403, 665, 1097, 1808, 2981, 5000, 10000, 20000)
++NITS = (5.139054775, 9.962018967, 18.34823036, 21.55068207, 24.01677895, 30.62162209, 35.09486389, 41.22496414, 47.67607117,
++        55.73002243, 66.24126434, 79.67613983, 98.04727173, 125.1222, 161.6875153, 208.4885559, 264.8221436, 327.8974304,
++        401.1676636, 750.0, 900.0)
++# Sonnenmodus (HBM): displayconfig highBrightnessMode minimumLux; Panelstufen 2048…4095 = 550…800 Nits
++# (s6e3fc3_brightness_capability). Zeitgrenze und 90 Hz überwacht der Panel-Treiber.
++SONNE_AB_LUX = 10000.0
++SONNE_NITS, SONNE_STUFE = (550.0, 800.0), (2048, 4095)
++
+ 
+ def schwellen(lux):
+     """(heller ab, dunkler ab) zum geltenden Wert, wie HysteresisLevels."""
+@@ -23,6 +33,17 @@ def schwellen(lux):
+             max(min(lux * (1 - DUNKLER[i] / 1000), lux - DUNKLER_MIN), 0.0))
+ 
+ 
++def sonnenstufe(lux):
++    """Panelstufe im Sonnenmodus oder 0, wenn es dafür nicht hell genug ist."""
++    if lux is None or lux < SONNE_AB_LUX:
++        return 0
++    i = min(max(k for k, x in enumerate(LUX) if x <= lux), len(LUX) - 2)
++    nits = NITS[i] + (NITS[i + 1] - NITS[i]) * (lux - LUX[i]) / (LUX[i + 1] - LUX[i])
++    nits = min(max(nits, SONNE_NITS[0]), SONNE_NITS[1])
++    a, b = SONNE_STUFE
++    return round(a + (nits - SONNE_NITS[0]) / (SONNE_NITS[1] - SONNE_NITS[0]) * (b - a))
++
++
+ class Umgebungslicht:
+     """vorlauf: so viel früher steht ein anstehender Wechsel schon in wert() – für Empfänger, die selbst noch einmal so lange
+     warten und dann den aktuellen Stand nehmen (KWin: 2 s). Fällt der Wechsel aus, gilt wieder der alte Wert."""
+-- 
+2.56.1
+

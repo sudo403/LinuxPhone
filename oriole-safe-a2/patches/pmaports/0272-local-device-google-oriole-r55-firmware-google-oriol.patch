@@ -1,0 +1,1293 @@
+From d3141ddcdc0904985c94270d873a0fd82203826b Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20device-google-oriole:=20r55=20+=20firm?=
+ =?UTF-8?q?ware-google-oriole-sensors=20r0=20=E2=80=93=20Sensoren=20am=20A?=
+ =?UTF-8?q?oC=20beim=20Start=20laden,=20Bildschirmdrehung=20(E.4)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Dienst oriole-sensoren ersetzt oriole-aoc-registry: lädt die Sensor-Skripte der
+Stock-Firmware und die Werkskalibrierung aus persist in den AoC und bedient
+net.hadess.SensorProxy mit der Lage aus dem AoC (Device Orientation).
+---
+ device/testing/device-google-oriole/APKBUILD  |  40 +-
+ .../device-google-oriole/oriole-aoc-registry  |  37 --
+ .../oriole-aoc-registry.service               |  15 -
+ .../device-google-oriole/oriole-sensoren      | 236 ++++++++
+ .../oriole-sensoren-vorbereiten               |  28 +
+ .../oriole-sensoren-vorbereiten.service       |  11 +
+ .../oriole-sensoren.service                   |  34 ++
+ .../device-google-oriole/sensoren-flach.py    | 150 +++++
+ .../device-google-oriole/sensoren-usf.py      | 546 ++++++++++++++++++
+ .../firmware-google-oriole-sensors/APKBUILD   |  44 ++
+ .../motion_state.reg                          |   3 +
+ .../oriole_dev.reg                            | 290 ++++++++++
+ .../oriole_dvt.reg                            | 296 ++++++++++
+ .../oriole_evt_1_0.reg                        | 293 ++++++++++
+ .../oriole_evt_1_1.reg                        | 289 +++++++++
+ .../oriole_evt_old_imu.reg                    | 292 ++++++++++
+ .../oriole_evt_win.reg                        | 276 +++++++++
+ 17 files changed, 2818 insertions(+), 62 deletions(-)
+ delete mode 100644 device/testing/device-google-oriole/oriole-aoc-registry
+ delete mode 100644 device/testing/device-google-oriole/oriole-aoc-registry.service
+ create mode 100755 device/testing/device-google-oriole/oriole-sensoren
+ create mode 100755 device/testing/device-google-oriole/oriole-sensoren-vorbereiten
+ create mode 100644 device/testing/device-google-oriole/oriole-sensoren-vorbereiten.service
+ create mode 100644 device/testing/device-google-oriole/oriole-sensoren.service
+ create mode 100644 device/testing/device-google-oriole/sensoren-flach.py
+ create mode 100644 device/testing/device-google-oriole/sensoren-usf.py
+ create mode 100644 device/testing/firmware-google-oriole-sensors/APKBUILD
+ create mode 100644 device/testing/firmware-google-oriole-sensors/motion_state.reg
+ create mode 100644 device/testing/firmware-google-oriole-sensors/oriole_dev.reg
+ create mode 100644 device/testing/firmware-google-oriole-sensors/oriole_dvt.reg
+ create mode 100644 device/testing/firmware-google-oriole-sensors/oriole_evt_1_0.reg
+ create mode 100644 device/testing/firmware-google-oriole-sensors/oriole_evt_1_1.reg
+ create mode 100644 device/testing/firmware-google-oriole-sensors/oriole_evt_old_imu.reg
+ create mode 100644 device/testing/firmware-google-oriole-sensors/oriole_evt_win.reg
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 4c1d0f637f..604ba9dd5c 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=54
++pkgrel=55
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -12,13 +12,16 @@ depends="
+ 	android-tools
+ 	firmware-google-oriole-audio
+ 	firmware-google-oriole-bt
++	firmware-google-oriole-sensors
+ 	firmware-google-oriole-wlan
+ 	gnss-google-oriole
++	iio-sensor-proxy
+ 	iw
+ 	linux-postmarketos-gs101
+ 	pipewire-spa-bluez
+ 	python3
+ 	postmarketos-base
++	py3-gobject3
+ 	soc-google-gs101
+ "
+ makedepends="devicepkg-dev"
+@@ -42,8 +45,12 @@ source="
+ 	90-oriole-wlan.conf
+ 	oriole-audio
+ 	oriole-audio.service
+-	oriole-aoc-registry
+-	oriole-aoc-registry.service
++	oriole-sensoren
++	oriole-sensoren.service
++	oriole-sensoren-vorbereiten
++	oriole-sensoren-vorbereiten.service
++	sensoren-usf.py
++	sensoren-flach.py
+ 	oriole-testboot
+ 	oriole-testboot.service
+ 	50-oriole-watchdog.conf
+@@ -107,11 +114,20 @@ package() {
+ 		"$pkgdir"/usr/lib/systemd/system/oriole-audio.service
+ 	ln -s ../oriole-audio.service \
+ 		"$pkgdir"/usr/lib/systemd/system/multi-user.target.wants/oriole-audio.service
+-	install -Dm755 "$srcdir"/oriole-aoc-registry "$pkgdir"/usr/libexec/oriole-aoc-registry
+-	install -Dm644 "$srcdir"/oriole-aoc-registry.service \
+-		"$pkgdir"/usr/lib/systemd/system/oriole-aoc-registry.service
+-	ln -s ../oriole-aoc-registry.service \
+-		"$pkgdir"/usr/lib/systemd/system/multi-user.target.wants/oriole-aoc-registry.service
++	# Sensoren (E.4): Einstellungen in den AoC laden (samt Marke loaded=1, ohne die der Speicher im
++	# Tiefschlaf anbleibt), danach net.hadess.SensorProxy für die Bildschirmdrehung bedienen. D-Bus-
++	# und polkit-Regeln dafür liefert iio-sensor-proxy, dessen Dienst hier nie startet (kein IIO-Sensor).
++	install -Dm755 "$srcdir"/oriole-sensoren "$pkgdir"/usr/lib/oriole/sensoren/oriole-sensoren
++	install -Dm755 "$srcdir"/oriole-sensoren-vorbereiten \
++		"$pkgdir"/usr/lib/oriole/sensoren/oriole-sensoren-vorbereiten
++	install -Dm644 "$srcdir"/sensoren-usf.py "$pkgdir"/usr/lib/oriole/sensoren/usf.py
++	install -Dm644 "$srcdir"/sensoren-flach.py "$pkgdir"/usr/lib/oriole/sensoren/flach.py
++	install -Dm644 "$srcdir"/oriole-sensoren.service \
++		"$pkgdir"/usr/lib/systemd/system/oriole-sensoren.service
++	install -Dm644 "$srcdir"/oriole-sensoren-vorbereiten.service \
++		"$pkgdir"/usr/lib/systemd/system/oriole-sensoren-vorbereiten.service
++	ln -s ../oriole-sensoren.service \
++		"$pkgdir"/usr/lib/systemd/system/multi-user.target.wants/oriole-sensoren.service
+ 	install -Dm755 "$srcdir"/oriole-testboot "$pkgdir"/usr/libexec/oriole-testboot
+ 	install -Dm644 "$srcdir"/oriole-testboot.service \
+ 		"$pkgdir"/usr/lib/systemd/system/oriole-testboot.service
+@@ -175,8 +191,12 @@ b202857bc330e79f45e80ec06f4c3779369e2bcb58061c8e2452a457a6179afffab2f1ff3107603c
+ 6cd40a5ddb1c57f611fbd869e56bd6c245bbc29f136bf30c4b613fd2f4f56b1596c68acb98b9657b27e828eb776c366ba505104d0e27941fffeff3b8bd0a1b05  90-oriole-wlan.conf
+ 8480d8ea4c43366c5855ed3329560e34ebfb4f1b7ce15bed0dc011d0316315560c55ba3c4ad8f65583b3f7419dbcae761e686e4c4054e2b20dffa9e39ecccb79  oriole-audio
+ 028f5beb43d11f769179c5dbe4b2b7e10ab244b10a670bda834087f249db0dbc8ec4548b65304c9744bf3239c554b86ffad9e775ab3e2bc3e202fb81546f0eb8  oriole-audio.service
+-1407c505e2345ed2b8a4fd1a3577d3a82255917d2beee5e6863b5223894d997764cc5910a42945e4832986de038d56c631bfb5cb4ad83e62e39f76bea7648162  oriole-aoc-registry
+-ea73538d33bdd3041b851cc436935ed82aa92010843d8ef8cded1c95b877207d081ae9a4eda3b7b3c0671793138c04e2d3ef9b3f146ad4fa0b7bb4a24521080d  oriole-aoc-registry.service
++9a9e99117eb8f145fb6f9ec864507498ad79db23d5df306c96b7fef9181d3405c3fd9c1c4caf4b000848b20861c70a2694b36a1555ac0fbb21ca64f37a4d4a26  oriole-sensoren
++40752d7db1e207a943c944336c6563ff19652a4d5c5d8a4f7f2246170353816ac9ef3acf0f0b1507c03eb226d3f25c46ad99a18c4650368168349ac41e8ebbbb  oriole-sensoren.service
++b477e15f95d40672d44e07518537e3e0ae820592614d61fe7aa73e80ca82e97fdf46ef2e4e7b28375a3b1964216da653797237d4a63f1093e9d0fcdeb93f46e1  oriole-sensoren-vorbereiten
++5bdb5335afa2b61f3d84af7e9670f9a51f2cddcb71f3d26a6f6a2339036c58205e98589d17decc918bdeeed5b3a9b08d0f21fff3cee81ae86aab2cf8b2d447d4  oriole-sensoren-vorbereiten.service
++b4e4e892c70d4c6f79cfe22a421d92b82f6bd90c3d723e1c6a84b0b052e550bca80176f9f1ba5adbc0fd5d46edd6ced153f87ce12cc902f784d41c52762d957e  sensoren-usf.py
++b38348b91b11f298d0410da5cadbc0614ef6dc1f65ef885b05401d495136bf909f9401f3ad7908c2f92390e7aeeb3d008c5df2ae9ba55142d6ba51fa41aa35d6  sensoren-flach.py
+ 8d5da3716e6207c2afcb49b2daf253aadaa11340961a8869c2183698bcfbf288380217bee04f326a41b1835268aef6a327c78f7004480b4445f398f06013c187  oriole-testboot
+ 3dd451b02fda3a334d17c2de589cfb6d39023a6e76262fb86e658e7c87a2a3ef6fe47205658d1275808f6eeb9f18b0099bdd816fc4997f5babf06db03d191bfd  oriole-testboot.service
+ e1abae18e72936dd49dbcf6f66c3aee27d88faf0d73d60303a04af716715f0b524c099f661e755977b0923054817dd9a29883556e9b1ee290eaf2a7b66844f45  50-oriole-watchdog.conf
+diff --git a/device/testing/device-google-oriole/oriole-aoc-registry b/device/testing/device-google-oriole/oriole-aoc-registry
+deleted file mode 100644
+index 44b1466997..0000000000
+--- a/device/testing/device-google-oriole/oriole-aoc-registry
++++ /dev/null
+@@ -1,37 +0,0 @@
+-#!/bin/sh
+-# Pixel 6 (S.2.3): AoC-Kanäle bereitstellen und den Start des Sensor-Hubs (USF)
+-# in der AoC-Firmware abschließen. Gestartet von oriole-aoc-registry.service
+-# (wartet selbst auf den von oriole-audio gestarteten AoC).
+-#
+-# Unter Android lädt das Sensor-HAL die USF-Registry über /dev/acd-com.google.usf
+-# und setzt zuletzt „/ loaded=1“. Ohne diese Marke bleibt der USF-Start stehen,
+-# USF und CHRE halten ihre DRAM-Stimme und der Speicherblock MIF geht im
+-# Tiefschlaf nie aus. Hier wird nur die Marke gesetzt (Registry bleibt leer:
+-# die Sensoren am AoC nutzt Linux noch nicht) – bewusste Abweichung von Android,
+-# bis ein Sensor-Dienst die Registry lädt.
+-#
+-# aoc_channel_dev meldet dem USF-Dienst jeden Systemschlaf (wie Androids Kernel);
+-# ohne diese Meldung stürzt die ACPM-Firmware nach dem MIF-Aus ab.
+-set -u
+-D=/dev/acd-debug
+-
+-# auf den AoC warten (oriole-audio lädt die Firmware), höchstens 60 s
+-i=0
+-while [ ! -e /proc/asound/card0/id ] && [ "$i" -lt 120 ]; do sleep 0.5; i=$((i + 1)); done
+-[ -e /proc/asound/card0/id ] || { echo "oriole-aoc-registry: AoC läuft nicht" >&2; exit 1; }
+-for m in aoc_channel_dev aoc_char_dev aoc_control_dev; do
+-	modprobe "$m" 2>/dev/null || true
+-done
+-i=0
+-while [ ! -c "$D" ] && [ "$i" -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
+-[ -c "$D" ] || { echo "oriole-aoc-registry: $D fehlt" >&2; exit 1; }
+-
+-# Die Firmware bricht mit „Missing required sensor(s)“ ab, wenn die Marke bei
+-# leerer Sensorliste in den ersten 20 s nach ihrem Start gesetzt wird.
+-sleep 30
+-# Antwort der Debug-Shell mitlesen und verwerfen, damit der Kanal nicht vollläuft
+-exec 3<>"$D"
+-printf 'usf_reg_edit set / loaded=1\n' >&3
+-timeout 3 cat <&3 >/dev/null 2>&1 || true
+-exec 3>&-
+-echo "oriole-aoc-registry: USF-Registry-Marke gesetzt."
+diff --git a/device/testing/device-google-oriole/oriole-aoc-registry.service b/device/testing/device-google-oriole/oriole-aoc-registry.service
+deleted file mode 100644
+index adfb4b8ea4..0000000000
+--- a/device/testing/device-google-oriole/oriole-aoc-registry.service
++++ /dev/null
+@@ -1,15 +0,0 @@
+-[Unit]
+-Description=Pixel 6: AoC-Kanäle und USF-Registry-Marke (MIF im Tiefschlaf)
+-# Wie oriole-audio spät starten (kein After= auf oriole-audio: das ergäbe mit
+-# multi-user.target eine Ordnungsschleife); das Skript wartet selbst auf den AoC.
+-After=multi-user.target
+-
+-[Service]
+-Type=oneshot
+-ExecStart=/usr/libexec/oriole-aoc-registry
+-RemainAfterExit=yes
+-TimeoutStartSec=120
+-SuccessExitStatus=0 1
+-
+-[Install]
+-WantedBy=multi-user.target
+diff --git a/device/testing/device-google-oriole/oriole-sensoren b/device/testing/device-google-oriole/oriole-sensoren
+new file mode 100755
+index 0000000000..28f401e7c7
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-sensoren
+@@ -0,0 +1,236 @@
++#!/usr/bin/env python3
++"""oriole-sensoren: Sensoren des AoC für die Oberfläche (Pixel 6).
++
++Lädt beim Start die Sensor-Einstellungen wie Androids Sensor-HAL in den AoC und bedient danach die D-Bus-Schnittstelle
++net.hadess.SensorProxy (sonst iio-sensor-proxy), die KWin und Phosh für die Bildschirmdrehung abfragen. Die Lage rechnet
++der AoC selbst („Device Orientation“, Androids WindowOrientationListener nutzt denselben Sensor) und meldet sie nur bei
++Änderung; Linux wacht dafür nicht auf. Der Sensor läuft nur, solange jemand ihn angefordert hat.
++
++Skripte: /usr/lib/firmware/oriole-sensoren/registry (samt append/), Werkskalibrierung /var/lib/oriole/sensoren (von
++oriole-sensoren-vorbereiten aus persist kopiert). Fehlen die Skripte, setzt der Dienst wie früher oriole-aoc-registry nur
++die Marke / loaded=1, damit der Speicher im Tiefschlaf abschaltet.
++"""
++import os
++import signal
++import socket
++import sys
++import time
++
++sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
++import usf  # noqa: E402
++from gi.repository import Gio, GLib, GLibUnix  # noqa: E402
++
++REGISTRY = os.environ.get("SENSOR_REGISTRY", "/usr/lib/firmware/oriole-sensoren/registry")
++KALIBRIERUNG = os.environ.get("SENSOR_KALIBRIERUNG", "/var/lib/oriole/sensoren")
++NAME, PFAD, SCHNITTSTELLE = "net.hadess.SensorProxy", "/net/hadess/SensorProxy", "net.hadess.SensorProxy"
++RECHT = "net.hadess.SensorProxy.claim-sensor"
++# Android TYPE_DEVICE_ORIENTATION: 0 aufrecht, 1 rechte Kante oben, 2 kopfüber, 3 linke Kante oben
++LAGEN = {0: "normal", 1: "right-up", 2: "bottom-up", 3: "left-up"}
++T_LAGE = 0x10
++
++XML = """<node><interface name="net.hadess.SensorProxy">
++  <property name="HasAccelerometer" type="b" access="read"/>
++  <property name="AccelerometerOrientation" type="s" access="read"/>
++  <property name="AccelerometerTilt" type="s" access="read"/>
++  <property name="HasAmbientLight" type="b" access="read"/>
++  <property name="LightLevelUnit" type="s" access="read"/>
++  <property name="LightLevel" type="d" access="read"/>
++  <property name="HasProximity" type="b" access="read"/>
++  <property name="ProximityNear" type="b" access="read"/>
++  <method name="ClaimAccelerometer"/><method name="ReleaseAccelerometer"/>
++  <method name="ClaimLight"/><method name="ReleaseLight"/>
++  <method name="ClaimProximity"/><method name="ReleaseProximity"/>
++</interface></node>"""
++
++
++def meldung(text):
++    print(text, flush=True)
++
++
++def bereit(*_):
++    """READY=1 an systemd (Type=notify), sobald der Busname uns gehört."""
++    ziel = os.environ.get("NOTIFY_SOCKET")
++    if ziel:
++        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_CLOEXEC) as s:
++            s.sendto(b"READY=1", "\0" + ziel[1:] if ziel[0] == "@" else ziel)
++
++
++def registry_laden(k, registry=REGISTRY, kalibrierung=KALIBRIERUNG, warte=time.sleep):
++    """Wie SensorHal::LoadRegistry: Skripte, append/, persist, dann / loaded=1. True = Sensoren vollständig geladen."""
++    if k.geladen():
++        meldung("Registry war schon geladen")
++        return True
++    cdt, mlb = usf.geraetekennung()
++    passend = []
++    for ordner in (registry, os.path.join(registry, "append"), kalibrierung):
++        if os.path.isdir(ordner):
++            passend += [(n, usf.ohne_touch(t)[0]) for n, t in usf.skripte([ordner]) if usf.passt(t, cdt, mlb)]
++    if not any("/dev/" in t and not n.startswith(kalibrierung) for n, t in passend):
++        meldung("keine passenden Sensor-Skripte in %s (CDT 0x%x): setze nur die Marke" % (registry, cdt))
++        warte(30)           # mit leerer Sensorliste bricht die Firmware ab, wenn die Marke in den ersten 20 s kommt
++        k.reg_setzen("/", loaded=1)
++        return False
++    for name, text in passend:
++        k.reg_skript(text, cdt, mlb)
++    k.reg_setzen("/", loaded=1)
++    meldung("%d Skripte geladen (CDT 0x%x): %s" % (len(passend), cdt, ", ".join(os.path.basename(n) for n, _ in passend)))
++    return True
++
++
++def sensor_finden(k, typ, frist=10.0):
++    """Handle des Sensors; nach / loaded=1 legt der AoC die Sensoren erst an, deshalb kurz warten."""
++    ende = time.monotonic() + frist
++    while True:
++        for s in k.sensoren():
++            if s["typ"] == typ:
++                return s["handle"]
++        if time.monotonic() > ende:
++            return None
++        time.sleep(0.5)
++
++
++class Sensor:
++    """Ein AoC-Sensor, der nur läuft, solange es Kunden gibt."""
++
++    def __init__(self, k, handle, typ, periode_ns):
++        self.k, self.handle, self.typ, self.periode_ns = k, handle, typ, periode_ns
++        self.abo = None
++
++    def laufen(self, an):
++        if self.handle is None or an == (self.abo is not None):
++            return
++        if an:
++            self.abo = self.k.starten(self.handle, usf.meldemodus(self.typ), self.periode_ns)
++        else:
++            abo, self.abo = self.abo, None
++            self.k.stoppen(self.handle, abo)
++
++
++class Dienst:
++    def __init__(self, k, lage):
++        self.k, self.sensor = k, lage
++        self.lage = "undefined"
++        self.kunden = {}            # {Busname: Beobachter} für den Lagesensor
++        self.bus = None
++        self.schleife = GLib.MainLoop()
++        self.fehler = None
++
++    # --- AoC
++    def lesbar(self, *_):
++        try:
++            self.k.empfangen(0)
++            self.auswerten()
++        except (usf.UsfFehler, OSError) as e:
++            self.ende("AoC: %s" % e)
++            return GLib.SOURCE_REMOVE
++        return GLib.SOURCE_CONTINUE
++
++    def auswerten(self):
++        while self.k.werte:
++            _, abo, _, liste = self.k.werte.pop(0)
++            if self.sensor.abo is None or abo != self.sensor.abo or not liste or not liste[-1][2]:
++                continue
++            lage = LAGEN.get(int(liste[-1][2][0]))
++            if lage and lage != self.lage:
++                self.lage = lage
++                self.senden({"AccelerometerOrientation": GLib.Variant("s", lage)})
++
++    def ende(self, grund=None):
++        self.fehler = grund
++        self.schleife.quit()
++
++    # --- D-Bus
++    def senden(self, werte):
++        """Wie iio-sensor-proxy nur an die Kunden, die den Sensor angefordert haben."""
++        v = GLib.Variant("(sa{sv}as)", (SCHNITTSTELLE, werte, []))
++        for kunde in self.kunden:
++            self.bus.emit_signal(kunde, PFAD, "org.freedesktop.DBus.Properties", "PropertiesChanged", v)
++
++    def eigenschaft(self, _bus, _sender, _pfad, _schnittstelle, name):
++        return {"HasAccelerometer": GLib.Variant("b", self.sensor.handle is not None),
++                "AccelerometerOrientation": GLib.Variant("s", self.lage),
++                "AccelerometerTilt": GLib.Variant("s", "undefined"),
++                "HasAmbientLight": GLib.Variant("b", False), "LightLevelUnit": GLib.Variant("s", "lux"),
++                "LightLevel": GLib.Variant("d", 0.0), "HasProximity": GLib.Variant("b", False),
++                "ProximityNear": GLib.Variant("b", False)}[name]
++
++    def aufruf(self, bus, sender, _pfad, _schnittstelle, methode, _parameter, ruf):
++        """Erst polkit fragen (nur die aktive Sitzung darf Sensoren lesen), dann ausführen."""
++        def fertig(b, erg):
++            try:
++                erlaubt = b.call_finish(erg).unpack()[0][0]
++            except GLib.Error as e:
++                return ruf.return_dbus_error("org.freedesktop.DBus.Error.AccessDenied", "Not Authorized: " + e.message)
++            if not erlaubt:
++                return ruf.return_dbus_error("org.freedesktop.DBus.Error.AccessDenied",
++                                             "Not Authorized: Sensor claim not allowed")
++            try:
++                self.ausfuehren(methode, sender)
++            except (usf.UsfFehler, OSError) as e:
++                ruf.return_dbus_error("org.freedesktop.DBus.Error.Failed", str(e))
++                return self.ende("AoC: %s" % e)
++            return ruf.return_value(None)
++        bus.call("org.freedesktop.PolicyKit1", "/org/freedesktop/PolicyKit1/Authority",
++                 "org.freedesktop.PolicyKit1.Authority", "CheckAuthorization",
++                 GLib.Variant("((sa{sv})sa{ss}us)", (("system-bus-name", {"name": GLib.Variant("s", sender)}),
++                                                     RECHT, {}, 0, "")),
++                 GLib.VariantType("((bba{ss}))"), Gio.DBusCallFlags.NONE, -1, None, fertig)
++
++    def ausfuehren(self, methode, sender):
++        if methode == "ClaimAccelerometer" and sender not in self.kunden:
++            # Antwort sofort, nicht erst nach dem ersten Messwert: flach liegend gibt es keine Lage zu melden
++            self.kunden[sender] = Gio.bus_watch_name_on_connection(
++                self.bus, sender, Gio.BusNameWatcherFlags.NONE, None, lambda _b, n: self.weg(n))
++        elif methode == "ReleaseAccelerometer":
++            return self.weg(sender)
++        self.umschalten()
++
++    def weg(self, kunde):
++        beobachter = self.kunden.pop(kunde, None)
++        if beobachter is not None:
++            Gio.bus_unwatch_name(beobachter)
++            self.umschalten()
++
++    def umschalten(self):
++        an = bool(self.kunden)
++        if an != (self.sensor.abo is not None) and self.sensor.handle is not None:
++            meldung("Lagesensor %s (%d Anforderungen)" % ("an" if an else "aus", len(self.kunden)))
++            self.sensor.laufen(an)
++            self.auswerten()
++
++    def starten(self, bus):
++        self.bus = bus
++        bus.register_object(PFAD, Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0], self.aufruf, self.eigenschaft, None)
++        for fd in self.k.k.fd:
++            GLibUnix.fd_add_full(GLib.PRIORITY_DEFAULT, fd, GLib.IOCondition.IN | GLib.IOCondition.ERR |
++                                 GLib.IOCondition.HUP, self.lesbar)
++        Gio.bus_own_name_on_connection(bus, NAME, Gio.BusNameOwnerFlags.NONE, bereit,
++                                       lambda *_: self.ende("Busname %s ist vergeben" % NAME))
++
++
++def main():
++    try:
++        k = usf.Klient(usf.AocKanal())
++        voll = registry_laden(k)
++        handle = sensor_finden(k, T_LAGE) if voll else None
++    except (usf.UsfFehler, OSError) as e:
++        print("oriole-sensoren: %s" % e, file=sys.stderr)
++        return 1
++    meldung("Lagesensor: %s" % ("Nummer %d" % handle if handle is not None else "nicht vorhanden"))
++    d = Dienst(k, Sensor(k, handle, T_LAGE, 200_000_000))
++    d.starten(Gio.bus_get_sync(Gio.BusType.SYSTEM))
++    for s in (signal.SIGTERM, signal.SIGINT):
++        GLibUnix.signal_add(GLib.PRIORITY_HIGH, s, d.ende)
++    d.schleife.run()
++    if d.fehler:
++        print("oriole-sensoren: %s" % d.fehler, file=sys.stderr)
++        return 1
++    try:
++        d.sensor.laufen(False)
++    except (usf.UsfFehler, OSError):
++        pass
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/device/testing/device-google-oriole/oriole-sensoren-vorbereiten b/device/testing/device-google-oriole/oriole-sensoren-vorbereiten
+new file mode 100755
+index 0000000000..d6260fe8b8
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-sensoren-vorbereiten
+@@ -0,0 +1,28 @@
++#!/bin/sh
++# Pixel 6 (E.4): vor oriole-sensoren – auf den AoC warten, Kanaltreiber laden, Werkskalibrierung bereitlegen.
++# aoc_channel_dev meldet dem USF-Dienst im AoC jeden Systemschlaf (wie Androids Kernel); ohne diese Meldung stürzt
++# die ACPM-Firmware nach dem Abschalten des Speicherblocks MIF ab.
++set -u
++G=/dev/acd-com.google.usf; K=/var/lib/oriole/sensoren
++
++# auf den AoC warten (oriole-audio lädt die Firmware), höchstens 60 s
++i=0
++while [ ! -e /proc/asound/card0/id ] && [ "$i" -lt 240 ]; do sleep 0.25; i=$((i + 1)); done
++[ -e /proc/asound/card0/id ] || { echo "oriole-sensoren: AoC läuft nicht" >&2; exit 1; }
++for m in aoc_channel_dev aoc_char_dev aoc_control_dev; do modprobe "$m" || true; done
++i=0
++while { [ ! -c "$G" ] || [ ! -c "$G.non_wake_up" ]; } && [ "$i" -lt 40 ]; do sleep 0.25; i=$((i + 1)); done
++[ -c "$G" ] || { echo "oriole-sensoren: $G fehlt" >&2; exit 1; }
++
++# Werkskalibrierung (persist/sensors/registry) einmalig kopieren, persist nur lesend einhängen
++P=/dev/disk/by-partlabel/persist
++if [ ! -d "$K" ] && [ -e "$P" ]; then
++	m=$(mktemp -d)
++	if mount -o ro,noload "$P" "$m"; then
++		mkdir -p "$K.neu" && cp "$m"/sensors/registry/*.reg "$K.neu"/ && sync && mv "$K.neu" "$K" ||
++			echo "oriole-sensoren: keine Werkskalibrierung in persist" >&2
++		umount "$m"
++	fi
++	rm -rf "$K.neu"; rmdir "$m"
++fi
++exit 0
+diff --git a/device/testing/device-google-oriole/oriole-sensoren-vorbereiten.service b/device/testing/device-google-oriole/oriole-sensoren-vorbereiten.service
+new file mode 100644
+index 0000000000..2af908938d
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-sensoren-vorbereiten.service
+@@ -0,0 +1,11 @@
++[Unit]
++Description=Pixel 6: AoC-Kanäle und Werkskalibrierung für die Sensoren
++# Spät starten wie oriole-audio (kein After= darauf: das ergäbe mit multi-user.target eine Ordnungsschleife);
++# das Skript wartet selbst auf den AoC.
++After=multi-user.target
++
++[Service]
++Type=oneshot
++ExecStart=/usr/lib/oriole/sensoren/oriole-sensoren-vorbereiten
++RemainAfterExit=yes
++TimeoutStartSec=120
+diff --git a/device/testing/device-google-oriole/oriole-sensoren.service b/device/testing/device-google-oriole/oriole-sensoren.service
+new file mode 100644
+index 0000000000..d98b56e6dc
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-sensoren.service
+@@ -0,0 +1,34 @@
++[Unit]
++Description=Pixel 6: Sensoren am AoC (Einstellungen laden, net.hadess.SensorProxy)
++# Die Vorbereitung ist ein eigener Dienst: sie braucht modprobe und das Laufwerk persist, und erst danach steht
++# der Kanaltreiber aoc_chan in /proc/devices (sonst fände ihn DeviceAllow= unten nicht).
++Requires=oriole-sensoren-vorbereiten.service
++# multi-user.target muss hier stehen: sonst läge der Dienst davor, seine Vorbereitung dahinter (Ordnungsschleife,
++# systemd lässt ihn dann beim Start still weg).
++After=multi-user.target oriole-sensoren-vorbereiten.service dbus.socket polkit.service
++Conflicts=iio-sensor-proxy.service
++
++[Service]
++# nicht Type=dbus: systemd lässt den Busnamen nur bei einem Dienst zu, iio-sensor-proxy.service hat ihn schon
++Type=notify
++ExecStart=/usr/lib/oriole/sensoren/oriole-sensoren
++Restart=on-failure
++RestartSec=5
++TimeoutStartSec=90
++
++ProtectSystem=strict
++ProtectHome=true
++PrivateTmp=true
++PrivateNetwork=true
++ProtectKernelModules=true
++ProtectKernelTunables=true
++ProtectControlGroups=true
++NoNewPrivileges=true
++CapabilityBoundingSet=
++RestrictAddressFamilies=AF_UNIX
++RestrictRealtime=true
++DevicePolicy=closed
++DeviceAllow=char-aoc_chan rw
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/device/testing/device-google-oriole/sensoren-flach.py b/device/testing/device-google-oriole/sensoren-flach.py
+new file mode 100644
+index 0000000000..9203b32888
+--- /dev/null
++++ b/device/testing/device-google-oriole/sensoren-flach.py
+@@ -0,0 +1,150 @@
++"""flach.py: kleiner FlatBuffers-Schreiber/-Leser ohne Fremdpakete (für usf.py auf dem Handy).
++
++Der Schreiber baut wie Googles FlatBufferBuilder von hinten nach vorn und liefert deshalb dieselben Bytes wie
++libusf.so (geprüft mit abgleich/). Unterstützt ist nur, was USF braucht: Tabellen mit Skalaren, Byte-, u32- und
++Tabellenvektoren.
++"""
++import struct
++
++GROESSE = {"b": 1, "B": 1, "h": 2, "H": 2, "i": 4, "I": 4, "f": 4, "q": 8, "Q": 8}
++
++
++class Fehler(ValueError):
++    """Nachricht ist kein gültiger FlatBuffer (oder zu kurz)."""
++
++
++class Bauer:
++    def __init__(self):
++        self.b = b""            # fertiger Inhalt, neue Teile kommen nach vorn
++        self.minalign = 1
++        self.vtabellen = []     # (Bytes, Abstand vom Ende) für die Wiederverwendung gleicher vtables
++        self.felder = None
++
++    def _ausrichten(self, n, laenge=0):
++        self.minalign = max(self.minalign, n)
++        self.b = b"\0" * (-(len(self.b) + laenge) % n) + self.b
++
++    def _skalar(self, fmt, wert):
++        self._ausrichten(GROESSE[fmt])
++        self.b = struct.pack("<" + fmt, wert) + self.b
++        return len(self.b)
++
++    def _verweis(self, ziel):
++        self._ausrichten(4)
++        return self._skalar("I", len(self.b) - ziel + 4)
++
++    # --- Vektoren (vor der Tabelle anlegen, die darauf verweist); Rückgabe = Abstand vom Ende
++    def bytes(self, daten):
++        self._ausrichten(4, len(daten))
++        self.b = bytes(daten) + self.b
++        return self._skalar("I", len(daten))
++
++    def text(self, s):
++        """Zeichenkette wie USF: Bytevektor mit abschließender Null."""
++        return self.bytes(s.encode() + b"\0")
++
++    def u32s(self, werte):
++        self._ausrichten(4, 4 * len(werte))
++        self.b = struct.pack("<%dI" % len(werte), *werte) + self.b
++        return self._skalar("I", len(werte))
++
++    def verweise(self, ziele):
++        self._ausrichten(4, 4 * len(ziele))
++        for z in reversed(ziele):
++            self._verweis(z)
++        return self._skalar("I", len(ziele))
++
++    # --- Tabelle: tabelle([(Feldnummer, Format, Wert), …]); Format "o" = Verweis auf einen Vektor, None = weglassen
++    def tabelle(self, felder):
++        anfang = len(self.b)
++        orte = []
++        for nr, fmt, wert in felder:
++            if wert is None:
++                continue
++            orte.append((nr, self._verweis(wert) if fmt == "o" else self._skalar(fmt, wert)))
++        ende = self._skalar("i", 0)
++        anzahl = max([nr for nr, _ in orte], default=-1) + 1
++        vt = [0] * anzahl
++        for nr, ort in orte:
++            vt[nr] = ende - ort
++        roh = struct.pack("<%dH" % (2 + anzahl), 4 + 2 * anzahl, ende - anfang, *vt)
++        for alt, ort in self.vtabellen:
++            if alt == roh:
++                break
++        else:
++            self.b = roh + self.b
++            ort = len(self.b)
++            self.vtabellen.append((roh, ort))
++        p = len(self.b) - ende
++        self.b = self.b[:p] + struct.pack("<i", ort - ende) + self.b[p + 4:]
++        return ende
++
++    def fertig(self, wurzel):
++        self._ausrichten(self.minalign, 4)
++        self._verweis(wurzel)
++        return self.b
++
++
++class Tabelle:
++    """Lesezugriff auf eine Tabelle; fehlende Felder liefern den Vorgabewert."""
++
++    def __init__(self, puffer, ort=None):
++        self.p = puffer
++        try:
++            self.ort = struct.unpack_from("<I", puffer, 0)[0] if ort is None else ort
++            self.vt = self.ort - struct.unpack_from("<i", puffer, self.ort)[0]
++            if not 0 <= self.vt < len(puffer):
++                raise Fehler("vtable außerhalb der Nachricht")
++            self.vtlen = struct.unpack_from("<H", puffer, self.vt)[0]
++            if self.vtlen < 4 or self.vt + self.vtlen > len(puffer):
++                raise Fehler("vtable abgeschnitten")
++        except struct.error as e:
++            raise Fehler("Nachricht zu kurz") from e
++
++    def _feld(self, nr):
++        o = 4 + 2 * nr
++        if o + 2 > self.vtlen:
++            return 0
++        w = struct.unpack_from("<H", self.p, self.vt + o)[0]
++        return self.ort + w if w else 0
++
++    def zahl(self, nr, fmt, vorgabe=0):
++        o = self._feld(nr)
++        if not o:
++            return vorgabe
++        try:
++            return struct.unpack_from("<" + fmt, self.p, o)[0]
++        except struct.error as e:
++            raise Fehler("Feld %d außerhalb der Nachricht" % nr) from e
++
++    def _vektor(self, nr, breite):
++        o = self._feld(nr)
++        if not o:
++            return None
++        try:
++            v = o + struct.unpack_from("<I", self.p, o)[0]
++            n = struct.unpack_from("<I", self.p, v)[0]
++        except struct.error as e:
++            raise Fehler("Vektor %d außerhalb der Nachricht" % nr) from e
++        if v + 4 + n * breite > len(self.p):
++            raise Fehler("Vektor %d abgeschnitten" % nr)
++        return v + 4, n
++
++    def bytes(self, nr):
++        v = self._vektor(nr, 1)
++        return self.p[v[0]:v[0] + v[1]] if v else None
++
++    def text(self, nr):
++        b = self.bytes(nr)
++        return None if b is None else b.split(b"\0")[0].decode(errors="replace")
++
++    def u32s(self, nr):
++        v = self._vektor(nr, 4)
++        return list(struct.unpack_from("<%dI" % v[1], self.p, v[0])) if v else []
++
++    def tabellen(self, nr):
++        v = self._vektor(nr, 4)
++        if not v:
++            return []
++        return [Tabelle(self.p, o + struct.unpack_from("<I", self.p, o)[0])
++                for o in range(v[0], v[0] + 4 * v[1], 4)]
+diff --git a/device/testing/device-google-oriole/sensoren-usf.py b/device/testing/device-google-oriole/sensoren-usf.py
+new file mode 100644
+index 0000000000..23df48db76
+--- /dev/null
++++ b/device/testing/device-google-oriole/sensoren-usf.py
+@@ -0,0 +1,546 @@
++#!/usr/bin/env python3
++"""usf.py: mit dem Sensor-Teil (USF) der AoC-Firmware reden wie Androids Sensor-HAL (sensors.usf.so / libusf.so).
++
++  sudo python3 usf.py stand                           Registry geladen? Wie viele Sensoren?
++  sudo python3 usf.py reg [PFAD]                      Registry-Knoten samt Unterknoten zeigen (Vorgabe /)
++  sudo python3 usf.py laden DATEI|ORDNER [--fertig]   Registry-Skript(e) wie das HAL laden, mit --fertig danach / loaded=1
++       python3 usf.py pruefen DATEI|ORDNER            nur zeigen, was geladen würde (ohne AoC)
++  sudo python3 usf.py fertig                          nur / loaded=1 setzen
++  sudo python3 usf.py sensoren                        Sensorliste
++  sudo python3 usf.py messen SENSOR [--rate 5] [--zeit 3] [--wecken]     SENSOR = Nummer (Handle) oder Typname
++
++Touch-Schutz: „laden“ lässt /dev/ftm5 und /tbn weg und schaltet die Touch-Gesten in /vsc aus, weil unserem Kernel das
++Gegenstück zur Bus-Übergabe fehlt. Nur mit --mit-touch wird das Skript unverändert geladen.
++Protokoll und Belege: docs/e/2026-12-15-sensoren-usf-protokoll.md. Prüfung gegen Googles Code: abgleich/abgleich.sh.
++"""
++import argparse
++import os
++import re
++import select
++import struct
++import sys
++import time
++
++sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
++from flach import Bauer, Fehler, Tabelle  # noqa: E402
++
++GERAET = "/dev/acd-com.google.usf"
++GERAET_NW = GERAET + ".non_wake_up"
++MAX_NACHRICHT = 0x3F4                     # EfwTransportClient: 1012 Byte, größere werden zerlegt
++
++# Hüllen (UsfMsg Feld 0)
++ANFRAGE, ANTWORT, FRAGMENT, STAPEL, EREIGNIS, MESSWERTE = 1, 2, 3, 4, 5, 9
++# Anfragen (UsfMsgReq Feld 0)
++ECHO, GET_SERVER, SENSOR_INFO, SENSOR_LISTE = 1, 3, 4, 5
++START, STOPP, NEU_EINSTELLEN, ZEIT_ABGLEICH, LEEREN = 8, 9, 10, 0xB, 0xE
++REG_LESEN, REG_SETZEN, REG_LOESCHEN, REG_SKRIPT, ZEIT, REG_ALS_SKRIPT = 0x15, 0x16, 0x17, 0x18, 0x19, 0x1B
++
++SERVER_VERWALTER = 1                      # fester Handle des Servers, der die übrigen nach UUID nennt
++UUID_REGISTRY = bytes.fromhex("d76a14cc264deea1c6406f8b461682c0")
++UUID_SENSOREN = bytes.fromhex("6b31cbf0744a14a1d4e8ae8a3e09fc4d")
++UUID_ZEIT = bytes.fromhex("8bb81b18254c299f0a45deb4d8cbc541")
++
++FORTLAUFEND, BEI_AENDERUNG, EINMALIG = 1, 2, 3
++FEHLER = {2: "allgemeiner Fehler", 5: "fehlerhafte Nachricht", 6: "kein Speicher", 7: "nicht gefunden",
++          8: "nicht unterstützt", 0xB: "nicht bereit", 0xE: "Ein-/Ausgabefehler", 0xF: "ungültige Angabe",
++          0x13: "schon vorhanden"}
++
++# UsfSensorType (sensors.usf.so, usf::Sensor::GetDescription; 0x24, 0x36, 0x42, 0x46 aus der Sensorliste des Handys)
++TYPEN = {1: "accelerometer", 2: "gyroscope", 3: "proximity", 4: "pressure", 5: "pressure temperature",
++         6: "magnetometer", 8: "IMU temperature", 9: "ambient light", 0xA: "color", 0xB: "camera vsync",
++         0xC: "spectral", 0xD: "flicker", 0xE: "binned brightness", 0xF: "camera lift", 0x10: "device orientation",
++         0x11: "device pickup", 0x12: "double twist", 0x13: "front camera light", 0x14: "game rotation vector",
++         0x15: "geomagnetic rotation vector", 0x16: "gravity", 0x17: "linear acceleration", 0x18: "orientation",
++         0x19: "proximity gated single tap", 0x1A: "proximity gated double tap", 0x1B: "rotation vector",
++         0x1C: "significant motion", 0x1D: "step detector", 0x1E: "step counter", 0x1F: "tilt detector",
++         0x20: "motion detect", 0x21: "stationary detect", 0x22: "touch gesture", 0x23: "counter",
++         0x24: "proximity temperature", 0x36: "ambient light raw", 0x42: "free fall", 0x46: "motion state",
++         0x2E: "rear light", 0x30: "auto brightness", 0x33: "proximity gated long press", 0x34: "quick pickup",
++         0x44: "proximity for AAD", 0x45: "proximity for voice-calls"}
++# Meldemodus je Typ aus Androids HAL (…Sensor::PopulateHalSensorInfo, Sensor::Init); alles andere fortlaufend
++BEI_AENDERUNG_TYPEN = {3, 9, 0xA, 0xB, 0xE, 0x10, 0x12, 0x1D, 0x1E, 0x1F, 0x2D, 0x30, 0x35, 0x44, 0x45, 0x52}
++EINMALIG_TYPEN = {0xF, 0x11, 0x19, 0x1A, 0x1C, 0x20, 0x21, 0x22, 0x33, 0x34, 0x37, 0x64}
++
++
++class UsfFehler(RuntimeError):
++    def __init__(self, was, nr=None):
++        super().__init__(was if nr is None else "%s: Fehler %d (%s)" % (was, nr, FEHLER.get(nr, "unbekannt")))
++        self.nr = nr
++
++
++# --- Nachrichten bauen --------------------------------------------------------------------------------------------
++def huelle(art, inhalt):
++    b = Bauer()
++    v = b.bytes(inhalt)
++    return b.fertig(b.tabelle([(1, "o", v), (0, "i", art)]))
++
++
++def anfrage(typ, nr, handle, nutzlast=None):
++    """UsfMsgReq in einer Hülle; Feldfolge wie UsfReq::SetData/Finish (gleiche Bytes wie libusf)."""
++    b = Bauer()
++    v = None if nutzlast is None else b.bytes(nutzlast)
++    return huelle(ANFRAGE, b.fertig(b.tabelle([(3, "o", v), (1, "i", nr), (0, "i", typ), (2, "i", handle)])))
++
++
++def zerlegen(nachricht, grenze=MAX_NACHRICHT):
++    """Nachrichten über der Grenze in Fragmente aufteilen (UsfTransport::SendFragmentedMsg)."""
++    if len(nachricht) <= grenze:
++        return [nachricht]
++
++    def stueck(ort, daten):
++        b = Bauer()
++        v = b.bytes(daten)
++        return huelle(FRAGMENT, b.fertig(b.tabelle(
++            [(3, "o", v), (0, "i", 1), (1, "i", len(nachricht)), (2, "i", ort or None)])))
++
++    # Aufschlag = Größe mit 1 Byte Inhalt und allen Feldern, wie frag_msg_overhead in UsfTransportMgr::Init
++    breite = grenze - ((len(stueck(1, b"\0")) - 1) // 4 * 4 + 4)
++    return [stueck(o, nachricht[o:o + breite]) for o in range(0, len(nachricht), breite)]
++
++
++def mit_vektor(daten):
++    b = Bauer()
++    v = b.bytes(daten)
++    return b.fertig(b.tabelle([(0, "o", v)]))
++
++
++def mit_text(s):
++    return mit_vektor(s.encode() + b"\0")
++
++
++def mit_zahl(z):
++    b = Bauer()
++    return b.fertig(b.tabelle([(0, "I", z)]))
++
++
++def reg_setzen(pfad, werte):
++    b = Bauer()
++    p = b.text(pfad)
++    paare = []
++    for name, wert in werte.items():
++        n, w = b.text(name), b.text(str(wert))
++        paare.append(b.tabelle([(0, "o", n), (1, "o", w)]))
++    v = b.verweise(paare) if paare else None
++    return b.fertig(b.tabelle([(0, "o", p), (1, "o", v)]))
++
++
++def reg_skript(text, cdt=0, mlb=0):
++    b = Bauer()
++    v = b.text(text)
++    return b.fertig(b.tabelle([(0, "o", v), (1, "I", cdt or None), (2, "I", mlb or None)]))
++
++
++def start(modus, periode_ns, latenz_ns=0, nicht_wecken=True, kunde=1, stufe=3, src=False, passiv=False,
++          android_zeit=False):
++    """StartSamplingReq. modus: 1 fortlaufend, 2 bei Änderung, 3 einmalig (0 lehnt der AoC ab). src = Ratenumrechnung im
++    AoC, stufe = Aufbereitung: -1 roh, 0 Werkskalibrierung, 1 Umgebung, 2 Laufzeit-Kalibrierung, 3 alles."""
++    b = Bauer()
++    return b.fertig(b.tabelle([
++        (0, "i", modus), (1, "q", periode_ns), (2, "q", latenz_ns or None), (3, "B", src or None),
++        (4, "B", passiv or None), (5, "B", nicht_wecken or None), (9, "i", None if stufe == 3 else stufe),
++        (10, "q", kunde), (11, "B", android_zeit or None)]))
++
++
++# --- Antworten lesen ----------------------------------------------------------------------------------------------
++def sensor_info(handle, t):
++    """SensorInfoResp; Bedeutung der Felder aus UsfSensor::ProcessSensorInfoReq und SensorHal::GetUsfSensorInfo."""
++    return {"handle": handle, "name": t.text(0), "typ": t.zahl(1, "i"), "bereich": t.zahl(2, "f"),
++            "min_periode_ns": t.zahl(3, "q"), "fifo": t.zahl(4, "i"), "max_periode_ns": t.zahl(6, "q"),
++            "hersteller": t.text(7), "src": bool(t.zahl(8, "B")), "aufloesung": t.zahl(9, "f"), "pfad": t.text(10),
++            "nr": t.zahl(11, "i"), "versteckt": bool(t.zahl(13, "B"))}
++
++
++def messwerte(roh):
++    """Art-9-Nachricht → (Kunde, Abo, Typ, [(Zeit ns, Genauigkeit, (Werte…))]); nur Format 1 (kompakt)."""
++    if len(roh) < 16:
++        raise Fehler("Messwert-Nachricht zu kurz")
++    fmt, kunde, abo, kopf = struct.unpack_from("<4I", roh)
++    if fmt != 1:
++        raise Fehler("Messwert-Format %d nicht unterstützt" % fmt)
++    breite, anzahl, typ = kopf >> 26, kopf >> 16 & 0x3FF, kopf & 0xFFFF
++    if len(roh) < 16 + anzahl * (8 + 4 * breite):
++        raise Fehler("Messwert-Nachricht abgeschnitten")
++    aus = []
++    for i in range(anzahl):
++        o = 16 + i * (8 + 4 * breite)
++        z = struct.unpack_from("<Q", roh, o)[0]
++        aus.append((z & (1 << 60) - 1, z >> 60, struct.unpack_from("<%df" % breite, roh, o + 8)))
++    return kunde, abo, typ, aus
++
++
++class Zusammensetzer:
++    """Fragmente eines Kanals wieder zusammenfügen (UsfMsgReassembler)."""
++
++    def __init__(self):
++        self.soll, self.teile = 0, b""
++
++    def dazu(self, t):
++        ort, daten = t.zahl(2, "i"), t.bytes(3) or b""
++        if ort == 0:
++            self.soll, self.teile = t.zahl(1, "i"), b""
++        if ort != len(self.teile) or ort + len(daten) > self.soll:
++            raise Fehler("Fragment passt nicht (Ort %d, erwartet %d)" % (ort, len(self.teile)))
++        self.teile += daten
++        return self.teile if len(self.teile) == self.soll else None
++
++
++# --- Verbindung ---------------------------------------------------------------------------------------------------
++class AocKanal:
++    """Beide Zeichengeräte wie EfwTransportClient; je read()/write() genau eine Nachricht. Beide müssen gelesen werden,
++    sonst sperrt der Kanaltreiber den Kanal (AOCC_CMD_BLOCK_CHANNEL).
++
++    aoc_channel_dev zählt in beiden Rückgaben seine 4 Byte Kanalnummer mit: write() meldet 4 Byte zu viel, read() hängt
++    4 bedeutungslose Byte an. Beides stört nicht (FlatBuffers lesen nur über ihre Verweise, libusf prüft ebenso nur
++    auf „weniger als geschickt“)."""
++
++    def __init__(self):
++        self.fd = []
++        try:
++            for g in (GERAET, GERAET_NW):
++                self.fd.append(os.open(g, os.O_RDWR | os.O_NONBLOCK))
++        except OSError as e:
++            self.zu()
++            raise UsfFehler("%s lässt sich nicht öffnen (%s)" % (g, e.strerror)) from e
++
++    def sende(self, n, nicht_wecken=False):
++        ende = time.monotonic() + 2
++        while True:
++            try:
++                if os.write(self.fd[nicht_wecken], n) < len(n):
++                    raise UsfFehler("Nachricht nur teilweise geschrieben")
++                return
++            except BlockingIOError:
++                if time.monotonic() > ende:
++                    raise UsfFehler("AoC nimmt seit 2 s keine Nachricht an") from None
++                time.sleep(0.002)
++
++    def lies(self, frist):
++        """Liste von (Kanalnummer, Nachricht), leer bei Zeitablauf."""
++        bereit = select.select(self.fd, [], [], max(0, frist))[0]
++        aus = []
++        for fd in bereit:
++            try:
++                d = os.read(fd, 4096)
++            except BlockingIOError:
++                continue
++            except OSError as e:
++                raise UsfFehler("Verbindung zum AoC verloren (%s)" % e.strerror) from e
++            if d:
++                aus.append((self.fd.index(fd), d))
++        return aus
++
++    def zu(self):
++        for fd in self.fd:
++            os.close(fd)
++        self.fd = []
++
++
++class Klient:
++    def __init__(self, kanal):
++        self.k = kanal
++        self.nr = 0
++        self.teile = {}
++        self.antworten = {}
++        self.werte = []             # noch nicht abgeholte Messwert-Nachrichten
++        self.ereignisse = []
++        self.handles = {}
++
++    def _auswerten(self, kanal, n):
++        t = Tabelle(n)
++        art, inhalt = t.zahl(0, "i"), t.bytes(1) or b""
++        if art == ANTWORT:
++            a = Tabelle(inhalt)
++            self.antworten[a.zahl(1, "i")] = (a.zahl(0, "i"), a.zahl(2, "i"), a.bytes(3))
++        elif art == MESSWERTE:
++            self.werte.append(messwerte(inhalt))
++        elif art == EREIGNIS:
++            e = Tabelle(inhalt)
++            self.ereignisse.append((e.zahl(0, "i"), e.bytes(1)))
++        elif art == FRAGMENT:
++            ganz = self.teile.setdefault(kanal, Zusammensetzer()).dazu(Tabelle(inhalt))
++            if ganz is not None:
++                self._auswerten(kanal, ganz)
++        elif art == STAPEL:
++            for e in Tabelle(inhalt).tabellen(0):
++                if e.bytes(0):
++                    self._auswerten(kanal, e.bytes(0))
++
++    def empfangen(self, frist):
++        """Eintreffende Nachrichten verarbeiten; False, wenn bis zum Ablauf nichts kam."""
++        stapel = self.k.lies(frist)
++        for kanal, n in stapel:
++            try:
++                self._auswerten(kanal, n)
++            except Fehler as e:
++                print("usf: unlesbare Nachricht verworfen: %s (%s…)" % (e, n[:24].hex()), file=sys.stderr)
++        return bool(stapel)
++
++    def frage(self, typ, handle, nutzlast=None, nicht_wecken=False, frist=5.0, was=None):
++        self.nr += 1
++        nr = self.nr
++        for teil in zerlegen(anfrage(typ, nr, handle, nutzlast)):
++            self.k.sende(teil, nicht_wecken)
++        ende = time.monotonic() + frist
++        while nr not in self.antworten:
++            rest = ende - time.monotonic()
++            if rest <= 0:
++                raise UsfFehler("%s: keine Antwort nach %g s" % (was or "Anfrage 0x%x" % typ, frist))
++            self.empfangen(rest)
++        _, fehler, daten = self.antworten.pop(nr)
++        if fehler:
++            raise UsfFehler(was or "Anfrage 0x%x" % typ, fehler)
++        return Tabelle(daten) if daten else None
++
++    def server(self, uuid):
++        if uuid not in self.handles:
++            t = self.frage(GET_SERVER, SERVER_VERWALTER, mit_vektor(uuid), was="Server %s" % uuid.hex()[:8])
++            self.handles[uuid] = t.zahl(0, "I")
++        return self.handles[uuid]
++
++    # --- Registry
++    def reg_lesen(self, pfad):
++        t = self.frage(REG_LESEN, self.server(UUID_REGISTRY), mit_text(pfad), was="Registry %s lesen" % pfad)
++        return ({p.text(0): p.text(1) for p in t.tabellen(0)}, [k.text(0) for k in t.tabellen(1)]) if t else ({}, [])
++
++    def reg_setzen(self, pfad, **werte):
++        self.frage(REG_SETZEN, self.server(UUID_REGISTRY), reg_setzen(pfad, werte), was="Registry %s setzen" % pfad)
++
++    def reg_skript(self, text, cdt, mlb):
++        self.frage(REG_SKRIPT, self.server(UUID_REGISTRY), reg_skript(text, cdt, mlb), was="Registry-Skript laden")
++
++    def geladen(self):
++        return self.reg_lesen("/")[0].get("loaded", "0") not in ("0", "")
++
++    # --- Sensoren
++    def sensoren(self):
++        t = self.frage(SENSOR_LISTE, self.server(UUID_SENSOREN), was="Sensorliste")
++        return [sensor_info(h, self.frage(SENSOR_INFO, h, was="Sensor %d" % h)) for h in (t.u32s(0) if t else [])]
++
++    def starten(self, handle, modus, periode_ns, nicht_wecken=True, **mehr):
++        t = self.frage(START, handle, start(modus, periode_ns, nicht_wecken=nicht_wecken, **mehr), nicht_wecken,
++                       was="Sensor %d starten" % handle)
++        return t.zahl(0, "I") if t else 0
++
++    def stoppen(self, handle, abo, nicht_wecken=True):
++        self.frage(STOPP, handle, mit_zahl(abo), nicht_wecken, was="Sensor %d stoppen" % handle)
++
++
++# --- Registry-Skripte ---------------------------------------------------------------------------------------------
++BAUM = "/sys/firmware/devicetree/base/chosen"
++
++
++def geraetekennung(baum=BAUM):
++    """(CDT, MLB) wie UsfRegistryStoreFile::GetDevCdtInfo/GetDevMlbInfo; fehlende Dateien zählen als 0."""
++    def cdt(name):
++        try:
++            with open("%s/plat/%s" % (baum, name), "rb") as f:
++                return int.from_bytes(f.read(4), "big")
++        except OSError:
++            return 0
++    w = [cdt(n) for n in ("product", "stage", "major", "minor", "variant")]
++    mlb = 0
++    try:
++        with open("%s/config/pcbcfg" % baum, "rb") as f:
++            m = re.match(rb"MLB-?(0x[0-9a-fA-F]+|\d+)", f.read())
++            mlb = int(m[1], 0) if m else 0
++    except OSError:
++        pass
++    return w[0] << 16 | w[1] << 12 | w[2] << 8 | w[3] << 4 | w[4], mlb
++
++
++def passt(text, cdt, mlb):
++    """Filterzeilen (?+ ?- &+ &-) wie UsfRegistryScriptParser auswerten: gehört das Skript zu diesem Gerät?"""
++    offen = getroffen = False       # offen: letzte ?+-Zeile traf nicht, die nächste ?+-Zeile darf es noch
++    for z in text.splitlines():
++        z = z.split("#")[0].strip()
++        if not z:
++            continue
++        if z[0] not in "?&":
++            return not offen
++        dazu, werte = z[1] == "+", z[2:]
++        if offen and z[:2] != "?+":
++            return False
++        if z[0] == "&":
++            if (mlb in [int(w, 0) for w in werte.split()]) != dazu:
++                return False
++            continue
++        if dazu and getroffen:
++            continue
++        if ":" in werte:
++            wert, maske = (int(w, 0) for w in werte.split(":"))
++            trifft = (cdt ^ wert) & maske == 0
++        else:
++            trifft = cdt in [int(w, 0) for w in werte.split()]
++        if dazu:
++            getroffen, offen = trifft, not trifft
++        elif trifft:
++            return False
++    return not offen
++
++
++def ohne_touch(text):
++    """/dev/ftm5 und /tbn entfernen, Touch-Gesten aus. Rückgabe (neues Skript, Liste der Änderungen)."""
++    aus, geaendert, knoten, weg = [], [], None, False
++    for z in text.splitlines():
++        roh = z.split("#")[0].strip()
++        if roh.startswith("+"):
++            knoten = roh[1:]
++            weg = any(knoten == p or knoten.startswith(p + "/") for p in ("/dev/ftm5", "/tbn"))
++            if weg:
++                geaendert.append("ohne " + knoten)
++        if weg:
++            continue
++        m = re.match(r"(single_tap_enable|double_tap_enable|long_press_enable)=(?!0$)", roh)
++        if knoten == "/vsc" and m:
++            z = m[1] + "=0"
++            geaendert.append("/vsc " + z)
++        aus.append(z)
++    return "\n".join(aus) + "\n", geaendert
++
++
++def skripte(pfade):
++    for p in pfade:
++        if os.path.isdir(p):
++            yield from skripte(sorted(q for q in (os.path.join(p, n) for n in os.listdir(p)) if os.path.isfile(q)))
++        else:
++            with open(p, encoding="utf-8", errors="replace") as f:
++                yield p, f.read()
++
++
++# --- Befehle ------------------------------------------------------------------------------------------------------
++def vorbereiten(a):
++    cdt, mlb = geraetekennung() if a.cdt is None else (a.cdt, a.mlb)
++    print("Gerätekennung: CDT 0x%x, MLB %d" % (cdt, mlb))
++    aus = []
++    for name, text in skripte(a.datei):
++        if not passt(text, cdt, mlb):
++            print("  – %s: für ein anderes Gerät" % name)
++            continue
++        geaendert = []
++        if not a.mit_touch:
++            text, geaendert = ohne_touch(text)
++        print("  + %s: %d Byte%s" % (name, len(text.encode()), " (%s)" % "; ".join(geaendert) if geaendert else ""))
++        aus.append((name, text))
++    return cdt, mlb, aus
++
++
++def b_laden(k, a):
++    if k.geladen() and not a.trotzdem:
++        raise UsfFehler("Die Registry gilt schon als geladen (/ loaded ist gesetzt). Android lädt dann nicht noch "
++                        "einmal. Der Dienst oriole-aoc-registry muss vor dem AoC-Start aus sein; sonst --trotzdem.")
++    cdt, mlb, liste = vorbereiten(a)
++    if not liste:
++        raise UsfFehler("Kein Skript passt zu diesem Gerät, nichts geladen.")
++    for name, text in liste:
++        k.reg_skript(text, cdt, mlb)
++        print("geladen: " + name)
++    if a.fertig:
++        k.reg_setzen("/", loaded=1)
++        print("/ loaded=1 gesetzt, der AoC legt jetzt die Sensoren an")
++
++
++def b_reg(k, a, pfad=None, tiefe=0):
++    pfad = pfad or a.pfad
++    werte, kinder = k.reg_lesen(pfad)
++    print("  " * tiefe + pfad)
++    for n, w in werte.items():
++        print("  " * tiefe + "  %s=%s" % (n, w))
++    for kind in kinder:
++        b_reg(k, a, pfad.rstrip("/") + "/" + kind, tiefe + 1)
++
++
++def b_stand(k, a):
++    print("Registry geladen: " + ("ja" if k.geladen() else "nein"))
++    s = k.sensoren()
++    print("Sensoren: %d, davon %d versteckt" % (len(s), sum(x["versteckt"] for x in s)))
++
++
++def b_sensoren(k, a):
++    print("%6s  %-28s %-34s %-12s %10s %10s  %s" % ("Nummer", "Typ", "Name", "Hersteller", "max. Hz", "Bereich", "Pfad"))
++    for s in sorted(k.sensoren(), key=lambda s: (s["typ"], s["nr"])):
++        hz = "%.1f" % (1e9 / s["min_periode_ns"]) if s["min_periode_ns"] > 0 else "–"
++        print("%6d  %-28s %-34s %-12s %10s %10g  %s%s" % (
++            s["handle"], "%s (%d.%d)" % (TYPEN.get(s["typ"], "?"), s["typ"], s["nr"]), s["name"], s["hersteller"], hz,
++            s["bereich"], s["pfad"] or "", " [versteckt]" if s["versteckt"] else ""))
++
++
++def meldemodus(typ):
++    return EINMALIG if typ in EINMALIG_TYPEN else BEI_AENDERUNG if typ in BEI_AENDERUNG_TYPEN else FORTLAUFEND
++
++
++def b_messen(k, a):
++    liste = k.sensoren()
++    treffer = [s for s in liste if str(s["handle"]) == a.sensor or TYPEN.get(s["typ"], "") == a.sensor]
++    if not treffer:
++        raise UsfFehler("Sensor „%s“ gibt es nicht (siehe: usf.py sensoren)" % a.sensor)
++    s = treffer[0]
++    modus = meldemodus(s["typ"])
++    periode = max(int(1e9 / a.rate), s["min_periode_ns"])
++    print("%s (Nummer %d), Modus %d, %g Hz, %g s" % (s["name"], s["handle"], modus, 1e9 / periode, a.zeit))
++    abo = k.starten(s["handle"], modus, periode, nicht_wecken=not a.wecken, src=modus == FORTLAUFEND and s["src"])
++    n = 0
++    try:
++        ende = time.monotonic() + a.zeit
++        while time.monotonic() < ende:
++            k.empfangen(ende - time.monotonic())
++            while k.werte:
++                _, von, _, liste = k.werte.pop(0)
++                for zeit, genau, werte in liste if von == abo else []:
++                    n += 1
++                    print("%14.6f s  Genauigkeit %d  %s" % (zeit / 1e9, genau, "  ".join("%12.5f" % w for w in werte)))
++    except KeyboardInterrupt:
++        pass
++    finally:
++        k.stoppen(s["handle"], abo, nicht_wecken=not a.wecken)
++    print("%d Messwerte" % n)
++
++
++def zahl(s):
++    return int(s, 0)
++
++
++def main(argv=None, kanal=None):
++    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    u = p.add_subparsers(dest="befehl", required=True)
++    for name in ("stand", "fertig", "sensoren"):
++        u.add_parser(name)
++    u.add_parser("reg").add_argument("pfad", nargs="?", default="/")
++    for name in ("laden", "pruefen"):
++        q = u.add_parser(name)
++        q.add_argument("datei", nargs="+")
++        q.add_argument("--cdt", type=zahl, help="Gerätekennung statt aus dem Gerätebaum, z. B. 0x34100")
++        q.add_argument("--mlb", type=zahl, default=0)
++        q.add_argument("--mit-touch", action="store_true", help="Skript unverändert laden (siehe oben)")
++        if name == "laden":
++            q.add_argument("--fertig", action="store_true", help="danach / loaded=1 setzen")
++            q.add_argument("--trotzdem", action="store_true", help="auch bei schon geladener Registry")
++    q = u.add_parser("messen")
++    q.add_argument("sensor")
++    q.add_argument("--rate", type=float, default=5)
++    q.add_argument("--zeit", type=float, default=3)
++    q.add_argument("--wecken", action="store_true", help="Weck-Variante (hält das Handy je Nachricht 200 ms wach)")
++    a = p.parse_args(argv)
++    if a.befehl == "messen" and not a.rate > 0:
++        p.error("--rate muss größer als 0 sein")
++    try:
++        if a.befehl == "pruefen":
++            vorbereiten(a)
++            return 0
++        kanal = kanal or AocKanal()
++        try:
++            k = Klient(kanal)
++            if a.befehl == "fertig":
++                k.reg_setzen("/", loaded=1)
++            else:
++                {"stand": b_stand, "reg": b_reg, "laden": b_laden, "sensoren": b_sensoren,
++                 "messen": b_messen}[a.befehl](k, a)
++        finally:
++            kanal.zu()
++    except (UsfFehler, Fehler, OSError) as e:
++        print("Fehler: %s" % e, file=sys.stderr)
++        return 1
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/device/testing/firmware-google-oriole-sensors/APKBUILD b/device/testing/firmware-google-oriole-sensors/APKBUILD
+new file mode 100644
+index 0000000000..314456aecf
+--- /dev/null
++++ b/device/testing/firmware-google-oriole-sensors/APKBUILD
+@@ -0,0 +1,44 @@
++# Lokal und privat: Sensor-Einstellungen aus dem Stock-Image des Pixel 6
++# (Android 17 CP3A.261005.002.A1, /vendor/etc/sensors/registry). Nicht veröffentlichen.
++#   oriole_*.reg     – Sensoren je Baustand; jedes Skript nennt in der ersten Zeile die passende
++#                      Gerätekennung (CDT), der Ladedienst nimmt nur die zutreffenden
++#   motion_state.reg – Anhang (Android: append/)
++# Geladen vom Dienst oriole-sensoren (device-google-oriole). Die Werkskalibrierung kommt aus der
++# Partition persist des jeweiligen Geräts und liegt nicht im Paket.
++pkgname=firmware-google-oriole-sensors
++pkgver=20261005
++pkgrel=0
++pkgdesc="Sensor-Einstellungen (USF-Registry) des Pixel 6 für den AoC (Stock, privat)"
++url="https://developers.google.com/android/images"
++arch="aarch64"
++license="proprietary"
++options="!check !strip !archcheck !tracedeps pmb:cross-native"
++source="
++	oriole_dev.reg
++	oriole_dvt.reg
++	oriole_evt_1_0.reg
++	oriole_evt_1_1.reg
++	oriole_evt_old_imu.reg
++	oriole_evt_win.reg
++	motion_state.reg
++	"
++
++package() {
++	local f z="$pkgdir"/usr/lib/firmware/oriole-sensoren/registry
++	for f in $source; do
++		case "$f" in
++		motion_state.reg) install -Dm644 "$srcdir/$f" "$z/append/$f" ;;
++		*) install -Dm644 "$srcdir/$f" "$z/$f" ;;
++		esac
++	done
++}
++
++sha512sums="
++5d03150f86ad56a090f7f24f8d59edb75ba79809dea88d4d3db1b5cbe270712bd448628594e053f5d32b8a8d77c4e112b8b942c46ebb006fa1f88df310859688  oriole_dev.reg
++9759b163ef14993c53216a3bdcd868e66ad2fc88619ca4a8ff961ad51f9bccaa650e04335cf6e26f3308f7e05fc18bf22aece507845620da081407d083fe0b75  oriole_dvt.reg
++f8944acece7c810f31241870ef4c234f1c7f1e3665af67458e1e44d6a16b3e397733933cf046132dfae51fedb93ad945d276d701e3248f4c93d68be057c4a873  oriole_evt_1_0.reg
++f27b117ab9c1f7adda1cd284650b442d45c9239fe105e7ea073405b6dcf0bbea0ad134c1d0d77b14e45771e8b08e9c03c041b9d73a96e7c30710b108d4b85056  oriole_evt_1_1.reg
++92378c2d649038524d4eb046fb8bfb7d344c1b49f2b41ffdd53e6bc9877e48b2fbd8d20fdea9716998fe982102f2706930fedc14f7456d87287e5e55c5d2757f  oriole_evt_old_imu.reg
++aad88102bb500c0d52b6460db5c3ee542340164445be20da36ceca94cdfef8fe669f8ae5b4c7dc2f40043c7b08612b606de0dbdd2bbbac09c86028ebbf398d67  oriole_evt_win.reg
++cb6ff181c36435a52ce1c384bb4d33f8bcb5bfcf5414d46c1bd5c8ebdac361ec4336f6f56ed4b16f967bf7fffbf636a944d8c922ff7b15e2248f1d5dd08e2b0f  motion_state.reg
++"
+-- 
+2.56.1
+

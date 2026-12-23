@@ -1,0 +1,446 @@
+From 416b4f01f641a99d75b40128f462f03245c48495 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 12 Nov 2026 00:00:00 +0000
+Subject: [PATCH 154/262] =?UTF-8?q?local:=20Kernel=20r199=20(=3D=20r198=20?=
+ =?UTF-8?q?+=20Thermal-Zonen=20=C3=BCber=20ACPM:=20Treiber=20gs101-acpm-tm?=
+ =?UTF-8?q?u,=20DT,=20CONFIG=5FGS101=5FACPM=5FTMU=3Dm)=20=E2=80=93=20erst?=
+ =?UTF-8?q?=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0102-thermal-gs101-acpm-tmu.patch         | 367 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   6 +-
+ .../config-postmarketos-gs101.aarch64         |   1 +
+ 3 files changed, 372 insertions(+), 2 deletions(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0102-thermal-gs101-acpm-tmu.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0102-thermal-gs101-acpm-tmu.patch b/device/testing/linux-postmarketos-gs101/0102-thermal-gs101-acpm-tmu.patch
+new file mode 100644
+index 0000000000..7e600f0f42
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0102-thermal-gs101-acpm-tmu.patch
+@@ -0,0 +1,367 @@
++From cf9a0159c311324f462614294d518e47740938bd Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 12 Nov 2026 21:38:33 +0100
++Subject: [PATCH] =?UTF-8?q?thermal:=20samsung:=20gs101-acpm-tmu:=20SoC-Tem?=
++ =?UTF-8?q?peraturen=20=C3=BCber=20die=20ACPM-Firmware;=20Thermal-Zonen=20?=
++ =?UTF-8?q?im=20DT=20(lokal)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Bisher gab es unter Linux nur die Akkutemperatur. Die Firmware liefert
++die TMU-Zonen über Kanal 9 (Androids acpm_tmu); gemessen mit
++tools/tmutemp: BIG 44, MID 45, LITTLE 45, G3D 43, ISP 41, TPU 42 °C.
++Zonen BIG/MID/LITTLE/G3D mit Androids Schwellen (passive 90/90/95/90 °C,
++hot 115 °C), Kühlung über cpufreq je Cluster und das GPU-devfreq.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ arch/arm64/boot/dts/exynos/google/gs101.dtsi | 136 +++++++++++++++++++
++ drivers/thermal/samsung/Kconfig              |   7 +
++ drivers/thermal/samsung/Makefile             |   1 +
++ drivers/thermal/samsung/gs101-acpm-tmu.c     |  91 +++++++++++++
++ 4 files changed, 235 insertions(+)
++ create mode 100644 drivers/thermal/samsung/gs101-acpm-tmu.c
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++index c769400e9..0898376c4 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++@@ -6,6 +6,7 @@
++  * Copyright 2023 Linaro Ltd - <peter.griffin@linaro.org>
++  */
++ 
+++#include <dt-bindings/thermal/thermal.h>
++ #include <dt-bindings/clock/google,gs101.h>
++ #include <dt-bindings/clock/google,gs101-acpm.h>
++ #include <dt-bindings/gpio/gpio.h>
++@@ -84,6 +85,7 @@ cpu0: cpu@0 {
++ 			capacity-dmips-mhz = <250>;
++ 			dynamic-power-coefficient = <70>;
++ 			operating-points-v2 = <&cpucl0_opp_table>;
+++			#cooling-cells = <2>;
++ 		};
++ 
++ 		cpu1: cpu@100 {
++@@ -96,6 +98,7 @@ cpu1: cpu@100 {
++ 			capacity-dmips-mhz = <250>;
++ 			dynamic-power-coefficient = <70>;
++ 			operating-points-v2 = <&cpucl0_opp_table>;
+++			#cooling-cells = <2>;
++ 		};
++ 
++ 		cpu2: cpu@200 {
++@@ -108,6 +111,7 @@ cpu2: cpu@200 {
++ 			capacity-dmips-mhz = <250>;
++ 			dynamic-power-coefficient = <70>;
++ 			operating-points-v2 = <&cpucl0_opp_table>;
+++			#cooling-cells = <2>;
++ 		};
++ 
++ 		cpu3: cpu@300 {
++@@ -120,6 +124,7 @@ cpu3: cpu@300 {
++ 			capacity-dmips-mhz = <250>;
++ 			dynamic-power-coefficient = <70>;
++ 			operating-points-v2 = <&cpucl0_opp_table>;
+++			#cooling-cells = <2>;
++ 		};
++ 
++ 		cpu4: cpu@400 {
++@@ -132,6 +137,7 @@ cpu4: cpu@400 {
++ 			capacity-dmips-mhz = <620>;
++ 			dynamic-power-coefficient = <284>;
++ 			operating-points-v2 = <&cpucl1_opp_table>;
+++			#cooling-cells = <2>;
++ 		};
++ 
++ 		cpu5: cpu@500 {
++@@ -144,6 +150,7 @@ cpu5: cpu@500 {
++ 			capacity-dmips-mhz = <620>;
++ 			dynamic-power-coefficient = <284>;
++ 			operating-points-v2 = <&cpucl1_opp_table>;
+++			#cooling-cells = <2>;
++ 		};
++ 
++ 		cpu6: cpu@600 {
++@@ -156,6 +163,7 @@ cpu6: cpu@600 {
++ 			capacity-dmips-mhz = <1024>;
++ 			dynamic-power-coefficient = <650>;
++ 			operating-points-v2 = <&cpucl2_opp_table>;
+++			#cooling-cells = <2>;
++ 		};
++ 
++ 		cpu7: cpu@700 {
++@@ -168,6 +176,7 @@ cpu7: cpu@700 {
++ 			capacity-dmips-mhz = <1024>;
++ 			dynamic-power-coefficient = <650>;
++ 			operating-points-v2 = <&cpucl2_opp_table>;
+++			#cooling-cells = <2>;
++ 		};
++ 
++ 		idle-states {
++@@ -494,6 +503,132 @@ acpm_ipc: power-management {
++ 			#clock-cells = <1>;
++ 			mboxes = <&ap2apm_mailbox>;
++ 			shmem = <&apm_sram>;
+++
+++			/* Lokal (Pixel 6): SoC-Temperaturen über den TMU-Kanal */
+++			tmu: tmu {
+++				compatible = "google,gs101-acpm-tmu";
+++				#thermal-sensor-cells = <1>;
+++			};
+++		};
+++	};
+++
+++	/*
+++	 * Lokal (Pixel 6): Schwellen aus Androids gs101.dtsi – „passive“
+++	 * 90/90/95/90 °C (dort Regelziel der Firmware), „hot“ 115 °C.
+++	 * Linux drosselt ab der passiven Schwelle schrittweise.
+++	 */
+++	thermal-zones {
+++		big-thermal {
+++			polling-delay-passive = <250>;
+++			polling-delay = <2000>;
+++			thermal-sensors = <&tmu 0>;
+++
+++			trips {
+++				big_passive: passive {
+++					temperature = <90000>;
+++					hysteresis = <5000>;
+++					type = "passive";
+++				};
+++
+++				hot {
+++					temperature = <115000>;
+++					hysteresis = <3000>;
+++					type = "hot";
+++				};
+++			};
+++
+++			cooling-maps {
+++				map0 {
+++					trip = <&big_passive>;
+++					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+++							 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+++				};
+++			};
+++		};
+++
+++		mid-thermal {
+++			polling-delay-passive = <250>;
+++			polling-delay = <2000>;
+++			thermal-sensors = <&tmu 1>;
+++
+++			trips {
+++				mid_passive: passive {
+++					temperature = <90000>;
+++					hysteresis = <5000>;
+++					type = "passive";
+++				};
+++
+++				hot {
+++					temperature = <115000>;
+++					hysteresis = <3000>;
+++					type = "hot";
+++				};
+++			};
+++
+++			cooling-maps {
+++				map0 {
+++					trip = <&mid_passive>;
+++					cooling-device = <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+++							 <&cpu5 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+++				};
+++			};
+++		};
+++
+++		little-thermal {
+++			polling-delay-passive = <250>;
+++			polling-delay = <2000>;
+++			thermal-sensors = <&tmu 2>;
+++
+++			trips {
+++				little_passive: passive {
+++					temperature = <95000>;
+++					hysteresis = <5000>;
+++					type = "passive";
+++				};
+++
+++				hot {
+++					temperature = <115000>;
+++					hysteresis = <3000>;
+++					type = "hot";
+++				};
+++			};
+++
+++			cooling-maps {
+++				map0 {
+++					trip = <&little_passive>;
+++					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+++							 <&cpu1 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+++							 <&cpu2 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+++							 <&cpu3 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+++				};
+++			};
+++		};
+++
+++		g3d-thermal {
+++			polling-delay-passive = <250>;
+++			polling-delay = <2000>;
+++			thermal-sensors = <&tmu 3>;
+++
+++			trips {
+++				g3d_passive: passive {
+++					temperature = <90000>;
+++					hysteresis = <5000>;
+++					type = "passive";
+++				};
+++
+++				hot {
+++					temperature = <115000>;
+++					hysteresis = <3000>;
+++					type = "hot";
+++				};
+++			};
+++
+++			cooling-maps {
+++				map0 {
+++					trip = <&g3d_passive>;
+++					cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+++				};
+++			};
++ 		};
++ 	};
++ 
++@@ -2324,6 +2459,7 @@ gpu: gpu@1c500000 {
++ 			compatible = "google,gs101-mali", "arm,mali-valhall-jm";
++ 			reg = <0x1c500000 0x5000>;
++ 			power-domains = <&pd_embedded_g3d>;
+++			#cooling-cells = <2>;
++ 			/*
++ 			 * Lokal (Pixel 6): Takte über ACPM statt des 24,5-MHz-
++ 			 * Oszillators. "core" = G3D (Shader-Kerne, per devfreq
++diff --git a/drivers/thermal/samsung/Kconfig b/drivers/thermal/samsung/Kconfig
++index e1e8035d2..080c1ae90 100644
++--- a/drivers/thermal/samsung/Kconfig
+++++ b/drivers/thermal/samsung/Kconfig
++@@ -10,3 +10,10 @@ config EXYNOS_THERMAL
++ 	  the TMU, reports temperature and handles cooling action if defined.
++ 	  This driver uses the Exynos core thermal APIs and TMU configuration
++ 	  data from the supported SoCs.
+++
+++config GS101_ACPM_TMU
+++	tristate "Google gs101: SoC-Temperaturen über ACPM (lokal, Pixel 6)"
+++	depends on THERMAL_OF && EXYNOS_ACPM_PROTOCOL
+++	help
+++	  Thermal-Zonen des Tensor gs101 (BIG, MID, LITTLE, G3D, ISP, TPU),
+++	  gelesen über den TMU-Kanal der ACPM-Firmware.
++diff --git a/drivers/thermal/samsung/Makefile b/drivers/thermal/samsung/Makefile
++index f13940715..374de0cba 100644
++--- a/drivers/thermal/samsung/Makefile
+++++ b/drivers/thermal/samsung/Makefile
++@@ -4,3 +4,4 @@
++ #
++ obj-$(CONFIG_EXYNOS_THERMAL)			+= exynos_thermal.o
++ exynos_thermal-y				:= exynos_tmu.o
+++obj-$(CONFIG_GS101_ACPM_TMU)			+= gs101-acpm-tmu.o
++diff --git a/drivers/thermal/samsung/gs101-acpm-tmu.c b/drivers/thermal/samsung/gs101-acpm-tmu.c
++new file mode 100644
++index 000000000..1e61dcfdf
++--- /dev/null
+++++ b/drivers/thermal/samsung/gs101-acpm-tmu.c
++@@ -0,0 +1,91 @@
+++// SPDX-License-Identifier: GPL-2.0
+++/*
+++ * Google Tensor gs101: SoC-Temperaturen über die ACPM-Firmware (TMU-Kanal).
+++ * Lokal für das Pixel 6. Nur Lesen; die Firmware misst von sich aus, die
+++ * Zonen fragt Linux per Polling ab (kein Interrupt, keine Schwellen in der
+++ * Firmware). Zonen wie bei Android: 0 BIG, 1 MID, 2 LITTLE, 3 G3D, 4 ISP,
+++ * 5 TPU.
+++ */
+++#include <linux/firmware/samsung/exynos-acpm-protocol.h>
+++#include <linux/module.h>
+++#include <linux/of.h>
+++#include <linux/platform_device.h>
+++#include <linux/thermal.h>
+++
+++#define GS101_TMU_KANAL		9	/* Androids acpm_tmu: acpm-ipc-channel */
+++#define GS101_TMU_ZONEN		6
+++
+++struct gs101_tmu_sensor {
+++	struct acpm_handle *handle;
+++	u8 id;
+++};
+++
+++static int gs101_tmu_get_temp(struct thermal_zone_device *tz, int *temp)
+++{
+++	struct gs101_tmu_sensor *s = thermal_zone_device_priv(tz);
+++	int ret, grad;
+++
+++	ret = s->handle->ops->tmu.read_temp(s->handle, GS101_TMU_KANAL, s->id,
+++					    &grad);
+++	if (ret)
+++		return ret;
+++	*temp = grad * 1000;
+++	return 0;
+++}
+++
+++static const struct thermal_zone_device_ops gs101_tmu_ops = {
+++	.get_temp = gs101_tmu_get_temp,
+++};
+++
+++static int gs101_tmu_probe(struct platform_device *pdev)
+++{
+++	struct device *dev = &pdev->dev;
+++	struct gs101_tmu_sensor *sensoren;
+++	struct acpm_handle *handle;
+++	unsigned int i, n = 0;
+++
+++	handle = devm_acpm_get_by_node(dev, dev->parent->of_node);
+++	if (IS_ERR(handle))
+++		return dev_err_probe(dev, PTR_ERR(handle), "kein ACPM-Handle\n");
+++
+++	sensoren = devm_kcalloc(dev, GS101_TMU_ZONEN, sizeof(*sensoren),
+++				GFP_KERNEL);
+++	if (!sensoren)
+++		return -ENOMEM;
+++
+++	for (i = 0; i < GS101_TMU_ZONEN; i++) {
+++		struct thermal_zone_device *tz;
+++
+++		sensoren[i].handle = handle;
+++		sensoren[i].id = i;
+++		tz = devm_thermal_of_zone_register(dev, i, &sensoren[i],
+++						   &gs101_tmu_ops);
+++		if (IS_ERR(tz)) {
+++			if (PTR_ERR(tz) == -ENODEV)
+++				continue;	/* Zone nicht im Gerätebaum */
+++			return dev_err_probe(dev, PTR_ERR(tz),
+++					     "Zone %u nicht angemeldet\n", i);
+++		}
+++		n++;
+++	}
+++	dev_info(dev, "%u Zonen über ACPM\n", n);
+++	return 0;
+++}
+++
+++static const struct of_device_id gs101_tmu_of_match[] = {
+++	{ .compatible = "google,gs101-acpm-tmu" },
+++	{ }
+++};
+++MODULE_DEVICE_TABLE(of, gs101_tmu_of_match);
+++
+++static struct platform_driver gs101_tmu_driver = {
+++	.probe = gs101_tmu_probe,
+++	.driver = {
+++		.name = "gs101-acpm-tmu",
+++		.of_match_table = gs101_tmu_of_match,
+++	},
+++};
+++module_platform_driver(gs101_tmu_driver);
+++
+++MODULE_DESCRIPTION("Google gs101: SoC-Temperaturen über ACPM");
+++MODULE_LICENSE("GPL");
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index bdd499615d..49c61d45ef 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=198
++pkgrel=199
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -137,6 +137,7 @@ source="
+ 	0099-regulator-core-aufraeumen-nach-deep.patch
+ 	0100-clk-gs101-shared1-div4-eltern.patch
+ 	0101-leds-lm3644-taschenlampe.patch
++	0102-thermal-gs101-acpm-tmu.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -186,7 +187,7 @@ package() {
+ 
+ sha512sums="
+ 10dde8872a1d917254bd713ac3aba7fd288cb4d6ae0c2475b7eb33a055826e67dbe9939e0c38822118d6a62a1761e2b40fcf13a83afd25bde1a58ffd3c772320  linux-postmarketos-gs101-e8f42849a581ea8e915ad0f10c25951e696dc6b5.tar.gz
+-fe3dc884496ef96889b809e95d76ba14866482559ce144140785c064fc0e64f000d74ac9e1fe3703ded03200852dcbe9af7f75f303f80858a1cf1ccff0e8a7e5  config-postmarketos-gs101.aarch64
++3514eb9b073d80ed54f7f6cded24afc9cb4570482dca6cd2d415605185842e7553b2f5483e9f3c43b0899feb41a81fd047ff3473ffe16fa03e5006389a843d71  config-postmarketos-gs101.aarch64
+ 638480308b5bd515a216218b6d034ad4fc834a645e8ca0c834cde6364315a0c0dd594092e71b13b799d4cfd754d9ff4ae80fce548d7d48e1a9108140f4b6298d  0001-drm-panfrost-add-Mali-G78.patch
+ 6b5aad02af7f041d992708f2d87f1b77f0bd36302f9f2bafc3ab9140ab8905fc1454f932d521a25decf3c15ef3912712a25a4af8f6ca56b967fb46e85668a9d8  0002-drm-sysfb-cache-sync.patch
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+@@ -286,6 +287,7 @@ a83fb00a072b1838aec322e6acdff7839ee5918a010f37e182ff290aab8cea009542af8da0c53f9c
+ 01cfc8a8c246d98b0cd63f6ab07de62bcf03a395fdf897cfbf410bf7712aac8be7ecb046035a08306202a1cb0d5a768a9127a11063e069b12e3f218f7137e441  0099-regulator-core-aufraeumen-nach-deep.patch
+ 68b5177123bb595e1bbf7e67d9582266c7a95bf3fc800cc31c4f196bc5affe912ba899507740b0bcedffef78d9a60c8bc5a5dbbb7a4077849a4094ddb01c17d6  0100-clk-gs101-shared1-div4-eltern.patch
+ c730ab54d2d3dd1d40f3e51b2bf2388412f4054aa8b0756bfe1f5060892be54ca1543913d696de849f57b7758be7b5906506ec473bed2b55396e711778409b81  0101-leds-lm3644-taschenlampe.patch
++c9f1d387375f108d238c3cb48732bf76551c036f4391fd77f2d61621df8265381f116da5ea4bc77075a816172b0f13cb2748efe70526382a0130fa890c88ec95  0102-thermal-gs101-acpm-tmu.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64 b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+index 1912d3fe8a..5becf6ce73 100644
+--- a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
++++ b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+@@ -3423,6 +3423,7 @@ CONFIG_THERMAL_MMIO=y
+ # Samsung thermal drivers
+ #
+ CONFIG_EXYNOS_THERMAL=y
++CONFIG_GS101_ACPM_TMU=m
+ # end of Samsung thermal drivers
+ 
+ CONFIG_GENERIC_ADC_THERMAL=y
+-- 
+2.56.1
+

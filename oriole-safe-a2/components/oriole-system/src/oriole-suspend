@@ -1,0 +1,397 @@
+#!/usr/bin/python3
+# oriole-suspend - Pixel 6: sleep as soon as the display is off (like Android)
+#
+# gsd-power only suspends after 15 min of idle; after every background wake-up
+# (WiFi, alarm) the phone then stayed awake for another >= 15 min. This service sends
+# the phone to sleep on battery when the display
+#   - stays off after waking (background wake-up): at the earliest after SUSPEND_AFTER_WAKEUP s,
+#   - was switched off by the user/idle:             at the earliest after SUSPEND_AFTER_SCREEN_OFF s,
+# unless a program holds a logind lock ("sleep", block; e.g. open SSH session,
+# media playback via gnome-session). Never on the cable (like gsd-power; for testing
+# SUSPEND_ON_CABLE=yes).
+#
+# Android suspends as soon as nobody holds a wakelock any more - after
+# a WiFi wake-up bcmdhd holds 500 ms (OOB_WAKE_LOCK_TIMEOUT) or 100 ms per packet,
+# longer only if someone takes a wakelock themselves. Linux programs take no wakelocks;
+# substitute (deliberate deviation): after the minimum delay, sleep as soon as in the last tick
+# no core ran above ACTIVITY_THRESHOLD % and no packets flowed over wlan0 or mobile data (rmnet*),
+# at the latest
+# after SUSPEND_LATEST_AFTER_WAKEUP or SUSPEND_LATEST_AFTER_SCREEN_OFF s (the former fixed
+# delays 20/60 s). Kernel wakeup sources are evaluated by the sleep path itself (wakeup_count).
+# Measurement 2026-11-27: after an RTC wake-up userspace is done after ~0.2 s.
+# Settings in /etc/oriole-suspend.conf (0 = off), emergency switch:
+#   systemctl mask --now oriole-suspend.service
+#
+# Sleep balance (log only, similar to Android's batterystats): the line
+# "woke up" gives duration, mAh and mean current of the sleep phase (coulomb counter of the
+# gauge, read by the sleep hook at pre/post); evaluation over periods including awake time:
+# a script in the main project.
+#
+# USB devices: in the host role (headphones, stick on the USB-C port) the phone stays
+# awake, as under Android with the wakelock "dwc3-otg".
+#
+# DHCP lease like Android's DhcpClient.scheduleLeaseTimers: alarms to renew
+# at 1/2, to rebind at 7/8 and at the end of the lease (WakeupMessage = AlarmManager
+# ELAPSED_REALTIME_WAKEUP). NetworkManager counts with CLOCK_BOOTTIME but does not wake;
+# in deep the lease expired (3 h), after waking DHCP started over, the address could
+# change. Before every sleep the service sets a CLOCK_BOOTTIME_ALARM timer to the
+# next of these times; after waking NM's timer has expired, NM renews,
+# and the WiFi packets keep the phone awake for as long (activity check).
+#
+# Also like Android's ClientModeImpl.handleScreenStateChanged:
+# the driver's WiFi suspend mode (SETSUSPENDMODE: packet filter, DTIM saving,
+# ARP offload) follows the display - on while the display is off, also between
+# two sleep phases and after a background wake-up; off with the display on. Like
+# Android's SUSPEND_DUE_TO_DHCP off while wlan0 has no IPv4 address
+# (connection setup, DHCP). WIFI_IN_SLEEP=off switches this off too.
+import fcntl
+import glob
+import json
+import os
+import socket
+import struct
+import subprocess
+import time
+
+CONF = '/etc/oriole-suspend.conf'
+# Markers of the sleep hook (/usr/lib/systemd/system-sleep/oriole-sleep): "suspending"
+# exists from pre to post, "woke" is written anew at post
+SUSPENDING = '/run/oriole-suspending'
+SLEEP_MODE = '/usr/lib/oriole-system/wifi-sleep-mode'
+# Values of the sleep hook at pre and post ("time counter cable" per half line)
+BALANCE = '/run/oriole-sleep-balance'
+BALANCE_CURRENT_FROM = 600	# s; shorter phases only with mAh (1 mAh resolution)
+SIOCGIFADDR = 0x8915
+WOKE = '/run/oriole-woke'
+TICK = 2
+CLOCK_BOOTTIME_ALARM = 9	# linux/time.h; timer that wakes the system from sleep
+STARTUP = 120		# s after boot: never (Phosh starts, display state unclear)
+# After an accepted suspend request, no new one until the sleep hook runs or
+# the phone woke. logind first waits for delay inhibitors
+# (up to InhibitDelayMaxSec, default 5 s); with the short delays, every 2 s
+# another request came in, which logind rejected ("already in progress"). If the sleep does not
+# come within this time, the request counts as lost.
+REQUEST_VALID = 30
+
+
+def settings():
+	values = {'SUSPEND_AFTER_WAKEUP': 2, 'SUSPEND_AFTER_SCREEN_OFF': 5, 'SUSPEND_LATEST_AFTER_WAKEUP': 20,
+		  'SUSPEND_LATEST_AFTER_SCREEN_OFF': 60, 'ACTIVITY_THRESHOLD': 10, 'SUSPEND_ON_CABLE': 'no',
+		  'WIFI_IN_SLEEP': 'on'}
+	try:
+		with open(CONF) as f:
+			for line in f:
+				key, _, value = line.partition('=')
+				key = key.strip()
+				value = value.split('#')[0].strip().strip('"')
+				if key not in values:
+					continue
+				if isinstance(values[key], str):
+					values[key] = value
+				else:
+					try:
+						values[key] = int(value)
+					except ValueError:
+						pass
+	except OSError:
+		pass
+	return values
+
+
+def display_off():
+	for card in os.listdir('/sys/class/drm'):
+		if card.endswith('-DSI-1'):
+			try:
+				with open(f'/sys/class/drm/{card}/dpms') as f:
+					return f.read().strip() == 'Off'
+			except OSError:
+				return False
+	return False
+
+
+_stat_old = {}
+_packets_old = None
+
+
+def activity():
+	# since the last call: highest utilisation of a core in % (I/O wait counts as
+	# busy) and number of packets sent/received over WiFi and mobile data
+	global _stat_old, _packets_old
+	new = {}
+	with open('/proc/stat') as f:
+		for line in f:
+			parts = line.split()
+			if parts[0].startswith('cpu') and parts[0] != 'cpu':
+				values = [int(x) for x in parts[1:9]]	# user ... steal
+				new[parts[0]] = (sum(values), values[3])	# total, idle
+	highest = 0
+	for core, (total, idle) in new.items():
+		if core in _stat_old:
+			dt, di = total - _stat_old[core][0], idle - _stat_old[core][1]
+			if dt > 0:
+				highest = max(highest, 100 * (dt - di) // dt)
+	_stat_old = new
+	packets = 0
+	for net in glob.glob('/sys/class/net/wlan0') + glob.glob('/sys/class/net/rmnet*'):
+		for counter in ('rx_packets', 'tx_packets'):
+			try:
+				with open(f'{net}/statistics/{counter}') as f:
+					packets += int(f.read())
+			except (OSError, ValueError):
+				pass
+	new_packets = packets - _packets_old if _packets_old is not None else 0
+	_packets_old = packets
+	return highest, new_packets
+
+
+def wifi_up():
+	# interface administratively up (IFF_UP); when down bcmdhd accepts no private commands
+	try:
+		with open('/sys/class/net/wlan0/flags') as f:
+			return int(f.read().strip(), 16) & 0x1 != 0
+	except (OSError, ValueError):
+		return False
+
+
+def wifi_connected():
+	# up and with an IPv4 address (Android: suspend mode only after DHCP)
+	try:
+		with open('/sys/class/net/wlan0/operstate') as f:
+			if f.read().strip() != 'up':
+				return False
+		with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+			fcntl.ioctl(s.fileno(), SIOCGIFADDR, struct.pack('256s', b'wlan0'))
+		return True
+	except OSError:
+		return False
+
+
+_next_attempt = 0.0
+
+
+def wifi_sleep_mode(target, current):
+	# returns the new state (None = unknown); after an error at the earliest
+	# after 60 s again (no constant retrying every 2 s)
+	global _next_attempt
+	if target == current or time.monotonic() < _next_attempt:
+		return current
+	r = subprocess.run(['python3', SLEEP_MODE, str(target)], capture_output=True, text=True)
+	if r.returncode != 0:
+		print(f'WiFi suspend mode {target} failed: {r.stderr.strip()[-200:]}', flush=True)
+		_next_attempt = time.monotonic() + 60
+		return None
+	return target
+
+
+_dhcp_alarm = None
+
+
+def dhcp_wake_time():
+	# seconds until the next lease time like Android's DhcpClient (1/2, 7/8, end),
+	# None without a lease or when all are past
+	r = subprocess.run(['nmcli', '-t', '-f', 'DHCP4', 'device', 'show', 'wlan0'],
+			   capture_output=True, text=True)
+	values = {}
+	for line in r.stdout.splitlines():
+		key, _, value = line.partition(':')[2].partition(' = ')
+		values[key.strip()] = value.strip()
+	try:
+		duration, end = int(values['dhcp_lease_time']), int(values['expiry'])
+	except (KeyError, ValueError):
+		return None
+	now = time.time()
+	for moment in (end - duration / 2, end - duration / 8, end):
+		if moment > now + 10:
+			return moment - now
+	return None
+
+
+def set_dhcp_alarm():
+	# new before every sleep: off without a WiFi connection; returns the seconds (None = off)
+	global _dhcp_alarm
+	seconds = dhcp_wake_time() if wifi_connected() else None
+	try:
+		if _dhcp_alarm is None:
+			_dhcp_alarm = os.timerfd_create(CLOCK_BOOTTIME_ALARM, flags=os.TFD_CLOEXEC)
+		os.timerfd_settime(_dhcp_alarm, initial=seconds or 0)
+	except OSError as error:
+		print(f'DHCP alarm not set: {error}', flush=True)
+		return None
+	return seconds
+
+
+def bus(*arguments):
+	r = subprocess.run(['busctl', '--json=short', *arguments], capture_output=True, text=True)
+	return json.loads(r.stdout)['data'] if r.returncode == 0 else None
+
+
+def on_cable():
+	# like UPower "OnBattery": any mains/USB source online (if none is readable: on cable)
+	found = False
+	for source in os.listdir('/sys/class/power_supply'):
+		try:
+			with open(f'/sys/class/power_supply/{source}/type') as f:
+				if f.read().strip() not in ('USB', 'Mains'):
+					continue
+			with open(f'/sys/class/power_supply/{source}/online') as f:
+				if f.read().strip() == '1':
+					return True
+			found = True
+		except OSError:
+			pass
+	return not found
+
+
+def usb_host():
+	for role in glob.glob('/sys/class/usb_role/*/role'):
+		try:
+			with open(role) as f:
+				if f.read().strip() == 'host':
+					return True
+		except OSError:
+			pass
+	return False
+
+
+def inhibitors():
+	data = bus('call', 'org.freedesktop.login1', '/org/freedesktop/login1',
+		   'org.freedesktop.login1.Manager', 'ListInhibitors')
+	if data is None:
+		return ['logind not reachable']
+	return [f'{who} ({why})' for what, who, why, mode, _uid, _pid in data[0]
+		if mode == 'block' and 'sleep' in what.split(':')]
+
+
+def suspend_running():
+	# Decide nothing between the pre and post hook: after thawing, the
+	# service runs shortly before the post hook (and before suspend_stats is counted up).
+	# A leftover marker (systemd-sleep crashed) only counts while
+	# systemd-suspend.service is still running.
+	if not os.path.exists(SUSPENDING):
+		return False
+	r = subprocess.run(['systemctl', 'show', '-p', 'ActiveState', '--value', 'systemd-suspend.service'],
+			   capture_output=True, text=True)
+	return r.stdout.strip() in ('activating', 'active', 'deactivating')	# oneshot: "activating"
+
+
+def wake_marker():
+	try:
+		return os.stat(WOKE).st_mtime_ns
+	except OSError:
+		return 0
+
+
+def sleep_balance():
+	# Duration, consumption (coulomb counter of the gauge) and mean current of the
+	# last sleep phase, measured by the sleep hook between pre and post. At the end the
+	# raw values (time since boot in s, counter reading in mAh) for the evaluation script,
+	# which also computes the awake times in between. Empty on incomplete values.
+	try:
+		with open(BALANCE) as f:
+			t0, q0, k0, t1, q1, k1 = f.read().split()
+		t0, t1, q0, q1 = float(t0), float(t1), int(q0) // 1000, int(q1) // 1000
+	except (OSError, ValueError):
+		return ''
+	duration, mah = t1 - t0, q0 - q1
+	text = f', {duration / 3600:.2f} h' if duration >= BALANCE_CURRENT_FROM else f', {duration:.0f} s'
+	text += f', {mah} mAh'
+	if k0 != '0' or k1 != '0':
+		text += ', on cable'
+	elif duration >= BALANCE_CURRENT_FROM:
+		text += f', avg {mah * 3600 / duration:.1f} mA'
+	return text + f' [balance {t0:.0f} {q0} {k0} {t1:.0f} {q1} {k1}]'
+
+
+def suspend_attempts():
+	# Log only: successful/failed suspend attempts. (On gs101 CLOCK_MONOTONIC keeps
+	# running in s2idle - no idle state with enter_s2idle,
+	# so no tick_freeze - waking cannot be detected via the clocks.)
+	values = []
+	for counter in ('success', 'fail'):
+		with open(f'/sys/power/suspend_stats/{counter}') as f:
+			values.append(int(f.read()))
+	return tuple(values)
+
+
+def main():
+	attempts = suspend_attempts()
+	marker = wake_marker()
+	off_since = None	# monotonic time since which the display is off
+	delay = limit = 0	# earliest/latest (s after off_since)
+	reported = None
+	wifi_mode = None	# last set WiFi suspend mode (None = unknown)
+	requested = None	# monotonic time of the last accepted suspend request
+	while True:
+		time.sleep(TICK)
+		now = time.monotonic()
+		conf = settings()
+		core, packets = activity()	# every tick: the values apply to the last tick
+		if suspend_running():
+			continue
+		if wake_marker() != marker:
+			marker = wake_marker()
+			new = suspend_attempts()
+			print(f'woke up (sleep +{new[0] - attempts[0]}, failed +{new[1] - attempts[1]}'
+			      f'{sleep_balance()})', flush=True)
+			attempts = new
+			requested = None
+			off_since, delay, limit = now, conf['SUSPEND_AFTER_WAKEUP'], conf['SUSPEND_LATEST_AFTER_WAKEUP']
+			# the hook sets 1 before sleep (wlan0 up); when in doubt assume 1,
+			# then the next tick sets 0 if needed (display on, no connection)
+			wifi_mode = 1
+		if conf['WIFI_IN_SLEEP'] == 'off':
+			wifi_mode = None
+		elif wifi_connected():
+			wifi_mode = wifi_sleep_mode(1 if display_off() else 0, wifi_mode)
+		elif wifi_mode == 1:
+			# Connection gone (new setup with DHCP): off like Android's SUSPEND_DUE_TO_DHCP.
+			# If WiFi is off entirely (interface down), Android sends nothing any more; bcmdhd
+			# then rejected the command (EINVAL). The mode counts as unknown and is set again after
+			# the next connection setup.
+			if wifi_up():
+				print('WiFi without connection: suspend mode off', flush=True)
+				wifi_sleep_mode(0, 1)
+			else:
+				print('WiFi off: suspend mode will be set again on the next connect', flush=True)
+			wifi_mode = None
+		if requested is not None:
+			if now - requested < REQUEST_VALID:
+				continue
+			print(f'Suspend request without effect after {REQUEST_VALID} s, retrying', flush=True)
+			requested = None
+		if now < STARTUP or not display_off():
+			off_since = None
+			continue
+		if off_since is None:
+			off_since, delay, limit = now, conf['SUSPEND_AFTER_SCREEN_OFF'], conf['SUSPEND_LATEST_AFTER_SCREEN_OFF']
+		if delay <= 0 or now - off_since < delay or (conf['SUSPEND_ON_CABLE'] != 'yes' and on_cable()):
+			continue
+		# wakelock substitute: still activity in the last tick -> stay awake up to the upper limit
+		if (conf['ACTIVITY_THRESHOLD'] > 0 and now - off_since < limit and
+				(core >= conf['ACTIVITY_THRESHOLD'] or packets > 0)):
+			continue
+		blockers = ['USB device connected'] if usb_host() else inhibitors()
+		if blockers:
+			if blockers != reported:
+				print('staying awake, blocked by: ' + ', '.join(blockers), flush=True)
+				reported = blockers
+			continue
+		reported = None
+		alarm = set_dhcp_alarm()
+		print(f'going to sleep (display off for {now - off_since:.0f} s, in the last tick busiest core '
+		      f'at most {core} %, packets {packets}'
+		      + (f', DHCP alarm in {alarm / 60:.0f} min' if alarm else '') + ')', flush=True)
+		r = subprocess.run(['systemctl', 'suspend'], capture_output=True, text=True)
+		# Until the sleep starts, a few seconds pass (delay inhibitors); until then
+		# no new request. After that the wake marker recognises waking (also after
+		# a failed attempt, e.g. because of a bcmdhd wake lock) and
+		# SUSPEND_AFTER_WAKEUP is waited again. If logind rejects, the delay applies as well.
+		if r.returncode == 0:
+			requested = time.monotonic()
+		else:
+			print(f'systemctl suspend rejected: {r.stderr.strip()[-200:]}', flush=True)
+		off_since, delay, limit = time.monotonic(), conf['SUSPEND_AFTER_WAKEUP'], conf['SUSPEND_LATEST_AFTER_WAKEUP']
+
+
+if __name__ == '__main__':
+	main()

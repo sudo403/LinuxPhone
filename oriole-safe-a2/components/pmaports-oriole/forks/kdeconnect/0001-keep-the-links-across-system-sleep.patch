@@ -1,0 +1,29 @@
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Subject: [PATCH] Keep the links across system sleep
+
+A phone suspends every few seconds and wakes up for network traffic. Stopping discovery on
+PrepareForSleep and announcing ourselves again on every resume made the peers reconnect and wake
+the phone again and again. Keep discovery running across sleep like the Android app; still stop it
+on shutdown (local change for the Pixel 6, not for upstream).
+---
+diff --git a/core/backends/linkprovider.cpp b/core/backends/linkprovider.cpp
+index a430a8d..a17c6ea 100644
+--- a/core/backends/linkprovider.cpp
++++ b/core/backends/linkprovider.cpp
+@@ -10,13 +10,9 @@
+ 
+ LinkProvider::LinkProvider()
+ {
+-    // Terminate connections when we sleep or shut down.
+-    QDBusConnection::systemBus().connect(QStringLiteral("org.freedesktop.login1"),
+-                                         QStringLiteral("/org/freedesktop/login1"),
+-                                         QStringLiteral("org.freedesktop.login1.Manager"),
+-                                         QStringLiteral("PrepareForSleep"),
+-                                         this,
+-                                         SLOT(suspend(bool)));
++    // Terminate connections when we shut down. Not on sleep: a phone suspends every few seconds and
++    // wakes up for network traffic; stopping discovery and announcing ourselves again on every resume
++    // made the peers reconnect and wake the phone again (the Android app keeps running across sleep).
+     QDBusConnection::systemBus().connect(QStringLiteral("org.freedesktop.login1"),
+                                          QStringLiteral("/org/freedesktop/login1"),
+                                          QStringLiteral("org.freedesktop.login1.Manager"),

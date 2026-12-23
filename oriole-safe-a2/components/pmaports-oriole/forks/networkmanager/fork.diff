@@ -1,0 +1,17 @@
+--- a/APKBUILD
++++ b/APKBUILD
+@@ -1,5 +1,6 @@
+ # Forked from Alpine to build with systemd support.
+ # integrates with logind for sleepmonitor and sessionmonitor.
++# Local change for the Pixel 6: keep-on-suspend.patch, the modem stays connected across suspend.
+ pkgname=networkmanager
+ _pkgver=1.58.0
+ pkgver=9999$_pkgver
+@@ -81,6 +82,7 @@
+ 	$pkgname.conf
+ 	$pkgname.rules
+ 	2469.patch
++	keep-on-suspend.patch
+ 	"
+ builddir="$srcdir/NetworkManager-$_pkgver"
+ 

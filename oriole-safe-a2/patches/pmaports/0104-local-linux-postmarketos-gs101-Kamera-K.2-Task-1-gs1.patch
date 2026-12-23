@@ -1,0 +1,535 @@
+From d03ef27260c7aca65a12c7485aad091f746f71d2 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 20 Oct 2026 00:00:00 +0000
+Subject: [PATCH 104/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20Ka?=
+ =?UTF-8?q?mera=20K.2=20Task=201=20=E2=80=93=20gs101-csis-Ger=C3=BCst=20(P?=
+ =?UTF-8?q?atch=200036),=20pkgrel=20114?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../0036-gs101-csis-geruest.patch             | 462 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   6 +-
+ .../config-postmarketos-gs101.aarch64         |   1 +
+ 3 files changed, 467 insertions(+), 2 deletions(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0036-gs101-csis-geruest.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0036-gs101-csis-geruest.patch b/device/testing/linux-postmarketos-gs101/0036-gs101-csis-geruest.patch
+new file mode 100644
+index 0000000000..0967467411
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0036-gs101-csis-geruest.patch
+@@ -0,0 +1,462 @@
++From 9b7b843596a694f27055858e3b4a387f87d45afa Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 09:15:58 +0200
++Subject: [PATCH] =?UTF-8?q?media:=20gs101-csis:=20Ger=C3=BCst,=20Dom=C3=A4?=
++ =?UTF-8?q?ne,=20Version=20(Kamera=20K.2=20Task=201)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Neuer lokaler Treiber für den CSIS-Empfänger des gs101: mappt die 8
++Links, den DC-PHY-Block und SYSREG_CSIS, schaltet pd_csis über
++Runtime-PM und den CSIS_BUS-Takt. debugfs gs101-csis/power (1/0) und
++status (Version, CMN_CTRL, PHY-Status je Link, SYSREG-Reset/SC_CON,
++PMU-Isolation; bei Domäne aus ohne Registerzugriff).
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../exynos/google/gs101-oriole-camera.dtsi    |  33 +++
++ drivers/media/platform/samsung/Kconfig        |   1 +
++ drivers/media/platform/samsung/Makefile       |   1 +
++ .../media/platform/samsung/gs101-csis/Kconfig |  11 +
++ .../platform/samsung/gs101-csis/Makefile      |   3 +
++ .../platform/samsung/gs101-csis/gs101_csis.h  |  39 ++++
++ .../samsung/gs101-csis/gs101_csis_drv.c       | 215 ++++++++++++++++++
++ .../samsung/gs101-csis/gs101_csis_regs.h      |  63 +++++
++ 8 files changed, 366 insertions(+)
++ create mode 100644 drivers/media/platform/samsung/gs101-csis/Kconfig
++ create mode 100644 drivers/media/platform/samsung/gs101-csis/Makefile
++ create mode 100644 drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++ create mode 100644 drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++ create mode 100644 drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index 1837c446d..e8ec880f8 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -116,3 +116,36 @@ imx355_ep: endpoint {
++ 		};
++ 	};
++ };
+++
+++/*
+++ * Kamera K.2: CSIS-Empfänger (8 Links) + DC-PHY-Block + SYSREG_CSIS.
+++ * Adressen/IRQs aus Androids lwis_csi (vendor_boot-DT). Alle Register
+++ * liegen in pd_csis; der Treiber greift nur bei eingeschalteter Domäne zu.
+++ * SYSREG_CSIS bewusst als eigenes reg statt syscon: eine syscon-Regmap
+++ * wäre per regmap-debugfs auch bei Domäne aus lesbar (Hänger).
+++ */
+++&soc {
+++	csis: csis@1a440000 {
+++		compatible = "google,gs101-csis";
+++		reg = <0x1a440000 0x1000>, <0x1a450000 0x1000>,
+++		      <0x1a460000 0x1000>, <0x1a470000 0x1000>,
+++		      <0x1a480000 0x1000>, <0x1a490000 0x1000>,
+++		      <0x1a4a0000 0x1000>, <0x1a4b0000 0x1000>,
+++		      <0x1a4f0000 0x10000>, <0x1a420000 0x1000>;
+++		reg-names = "link0", "link1", "link2", "link3",
+++			    "link4", "link5", "link6", "link7",
+++			    "phy", "sysreg";
+++		interrupts = <GIC_SPI 294 IRQ_TYPE_LEVEL_HIGH 0>,
+++			     <GIC_SPI 295 IRQ_TYPE_LEVEL_HIGH 0>,
+++			     <GIC_SPI 296 IRQ_TYPE_LEVEL_HIGH 0>,
+++			     <GIC_SPI 297 IRQ_TYPE_LEVEL_HIGH 0>,
+++			     <GIC_SPI 298 IRQ_TYPE_LEVEL_HIGH 0>,
+++			     <GIC_SPI 299 IRQ_TYPE_LEVEL_HIGH 0>,
+++			     <GIC_SPI 300 IRQ_TYPE_LEVEL_HIGH 0>,
+++			     <GIC_SPI 301 IRQ_TYPE_LEVEL_HIGH 0>;
+++		power-domains = <&pd_csis>;
+++		clocks = <&cmu_top CLK_GOUT_CMU_CSIS_BUS>;
+++		clock-names = "bus";
+++		samsung,pmu-syscon = <&pmu_system_controller>;
+++	};
+++};
++diff --git a/drivers/media/platform/samsung/Kconfig b/drivers/media/platform/samsung/Kconfig
++index 0e34c5fc1..d97108a87 100644
++--- a/drivers/media/platform/samsung/Kconfig
+++++ b/drivers/media/platform/samsung/Kconfig
++@@ -4,6 +4,7 @@ comment "Samsung media platform drivers"
++ 
++ source "drivers/media/platform/samsung/exynos-gsc/Kconfig"
++ source "drivers/media/platform/samsung/exynos4-is/Kconfig"
+++source "drivers/media/platform/samsung/gs101-csis/Kconfig"
++ source "drivers/media/platform/samsung/s3c-camif/Kconfig"
++ source "drivers/media/platform/samsung/s5p-g2d/Kconfig"
++ source "drivers/media/platform/samsung/s5p-jpeg/Kconfig"
++diff --git a/drivers/media/platform/samsung/Makefile b/drivers/media/platform/samsung/Makefile
++index 21fea3330..4f22caf47 100644
++--- a/drivers/media/platform/samsung/Makefile
+++++ b/drivers/media/platform/samsung/Makefile
++@@ -1,6 +1,7 @@
++ # SPDX-License-Identifier: GPL-2.0-only
++ obj-y += exynos-gsc/
++ obj-y += exynos4-is/
+++obj-y += gs101-csis/
++ obj-y += s3c-camif/
++ obj-y += s5p-g2d/
++ obj-y += s5p-jpeg/
++diff --git a/drivers/media/platform/samsung/gs101-csis/Kconfig b/drivers/media/platform/samsung/gs101-csis/Kconfig
++new file mode 100644
++index 000000000..fc41bb45a
++--- /dev/null
+++++ b/drivers/media/platform/samsung/gs101-csis/Kconfig
++@@ -0,0 +1,11 @@
+++# SPDX-License-Identifier: GPL-2.0-only
+++config VIDEO_GS101_CSIS
+++	tristate "MIPI-CSI2-Empfänger CSIS für Google gs101 (Pixel 6)"
+++	depends on VIDEO_DEV && MEDIA_CONTROLLER && VIDEO_V4L2_SUBDEV_API
+++	depends on OF && COMMON_CLK
+++	depends on ARCH_EXYNOS || COMPILE_TEST
+++	select V4L2_FWNODE
+++	help
+++	  Lokaler Treiber (Pixel 6, Kamera K.2): CSIS-Empfänger und DC-PHY
+++	  des gs101. Nimmt den Bildstrom eines Sensors entgegen und zählt
+++	  Bilder; Start/Stopp und Diagnose über debugfs. Nicht für upstream.
++diff --git a/drivers/media/platform/samsung/gs101-csis/Makefile b/drivers/media/platform/samsung/gs101-csis/Makefile
++new file mode 100644
++index 000000000..f5a3fd1ea
++--- /dev/null
+++++ b/drivers/media/platform/samsung/gs101-csis/Makefile
++@@ -0,0 +1,3 @@
+++# SPDX-License-Identifier: GPL-2.0-only
+++gs101-csis-y := gs101_csis_drv.o
+++obj-$(CONFIG_VIDEO_GS101_CSIS) += gs101-csis.o
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++new file mode 100644
++index 000000000..2cd97838b
++--- /dev/null
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++@@ -0,0 +1,39 @@
+++/* SPDX-License-Identifier: GPL-2.0-only */
+++/*
+++ * CSIS-Empfänger des gs101 (Kamera K.2): gemeinsame Struktur.
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++#ifndef __GS101_CSIS_H__
+++#define __GS101_CSIS_H__
+++
+++#include <linux/mutex.h>
+++#include <linux/types.h>
+++
+++#include "gs101_csis_regs.h"
+++
+++struct clk;
+++struct dentry;
+++struct device;
+++struct regmap;
+++
+++struct gs101_csis {
+++	struct device *dev;
+++	void __iomem *link[GS101_CSIS_LINKS];	/* je 0x1000 */
+++	void __iomem *phy;			/* CSIS-PHY-Block, 0x10000 */
+++	void __iomem *sysreg;			/* SYSREG_CSIS, 0x1000 */
+++	struct regmap *pmu;			/* PHY-Isolation über SMC */
+++	struct clk *bus_clk;			/* CMU_TOP CSIS_BUS */
+++	int irq[GS101_CSIS_LINKS];
+++	unsigned int link_id;			/* benutzter Link */
+++
+++	struct mutex lock;			/* Domäne, debugfs */
+++	unsigned int pwr_refs;			/* > 0: Domäne an, Register zugänglich */
+++	bool dbg_power;				/* Referenz von debugfs „power" */
+++	struct dentry *dbg;
+++};
+++
+++int gs101_csis_power(struct gs101_csis *c, bool on);
+++bool gs101_csis_powered(struct gs101_csis *c);
+++
+++#endif /* __GS101_CSIS_H__ */
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++new file mode 100644
++index 000000000..c0cb92c2a
++--- /dev/null
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++@@ -0,0 +1,215 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * CSIS-Empfänger und DC-PHY des Google gs101 (Pixel 6), Kamera K.2.
+++ *
+++ * Die Register liegen in der Energiedomäne pd_csis; jeder Zugriff bei
+++ * abgeschalteter Domäne hängt das Gerät auf. Zugriffe deshalb nur mit
+++ * gs101_csis_power(c, true) (Runtime-PM) und unter c->lock.
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++
+++#include <linux/clk.h>
+++#include <linux/debugfs.h>
+++#include <linux/io.h>
+++#include <linux/kstrtox.h>
+++#include <linux/lockdep.h>
+++#include <linux/module.h>
+++#include <linux/of.h>
+++#include <linux/platform_device.h>
+++#include <linux/pm_runtime.h>
+++#include <linux/regmap.h>
+++#include <linux/seq_file.h>
+++#include <linux/soc/samsung/exynos-pmu.h>
+++
+++#include "gs101_csis.h"
+++
+++static unsigned int link = UINT_MAX;
+++module_param(link, uint, 0644);
+++MODULE_PARM_DESC(link, "benutzter CSIS-Link 0..7 (Vorgabe: DT google,csis-link, sonst 0)");
+++
+++/* Aufrufer hält c->lock. Referenzgezählt: jedes „an" braucht ein „aus". */
+++int gs101_csis_power(struct gs101_csis *c, bool on)
+++{
+++	int ret;
+++
+++	lockdep_assert_held(&c->lock);
+++
+++	if (!on) {
+++		if (WARN_ON(!c->pwr_refs))
+++			return -EINVAL;
+++		c->pwr_refs--;
+++		clk_disable_unprepare(c->bus_clk);
+++		pm_runtime_put_sync(c->dev);
+++		return 0;
+++	}
+++
+++	ret = pm_runtime_resume_and_get(c->dev);
+++	if (ret)
+++		return ret;
+++	ret = clk_prepare_enable(c->bus_clk);
+++	if (ret) {
+++		pm_runtime_put_sync(c->dev);
+++		return ret;
+++	}
+++	c->pwr_refs++;
+++	return 0;
+++}
+++
+++bool gs101_csis_powered(struct gs101_csis *c)
+++{
+++	lockdep_assert_held(&c->lock);
+++	return c->pwr_refs > 0;
+++}
+++
+++static int gs101_csis_status_show(struct seq_file *s, void *data)
+++{
+++	struct gs101_csis *c = s->private;
+++	unsigned int n, pmu = 0;
+++
+++	mutex_lock(&c->lock);
+++	seq_printf(s, "Link %u, Domäne %s (Referenzen %u, debugfs %s)\n",
+++		   c->link_id, c->pwr_refs ? "an" : "aus", c->pwr_refs,
+++		   c->dbg_power ? "an" : "aus");
+++	if (!regmap_read(c->pmu, GS101_PMU_PHY_CTRL_MIPI_CSIS, &pmu))
+++		seq_printf(s, "PMU 0x%04x: 0x%08x\n", GS101_PMU_PHY_CTRL_MIPI_CSIS, pmu);
+++	if (!gs101_csis_powered(c)) {
+++		seq_puts(s, "Domäne aus – keine Registerzugriffe\n");
+++		goto out;
+++	}
+++	for (n = 0; n < GS101_CSIS_LINKS; n++)
+++		seq_printf(s, "link%u VERSION 0x%08x CMN_CTRL 0x%08x PHY_STATUS 0x%08x PHY_CMN_CTRL 0x%08x\n",
+++			   n, readl(c->link[n] + CSIS_VERSION),
+++			   readl(c->link[n] + CSIS_CMN_CTRL),
+++			   readl(c->link[n] + CSIS_PHY_STATUS),
+++			   readl(c->link[n] + CSIS_PHY_CMN_CTRL));
+++	seq_printf(s, "SYSREG +0x%03x: 0x%08x +0x%03x: 0x%08x\n",
+++		   SYSREG_CSIS_PHY_RESET, readl(c->sysreg + SYSREG_CSIS_PHY_RESET),
+++		   SYSREG_CSIS_PHY_RESET + 4, readl(c->sysreg + SYSREG_CSIS_PHY_RESET + 4));
+++	for (n = 0; n < 3; n++)
+++		seq_printf(s, "SYSREG +0x%03x (SC_CON%u): 0x%08x\n", SYSREG_CSIS_SC_CON(n),
+++			   n, readl(c->sysreg + SYSREG_CSIS_SC_CON(n)));
+++out:
+++	mutex_unlock(&c->lock);
+++	return 0;
+++}
+++DEFINE_SHOW_ATTRIBUTE(gs101_csis_status);
+++
+++static ssize_t gs101_csis_power_write(struct file *f, const char __user *buf,
+++				      size_t len, loff_t *ppos)
+++{
+++	struct gs101_csis *c = f->private_data;
+++	bool on;
+++	int ret;
+++
+++	ret = kstrtobool_from_user(buf, len, &on);
+++	if (ret)
+++		return ret;
+++
+++	mutex_lock(&c->lock);
+++	if (on != c->dbg_power) {
+++		ret = gs101_csis_power(c, on);
+++		if (!ret)
+++			c->dbg_power = on;
+++	}
+++	mutex_unlock(&c->lock);
+++	return ret ?: len;
+++}
+++
+++static const struct file_operations gs101_csis_power_fops = {
+++	.owner = THIS_MODULE,
+++	.open = simple_open,
+++	.write = gs101_csis_power_write,
+++	.llseek = noop_llseek,
+++};
+++
+++static int gs101_csis_probe(struct platform_device *pdev)
+++{
+++	struct device *dev = &pdev->dev;
+++	struct gs101_csis *c;
+++	char name[8];
+++	unsigned int n;
+++	u32 dt_link = 0;
+++	int ret;
+++
+++	c = devm_kzalloc(dev, sizeof(*c), GFP_KERNEL);
+++	if (!c)
+++		return -ENOMEM;
+++	c->dev = dev;
+++	platform_set_drvdata(pdev, c);
+++	ret = devm_mutex_init(dev, &c->lock);
+++	if (ret)
+++		return ret;
+++
+++	for (n = 0; n < GS101_CSIS_LINKS; n++) {
+++		snprintf(name, sizeof(name), "link%u", n);
+++		c->link[n] = devm_platform_ioremap_resource_byname(pdev, name);
+++		if (IS_ERR(c->link[n]))
+++			return dev_err_probe(dev, PTR_ERR(c->link[n]), "%s\n", name);
+++		c->irq[n] = platform_get_irq(pdev, n);
+++		if (c->irq[n] < 0)
+++			return c->irq[n];
+++	}
+++	c->phy = devm_platform_ioremap_resource_byname(pdev, "phy");
+++	if (IS_ERR(c->phy))
+++		return dev_err_probe(dev, PTR_ERR(c->phy), "phy\n");
+++	c->sysreg = devm_platform_ioremap_resource_byname(pdev, "sysreg");
+++	if (IS_ERR(c->sysreg))
+++		return dev_err_probe(dev, PTR_ERR(c->sysreg), "sysreg\n");
+++
+++	c->bus_clk = devm_clk_get(dev, "bus");
+++	if (IS_ERR(c->bus_clk))
+++		return dev_err_probe(dev, PTR_ERR(c->bus_clk), "Takt bus\n");
+++	c->pmu = exynos_get_pmu_regmap_by_phandle(dev->of_node, "samsung,pmu-syscon");
+++	if (IS_ERR(c->pmu))
+++		return dev_err_probe(dev, PTR_ERR(c->pmu), "PMU\n");
+++
+++	of_property_read_u32(dev->of_node, "google,csis-link", &dt_link);
+++	c->link_id = link < GS101_CSIS_LINKS ? link : dt_link;
+++	if (c->link_id >= GS101_CSIS_LINKS)
+++		return dev_err_probe(dev, -EINVAL, "Link %u gibt es nicht\n", c->link_id);
+++
+++	ret = devm_pm_runtime_enable(dev);
+++	if (ret)
+++		return ret;
+++
+++	c->dbg = debugfs_create_dir("gs101-csis", NULL);
+++	debugfs_create_file("status", 0400, c->dbg, c, &gs101_csis_status_fops);
+++	debugfs_create_file("power", 0200, c->dbg, c, &gs101_csis_power_fops);
+++
+++	dev_info(dev, "CSIS: 8 Links, benutzt Link %u (IRQ %d), Domäne aus\n",
+++		 c->link_id, c->irq[c->link_id]);
+++	return 0;
+++}
+++
+++static void gs101_csis_remove(struct platform_device *pdev)
+++{
+++	struct gs101_csis *c = platform_get_drvdata(pdev);
+++
+++	debugfs_remove_recursive(c->dbg);
+++	mutex_lock(&c->lock);
+++	if (c->dbg_power) {
+++		gs101_csis_power(c, false);
+++		c->dbg_power = false;
+++	}
+++	mutex_unlock(&c->lock);
+++}
+++
+++static const struct of_device_id gs101_csis_of_match[] = {
+++	{ .compatible = "google,gs101-csis" },
+++	{ }
+++};
+++MODULE_DEVICE_TABLE(of, gs101_csis_of_match);
+++
+++static struct platform_driver gs101_csis_driver = {
+++	.probe = gs101_csis_probe,
+++	.remove = gs101_csis_remove,
+++	.driver = {
+++		.name = "gs101-csis",
+++		.of_match_table = gs101_csis_of_match,
+++	},
+++};
+++module_platform_driver(gs101_csis_driver);
+++
+++MODULE_DESCRIPTION("CSIS-Empfänger Google gs101 (lokal, Pixel 6)");
+++MODULE_LICENSE("GPL");
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++new file mode 100644
++index 000000000..89036b205
++--- /dev/null
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++@@ -0,0 +1,63 @@
+++/* SPDX-License-Identifier: GPL-2.0-only */
+++/*
+++ * Register des CSIS-Empfängers und der DC-PHY im gs101 (Kamera K.2).
+++ * Offsets aus Googles Kamera-HAL (Registertabellen in liblyric_hwl.so,
+++ * docs/kamera/2026-10-20-k2-hal-csis-register.txt), Bitfelder aus
+++ * Samsungs CSIS v5.2 (fimc-is-hw-csi-v5_2.h, GPL).
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++#ifndef __GS101_CSIS_REGS_H__
+++#define __GS101_CSIS_REGS_H__
+++
+++#include <linux/bits.h>
+++
+++#define GS101_CSIS_LINKS		8
+++
+++/* CSIS-Link (je 0x1000 ab 0x1A440000 + n * 0x10000) */
+++#define CSIS_VERSION			0x0000
+++#define CSIS_CMN_CTRL			0x0004
+++#define  CSIS_CMN_CTRL_CSI_EN		BIT(0)
+++#define  CSIS_CMN_CTRL_SW_RESET		BIT(1)
+++#define  CSIS_CMN_CTRL_UPD_SDW_CTRL	BIT(2)
+++#define  CSIS_CMN_CTRL_LANE_NUMBER	GENMASK(9, 8)	/* Lanes - 1 */
+++#define  CSIS_CMN_CTRL_UPDATE_SHADOW	GENMASK(19, 16)
+++#define  CSIS_CMN_CTRL_PHY_SEL		BIT(21)		/* 0 = D-PHY */
+++#define CSIS_UPD_SDW			0x000c		/* gs101, nicht in v5.2 */
+++#define CSIS_INT_MSK0			0x0010		/* v5.2; in der HAL nicht gelistet */
+++#define CSIS_INT_SRC0			0x0014
+++#define  CSIS_INT0_FRAMESTART		GENMASK(27, 24)	/* v5.2, je Kanal ein Bit */
+++#define  CSIS_INT0_FRAMEEND		GENMASK(23, 20)
+++#define CSIS_INT_MSK1			0x0018
+++#define CSIS_INT_SRC1			0x001c
+++#define CSIS_ISP_CONFIG_CH(n)		(0x0040 + (n) * 0x10)
+++#define  CSIS_ISP_CONFIG_VC		GENMASK(1, 0)
+++#define  CSIS_ISP_CONFIG_DATAFORMAT	GENMASK(7, 2)
+++#define  CSIS_ISP_CONFIG_DECOMP_EN	BIT(8)
+++#define  CSIS_ISP_CONFIG_POTF_ONLY	BIT(11)
+++#define  CSIS_ISP_CONFIG_PIXEL_MODE	GENMASK(13, 12)
+++#define CSIS_ISP_RESOL_CH(n)		(0x0044 + (n) * 0x10)
+++#define  CSIS_ISP_RESOL_HRESOL		GENMASK(15, 0)
+++#define  CSIS_ISP_RESOL_VRESOL		GENMASK(31, 16)
+++#define CSIS_FRM_CNT_CH0		0x0500		/* gs101 (v5.2: 0x0100) */
+++#define CSIS_PHY_STATUS			0x0700		/* v5.2 */
+++#define  CSIS_PHY_STATUS_STOP_CLK	BIT(0)
+++#define  CSIS_PHY_STATUS_ULPS_CLK	BIT(1)
+++#define  CSIS_PHY_STATUS_STOP_DAT	GENMASK(7, 4)
+++#define  CSIS_PHY_STATUS_ULPS_DAT	GENMASK(11, 8)
+++#define CSIS_PHY_CMN_CTRL		0x0704
+++#define  CSIS_PHY_CMN_ENABLE_CLK	BIT(0)
+++#define  CSIS_PHY_CMN_ENABLE_DAT	GENMASK(4, 1)
+++
+++#define CSIS_DATAFORMAT_RAW10		0x2b
+++#define CSIS_PIXEL_MODE_DUAL		1
+++
+++/* SYSREG_CSIS (0x1A420000) */
+++#define SYSREG_CSIS_PHY_RESET		0x0500		/* Bit n = Link n, Polarität siehe Ledger */
+++#define SYSREG_CSIS_SC_CON(n)		(0x0408 + (n) * 4)	/* HAL „CSIS_SC_CON0..2" */
+++
+++/* PMU: Isolation der CSIS-DC-PHYs, Bit 0 = Bypass (Isolation aufgehoben) */
+++#define GS101_PMU_PHY_CTRL_MIPI_CSIS	0x3ebc
+++#define GS101_PMU_MIPI_PHY_ISO_BYPASS	BIT(0)
+++
+++#endif /* __GS101_CSIS_REGS_H__ */
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index b8ee26e08c..c6eb753f14 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=113
++pkgrel=114
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -71,6 +71,7 @@ source="
+ 	0032-imx355-dvdd-ldo7.patch
+ 	0033-slg51000-ldo-dummy-bit7.patch
+ 	0035-nfc-ldo31m-always-on.patch
++	0036-gs101-csis-geruest.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -120,7 +121,7 @@ package() {
+ 
+ sha512sums="
+ 10dde8872a1d917254bd713ac3aba7fd288cb4d6ae0c2475b7eb33a055826e67dbe9939e0c38822118d6a62a1761e2b40fcf13a83afd25bde1a58ffd3c772320  linux-postmarketos-gs101-e8f42849a581ea8e915ad0f10c25951e696dc6b5.tar.gz
+-41f1f57a006385daf297ef8a52160b732427278a37505359045378e7db0a995959352333db1af7b7b0cf298df76917c6868371586df3504360612b49ca2fb84f  config-postmarketos-gs101.aarch64
++fea62cefdc05cddebd4f2a105d879e04ce3e69a8bf23074f51ac4222e18a986933578820577ea902a9d8348690b20b7bced61702295fc48f35906619a06c3e7d  config-postmarketos-gs101.aarch64
+ 638480308b5bd515a216218b6d034ad4fc834a645e8ca0c834cde6364315a0c0dd594092e71b13b799d4cfd754d9ff4ae80fce548d7d48e1a9108140f4b6298d  0001-drm-panfrost-add-Mali-G78.patch
+ 6b5aad02af7f041d992708f2d87f1b77f0bd36302f9f2bafc3ab9140ab8905fc1454f932d521a25decf3c15ef3912712a25a4af8f6ca56b967fb46e85668a9d8  0002-drm-sysfb-cache-sync.patch
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+@@ -154,6 +155,7 @@ f722772405b008ab1253a929a2ab1878db606c98f04304a5729a9acf5c2faf2d4f7b7be56bd8245a
+ f4bed816e01ba3526bba0d103b1fb58d24d0140d298ea514558c503feca17a6317f6ab13a77c9bffed18853a59bbc6ff1dcbf373f0aeb3ed88a03a583b43ff33  0032-imx355-dvdd-ldo7.patch
+ c6be5b426053efc7dd5094fbed459828309173f87df5f3bfe97888dcb967af925bbb040caa233b9638d8c6437a2eba9074101149efdb476a296717d0afe791c2  0033-slg51000-ldo-dummy-bit7.patch
+ ef10469c084dfc531dc71f53d6f36ac50584537431339b14c1bdb15584ab4818cea1930fbd87964ebdfc89f9d5f66d3887487e5cf4d3a7a493af47a89ab0b6ce  0035-nfc-ldo31m-always-on.patch
++fae65fe4f56caa08052de38646f042b9390c1c626458590aaf591cda4572236661fd269bbeb4a37552a947c95b8f54e81c24a581603456f7a694aae32ea7ec41  0036-gs101-csis-geruest.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64 b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+index 6481bd875c..188f76467e 100644
+--- a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
++++ b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+@@ -8052,3 +8052,4 @@ CONFIG_SND_SOC_CS35L41_LIB=m
+ CONFIG_SND_SOC_CS35L41=m
+ CONFIG_SND_SOC_CS35L41_SPI=m
+ CONFIG_AOC_ALSA=m
++CONFIG_VIDEO_GS101_CSIS=m
+-- 
+2.56.1
+

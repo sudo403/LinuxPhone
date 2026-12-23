@@ -1,0 +1,194 @@
+From bb96bf8cbefd7920230a259572c3697a9daa9dd6 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 00:00:00 +0000
+Subject: [PATCH 238/262] =?UTF-8?q?local:=20Kernel=20r281=20(Hibernation:?=
+ =?UTF-8?q?=20ulps-probe=20neben=20der=20Hibernation=20gesperrt)=20?=
+ =?UTF-8?q?=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0162-gs101-drm-hibernation.patch          | 88 +++++++++++++++++--
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 82 insertions(+), 10 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0162-gs101-drm-hibernation.patch b/device/testing/linux-postmarketos-gs101/0162-gs101-drm-hibernation.patch
+index 1dd18732d0..da7fc8cf9e 100644
+--- a/device/testing/linux-postmarketos-gs101/0162-gs101-drm-hibernation.patch
++++ b/device/testing/linux-postmarketos-gs101/0162-gs101-drm-hibernation.patch
+@@ -1,7 +1,7 @@
+ From 231fe493727ad7544f6233bcb3423929aea0d00e Mon Sep 17 00:00:00 2001
+ From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Wed, 25 Nov 2026 15:48:03 +0100
+-Subject: [PATCH 1/8] drm/gs101: DSIM-Runtime-PM mit ULPS wie Android
++Subject: [PATCH 1/9] drm/gs101: DSIM-Runtime-PM mit ULPS wie Android
+  (Hibernation, Schritt 3)
+ MIME-Version: 1.0
+ Content-Type: text/plain; charset=UTF-8
+@@ -316,7 +316,7 @@ index 9a5dd7134..bef6a025e 100644
+ From 4c73f20c4a80dcbc04e3be89d0e8cc2f61f5d62a Mon Sep 17 00:00:00 2001
+ From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Wed, 25 Nov 2026 16:05:37 +0100
+-Subject: [PATCH 2/8] drm/gs101: Hibernation-Zustand und Entscheidungen als
++Subject: [PATCH 2/9] drm/gs101: Hibernation-Zustand und Entscheidungen als
+  reine Funktionen (Schritt 4)
+ MIME-Version: 1.0
+ Content-Type: text/plain; charset=UTF-8
+@@ -643,7 +643,7 @@ index 0286ef0d3..efb90b12f 100644
+ From 61427f1713a1197433fa597a7a197e27b7302450 Mon Sep 17 00:00:00 2001
+ From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Wed, 25 Nov 2026 16:08:39 +0100
+-Subject: [PATCH 3/8] =?UTF-8?q?drm/gs101:=20Ger=C3=A4telink=20DSIM?=
++Subject: [PATCH 3/9] =?UTF-8?q?drm/gs101:=20Ger=C3=A4telink=20DSIM?=
+  =?UTF-8?q?=E2=86=92DECON,=20cmu=5Fdpu-Gates=20im=20Runtime-PM=20(Schritt?=
+  =?UTF-8?q?=204)?=
+ MIME-Version: 1.0
+@@ -1181,7 +1181,7 @@ index bef6a025e..a4cbf386b 100644
+ From 915e7b8d80c3a511de7bd1771430bcb2fa4bd4c8 Mon Sep 17 00:00:00 2001
+ From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Wed, 25 Nov 2026 16:10:20 +0100
+-Subject: [PATCH 4/8] drm/gs101: Self-Refresh-Zweige in DECON und DSIM wie
++Subject: [PATCH 4/9] drm/gs101: Self-Refresh-Zweige in DECON und DSIM wie
+  Android (Schritt 4)
+ MIME-Version: 1.0
+ Content-Type: text/plain; charset=UTF-8
+@@ -1563,7 +1563,7 @@ index a4cbf386b..3cfc01e61 100644
+ From 86834cf6b8cb94363f0ac0d11053a47a2250d02a Mon Sep 17 00:00:00 2001
+ From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Wed, 25 Nov 2026 16:15:24 +0100
+-Subject: [PATCH 5/8] drm/gs101: Hibernation-Steuerung wie Androids
++Subject: [PATCH 5/9] drm/gs101: Hibernation-Steuerung wie Androids
+  exynos_drm_hibernation (Schritt 4)
+ MIME-Version: 1.0
+ Content-Type: text/plain; charset=UTF-8
+@@ -2544,7 +2544,7 @@ index 000000000..928da0a53
+ From f4669b5ffe9eab938f0f4e87f97cfd82b3452ee7 Mon Sep 17 00:00:00 2001
+ From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Wed, 25 Nov 2026 16:44:37 +0100
+-Subject: [PATCH 6/8] drm/gs101: Befunde der Durchsicht zur Hibernation
++Subject: [PATCH 6/9] drm/gs101: Befunde der Durchsicht zur Hibernation
+  (Schritt 4)
+ MIME-Version: 1.0
+ Content-Type: text/plain; charset=UTF-8
+@@ -2733,7 +2733,7 @@ index 92fb6753c..da629c0d4 100644
+ From 261a4ee2cbd545dc172f058b3e90e149e94c020d Mon Sep 17 00:00:00 2001
+ From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Fri, 27 Nov 2026 10:13:05 +0100
+-Subject: [PATCH 7/8] =?UTF-8?q?drm/gs101:=20Hibernation=20h=C3=A4lt=20TE?=
++Subject: [PATCH 7/9] =?UTF-8?q?drm/gs101:=20Hibernation=20h=C3=A4lt=20TE?=
+  =?UTF-8?q?=20w=C3=A4hrend=20ULPS=20und=20Neueinrichtung=20fern?=
+ MIME-Version: 1.0
+ Content-Type: text/plain; charset=UTF-8
+@@ -2783,7 +2783,7 @@ index da629c0d4..5e05773fc 100644
+ From 7b4bd5e072758d872b3c4b5573508eba6431d6d1 Mon Sep 17 00:00:00 2001
+ From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Mon, 30 Nov 2026 08:51:47 +0100
+-Subject: [PATCH 8/8] drm/gs101: Legacy-DPMS bleibt in der Hibernation an
++Subject: [PATCH 8/9] drm/gs101: Legacy-DPMS bleibt in der Hibernation an
+ MIME-Version: 1.0
+ Content-Type: text/plain; charset=UTF-8
+ Content-Transfer-Encoding: 8bit
+@@ -2847,3 +2847,75 @@ index b1aa80a2b..e54618baf 100644
+ -- 
+ 2.56.1
+ 
++
++From 3864433431b2ead30b3beff7d46684787d6fae81 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 30 Nov 2026 09:18:37 +0100
++Subject: [PATCH 9/9] drm/gs101: ulps-probe bei eingeschalteter Hibernation
++ sperren
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Der Tail eines Eintritts-Commits läuft ohne Modeset-Sperren; die Probe
++könnte den DECON noch für gehalten halten, während er abgeschaltet wird
++(Durchsicht vor Schritt 5, pd_keep=0).
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/gpu/drm/gs101/gs101_dsim.c  | 7 +++++++
++ drivers/gpu/drm/gs101/gs101_hiber.c | 6 ++++++
++ drivers/gpu/drm/gs101/gs101_hiber.h | 1 +
++ 3 files changed, 14 insertions(+)
++
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
++index 5e05773fc..27bf09f78 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim.c
++@@ -847,6 +847,13 @@ static ssize_t gs101_dsim_ulps_write(struct file *file, const char __user *ubuf,
++ 		return ret;
++ 	if (!ms || ms > 60000)
++ 		return -EINVAL;
+++	/*
+++	 * Nicht neben der Hibernation: Der Tail eines Eintritts-Commits läuft ohne
+++	 * Modeset-Sperren; die Probe könnte den DECON noch für gehalten halten,
+++	 * während der Tail ihn abschaltet (Durchsicht Schritt 5, Wettlauf 3).
+++	 */
+++	if (gs101_hiber_switch_on())
+++		return -EBUSY;
++ 	ret = gs101_dsim_ulps_probe(dsim, ms);
++ 	return ret ?: len;
++ }
++diff --git a/drivers/gpu/drm/gs101/gs101_hiber.c b/drivers/gpu/drm/gs101/gs101_hiber.c
++index c20853a42..3e7af82c7 100644
++--- a/drivers/gpu/drm/gs101/gs101_hiber.c
+++++ b/drivers/gpu/drm/gs101/gs101_hiber.c
++@@ -56,6 +56,12 @@
++ static bool gs101_hiber_param;
++ static struct gs101_hiber *gs101_hiber_inst;
++ 
+++/* Schalter gs101_drm.hibernation gesetzt? (Messhilfe ulps-probe sperrt sich dann) */
+++bool gs101_hiber_switch_on(void)
+++{
+++	return READ_ONCE(gs101_hiber_param);
+++}
+++
++ static bool gs101_hiber_enabled(struct gs101_hiber *h)
++ {
++ 	/*
++diff --git a/drivers/gpu/drm/gs101/gs101_hiber.h b/drivers/gpu/drm/gs101/gs101_hiber.h
++index 928da0a53..49ea91c08 100644
++--- a/drivers/gpu/drm/gs101/gs101_hiber.h
+++++ b/drivers/gpu/drm/gs101/gs101_hiber.h
++@@ -51,6 +51,7 @@ struct gs101_hiber {
++ int gs101_hiber_init(struct gs101_hiber *h, struct device *dev,
++ 		     const enum gs101_decon_state *decon_state);
++ void gs101_hiber_start(struct gs101_hiber *h);
+++bool gs101_hiber_switch_on(void);
++ void gs101_hiber_stop(struct gs101_hiber *h);
++ 
++ int gs101_hiber_block(struct gs101_hiber *h);
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 1f566893bd..7725c17334 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=280
++pkgrel=281
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -407,7 +407,7 @@ b66552481771fa44670f08ae9e7aa4341ded56a3dac475e6c3c0312ffb3c70751a83c15ce3bfd6ae
+ 6f63fa828111de99b0d2d965a304fd654f90e039688ccbb61e4c576bcf4805eb7a9cbc4b67aead0adfd9eabe8f288f470a2fbf824a0a9f035e7a55aa402e360e  0159-gs101-seq-zuletzt-gelesen.patch
+ 5940e859e929c81ac8851497898466d1455e8325efdd6a76b9c369a5e286bd2adec3b96130de20c3ffae98d50ffb6c508737e4abd5c58bea943d75a3f16ebe64  0160-gs101-ulps-probe-te-aus.patch
+ 9fadb2cd768f5d0857413e5dcbd67d4622a2bc18c0887d64edbfc7fec2ba89b619e0528e06ee30ae2bfde0290e353e0635ffbd11552563a887caed0702167056  0161-gs101-ulps-te-fernhalten.patch
+-6a0cae240b037070f1ce33b67a1646e5fd5d073863f1dfe7062cdfdf3479a64a2024844c15dc84fe0faef9a118b2109cec0b00e6585e9db5a00e2b2e8043bb10  0162-gs101-drm-hibernation.patch
++75d9447bb94d29ba4fa5e1b768f63387f5ee4c17b8ac25cf917a19a23854397ee28de38bb6d55a665b4f1ed4bff33aff532a15cbfe0d04a8b340b7ba233236c4  0162-gs101-drm-hibernation.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

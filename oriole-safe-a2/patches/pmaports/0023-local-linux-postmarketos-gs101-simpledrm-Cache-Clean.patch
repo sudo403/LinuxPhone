@@ -1,0 +1,137 @@
+From 32773d86942c1e8037894a02254c6ffcde2978dd Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 13 Oct 2026 00:00:00 +0000
+Subject: [PATCH 023/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20si?=
+ =?UTF-8?q?mpledrm=20Cache-Clean=20beim=20Anheften=20(64-Byte-L=C3=BCcken)?=
+ =?UTF-8?q?,=20pkgrel=208?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../0002-drm-sysfb-cache-sync.patch           | 57 ++++++++++++++++---
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 51 insertions(+), 10 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0002-drm-sysfb-cache-sync.patch b/device/testing/linux-postmarketos-gs101/0002-drm-sysfb-cache-sync.patch
+index f5f3411100..be8d29dcb6 100644
+--- a/device/testing/linux-postmarketos-gs101/0002-drm-sysfb-cache-sync.patch
++++ b/device/testing/linux-postmarketos-gs101/0002-drm-sysfb-cache-sync.patch
+@@ -1,10 +1,10 @@
+ From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+-Subject: [PATCH] drm/sysfb: Cache vor dem Kopieren gezielt invalidieren (lokal)
++Subject: [PATCH] drm/sysfb: CPU-Cache-Pflege für GPU-Puffer (lokal)
+ 
+ Lokal für das Pixel 6, nicht für upstream. Kernel-Abbildung gecacht,
+-vor dem Kopieren nur die Damage-Zeilen per dma_sync_single_range_for_cpu
+-invalidieren. Userspace-mmap write-combined (Mesa panfrost liest
+-importierte Puffer ohne Cache-Sync).
++vor dem Kopieren nur die Damage-Zeilen invalidieren; Userspace-mmap
++write-combined; beim Anheften (Export) Cache-Clean, damit schmutzige
++Null-Zeilen aus dem Seiten-Nullen nicht über GPU-Daten verdrängt werden.
+ 
+ diff --git a/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c b/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
+ index d2de29c..7dcb1d2 100644
+@@ -104,7 +104,7 @@ index d2de29c..7dcb1d2 100644
+  		blit_to_crtc(&dst, &dst_pitch, shadow_plane_state->data, fb, &damage,
+  			     &shadow_plane_state->fmtcnv_state);
+ diff --git a/drivers/gpu/drm/sysfb/simpledrm.c b/drivers/gpu/drm/sysfb/simpledrm.c
+-index 21ddf45..d6abba1 100644
++index 21ddf45..aa8104c 100644
+ --- a/drivers/gpu/drm/sysfb/simpledrm.c
+ +++ b/drivers/gpu/drm/sysfb/simpledrm.c
+ @@ -2,6 +2,7 @@
+@@ -115,7 +115,15 @@ index 21ddf45..d6abba1 100644
+  #include <linux/minmax.h>
+  #include <linux/of_address.h>
+  #include <linux/of_clk.h>
+-@@ -887,8 +888,52 @@ static struct simpledrm_device *simpledrm_device_create(struct drm_driver *drv,
++@@ -29,6 +30,7 @@
++ #include <drm/drm_modeset_helper.h>
++ #include <drm/drm_modeset_helper_vtables.h>
++ #include <drm/drm_of.h>
+++#include <drm/drm_prime.h>
++ #include <drm/drm_print.h>
++ #include <drm/drm_probe_helper.h>
++ 
++@@ -887,8 +889,85 @@ static struct simpledrm_device *simpledrm_device_create(struct drm_driver *drv,
+  
+  DEFINE_DRM_GEM_FOPS(simpledrm_fops);
+  
+@@ -136,10 +144,43 @@ index 21ddf45..d6abba1 100644
+ +	return ret;
+ +}
+ +
+++/*
+++ * Lokal (Pixel 6): Beim Anheften (Export an panfrost) die CPU-Caches der
+++ * Seiten zurückschreiben. Der Kernel nullt neue Seiten über den Cache; der
+++ * Import bildet mit DMA_ATTR_SKIP_CPU_SYNC ab. Ohne Clean verdrängt die CPU
+++ * später die schmutzigen Null-Zeilen über das GPU-Ergebnis (64-Byte-Lücken).
+++ */
+++static int simpledrm_gem_pin(struct drm_gem_object *obj)
+++{
+++	struct drm_gem_shmem_object *shmem = to_drm_gem_shmem_obj(obj);
+++	struct sg_table *sgt;
+++	int ret;
+++
+++	ret = drm_gem_shmem_pin_locked(shmem);
+++	if (ret || drm_gem_is_imported(obj))
+++		return ret;
+++
+++	sgt = drm_prime_pages_to_sg(obj->dev, shmem->pages, obj->size >> PAGE_SHIFT);
+++	if (IS_ERR(sgt)) {
+++		drm_warn_once(obj->dev, "Cache-Clean: kein sg_table (%ld)\n", PTR_ERR(sgt));
+++		return 0;
+++	}
+++
+++	if (!dma_map_sgtable(obj->dev->dev, sgt, DMA_TO_DEVICE, 0))
+++		dma_unmap_sgtable(obj->dev->dev, sgt, DMA_TO_DEVICE, DMA_ATTR_SKIP_CPU_SYNC);
+++	else
+++		drm_warn_once(obj->dev, "Cache-Clean: dma_map_sgtable fehlgeschlagen\n");
+++
+++	sg_free_table(sgt);
+++	kfree(sgt);
+++
+++	return 0;
+++}
+++
+ +static const struct drm_gem_object_funcs simpledrm_gem_funcs = {
+ +	.free = drm_gem_shmem_object_free,
+ +	.print_info = drm_gem_shmem_object_print_info,
+-+	.pin = drm_gem_shmem_object_pin,
+++	.pin = simpledrm_gem_pin,
+ +	.unpin = drm_gem_shmem_object_unpin,
+ +	.get_sg_table = drm_gem_shmem_object_get_sg_table,
+ +	.vmap = drm_gem_shmem_object_vmap,
+@@ -168,7 +209,7 @@ index 21ddf45..d6abba1 100644
+  	DRM_FBDEV_SHMEM_DRIVER_OPS,
+  	.name			= DRIVER_NAME,
+  	.desc			= DRIVER_DESC,
+-@@ -933,6 +978,15 @@ static int simpledrm_probe(struct platform_device *pdev)
++@@ -933,6 +1012,15 @@ static int simpledrm_probe(struct platform_device *pdev)
+  	sysfb = &sdev->sysfb;
+  	dev = &sysfb->dev;
+  
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index b9ae118b5f..86315b8a50 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=7
++pkgrel=8
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -74,5 +74,5 @@ sha512sums="
+ 10dde8872a1d917254bd713ac3aba7fd288cb4d6ae0c2475b7eb33a055826e67dbe9939e0c38822118d6a62a1761e2b40fcf13a83afd25bde1a58ffd3c772320  linux-postmarketos-gs101-e8f42849a581ea8e915ad0f10c25951e696dc6b5.tar.gz
+ f668b4eaeca4ae4ff67755686cfb81f97b1c276a631d889c940402eefeb3d5e6bf4caa62f50e0d0a2c91c39f065f5f1415f32785cb5b16d80cd7686c22e3bc6c  config-postmarketos-gs101.aarch64
+ 638480308b5bd515a216218b6d034ad4fc834a645e8ca0c834cde6364315a0c0dd594092e71b13b799d4cfd754d9ff4ae80fce548d7d48e1a9108140f4b6298d  0001-drm-panfrost-add-Mali-G78.patch
+-25ef1fadbda4f5464334f06eab383d9a1a3699b4c346e8a41ac931afcd2d36eebef1de2b0a2592737975e8491461be77877ec92016782101a00cc80a1196eaa5  0002-drm-sysfb-cache-sync.patch
++6b5aad02af7f041d992708f2d87f1b77f0bd36302f9f2bafc3ab9140ab8905fc1454f932d521a25decf3c15ef3912712a25a4af8f6ca56b967fb46e85668a9d8  0002-drm-sysfb-cache-sync.patch
+ "
+-- 
+2.56.1
+

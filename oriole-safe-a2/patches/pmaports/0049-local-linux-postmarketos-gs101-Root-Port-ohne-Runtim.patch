@@ -1,0 +1,79 @@
+From a6072e5065912eabe92a69c5c6f959b8dbf9c754 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 14 Oct 2026 00:00:00 +0000
+Subject: [PATCH 049/262] local: linux-postmarketos-gs101: Root-Port ohne
+ Runtime-PM (C.2), pkgrel 46
+
+---
+ .../0011-pci-gs101.patch                        | 17 +++++++++++++++--
+ .../testing/linux-postmarketos-gs101/APKBUILD   |  4 ++--
+ 2 files changed, 17 insertions(+), 4 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0011-pci-gs101.patch b/device/testing/linux-postmarketos-gs101/0011-pci-gs101.patch
+index 624d43266c..e166bed14b 100644
+--- a/device/testing/linux-postmarketos-gs101/0011-pci-gs101.patch
++++ b/device/testing/linux-postmarketos-gs101/0011-pci-gs101.patch
+@@ -973,10 +973,10 @@ index 000000000..6d67e0c11
+ +MODULE_LICENSE("GPL");
+ diff --git a/drivers/pci/controller/dwc/pcie-gs101-exynos.c b/drivers/pci/controller/dwc/pcie-gs101-exynos.c
+ new file mode 100644
+-index 000000000..8e4131b17
++index 000000000..36c66735a
+ --- /dev/null
+ +++ b/drivers/pci/controller/dwc/pcie-gs101-exynos.c
+-@@ -0,0 +1,318 @@
++@@ -0,0 +1,331 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * gs101-PCIe, Kanal 1: Kompatibilitätsschicht für Googles bcmdhd (Phase C.2,
+@@ -993,6 +993,7 @@ index 000000000..8e4131b17
+ +#include <linux/exynos-pci-noti.h>
+ +#include <linux/fs.h>
+ +#include <linux/pci.h>
+++#include <linux/pm_runtime.h>
+ +#include <linux/seq_file.h>
+ +#include <linux/slab.h>
+ +#include <linux/string.h>
+@@ -1276,7 +1277,19 @@ index 000000000..8e4131b17
+ +
+ +void gs101_pcie_compat_attach(struct gs101_pcie *p)
+ +{
+++	struct pci_dev *rp;
+++
+ +	p->pci.pp.bridge->bus->ops = &gs101_pcie_root_ops;
+++	/*
+++	 * Strom schaltet allein diese Schicht. Runtime-PM des Root-Ports
+++	 * (D0/D3hot/D3cold) liefe sonst gegen den abgeschalteten Controller
+++	 * („device inaccessible“) und verfälschte dessen Zustand im PCI-Kern.
+++	 */
+++	rp = gs101_pcie_rp(p);
+++	if (rp) {
+++		pm_runtime_forbid(&rp->dev);
+++		pci_dev_put(rp);
+++	}
+ +	debugfs_create_file("wlan", 0600, p->debugfs, p, &gs101_pcie_wlan_fops);
+ +	guard(mutex)(&gs101_pcie_pm_lock);
+ +	gs101_pcie_inst = p;
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index f345a12305..e578d266cc 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=45
++pkgrel=46
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -92,5 +92,5 @@ dcc258e73f583d58eb1c3b7ddd7d7884059430129d2ad29cff29c0d0aa51a6083f02948e8cfdbafa
+ 6da606e3a0e7fe7931a226192ffe8cb47a2c24ab39066bf658c6702ffcd55a85474333c0502afc27c34d5475499e402d94d490f380aa9c6a8f1de5d8a93afccd  0008-dts-gs101-display.patch
+ 786b4c1a9bc891d2e28b83a9f65d79385d155f41cb5c74965b49ef3ba3f03dc6a2ae8cdfd3450f0d992886663b6d6e550e41c66963bcbf60497be0a6b16cade2  0009-pmdomain-gs101.patch
+ d280ed6dd2981af20ebedd05a9de6f50e8803e69b96a129315b600786ee6e1c32149ad60b974830fc2d7095dcc1352b70867c5e72068a3202b0b140cbaf66b39  0010-clk-gs101-cmu-dpu-pm.patch
+-86abae96f6f6708d9a01aab5faa89415fab83744cb1b776cd1209d5b03d55e641c02750e86ead59de3654f73911fc865936419566a9fe5b116ca1bc23ceab492  0011-pci-gs101.patch
++f76b61755699a8285db8c8fdca4d5b9a72e2cba1ebbd72cdbd3e370456fc38e5f4c73cb1dc212d440b06f0f7250d685338091e293f44ac78445f2583a89f7aaf  0011-pci-gs101.patch
+ "
+-- 
+2.56.1
+

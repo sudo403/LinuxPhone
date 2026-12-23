@@ -1,0 +1,1671 @@
+From 79af036cf1d22e24ba4e75143d3094dc58e95908 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 00:00:00 +0000
+Subject: [PATCH 127/262] local: linux-postmarketos-gs101 r145, IMX386
+ Ultraweit + CSIS mit mehreren Sensoren (K.6a)
+
+---
+ .../0069-imx386-rueckkameras-dt.patch         | 1225 +++++++++++++++++
+ .../0070-gs101-csis-mehrere-sensoren.patch    |  364 +++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |    8 +-
+ .../config-postmarketos-gs101.aarch64         |    1 +
+ 4 files changed, 1596 insertions(+), 2 deletions(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0069-imx386-rueckkameras-dt.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0070-gs101-csis-mehrere-sensoren.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0069-imx386-rueckkameras-dt.patch b/device/testing/linux-postmarketos-gs101/0069-imx386-rueckkameras-dt.patch
+new file mode 100644
+index 0000000000..cf8408021c
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0069-imx386-rueckkameras-dt.patch
+@@ -0,0 +1,1225 @@
++From d4af12f787b4f3b703228c64c377654e0754a8d0 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 11:14:15 +0100
++Subject: [PATCH 69/70] =?UTF-8?q?media:=20i2c:=20imx386=20(Pixel=206=20Ult?=
++ =?UTF-8?q?raweit),=20DT=20f=C3=BCr=20die=20R=C3=BCckkameras=20(Kamera=20K?=
++ =?UTF-8?q?.6a)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Neuer Treiber für den Sony IMX386 nach dem Vorbild von imx355: Init- und
++Modustabellen aus Googles Kamera-HAL (REA K.6), 4 Lanes D-PHY mit
++774,144 MHz, Modi 4032x3016@30, 2016x1508@60 und 2016x1136@60 (2x2),
++Einschaltfolge wie Androids LWIS (ldo1, ldo4, MCLK, Reset).
++
++DT: USI1/USI3 als I2C, hsi2c_1 (GN1 @0x3d) und hsi2c_3 (IMX386 @0x1a),
++SLG51000 ldo2/3/4/6 (ldo3 2,8 V und ldo6 1,2 V wie Androids reg-init).
++---
++ .../exynos/google/gs101-oriole-camera.dtsi    |   96 ++
++ drivers/media/i2c/Kconfig                     |   11 +
++ drivers/media/i2c/Makefile                    |    1 +
++ drivers/media/i2c/imx386.c                    | 1046 +++++++++++++++++
++ 4 files changed, 1154 insertions(+)
++ create mode 100644 drivers/media/i2c/imx386.c
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index 923528d18..859979ea8 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -81,6 +81,36 @@ slg51000_ldo_dummy: ldo_dummy {
++ 				regulator-min-microvolt = <1800000>;
++ 				regulator-max-microvolt = <1800000>;
++ 			};
+++
+++			/*
+++			 * Kamera K.6 (Rückkameras): Android schaltet für den GN1
+++			 * ldo1/2/3, für den IMX386 ldo1/4. Spannungen wie auf dem
+++			 * Gerät (OTP), ldo3 und ldo6 wie Androids reg-init
+++			 * (0x2300 = 0xa0 -> 2,8 V, 0x2900 = 0xa0 -> 1,2 V).
+++			 */
+++			slg51000_ldo2: ldo2 {
+++				regulator-name = "cam_ldo2";
+++				regulator-min-microvolt = <3050000>;
+++				regulator-max-microvolt = <3050000>;
+++			};
+++
+++			slg51000_ldo3: ldo3 {
+++				regulator-name = "cam_ldo3";
+++				regulator-min-microvolt = <2800000>;
+++				regulator-max-microvolt = <2800000>;
+++			};
+++
+++			slg51000_ldo4: ldo4 {
+++				regulator-name = "cam_ldo4";
+++				regulator-min-microvolt = <2900000>;
+++				regulator-max-microvolt = <2900000>;
+++			};
+++
+++			slg51000_ldo6: ldo6 {
+++				regulator-name = "cam_ldo6";
+++				regulator-min-microvolt = <1200000>;
+++				regulator-max-microvolt = <1200000>;
+++			};
++ 		};
++ 	};
++ };
++@@ -185,3 +215,69 @@ csis_in: endpoint {
++ &imx355_ep {
++ 	remote-endpoint = <&csis_in>;
++ };
+++
+++/*
+++ * Kamera K.6 (lokal): Rückkameras. Hauptkamera Samsung GN1 an hsi2c_1 @0x3d
+++ * (MCLK CIS_CLK3 über Pad gpp9-0 = mclk4, Reset gpp2-2), Ultraweit Sony
+++ * IMX386 an hsi2c_3 @0x1a (MCLK CIS_CLK0 über mclk1, Reset gpp6-3). Werte
+++ * aus Androids gs101-oriole-camera.dtsi (LWIS), Einschaltfolge dort:
+++ * GN1 ldo1 -> ldo2 -> ldo3 -> Reset frei -> MCLK, je 1 ms (MCLK 9 ms);
+++ * IMX386 ldo1 (3 ms) -> ldo4 -> MCLK -> Reset frei (10 ms).
+++ * Reset: physisch HIGH = Betrieb (wie IMX355) -> GPIO_ACTIVE_LOW.
+++ */
+++&usi1 {
+++	samsung,mode = <USI_MODE_I2C>;
+++	status = "okay";
+++};
+++
+++&usi3 {
+++	samsung,mode = <USI_MODE_I2C>;
+++	status = "okay";
+++};
+++
+++&hsi2c_1 {
+++	clock-frequency = <1000000>;
+++	status = "okay";
+++	pinctrl-names = "default";
+++	pinctrl-0 = <&hsi2c1_bus &sensor_mclk4_fn>;
+++
+++	gn1: sensor@3d {
+++		compatible = "samsung,s5kgn1";
+++		reg = <0x3d>;
+++		clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK3>;
+++		assigned-clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK3>;
+++		assigned-clock-rates = <24000000>;
+++		reset-gpios = <&gpp2 2 GPIO_ACTIVE_LOW>;
+++		vdd1-supply = <&slg51000_ldo1>;
+++		vdd2-supply = <&slg51000_ldo2>;
+++		vdd3-supply = <&slg51000_ldo3>;
+++		orientation = <1>;	/* Rückkamera */
+++	};
+++};
+++
+++&hsi2c_3 {
+++	clock-frequency = <950000>;
+++	status = "okay";
+++	pinctrl-names = "default";
+++	pinctrl-0 = <&hsi2c3_bus &sensor_mclk1_fn>;
+++
+++	imx386: sensor@1a {
+++		compatible = "sony,imx386";
+++		reg = <0x1a>;
+++		clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK0>;
+++		assigned-clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK0>;
+++		assigned-clock-rates = <24000000>;
+++		reset-gpios = <&gpp6 3 GPIO_ACTIVE_LOW>;
+++		vdd1-supply = <&slg51000_ldo1>;
+++		vdd4-supply = <&slg51000_ldo4>;
+++		orientation = <1>;	/* Rückkamera */
+++
+++		port {
+++			/* 4 Lanes D-PHY, 1548 Mbit/s je Lane (HAL), CSIS-Link 1 */
+++			imx386_ep: endpoint {
+++				data-lanes = <1 2 3 4>;
+++				link-frequencies = /bits/ 64 <774144000>;
+++			};
+++		};
+++	};
+++};
++diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
++index 5c52007f9..523ea0d09 100644
++--- a/drivers/media/i2c/Kconfig
+++++ b/drivers/media/i2c/Kconfig
++@@ -267,6 +267,17 @@ config VIDEO_IMX355
++ 	  To compile this driver as a module, choose M here: the
++ 	  module will be called imx355.
++ 
+++config VIDEO_IMX386
+++	tristate "Sony IMX386 sensor support (Pixel 6, local)"
+++	depends on OF
+++	select V4L2_CCI_I2C
+++	help
+++	  This is a Video4Linux2 sensor driver for the Sony IMX386
+++	  (Pixel 6 ultra wide camera).
+++
+++	  To compile this driver as a module, choose M here: the
+++	  module will be called imx386.
+++
++ config VIDEO_IMX412
++ 	tristate "Sony IMX412 sensor support"
++ 	depends on OF
++diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
++index d04bd5724..ccfed5498 100644
++--- a/drivers/media/i2c/Makefile
+++++ b/drivers/media/i2c/Makefile
++@@ -59,6 +59,7 @@ obj-$(CONFIG_VIDEO_IMX319) += imx319.o
++ obj-$(CONFIG_VIDEO_IMX334) += imx334.o
++ obj-$(CONFIG_VIDEO_IMX335) += imx335.o
++ obj-$(CONFIG_VIDEO_IMX355) += imx355.o
+++obj-$(CONFIG_VIDEO_IMX386) += imx386.o
++ obj-$(CONFIG_VIDEO_IMX412) += imx412.o
++ obj-$(CONFIG_VIDEO_IMX415) += imx415.o
++ obj-$(CONFIG_VIDEO_IMX678) += imx678.o
++diff --git a/drivers/media/i2c/imx386.c b/drivers/media/i2c/imx386.c
++new file mode 100644
++index 000000000..b9d12c51c
++--- /dev/null
+++++ b/drivers/media/i2c/imx386.c
++@@ -0,0 +1,1046 @@
+++// SPDX-License-Identifier: GPL-2.0
+++/*
+++ * Sony IMX386 (Pixel 6 Ultraweitwinkel, lokal, postmarketOS, Kamera K.6a).
+++ *
+++ * Aufbau nach dem imx355-Treiber. Register- und Moduswerte aus Googles
+++ * Kamera-HAL (REA, docs/kamera/k6/2026-10-25-k6-rea-sensoren.md): Init ohne
+++ * Phasen-AF, Modi der Standardvariante mit 774,144 MHz Linkfrequenz
+++ * (4 Lanes D-PHY), MCLK 24,576 MHz, RAW10.
+++ */
+++
+++#include <linux/clk.h>
+++#include <linux/delay.h>
+++#include <linux/gpio/consumer.h>
+++#include <linux/i2c.h>
+++#include <linux/module.h>
+++#include <linux/of.h>
+++#include <linux/pinctrl/consumer.h>
+++#include <linux/pm_runtime.h>
+++#include <linux/regmap.h>
+++#include <linux/regulator/consumer.h>
+++
+++#include <media/v4l2-cci.h>
+++#include <media/v4l2-ctrls.h>
+++#include <media/v4l2-device.h>
+++#include <media/v4l2-event.h>
+++#include <media/v4l2-fwnode.h>
+++
+++#define IMX386_REG_MODE_SELECT		CCI_REG8(0x0100)
+++#define IMX386_MODE_STANDBY		0x00
+++#define IMX386_MODE_STREAMING		0x01
+++
+++#define IMX386_REG_CHIP_ID		CCI_REG16(0x0016)
+++#define IMX386_CHIP_ID			0x0386
+++
+++/* Temperatursensor; die HAL schaltet ihn vor dem Streamstart ein */
+++#define IMX386_REG_TEMP_CTRL		CCI_REG8(0x0138)
+++
+++#define IMX386_REG_FLL			CCI_REG16(0x0340)
+++#define IMX386_FLL_MAX			0xffff
+++
+++#define IMX386_REG_EXPOSURE		CCI_REG16(0x0202)
+++#define IMX386_EXPOSURE_MIN		1
+++#define IMX386_EXPOSURE_OFFSET		20
+++#define IMX386_EXPOSURE_DEFAULT		0x0400
+++
+++/* Analogverstärkung = 512 / (512 - Code), 1..16x */
+++#define IMX386_REG_ANALOG_GAIN		CCI_REG16(0x0204)
+++#define IMX386_ANA_GAIN_MIN		0
+++#define IMX386_ANA_GAIN_MAX		480
+++#define IMX386_ANA_GAIN_DEFAULT		0
+++
+++/* Digitalverstärkung = Code / 256 je Farbe (Gr, R, B, Gb) */
+++#define IMX386_REG_DIG_GAIN_GR		CCI_REG16(0x020e)
+++#define IMX386_REG_DIG_GAIN_R		CCI_REG16(0x0210)
+++#define IMX386_REG_DIG_GAIN_B		CCI_REG16(0x0212)
+++#define IMX386_REG_DIG_GAIN_GB		CCI_REG16(0x0214)
+++#define IMX386_DGTL_GAIN_MIN		256
+++#define IMX386_DGTL_GAIN_MAX		3404	/* 13,3x laut HAL */
+++#define IMX386_DGTL_GAIN_DEFAULT	256
+++
+++#define IMX386_REG_TEST_PATTERN		CCI_REG8(0x0601)
+++
+++#define IMX386_PIXEL_ARRAY_WIDTH	4032
+++#define IMX386_PIXEL_ARRAY_HEIGHT	3016
+++
+++#define IMX386_LINK_FREQ		774144000ULL
+++#define IMX386_LANES			4
+++/* Erzeugt mit tools/lyric-tuning/k6_imx386_c.py aus Googles HAL (REA K.6) */
+++
+++static const struct cci_reg_sequence imx386_init_regs[] = {
+++	{ CCI_REG8(0x0136), 0x18 },
+++	{ CCI_REG8(0x0137), 0x93 },
+++	{ CCI_REG8(0x3a7d), 0x00 },
+++	{ CCI_REG8(0x3a7e), 0x03 },
+++	{ CCI_REG8(0x3a7f), 0x05 },
+++	{ CCI_REG8(0x3100), 0x00 },
+++	{ CCI_REG8(0x3101), 0x40 },
+++	{ CCI_REG8(0x3102), 0x00 },
+++	{ CCI_REG8(0x3103), 0x10 },
+++	{ CCI_REG8(0x3104), 0x01 },
+++	{ CCI_REG8(0x3105), 0xe8 },
+++	{ CCI_REG8(0x3106), 0x01 },
+++	{ CCI_REG8(0x3107), 0xf0 },
+++	{ CCI_REG8(0x3150), 0x04 },
+++	{ CCI_REG8(0x3151), 0x03 },
+++	{ CCI_REG8(0x3152), 0x02 },
+++	{ CCI_REG8(0x3153), 0x01 },
+++	{ CCI_REG8(0x5a86), 0x00 },
+++	{ CCI_REG8(0x5a87), 0x82 },
+++	{ CCI_REG8(0x5d1a), 0x00 },
+++	{ CCI_REG8(0x5d95), 0x02 },
+++	{ CCI_REG8(0x5e1b), 0x00 },
+++	{ CCI_REG8(0x5f5a), 0x00 },
+++	{ CCI_REG8(0x5f5b), 0x04 },
+++	{ CCI_REG8(0x682c), 0x31 },
+++	{ CCI_REG8(0x6831), 0x31 },
+++	{ CCI_REG8(0x6835), 0x0e },
+++	{ CCI_REG8(0x6836), 0x31 },
+++	{ CCI_REG8(0x6838), 0x30 },
+++	{ CCI_REG8(0x683a), 0x06 },
+++	{ CCI_REG8(0x683b), 0x33 },
+++	{ CCI_REG8(0x683d), 0x30 },
+++	{ CCI_REG8(0x6842), 0x31 },
+++	{ CCI_REG8(0x6844), 0x31 },
+++	{ CCI_REG8(0x6847), 0x31 },
+++	{ CCI_REG8(0x6849), 0x31 },
+++	{ CCI_REG8(0x684d), 0x0e },
+++	{ CCI_REG8(0x684e), 0x32 },
+++	{ CCI_REG8(0x6850), 0x31 },
+++	{ CCI_REG8(0x6852), 0x06 },
+++	{ CCI_REG8(0x6853), 0x33 },
+++	{ CCI_REG8(0x6855), 0x31 },
+++	{ CCI_REG8(0x685a), 0x32 },
+++	{ CCI_REG8(0x685c), 0x33 },
+++	{ CCI_REG8(0x685f), 0x31 },
+++	{ CCI_REG8(0x6861), 0x33 },
+++	{ CCI_REG8(0x6865), 0x0d },
+++	{ CCI_REG8(0x6866), 0x33 },
+++	{ CCI_REG8(0x6868), 0x31 },
+++	{ CCI_REG8(0x686b), 0x34 },
+++	{ CCI_REG8(0x686d), 0x31 },
+++	{ CCI_REG8(0x6872), 0x32 },
+++	{ CCI_REG8(0x6877), 0x33 },
+++	{ CCI_REG8(0x7ff0), 0x01 },
+++	{ CCI_REG8(0x7ff4), 0x08 },
+++	{ CCI_REG8(0x7ff5), 0x3c },
+++	{ CCI_REG8(0x7ffa), 0x01 },
+++	{ CCI_REG8(0x7ffd), 0x00 },
+++	{ CCI_REG8(0x831e), 0x00 },
+++	{ CCI_REG8(0x831f), 0x00 },
+++	{ CCI_REG8(0x9301), 0xbd },
+++	{ CCI_REG8(0x9b94), 0x03 },
+++	{ CCI_REG8(0x9b95), 0x00 },
+++	{ CCI_REG8(0x9b96), 0x08 },
+++	{ CCI_REG8(0x9b97), 0x00 },
+++	{ CCI_REG8(0x9b98), 0x0a },
+++	{ CCI_REG8(0x9b99), 0x00 },
+++	{ CCI_REG8(0x9ba7), 0x18 },
+++	{ CCI_REG8(0x9ba8), 0x18 },
+++	{ CCI_REG8(0x9d04), 0x08 },
+++	{ CCI_REG8(0x9d50), 0x8c },
+++	{ CCI_REG8(0x9d51), 0x64 },
+++	{ CCI_REG8(0x9d52), 0x50 },
+++	{ CCI_REG8(0x9e31), 0x04 },
+++	{ CCI_REG8(0x9e32), 0x04 },
+++	{ CCI_REG8(0x9e33), 0x04 },
+++	{ CCI_REG8(0x9e34), 0x04 },
+++	{ CCI_REG8(0xa200), 0x00 },
+++	{ CCI_REG8(0xa201), 0x0a },
+++	{ CCI_REG8(0xa202), 0x00 },
+++	{ CCI_REG8(0xa203), 0x0a },
+++	{ CCI_REG8(0xa204), 0x00 },
+++	{ CCI_REG8(0xa205), 0x0a },
+++	{ CCI_REG8(0xa206), 0x01 },
+++	{ CCI_REG8(0xa207), 0xc0 },
+++	{ CCI_REG8(0xa208), 0x00 },
+++	{ CCI_REG8(0xa209), 0xc0 },
+++	{ CCI_REG8(0xa20c), 0x00 },
+++	{ CCI_REG8(0xa20d), 0x0a },
+++	{ CCI_REG8(0xa20e), 0x00 },
+++	{ CCI_REG8(0xa20f), 0x0a },
+++	{ CCI_REG8(0xa210), 0x00 },
+++	{ CCI_REG8(0xa211), 0x0a },
+++	{ CCI_REG8(0xa212), 0x01 },
+++	{ CCI_REG8(0xa213), 0xc0 },
+++	{ CCI_REG8(0xa214), 0x00 },
+++	{ CCI_REG8(0xa215), 0xc0 },
+++	{ CCI_REG8(0xa300), 0x00 },
+++	{ CCI_REG8(0xa301), 0x0a },
+++	{ CCI_REG8(0xa302), 0x00 },
+++	{ CCI_REG8(0xa303), 0x0a },
+++	{ CCI_REG8(0xa304), 0x00 },
+++	{ CCI_REG8(0xa305), 0x0a },
+++	{ CCI_REG8(0xa306), 0x01 },
+++	{ CCI_REG8(0xa307), 0xc0 },
+++	{ CCI_REG8(0xa308), 0x00 },
+++	{ CCI_REG8(0xa309), 0xc0 },
+++	{ CCI_REG8(0xa30c), 0x00 },
+++	{ CCI_REG8(0xa30d), 0x0a },
+++	{ CCI_REG8(0xa30e), 0x00 },
+++	{ CCI_REG8(0xa30f), 0x0a },
+++	{ CCI_REG8(0xa310), 0x00 },
+++	{ CCI_REG8(0xa311), 0x0a },
+++	{ CCI_REG8(0xa312), 0x01 },
+++	{ CCI_REG8(0xa313), 0xc0 },
+++	{ CCI_REG8(0xa314), 0x00 },
+++	{ CCI_REG8(0xa315), 0xc0 },
+++	{ CCI_REG8(0xbc19), 0x01 },
+++	{ CCI_REG8(0xbc1c), 0x0a },
+++	{ CCI_REG8(0x4041), 0x00 },
+++	{ CCI_REG8(0x300b), 0x01 },
+++	{ CCI_REG8(0x5adc), 0x00 },
+++	{ CCI_REG8(0x5add), 0x2c },
+++	{ CCI_REG8(0x5ade), 0x00 },
+++	{ CCI_REG8(0x5adf), 0x06 },
+++	{ CCI_REG8(0x4669), 0xff },
+++	{ CCI_REG8(0x466a), 0xfe },
+++	{ CCI_REG8(0x465e), 0x00 },
+++	{ CCI_REG8(0x4670), 0x00 },
+++	{ CCI_REG8(0x46d0), 0x09 },
+++	{ CCI_REG8(0x5c0c), 0x01 },
+++	{ CCI_REG8(0x5c0d), 0x00 },
+++	{ CCI_REG8(0x5ade), 0x00 },
+++	{ CCI_REG8(0x5adf), 0x06 },
+++	{ CCI_REG8(0x4669), 0xff },
+++	{ CCI_REG8(0x5c0c), 0x01 },
+++	{ CCI_REG8(0x5a5f), 0x00 },
+++	{ CCI_REG8(0x30a0), 0x01 },
+++	{ CCI_REG8(0x30a1), 0x00 },
+++};
+++
+++/* 4032x3016: FLL 3098, LLP 4296, VT 399360000, OP 619320000, 30.007 fps */
+++static const struct cci_reg_sequence imx386_mode_4032x3016_regs[] = {
+++	{ CCI_REG8(0x0112), 0x0a },
+++	{ CCI_REG8(0x0113), 0x0a },
+++	{ CCI_REG8(0x0301), 0x06 },
+++	{ CCI_REG8(0x0303), 0x02 },
+++	{ CCI_REG8(0x0305), 0x04 },
+++	{ CCI_REG8(0x0306), 0x00 },
+++	{ CCI_REG8(0x0307), 0xc3 },
+++	{ CCI_REG8(0x0309), 0x0a },
+++	{ CCI_REG8(0x030b), 0x01 },
+++	{ CCI_REG8(0x030d), 0x0c },
+++	{ CCI_REG8(0x030e), 0x02 },
+++	{ CCI_REG8(0x030f), 0xf4 },
+++	{ CCI_REG8(0x0310), 0x01 },
+++	{ CCI_REG8(0x0342), 0x10 },
+++	{ CCI_REG8(0x0343), 0xc8 },
+++	{ CCI_REG8(0x0340), 0x0c },
+++	{ CCI_REG8(0x0341), 0x1a },
+++	{ CCI_REG8(0x0344), 0x00 },
+++	{ CCI_REG8(0x0345), 0x00 },
+++	{ CCI_REG8(0x0346), 0x00 },
+++	{ CCI_REG8(0x0347), 0x00 },
+++	{ CCI_REG8(0x0348), 0x0f },
+++	{ CCI_REG8(0x0349), 0xbf },
+++	{ CCI_REG8(0x034a), 0x0b },
+++	{ CCI_REG8(0x034b), 0xc7 },
+++	{ CCI_REG8(0x0385), 0x01 },
+++	{ CCI_REG8(0x0387), 0x01 },
+++	{ CCI_REG8(0x0900), 0x00 },
+++	{ CCI_REG8(0x0901), 0x11 },
+++	{ CCI_REG8(0x300d), 0x00 },
+++	{ CCI_REG8(0x302e), 0x00 },
+++	{ CCI_REG8(0x0401), 0x00 },
+++	{ CCI_REG8(0x0404), 0x00 },
+++	{ CCI_REG8(0x0405), 0x10 },
+++	{ CCI_REG8(0x040c), 0x0f },
+++	{ CCI_REG8(0x040d), 0xc0 },
+++	{ CCI_REG8(0x040e), 0x0b },
+++	{ CCI_REG8(0x040f), 0xc8 },
+++	{ CCI_REG8(0x034c), 0x0f },
+++	{ CCI_REG8(0x034d), 0xc0 },
+++	{ CCI_REG8(0x034e), 0x0b },
+++	{ CCI_REG8(0x034f), 0xc8 },
+++	{ CCI_REG8(0x0114), 0x03 },
+++	{ CCI_REG8(0x0408), 0x00 },
+++	{ CCI_REG8(0x0409), 0x00 },
+++	{ CCI_REG8(0x040a), 0x00 },
+++	{ CCI_REG8(0x040b), 0x00 },
+++	{ CCI_REG8(0x0902), 0x00 },
+++	{ CCI_REG8(0x3030), 0x00 },
+++	{ CCI_REG8(0x3031), 0x01 },
+++	{ CCI_REG8(0x3032), 0x00 },
+++	{ CCI_REG8(0x3047), 0x01 },
+++	{ CCI_REG8(0x3049), 0x01 },
+++	{ CCI_REG8(0x30e6), 0x02 },
+++	{ CCI_REG8(0x30e7), 0x59 },
+++	{ CCI_REG8(0x4e25), 0x80 },
+++	{ CCI_REG8(0x663a), 0x02 },
+++	{ CCI_REG8(0x9311), 0x00 },
+++	{ CCI_REG8(0xa0cd), 0x19 },
+++	{ CCI_REG8(0xa0ce), 0x19 },
+++	{ CCI_REG8(0xa0cf), 0x19 },
+++};
+++
+++/* 2016x1508: FLL 1799, LLP 4296, VT 463870000, OP 619320000, 60.021 fps */
+++static const struct cci_reg_sequence imx386_mode_2016x1508_regs[] = {
+++	{ CCI_REG8(0x0112), 0x0a },
+++	{ CCI_REG8(0x0113), 0x0a },
+++	{ CCI_REG8(0x0301), 0x04 },
+++	{ CCI_REG8(0x0303), 0x02 },
+++	{ CCI_REG8(0x0305), 0x04 },
+++	{ CCI_REG8(0x0306), 0x00 },
+++	{ CCI_REG8(0x0307), 0x97 },
+++	{ CCI_REG8(0x0309), 0x0a },
+++	{ CCI_REG8(0x030b), 0x01 },
+++	{ CCI_REG8(0x030d), 0x0c },
+++	{ CCI_REG8(0x030e), 0x02 },
+++	{ CCI_REG8(0x030f), 0xf4 },
+++	{ CCI_REG8(0x0310), 0x01 },
+++	{ CCI_REG8(0x0342), 0x10 },
+++	{ CCI_REG8(0x0343), 0xc8 },
+++	{ CCI_REG8(0x0340), 0x07 },
+++	{ CCI_REG8(0x0341), 0x07 },
+++	{ CCI_REG8(0x0344), 0x00 },
+++	{ CCI_REG8(0x0345), 0x00 },
+++	{ CCI_REG8(0x0346), 0x00 },
+++	{ CCI_REG8(0x0347), 0x00 },
+++	{ CCI_REG8(0x0348), 0x0f },
+++	{ CCI_REG8(0x0349), 0xbf },
+++	{ CCI_REG8(0x034a), 0x0b },
+++	{ CCI_REG8(0x034b), 0xc7 },
+++	{ CCI_REG8(0x0385), 0x01 },
+++	{ CCI_REG8(0x0387), 0x01 },
+++	{ CCI_REG8(0x0900), 0x01 },
+++	{ CCI_REG8(0x0901), 0x22 },
+++	{ CCI_REG8(0x300d), 0x00 },
+++	{ CCI_REG8(0x302e), 0x01 },
+++	{ CCI_REG8(0x0401), 0x00 },
+++	{ CCI_REG8(0x0404), 0x00 },
+++	{ CCI_REG8(0x0405), 0x10 },
+++	{ CCI_REG8(0x040c), 0x07 },
+++	{ CCI_REG8(0x040d), 0xe0 },
+++	{ CCI_REG8(0x040e), 0x05 },
+++	{ CCI_REG8(0x040f), 0xe4 },
+++	{ CCI_REG8(0x034c), 0x07 },
+++	{ CCI_REG8(0x034d), 0xe0 },
+++	{ CCI_REG8(0x034e), 0x05 },
+++	{ CCI_REG8(0x034f), 0xe4 },
+++	{ CCI_REG8(0x0114), 0x03 },
+++	{ CCI_REG8(0x0408), 0x00 },
+++	{ CCI_REG8(0x0409), 0x00 },
+++	{ CCI_REG8(0x040a), 0x00 },
+++	{ CCI_REG8(0x040b), 0x00 },
+++	{ CCI_REG8(0x0902), 0x00 },
+++	{ CCI_REG8(0x3030), 0x00 },
+++	{ CCI_REG8(0x3031), 0x01 },
+++	{ CCI_REG8(0x3032), 0x00 },
+++	{ CCI_REG8(0x3047), 0x01 },
+++	{ CCI_REG8(0x3049), 0x01 },
+++	{ CCI_REG8(0x30e6), 0x00 },
+++	{ CCI_REG8(0x30e7), 0x00 },
+++	{ CCI_REG8(0x4e25), 0x80 },
+++	{ CCI_REG8(0x663a), 0x01 },
+++	{ CCI_REG8(0x9311), 0x3f },
+++	{ CCI_REG8(0xa0cd), 0x0a },
+++	{ CCI_REG8(0xa0ce), 0x0a },
+++	{ CCI_REG8(0xa0cf), 0x0a },
+++};
+++
+++/* 2016x1136: FLL 1273, LLP 4296, VT 328700000, OP 619320000, 60.105 fps */
+++static const struct cci_reg_sequence imx386_mode_2016x1136_regs[] = {
+++	{ CCI_REG8(0x0112), 0x0a },
+++	{ CCI_REG8(0x0113), 0x0a },
+++	{ CCI_REG8(0x0301), 0x04 },
+++	{ CCI_REG8(0x0303), 0x02 },
+++	{ CCI_REG8(0x0305), 0x04 },
+++	{ CCI_REG8(0x0306), 0x00 },
+++	{ CCI_REG8(0x0307), 0x6b },
+++	{ CCI_REG8(0x0309), 0x0a },
+++	{ CCI_REG8(0x030b), 0x01 },
+++	{ CCI_REG8(0x030d), 0x0c },
+++	{ CCI_REG8(0x030e), 0x02 },
+++	{ CCI_REG8(0x030f), 0xf4 },
+++	{ CCI_REG8(0x0310), 0x01 },
+++	{ CCI_REG8(0x0342), 0x10 },
+++	{ CCI_REG8(0x0343), 0xc8 },
+++	{ CCI_REG8(0x0340), 0x04 },
+++	{ CCI_REG8(0x0341), 0xf9 },
+++	{ CCI_REG8(0x0344), 0x00 },
+++	{ CCI_REG8(0x0345), 0x00 },
+++	{ CCI_REG8(0x0346), 0x01 },
+++	{ CCI_REG8(0x0347), 0x74 },
+++	{ CCI_REG8(0x0348), 0x0f },
+++	{ CCI_REG8(0x0349), 0xbf },
+++	{ CCI_REG8(0x034a), 0x0a },
+++	{ CCI_REG8(0x034b), 0x53 },
+++	{ CCI_REG8(0x0385), 0x01 },
+++	{ CCI_REG8(0x0387), 0x01 },
+++	{ CCI_REG8(0x0900), 0x01 },
+++	{ CCI_REG8(0x0901), 0x22 },
+++	{ CCI_REG8(0x300d), 0x00 },
+++	{ CCI_REG8(0x302e), 0x01 },
+++	{ CCI_REG8(0x0401), 0x00 },
+++	{ CCI_REG8(0x0404), 0x00 },
+++	{ CCI_REG8(0x0405), 0x10 },
+++	{ CCI_REG8(0x040c), 0x07 },
+++	{ CCI_REG8(0x040d), 0xe0 },
+++	{ CCI_REG8(0x040e), 0x04 },
+++	{ CCI_REG8(0x040f), 0x70 },
+++	{ CCI_REG8(0x034c), 0x07 },
+++	{ CCI_REG8(0x034d), 0xe0 },
+++	{ CCI_REG8(0x034e), 0x04 },
+++	{ CCI_REG8(0x034f), 0x70 },
+++	{ CCI_REG8(0x0114), 0x03 },
+++	{ CCI_REG8(0x0408), 0x00 },
+++	{ CCI_REG8(0x0409), 0x00 },
+++	{ CCI_REG8(0x040a), 0x00 },
+++	{ CCI_REG8(0x040b), 0x00 },
+++	{ CCI_REG8(0x0902), 0x00 },
+++	{ CCI_REG8(0x3030), 0x00 },
+++	{ CCI_REG8(0x3031), 0x01 },
+++	{ CCI_REG8(0x3032), 0x00 },
+++	{ CCI_REG8(0x3047), 0x01 },
+++	{ CCI_REG8(0x3049), 0x01 },
+++	{ CCI_REG8(0x30e6), 0x00 },
+++	{ CCI_REG8(0x30e7), 0x00 },
+++	{ CCI_REG8(0x4e25), 0x80 },
+++	{ CCI_REG8(0x663a), 0x01 },
+++	{ CCI_REG8(0x9311), 0x3f },
+++	{ CCI_REG8(0xa0cd), 0x0a },
+++	{ CCI_REG8(0xa0ce), 0x0a },
+++	{ CCI_REG8(0xa0cf), 0x0a },
+++};
+++
+++struct imx386_mode {
+++	u32 width;
+++	u32 height;
+++	struct v4l2_rect crop;
+++	u32 fll_def;
+++	u32 llp;
+++	u64 pixel_rate;
+++	const struct cci_reg_sequence *regs;
+++	unsigned int num_regs;
+++};
+++
+++#define IMX386_MODE(w, h, t, ch, f, p)					\
+++	{								\
+++		.width = w, .height = h,				\
+++		.crop = { .left = 0, .top = t,				\
+++			  .width = IMX386_PIXEL_ARRAY_WIDTH, .height = ch }, \
+++		.fll_def = f, .llp = 4296, .pixel_rate = p,		\
+++		.regs = imx386_mode_##w##x##h##_regs,			\
+++		.num_regs = ARRAY_SIZE(imx386_mode_##w##x##h##_regs),	\
+++	}
+++
+++static const struct imx386_mode supported_modes[] = {
+++	IMX386_MODE(4032, 3016, 0, 3016, 3098, 399360000),
+++	IMX386_MODE(2016, 1508, 0, 3016, 1799, 463870000),
+++	IMX386_MODE(2016, 1136, 372, 2272, 1273, 328700000),
+++};
+++
+++static const s64 imx386_link_freq_menu[] = { IMX386_LINK_FREQ };
+++
+++static const char * const imx386_test_pattern_menu[] = {
+++	"Disabled",
+++	"Solid Colour",
+++	"Eight Vertical Colour Bars",
+++	"Colour Bars With Fade to Grey",
+++	"Pseudorandom Sequence (PN9)",
+++};
+++
+++static const struct regulator_bulk_data imx386_supplies[] = {
+++	{ .supply = "vdd1" },
+++	{ .supply = "vdd4" },
+++};
+++
+++struct imx386 {
+++	struct device *dev;
+++	struct clk *clk;
+++	struct regmap *regmap;
+++	struct gpio_desc *reset_gpio;
+++	struct regulator_bulk_data *supplies;
+++
+++	struct v4l2_subdev sd;
+++	struct media_pad pad;
+++
+++	struct v4l2_ctrl_handler ctrl_handler;
+++	struct v4l2_ctrl *pixel_rate;
+++	struct v4l2_ctrl *vblank;
+++	struct v4l2_ctrl *hblank;
+++	struct v4l2_ctrl *exposure;
+++};
+++
+++static inline struct imx386 *to_imx386(struct v4l2_subdev *sd)
+++{
+++	return container_of(sd, struct imx386, sd);
+++}
+++
+++/* Ohne Spiegelung liefert der Sensor RGGB (wie IMX355, im Testbild zu prüfen) */
+++#define IMX386_MBUS_CODE	MEDIA_BUS_FMT_SRGGB10_1X10
+++
+++static const struct imx386_mode *imx386_find_mode(u32 width, u32 height)
+++{
+++	return v4l2_find_nearest_size(supported_modes, ARRAY_SIZE(supported_modes),
+++				      width, height, width, height);
+++}
+++
+++static int imx386_set_ctrl(struct v4l2_ctrl *ctrl)
+++{
+++	struct imx386 *imx386 = container_of(ctrl->handler, struct imx386,
+++					     ctrl_handler);
+++	const struct v4l2_mbus_framefmt *format;
+++	struct v4l2_subdev_state *state;
+++	int ret = 0;
+++	s64 max;
+++
+++	state = v4l2_subdev_get_locked_active_state(&imx386->sd);
+++	format = v4l2_subdev_state_get_format(state, 0);
+++
+++	if (ctrl->id == V4L2_CID_VBLANK) {
+++		max = format->height + ctrl->val - IMX386_EXPOSURE_OFFSET;
+++		__v4l2_ctrl_modify_range(imx386->exposure, imx386->exposure->minimum,
+++					 max, imx386->exposure->step,
+++					 min_t(s64, imx386->exposure->val, max));
+++	}
+++
+++	if (!pm_runtime_get_if_in_use(imx386->dev))
+++		return 0;
+++
+++	switch (ctrl->id) {
+++	case V4L2_CID_ANALOGUE_GAIN:
+++		cci_write(imx386->regmap, IMX386_REG_ANALOG_GAIN, ctrl->val, &ret);
+++		break;
+++	case V4L2_CID_DIGITAL_GAIN:
+++		cci_write(imx386->regmap, IMX386_REG_DIG_GAIN_GR, ctrl->val, &ret);
+++		cci_write(imx386->regmap, IMX386_REG_DIG_GAIN_R, ctrl->val, &ret);
+++		cci_write(imx386->regmap, IMX386_REG_DIG_GAIN_B, ctrl->val, &ret);
+++		cci_write(imx386->regmap, IMX386_REG_DIG_GAIN_GB, ctrl->val, &ret);
+++		break;
+++	case V4L2_CID_EXPOSURE:
+++		cci_write(imx386->regmap, IMX386_REG_EXPOSURE, ctrl->val, &ret);
+++		break;
+++	case V4L2_CID_VBLANK:
+++		cci_write(imx386->regmap, IMX386_REG_FLL,
+++			  format->height + ctrl->val, &ret);
+++		break;
+++	case V4L2_CID_TEST_PATTERN:
+++		cci_write(imx386->regmap, IMX386_REG_TEST_PATTERN, ctrl->val, &ret);
+++		break;
+++	default:
+++		ret = -EINVAL;
+++		break;
+++	}
+++
+++	pm_runtime_put(imx386->dev);
+++
+++	return ret;
+++}
+++
+++static const struct v4l2_ctrl_ops imx386_ctrl_ops = {
+++	.s_ctrl = imx386_set_ctrl,
+++};
+++
+++static int imx386_enum_mbus_code(struct v4l2_subdev *sd,
+++				 struct v4l2_subdev_state *sd_state,
+++				 struct v4l2_subdev_mbus_code_enum *code)
+++{
+++	if (code->index > 0)
+++		return -EINVAL;
+++
+++	code->code = IMX386_MBUS_CODE;
+++
+++	return 0;
+++}
+++
+++static int imx386_enum_frame_size(struct v4l2_subdev *sd,
+++				  struct v4l2_subdev_state *sd_state,
+++				  struct v4l2_subdev_frame_size_enum *fse)
+++{
+++	if (fse->index >= ARRAY_SIZE(supported_modes) ||
+++	    fse->code != IMX386_MBUS_CODE)
+++		return -EINVAL;
+++
+++	fse->min_width = supported_modes[fse->index].width;
+++	fse->max_width = fse->min_width;
+++	fse->min_height = supported_modes[fse->index].height;
+++	fse->max_height = fse->min_height;
+++
+++	return 0;
+++}
+++
+++/*
+++ * Standard-Bildrate höchstens max_fps (wie beim imx355 des Pixel 6):
+++ * libcamera stellt VBLANK nur über die IPA.
+++ */
+++static unsigned int max_fps = 30;
+++module_param(max_fps, uint, 0644);
+++MODULE_PARM_DESC(max_fps, "Standard-Bildrate höchstens (0 = Vorgabe des Modus)");
+++
+++static u32 imx386_fll_default(const struct imx386_mode *mode)
+++{
+++	u64 fll;
+++
+++	if (!max_fps)
+++		return mode->fll_def;
+++	fll = div_u64(mode->pixel_rate, mode->llp * max_fps);
+++	return clamp_t(u64, fll, mode->fll_def, IMX386_FLL_MAX);
+++}
+++
+++static int imx386_set_pad_format(struct v4l2_subdev *sd,
+++				 struct v4l2_subdev_state *sd_state,
+++				 struct v4l2_subdev_format *fmt)
+++{
+++	struct imx386 *imx386 = to_imx386(sd);
+++	const struct imx386_mode *mode;
+++	struct v4l2_mbus_framefmt *framefmt;
+++	s64 hblank;
+++	u32 fll;
+++
+++	/* Nicht bei laufender Pipeline (gs101-csis prüft das Format vorher) */
+++	if (fmt->which == V4L2_SUBDEV_FORMAT_ACTIVE && media_pad_pipeline(&imx386->pad))
+++		return -EBUSY;
+++
+++	mode = imx386_find_mode(fmt->format.width, fmt->format.height);
+++
+++	fmt->format.width = mode->width;
+++	fmt->format.height = mode->height;
+++	fmt->format.code = IMX386_MBUS_CODE;
+++	fmt->format.field = V4L2_FIELD_NONE;
+++	fmt->format.colorspace = V4L2_COLORSPACE_RAW;
+++	fmt->format.ycbcr_enc = V4L2_YCBCR_ENC_601;
+++	fmt->format.quantization = V4L2_QUANTIZATION_FULL_RANGE;
+++	fmt->format.xfer_func = V4L2_XFER_FUNC_NONE;
+++
+++	framefmt = v4l2_subdev_state_get_format(sd_state, 0);
+++	*framefmt = fmt->format;
+++	*v4l2_subdev_state_get_crop(sd_state, 0) = mode->crop;
+++
+++	if (fmt->which != V4L2_SUBDEV_FORMAT_ACTIVE)
+++		return 0;
+++
+++	fll = imx386_fll_default(mode);
+++	__v4l2_ctrl_s_ctrl_int64(imx386->pixel_rate, mode->pixel_rate);
+++	__v4l2_ctrl_modify_range(imx386->vblank, mode->fll_def - mode->height,
+++				 IMX386_FLL_MAX - mode->height, 1,
+++				 fll - mode->height);
+++	__v4l2_ctrl_s_ctrl(imx386->vblank, fll - mode->height);
+++
+++	hblank = mode->llp - mode->width;
+++	__v4l2_ctrl_modify_range(imx386->hblank, hblank, hblank, 1, hblank);
+++
+++	return 0;
+++}
+++
+++static int imx386_get_selection(struct v4l2_subdev *sd,
+++				struct v4l2_subdev_state *sd_state,
+++				struct v4l2_subdev_selection *sel)
+++{
+++	switch (sel->target) {
+++	case V4L2_SEL_TGT_CROP:
+++		sel->r = *v4l2_subdev_state_get_crop(sd_state, 0);
+++		return 0;
+++	case V4L2_SEL_TGT_CROP_DEFAULT:
+++	case V4L2_SEL_TGT_CROP_BOUNDS:
+++	case V4L2_SEL_TGT_NATIVE_SIZE:
+++		sel->r.top = 0;
+++		sel->r.left = 0;
+++		sel->r.width = IMX386_PIXEL_ARRAY_WIDTH;
+++		sel->r.height = IMX386_PIXEL_ARRAY_HEIGHT;
+++		return 0;
+++	}
+++
+++	return -EINVAL;
+++}
+++
+++static int imx386_init_state(struct v4l2_subdev *sd,
+++			     struct v4l2_subdev_state *sd_state)
+++{
+++	struct v4l2_subdev_format fmt = {
+++		.which = V4L2_SUBDEV_FORMAT_TRY,
+++		.format = {
+++			.width = supported_modes[0].width,
+++			.height = supported_modes[0].height,
+++		},
+++	};
+++
+++	return imx386_set_pad_format(sd, sd_state, &fmt);
+++}
+++
+++static int imx386_start_streaming(struct imx386 *imx386)
+++{
+++	const struct v4l2_mbus_framefmt *fmt;
+++	struct v4l2_subdev_state *state;
+++	const struct imx386_mode *mode;
+++	int ret = 0;
+++
+++	cci_multi_reg_write(imx386->regmap, imx386_init_regs,
+++			    ARRAY_SIZE(imx386_init_regs), &ret);
+++
+++	state = v4l2_subdev_get_locked_active_state(&imx386->sd);
+++	fmt = v4l2_subdev_state_get_format(state, 0);
+++	mode = imx386_find_mode(fmt->width, fmt->height);
+++	cci_multi_reg_write(imx386->regmap, mode->regs, mode->num_regs, &ret);
+++	if (ret)
+++		return ret;
+++
+++	ret = __v4l2_ctrl_handler_setup(imx386->sd.ctrl_handler);
+++	if (ret)
+++		return ret;
+++
+++	cci_write(imx386->regmap, IMX386_REG_TEMP_CTRL, 1, &ret);
+++	cci_write(imx386->regmap, IMX386_REG_MODE_SELECT, IMX386_MODE_STREAMING, &ret);
+++
+++	return ret;
+++}
+++
+++static int imx386_set_stream(struct v4l2_subdev *sd, int enable)
+++{
+++	struct imx386 *imx386 = to_imx386(sd);
+++	struct v4l2_subdev_state *state;
+++	int ret = 0;
+++
+++	state = v4l2_subdev_lock_and_get_active_state(sd);
+++
+++	if (enable) {
+++		ret = pm_runtime_resume_and_get(imx386->dev);
+++		if (ret < 0)
+++			goto out;
+++
+++		ret = imx386_start_streaming(imx386);
+++		if (ret)
+++			pm_runtime_put_autosuspend(imx386->dev);
+++	} else {
+++		cci_write(imx386->regmap, IMX386_REG_MODE_SELECT, IMX386_MODE_STANDBY, NULL);
+++		cci_write(imx386->regmap, IMX386_REG_TEMP_CTRL, 0, NULL);
+++		pm_runtime_put_autosuspend(imx386->dev);
+++	}
+++
+++out:
+++	v4l2_subdev_unlock_state(state);
+++
+++	return ret;
+++}
+++
+++static const struct v4l2_subdev_core_ops imx386_core_ops = {
+++	.subscribe_event = v4l2_ctrl_subdev_subscribe_event,
+++	.unsubscribe_event = v4l2_event_subdev_unsubscribe,
+++};
+++
+++static const struct v4l2_subdev_video_ops imx386_video_ops = {
+++	.s_stream = imx386_set_stream,
+++};
+++
+++static const struct v4l2_subdev_pad_ops imx386_pad_ops = {
+++	.enum_mbus_code = imx386_enum_mbus_code,
+++	.get_fmt = v4l2_subdev_get_fmt,
+++	.set_fmt = imx386_set_pad_format,
+++	.enum_frame_size = imx386_enum_frame_size,
+++	.get_selection = imx386_get_selection,
+++};
+++
+++static const struct v4l2_subdev_ops imx386_subdev_ops = {
+++	.core = &imx386_core_ops,
+++	.video = &imx386_video_ops,
+++	.pad = &imx386_pad_ops,
+++};
+++
+++static const struct media_entity_operations imx386_entity_ops = {
+++	.link_validate = v4l2_subdev_link_validate,
+++};
+++
+++static const struct v4l2_subdev_internal_ops imx386_internal_ops = {
+++	.init_state = imx386_init_state,
+++};
+++
+++static int imx386_power_off(struct device *dev)
+++{
+++	struct v4l2_subdev *sd = dev_get_drvdata(dev);
+++	struct imx386 *imx386 = to_imx386(sd);
+++
+++	gpiod_set_value_cansleep(imx386->reset_gpio, 1);
+++	pinctrl_pm_select_sleep_state(dev);
+++	clk_disable_unprepare(imx386->clk);
+++	regulator_disable(imx386->supplies[1].consumer);
+++	usleep_range(3000, 4000);
+++	regulator_disable(imx386->supplies[0].consumer);
+++
+++	return 0;
+++}
+++
+++/* Androids Folge (LWIS): ldo1, 3 ms, ldo4, 1 ms, MCLK, 1 ms, Reset frei, 10 ms */
+++static int imx386_power_on(struct device *dev)
+++{
+++	struct v4l2_subdev *sd = dev_get_drvdata(dev);
+++	struct imx386 *imx386 = to_imx386(sd);
+++	int ret;
+++
+++	ret = regulator_enable(imx386->supplies[0].consumer);
+++	if (ret)
+++		return ret;
+++	usleep_range(3000, 4000);
+++
+++	ret = regulator_enable(imx386->supplies[1].consumer);
+++	if (ret)
+++		goto err_vdd1;
+++	usleep_range(1000, 2000);
+++
+++	ret = clk_prepare_enable(imx386->clk);
+++	if (ret)
+++		goto err_vdd4;
+++	pinctrl_pm_select_default_state(dev);
+++	usleep_range(1000, 2000);
+++
+++	gpiod_set_value_cansleep(imx386->reset_gpio, 0);
+++	usleep_range(10000, 11000);
+++
+++	return 0;
+++
+++err_vdd4:
+++	regulator_disable(imx386->supplies[1].consumer);
+++err_vdd1:
+++	regulator_disable(imx386->supplies[0].consumer);
+++	return ret;
+++}
+++
+++static DEFINE_RUNTIME_DEV_PM_OPS(imx386_pm_ops, imx386_power_off,
+++				 imx386_power_on, NULL);
+++
+++static int imx386_identify(struct imx386 *imx386)
+++{
+++	u64 val;
+++	int ret;
+++
+++	ret = cci_read(imx386->regmap, IMX386_REG_CHIP_ID, &val, NULL);
+++	if (ret)
+++		return dev_err_probe(imx386->dev, ret, "chip id read failed\n");
+++
+++	if (val != IMX386_CHIP_ID)
+++		return dev_err_probe(imx386->dev, -ENODEV,
+++				     "chip id mismatch: %llx != %x\n", val,
+++				     IMX386_CHIP_ID);
+++
+++	dev_info(imx386->dev, "IMX386 found (chip id 0x%llx)\n", val);
+++	return 0;
+++}
+++
+++static int imx386_init_controls(struct imx386 *imx386)
+++{
+++	const struct imx386_mode *mode = &supported_modes[0];
+++	struct v4l2_ctrl_handler *hdl = &imx386->ctrl_handler;
+++	struct v4l2_fwnode_device_properties props;
+++	struct v4l2_ctrl *link_freq;
+++	u32 fll = imx386_fll_default(mode);
+++	s64 hblank = mode->llp - mode->width;
+++	int ret;
+++
+++	ret = v4l2_ctrl_handler_init(hdl, 10);
+++	if (ret)
+++		return ret;
+++
+++	link_freq = v4l2_ctrl_new_int_menu(hdl, NULL, V4L2_CID_LINK_FREQ,
+++					   0, 0, imx386_link_freq_menu);
+++	if (link_freq)
+++		link_freq->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+++
+++	imx386->pixel_rate = v4l2_ctrl_new_std(hdl, NULL,
+++					       V4L2_CID_PIXEL_RATE, 1, INT_MAX, 1,
+++					       mode->pixel_rate);
+++	if (imx386->pixel_rate)
+++		imx386->pixel_rate->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+++
+++	imx386->vblank = v4l2_ctrl_new_std(hdl, &imx386_ctrl_ops, V4L2_CID_VBLANK,
+++					   mode->fll_def - mode->height,
+++					   IMX386_FLL_MAX - mode->height, 1,
+++					   fll - mode->height);
+++
+++	imx386->hblank = v4l2_ctrl_new_std(hdl, NULL, V4L2_CID_HBLANK,
+++					   hblank, hblank, 1, hblank);
+++	if (imx386->hblank)
+++		imx386->hblank->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+++
+++	imx386->exposure = v4l2_ctrl_new_std(hdl, &imx386_ctrl_ops, V4L2_CID_EXPOSURE,
+++					     IMX386_EXPOSURE_MIN,
+++					     fll - IMX386_EXPOSURE_OFFSET, 1,
+++					     IMX386_EXPOSURE_DEFAULT);
+++
+++	v4l2_ctrl_new_std(hdl, &imx386_ctrl_ops, V4L2_CID_ANALOGUE_GAIN,
+++			  IMX386_ANA_GAIN_MIN, IMX386_ANA_GAIN_MAX, 1,
+++			  IMX386_ANA_GAIN_DEFAULT);
+++
+++	v4l2_ctrl_new_std(hdl, &imx386_ctrl_ops, V4L2_CID_DIGITAL_GAIN,
+++			  IMX386_DGTL_GAIN_MIN, IMX386_DGTL_GAIN_MAX, 1,
+++			  IMX386_DGTL_GAIN_DEFAULT);
+++
+++	v4l2_ctrl_new_std_menu_items(hdl, &imx386_ctrl_ops, V4L2_CID_TEST_PATTERN,
+++				     ARRAY_SIZE(imx386_test_pattern_menu) - 1,
+++				     0, 0, imx386_test_pattern_menu);
+++
+++	if (hdl->error) {
+++		ret = hdl->error;
+++		goto error;
+++	}
+++
+++	ret = v4l2_fwnode_device_parse(imx386->dev, &props);
+++	if (ret)
+++		goto error;
+++
+++	ret = v4l2_ctrl_new_fwnode_properties(hdl, &imx386_ctrl_ops, &props);
+++	if (ret)
+++		goto error;
+++
+++	imx386->sd.ctrl_handler = hdl;
+++	return 0;
+++
+++error:
+++	v4l2_ctrl_handler_free(hdl);
+++	return ret;
+++}
+++
+++/* Der Endpunkt muss 4 Lanes und die Linkfrequenz der Modi anbieten */
+++static int imx386_check_endpoint(struct imx386 *imx386)
+++{
+++	struct v4l2_fwnode_endpoint bus_cfg = { .bus_type = V4L2_MBUS_CSI2_DPHY };
+++	struct fwnode_handle *ep;
+++	unsigned long bitmap;
+++	int ret;
+++
+++	ep = fwnode_graph_get_next_endpoint(dev_fwnode(imx386->dev), NULL);
+++	if (!ep)
+++		return dev_err_probe(imx386->dev, -ENXIO, "no endpoint\n");
+++
+++	ret = v4l2_fwnode_endpoint_alloc_parse(ep, &bus_cfg);
+++	fwnode_handle_put(ep);
+++	if (ret)
+++		return ret;
+++
+++	if (bus_cfg.bus.mipi_csi2.num_data_lanes != IMX386_LANES) {
+++		ret = dev_err_probe(imx386->dev, -EINVAL, "need 4 data lanes\n");
+++		goto out;
+++	}
+++
+++	ret = v4l2_link_freq_to_bitmap(imx386->dev, bus_cfg.link_frequencies,
+++				       bus_cfg.nr_of_link_frequencies,
+++				       imx386_link_freq_menu,
+++				       ARRAY_SIZE(imx386_link_freq_menu), &bitmap);
+++out:
+++	v4l2_fwnode_endpoint_free(&bus_cfg);
+++	return ret;
+++}
+++
+++static int imx386_probe(struct i2c_client *client)
+++{
+++	struct device *dev = &client->dev;
+++	struct imx386 *imx386;
+++	int ret;
+++
+++	imx386 = devm_kzalloc(dev, sizeof(*imx386), GFP_KERNEL);
+++	if (!imx386)
+++		return -ENOMEM;
+++
+++	imx386->dev = dev;
+++
+++	imx386->regmap = devm_cci_regmap_init_i2c(client, 16);
+++	if (IS_ERR(imx386->regmap))
+++		return dev_err_probe(dev, PTR_ERR(imx386->regmap), "regmap\n");
+++
+++	imx386->clk = devm_v4l2_sensor_clk_get(dev, NULL);
+++	if (IS_ERR(imx386->clk))
+++		return dev_err_probe(dev, PTR_ERR(imx386->clk), "clock\n");
+++
+++	ret = devm_regulator_bulk_get_const(dev, ARRAY_SIZE(imx386_supplies),
+++					    imx386_supplies, &imx386->supplies);
+++	if (ret)
+++		return dev_err_probe(dev, ret, "regulators\n");
+++
+++	imx386->reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_HIGH);
+++	if (IS_ERR(imx386->reset_gpio))
+++		return dev_err_probe(dev, PTR_ERR(imx386->reset_gpio), "reset gpio\n");
+++
+++	ret = imx386_check_endpoint(imx386);
+++	if (ret)
+++		return ret;
+++
+++	v4l2_i2c_subdev_init(&imx386->sd, client, &imx386_subdev_ops);
+++
+++	ret = imx386_power_on(dev);
+++	if (ret)
+++		return ret;
+++
+++	ret = imx386_identify(imx386);
+++	if (ret)
+++		goto err_power_off;
+++
+++	ret = imx386_init_controls(imx386);
+++	if (ret)
+++		goto err_power_off;
+++
+++	imx386->sd.internal_ops = &imx386_internal_ops;
+++	imx386->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE | V4L2_SUBDEV_FL_HAS_EVENTS;
+++	imx386->sd.entity.ops = &imx386_entity_ops;
+++	imx386->sd.entity.function = MEDIA_ENT_F_CAM_SENSOR;
+++	imx386->pad.flags = MEDIA_PAD_FL_SOURCE;
+++	ret = media_entity_pads_init(&imx386->sd.entity, 1, &imx386->pad);
+++	if (ret)
+++		goto err_ctrls;
+++
+++	imx386->sd.state_lock = imx386->ctrl_handler.lock;
+++	ret = v4l2_subdev_init_finalize(&imx386->sd);
+++	if (ret)
+++		goto err_entity;
+++
+++	pm_runtime_set_active(dev);
+++	pm_runtime_enable(dev);
+++	pm_runtime_set_autosuspend_delay(dev, 1000);
+++	pm_runtime_use_autosuspend(dev);
+++
+++	ret = v4l2_async_register_subdev_sensor(&imx386->sd);
+++	if (ret)
+++		goto err_pm;
+++
+++	pm_runtime_idle(dev);
+++	return 0;
+++
+++err_pm:
+++	pm_runtime_disable(dev);
+++	pm_runtime_set_suspended(dev);
+++	pm_runtime_dont_use_autosuspend(dev);
+++	v4l2_subdev_cleanup(&imx386->sd);
+++err_entity:
+++	media_entity_cleanup(&imx386->sd.entity);
+++err_ctrls:
+++	v4l2_ctrl_handler_free(&imx386->ctrl_handler);
+++err_power_off:
+++	imx386_power_off(dev);
+++	return ret;
+++}
+++
+++static void imx386_remove(struct i2c_client *client)
+++{
+++	struct v4l2_subdev *sd = i2c_get_clientdata(client);
+++	struct imx386 *imx386 = to_imx386(sd);
+++
+++	v4l2_async_unregister_subdev(sd);
+++	v4l2_subdev_cleanup(sd);
+++	media_entity_cleanup(&sd->entity);
+++	v4l2_ctrl_handler_free(sd->ctrl_handler);
+++
+++	pm_runtime_disable(imx386->dev);
+++	if (!pm_runtime_status_suspended(imx386->dev)) {
+++		imx386_power_off(imx386->dev);
+++		pm_runtime_set_suspended(imx386->dev);
+++	}
+++	pm_runtime_dont_use_autosuspend(imx386->dev);
+++}
+++
+++static const struct of_device_id imx386_of_match[] = {
+++	{ .compatible = "sony,imx386" },
+++	{ /* sentinel */ }
+++};
+++MODULE_DEVICE_TABLE(of, imx386_of_match);
+++
+++static struct i2c_driver imx386_i2c_driver = {
+++	.driver = {
+++		.name = "imx386",
+++		.of_match_table = imx386_of_match,
+++		.pm = &imx386_pm_ops,
+++	},
+++	.probe = imx386_probe,
+++	.remove = imx386_remove,
+++};
+++module_i2c_driver(imx386_i2c_driver);
+++
+++MODULE_DESCRIPTION("Sony IMX386 sensor driver (Pixel 6, local)");
+++MODULE_LICENSE("GPL");
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0070-gs101-csis-mehrere-sensoren.patch b/device/testing/linux-postmarketos-gs101/0070-gs101-csis-mehrere-sensoren.patch
+new file mode 100644
+index 0000000000..960741b0fe
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0070-gs101-csis-mehrere-sensoren.patch
+@@ -0,0 +1,364 @@
++From 6dc995d306bd9e24af2330739e94a17009059b91 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 11:28:53 +0100
++Subject: [PATCH] media: gs101-csis: mehrere Sensoren an einer Senke, Ultraweit
++ an Link 1 (Kamera K.6a)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Je DT-Endpunkt ein Sensor, die Port-Nummer ist der CSIS-Link, die Lanes
++kommen aus dem Endpunkt. Alle Sensoren werden mit der Senke verlinkt,
++nur der erste aktiviert; link_setup macht den aktivierten Sensor zum
++aktiven (nicht während eines Streams). libcamera schaltet beim Wechsel
++die übrigen Links derselben Senke ab, so erscheinen Front- und
++Ultraweitkamera als zwei Kameras.
++
++DT: CSIS-Ports 1 (IMX386) und 4 (IMX355), IMX386 rotation 90.
++---
++ .../exynos/google/gs101-oriole-camera.dtsi    | 37 ++++++++--
++ .../platform/samsung/gs101-csis/gs101_csis.h  | 29 ++++++--
++ .../samsung/gs101-csis/gs101_csis_drv.c       | 59 +++++++++++-----
++ .../samsung/gs101-csis/gs101_csis_stream.c    | 70 +++++++++++++++++--
++ .../samsung/gs101-csis/gs101_csis_video.c     | 16 +++++
++ 5 files changed, 175 insertions(+), 36 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index 859979ea8..e5eb27304 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -200,20 +200,38 @@ csis: csis@1a440000 {
++ 		assigned-clocks = <&cmu_top CLK_DOUT_CMU_CSIS_BUS>;
++ 		assigned-clock-rates = <399360000>;
++ 		samsung,pmu-syscon = <&pmu_system_controller>;
++-		/* Frontsensor IMX355 hängt an Link 4 (Link-Suche K.2, 2026-10-20) */
++-		google,csis-link = <4>;
+++		/*
+++		 * Je Sensor ein Port, Port-Nummer = CSIS-Link (K.6): Ultraweit
+++		 * IMX386 an Link 1 (HAL), Frontsensor IMX355 an Link 4 (Link-Suche
+++		 * K.2). Alle an derselben Senke, der aktivierte Link wählt.
+++		 */
+++		ports {
+++			#address-cells = <1>;
+++			#size-cells = <0>;
++ 
++-		port {
++-			csis_in: endpoint {
++-				remote-endpoint = <&imx355_ep>;
++-				data-lanes = <1 2 3 4>;
+++			port@1 {
+++				reg = <1>;
+++
+++				csis_in1: endpoint {
+++					remote-endpoint = <&imx386_ep>;
+++					data-lanes = <1 2 3 4>;
+++				};
+++			};
+++
+++			port@4 {
+++				reg = <4>;
+++
+++				csis_in4: endpoint {
+++					remote-endpoint = <&imx355_ep>;
+++					data-lanes = <1 2 3 4>;
+++				};
++ 			};
++ 		};
++ 	};
++ };
++ 
++ &imx355_ep {
++-	remote-endpoint = <&csis_in>;
+++	remote-endpoint = <&csis_in4>;
++ };
++ 
++ /*
++@@ -271,6 +289,7 @@ imx386: sensor@1a {
++ 		vdd1-supply = <&slg51000_ldo1>;
++ 		vdd4-supply = <&slg51000_ldo4>;
++ 		orientation = <1>;	/* Rückkamera */
+++		rotation = <90>;
++ 
++ 		port {
++ 			/* 4 Lanes D-PHY, 1548 Mbit/s je Lane (HAL), CSIS-Link 1 */
++@@ -281,3 +300,7 @@ imx386_ep: endpoint {
++ 		};
++ 	};
++ };
+++
+++&imx386_ep {
+++	remote-endpoint = <&csis_in1>;
+++};
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++index 70298b301..068c98f84 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++@@ -34,6 +34,23 @@ enum {
++ 	GS101_CSIS_PADS,
++ };
++ 
+++/*
+++ * Ein Sensor am CSIS (K.6): DT-Port = CSIS-Link, Lanes aus dem Endpunkt.
+++ * Alle Sensoren hängen an derselben Senke; der aktivierte Link wählt den
+++ * Sensor (Android nutzt die Kameras nacheinander).
+++ */
+++struct gs101_csis_input {
+++	struct v4l2_subdev *sd;
+++	unsigned int link;
+++	unsigned int lanes;
+++};
+++
+++struct gs101_csis_asc {
+++	struct v4l2_async_connection asc;
+++	unsigned int link;
+++	unsigned int lanes;
+++};
+++
++ struct gs101_csis_buffer {
++ 	struct vb2_v4l2_buffer vb;
++ 	struct list_head list;
++@@ -68,8 +85,10 @@ struct gs101_csis {
++ 	struct v4l2_subdev sd;
++ 	struct media_pad pads[GS101_CSIS_PADS];	/* Senke Sensor, Quelle Video */
++ 	struct v4l2_async_notifier notifier;
++-	struct v4l2_subdev *sensor;		/* NULL: kein Sensor gebunden */
++-	unsigned int dt_lanes;			/* data-lanes aus dem DT, 0 = unbekannt */
+++	struct v4l2_subdev *sensor;		/* aktiver Sensor, NULL: keiner */
+++	unsigned int dt_lanes;			/* data-lanes des aktiven Sensors */
+++	struct gs101_csis_input inputs[GS101_CSIS_LINKS];
+++	unsigned int n_inputs;
++ 
++ 	/* Stream (Task 3) */
++ 	bool streaming;
++@@ -135,8 +154,10 @@ int gs101_csis_reg_write(struct gs101_csis *c, u32 off, u32 val);
++ int gs101_csis_capture(struct gs101_csis *c);
++ int gs101_csis_stream_video(struct gs101_csis *c, const struct v4l2_mbus_framefmt *mf);
++ void gs101_csis_video_resume(struct gs101_csis *c);
++-void gs101_csis_attach_sensor(struct gs101_csis *c, struct v4l2_subdev *sd);
++-void gs101_csis_detach_sensor(struct gs101_csis *c);
+++void gs101_csis_attach_sensor(struct gs101_csis *c, struct v4l2_subdev *sd,
+++			      unsigned int link, unsigned int lanes);
+++void gs101_csis_detach_sensor(struct gs101_csis *c, struct v4l2_subdev *sd);
+++int gs101_csis_select_sensor(struct gs101_csis *c, struct v4l2_subdev *sd, bool on);
++ 
++ /* gs101_csis_video.c */
++ int gs101_csis_subdev_init(struct gs101_csis *c);
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++index 1936660f2..cc4e68a8a 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++@@ -284,17 +284,22 @@ static int gs101_csis_bound(struct v4l2_async_notifier *nf, struct v4l2_subdev *
++ 			    struct v4l2_async_connection *asc)
++ {
++ 	struct gs101_csis *c = container_of(nf, struct gs101_csis, notifier);
+++	struct gs101_csis_asc *in = container_of(asc, struct gs101_csis_asc, asc);
++ 	int ret;
++ 
++-	/* Erst nach erfolgreicher Link-Erzeugung merken: bei Fehler ruft
++-	 * v4l2-async kein unbind, der Zeiger bliebe sonst hängen. */
+++	/*
+++	 * Alle Sensoren an dieselbe Senke, nur der erste aktiviert; libcamera
+++	 * schaltet beim Wechsel die übrigen Links dieser Senke ab. Erst nach
+++	 * erfolgreicher Link-Erzeugung merken: bei Fehler ruft v4l2-async kein
+++	 * unbind, der Zeiger bliebe sonst hängen.
+++	 */
++ 	ret = v4l2_create_fwnode_links_to_pad(sd, &c->pads[GS101_CSIS_PAD_SINK],
++-					      MEDIA_LNK_FL_ENABLED |
++-					      MEDIA_LNK_FL_IMMUTABLE);
+++					      c->sensor ? 0 : MEDIA_LNK_FL_ENABLED);
++ 	if (ret)
++ 		return ret;
++-	gs101_csis_attach_sensor(c, sd);
++-	dev_info(c->dev, "Sensor %s gebunden\n", sd->name);
+++	gs101_csis_attach_sensor(c, sd, in->link, in->lanes);
+++	dev_info(c->dev, "Sensor %s gebunden (Link %u, %u Lanes)\n", sd->name,
+++		 in->link, in->lanes);
++ 	return 0;
++ }
++ 
++@@ -303,7 +308,7 @@ static void gs101_csis_unbind(struct v4l2_async_notifier *nf, struct v4l2_subdev
++ {
++ 	struct gs101_csis *c = container_of(nf, struct gs101_csis, notifier);
++ 
++-	gs101_csis_detach_sensor(c);
+++	gs101_csis_detach_sensor(c, sd);
++ }
++ 
++ static int gs101_csis_complete(struct v4l2_async_notifier *nf)
++@@ -319,27 +324,43 @@ static const struct v4l2_async_notifier_operations gs101_csis_nf_ops = {
++ 	.complete = gs101_csis_complete,
++ };
++ 
++-/* Sensor über den DT-Graph (port@0) anbinden; ohne Endpoint kein Sensor */
+++/*
+++ * Sensoren über den DT-Graph anbinden: je Endpunkt ein Sensor, die Port-
+++ * Nummer ist der CSIS-Link (K.6). Ohne Endpunkt kein Sensor.
+++ */
++ static int gs101_csis_async(struct gs101_csis *c)
++ {
++-	struct v4l2_fwnode_endpoint vep = { .bus_type = V4L2_MBUS_CSI2_DPHY };
++-	struct v4l2_async_connection *asc;
++ 	struct fwnode_handle *ep;
+++	unsigned int n = 0;
++ 	int ret;
++ 
++ 	v4l2_async_nf_init(&c->notifier, &c->v4l2_dev);
++-	ep = fwnode_graph_get_endpoint_by_id(dev_fwnode(c->dev), 0, 0, 0);
++-	if (!ep) {
+++	fwnode_graph_for_each_endpoint(dev_fwnode(c->dev), ep) {
+++		struct v4l2_fwnode_endpoint vep = { .bus_type = V4L2_MBUS_CSI2_DPHY };
+++		struct fwnode_endpoint fep;
+++		struct gs101_csis_asc *asc;
+++
+++		if (fwnode_graph_parse_endpoint(ep, &fep) || fep.port >= GS101_CSIS_LINKS) {
+++			dev_warn(c->dev, "Endpunkt ohne gültigen Link übersprungen\n");
+++			continue;
+++		}
+++		if (v4l2_fwnode_endpoint_parse(ep, &vep))
+++			vep.bus.mipi_csi2.num_data_lanes = 0;
+++		asc = v4l2_async_nf_add_fwnode_remote(&c->notifier, ep,
+++						      struct gs101_csis_asc);
+++		if (IS_ERR(asc)) {
+++			fwnode_handle_put(ep);
+++			v4l2_async_nf_cleanup(&c->notifier);
+++			return PTR_ERR(asc);
+++		}
+++		asc->link = fep.port;
+++		asc->lanes = vep.bus.mipi_csi2.num_data_lanes;
+++		n++;
+++	}
+++	if (!n) {
++ 		dev_info(c->dev, "kein Sensor im DT-Graph\n");
++ 		return 0;
++ 	}
++-	if (!v4l2_fwnode_endpoint_parse(ep, &vep))
++-		c->dt_lanes = vep.bus.mipi_csi2.num_data_lanes;
++-	asc = v4l2_async_nf_add_fwnode_remote(&c->notifier, ep,
++-					      struct v4l2_async_connection);
++-	fwnode_handle_put(ep);
++-	if (IS_ERR(asc))
++-		return PTR_ERR(asc);
++ 	c->notifier.ops = &gs101_csis_nf_ops;
++ 	ret = v4l2_async_nf_register(&c->notifier);
++ 	if (ret)
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++index b7e056e63..10468ea07 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++@@ -575,21 +575,79 @@ int gs101_csis_capture(struct gs101_csis *c)
++ 	return ret;
++ }
++ 
+++static struct gs101_csis_input *gs101_csis_find_input(struct gs101_csis *c,
+++						      struct v4l2_subdev *sd)
+++{
+++	for (unsigned int i = 0; i < c->n_inputs; i++)
+++		if (c->inputs[i].sd == sd)
+++			return &c->inputs[i];
+++	return NULL;
+++}
+++
+++static void gs101_csis_activate(struct gs101_csis *c, const struct gs101_csis_input *in)
+++{
+++	c->sensor = in->sd;
+++	c->link_id = in->link;
+++	c->dt_lanes = in->lanes;
+++}
+++
++ /* Sensor-Unbind: Stopp und Freigabe in einem kritischen Abschnitt */
++-void gs101_csis_detach_sensor(struct gs101_csis *c)
+++void gs101_csis_detach_sensor(struct gs101_csis *c, struct v4l2_subdev *sd)
++ {
+++	struct gs101_csis_input *in;
+++
++ 	mutex_lock(&c->lock);
++-	if (c->streaming)
++-		gs101_csis_stream_off(c);
++-	c->sensor = NULL;
+++	if (c->sensor == sd) {
+++		if (c->streaming)
+++			gs101_csis_stream_off(c);
+++		c->sensor = NULL;
+++	}
+++	in = gs101_csis_find_input(c, sd);
+++	if (in) {
+++		*in = c->inputs[--c->n_inputs];
+++		c->inputs[c->n_inputs] = (struct gs101_csis_input){ };
+++	}
+++	mutex_unlock(&c->lock);
+++}
+++
+++/* Der erste gebundene Sensor wird aktiv */
+++void gs101_csis_attach_sensor(struct gs101_csis *c, struct v4l2_subdev *sd,
+++			      unsigned int link, unsigned int lanes)
+++{
+++	mutex_lock(&c->lock);
+++	if (c->n_inputs < ARRAY_SIZE(c->inputs)) {
+++		struct gs101_csis_input *in = &c->inputs[c->n_inputs++];
+++
+++		*in = (struct gs101_csis_input){ sd, link, lanes };
+++		if (!c->sensor)
+++			gs101_csis_activate(c, in);
+++	}
++ 	mutex_unlock(&c->lock);
++ }
++ 
++-void gs101_csis_attach_sensor(struct gs101_csis *c, struct v4l2_subdev *sd)
+++/*
+++ * Link vom Sensor zur Senke an/aus (media link_setup): der zuletzt
+++ * aktivierte Sensor ist der aktive. Nicht während eines Streams.
+++ */
+++int gs101_csis_select_sensor(struct gs101_csis *c, struct v4l2_subdev *sd, bool on)
++ {
+++	struct gs101_csis_input *in;
+++	int ret = 0;
+++
++ 	mutex_lock(&c->lock);
++-	c->sensor = sd;
+++	in = gs101_csis_find_input(c, sd);
+++	if (!in) {
+++		ret = -ENODEV;
+++	} else if (c->streaming || c->video_on) {
+++		ret = c->sensor == sd && on ? 0 : -EBUSY;
+++	} else if (on) {
+++		gs101_csis_activate(c, in);
+++	} else if (c->sensor == sd) {
+++		c->sensor = NULL;
+++	}
++ 	mutex_unlock(&c->lock);
+++
+++	return ret;
++ }
++ 
++ int gs101_csis_stream(struct gs101_csis *c, bool on)
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_video.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_video.c
++index 1e34ba111..fc50da2d9 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_video.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_video.c
++@@ -92,7 +92,23 @@ static const struct v4l2_subdev_internal_ops gs101_csis_internal_ops = {
++ 	.init_state = gs101_csis_init_state,
++ };
++ 
+++/* Aktivierter Sensor-Link an der Senke = aktiver Sensor (K.6) */
+++static int gs101_csis_link_setup(struct media_entity *entity,
+++				 const struct media_pad *local,
+++				 const struct media_pad *remote, u32 flags)
+++{
+++	struct gs101_csis *c = v4l2_get_subdevdata(media_entity_to_v4l2_subdev(entity));
+++
+++	if (local->index != GS101_CSIS_PAD_SINK ||
+++	    !is_media_entity_v4l2_subdev(remote->entity))
+++		return 0;
+++
+++	return gs101_csis_select_sensor(c, media_entity_to_v4l2_subdev(remote->entity),
+++					flags & MEDIA_LNK_FL_ENABLED);
+++}
+++
++ static const struct media_entity_operations gs101_csis_entity_ops = {
+++	.link_setup = gs101_csis_link_setup,
++ 	.link_validate = v4l2_subdev_link_validate,
++ };
++ 
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index c01f163650..50a9ddc48c 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=143
++pkgrel=145
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -104,6 +104,8 @@ source="
+ 	0066-gs101-csis-gecachte-puffer.patch
+ 	0067-gs101-csis-dma-masse-pruefen.patch
+ 	0068-k4-review-fixes.patch
++	0069-imx386-rueckkameras-dt.patch
++	0070-gs101-csis-mehrere-sensoren.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -153,7 +155,7 @@ package() {
+ 
+ sha512sums="
+ 10dde8872a1d917254bd713ac3aba7fd288cb4d6ae0c2475b7eb33a055826e67dbe9939e0c38822118d6a62a1761e2b40fcf13a83afd25bde1a58ffd3c772320  linux-postmarketos-gs101-e8f42849a581ea8e915ad0f10c25951e696dc6b5.tar.gz
+-fea62cefdc05cddebd4f2a105d879e04ce3e69a8bf23074f51ac4222e18a986933578820577ea902a9d8348690b20b7bced61702295fc48f35906619a06c3e7d  config-postmarketos-gs101.aarch64
++beeb29c3ebfe8c39c0205f78e19e52934f307734bc8ef90771961e72827d19df84c05d50535971f1c3528f8d062127c91ed2b26b28398253ce42d8c917318d04  config-postmarketos-gs101.aarch64
+ 638480308b5bd515a216218b6d034ad4fc834a645e8ca0c834cde6364315a0c0dd594092e71b13b799d4cfd754d9ff4ae80fce548d7d48e1a9108140f4b6298d  0001-drm-panfrost-add-Mali-G78.patch
+ 6b5aad02af7f041d992708f2d87f1b77f0bd36302f9f2bafc3ab9140ab8905fc1454f932d521a25decf3c15ef3912712a25a4af8f6ca56b967fb46e85668a9d8  0002-drm-sysfb-cache-sync.patch
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+@@ -220,6 +222,8 @@ f94a3da8f14e45be41cf26b27c525e68905dfa7bc2f9b6a8c46f110c2fb149ab2d608941e0c1230c
+ 450da44964e9cf2eb9530f33ef3b2993fdd7c64e7211c0fbd8060e4873009087eb5a9ef7a6f1180c78b1be6ea33964b99c37a399bb1e904bfee3a31344c406d7  0066-gs101-csis-gecachte-puffer.patch
+ fc92b949e237b4fcfb5c3733d67ad759ff82c9aa714559645041644bf8d3dbb1cbdd60a2873a3bf30706a13407ac6586ff5414463b3f170c33a33a7ebb9b1ac3  0067-gs101-csis-dma-masse-pruefen.patch
+ 214009bc8a0f0f05134f6ea3a0ac3d21c8dda6387b946927e9ede50770937bb76cd43abb54ed52a5213e3a26a662d57e095954e9471d34979fc4b7b6e466d4cd  0068-k4-review-fixes.patch
++7f609aec03fb82756c358e8bafc4d69e2d4801d28e5527706a15c37b21fa9eacda1c639a32f1f58fc2d7da2cfbdd9cf1b771294ee9729c0fa1ae7de274992b6b  0069-imx386-rueckkameras-dt.patch
++eb3f62d3c450c5ff2fdb02741b98dadc110f37276b532dd90e86fcf0c28bb9ca7b7d0206e566a8e72a44d022dfd1a224d30986c1d6de1290cce8fecff3765494  0070-gs101-csis-mehrere-sensoren.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64 b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+index 188f76467e..d320832c3b 100644
+--- a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
++++ b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+@@ -3978,6 +3978,7 @@ CONFIG_VIDEO_IMX219=m
+ # CONFIG_VIDEO_IMX334 is not set
+ # CONFIG_VIDEO_IMX335 is not set
+ CONFIG_VIDEO_IMX355=m
++CONFIG_VIDEO_IMX386=m
+ # CONFIG_VIDEO_IMX412 is not set
+ # CONFIG_VIDEO_IMX415 is not set
+ # CONFIG_VIDEO_MT9M001 is not set
+-- 
+2.56.1
+

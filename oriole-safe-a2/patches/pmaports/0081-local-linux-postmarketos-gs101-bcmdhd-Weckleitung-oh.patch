@@ -1,0 +1,91 @@
+From bdffb188fa9bd30f84a2e181e2cc994202d55dd6 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 17 Oct 2026 00:00:00 +0000
+Subject: [PATCH 081/262] local: linux-postmarketos-gs101: bcmdhd Weckleitung
+ ohne wl_reg_on (S.1b), pkgrel 69
+
+---
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 ++--
+ .../bcmdhd-oriole.diff                        | 23 ++++++++++++++-----
+ 2 files changed, 19 insertions(+), 8 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index fa04681acf..79ab675610 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=68
++pkgrel=69
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -121,5 +121,5 @@ c07f22c68ea08793f175986eba7406b4235aca91f6665afbe8481d74acbbedd411cc7c05bf9fa5c5
+ 8f2663d45fb2675ee079303727b6c1e4b20ca593a966488626ba57bdf6f1c592f855c769f0c32413822a5d28bbe83d2a7e4afc09ac8e34b999a4ff623a12781e  0015-rtc-s5m-s2mpg10-udr.patch
+ c5f2ba6bf3eca0b2dac2eee3ebc72d186f19a3e7ee859131eb63f97e18d4bc67eb8fad408956b5d88d9a5210069c941d318aeeaf6ba17a5bdd04ac992018092b  0016-pinctrl-gs101-s2idle-filter.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+-e453b02a5d7e99fadad9470c63d2a92943e7e8ff28a49092a56803c7d5987e0b099145a021e50a54566532fdea6848f34a2777cd3d75a51e2543b00925ca8ca6  bcmdhd-oriole.diff
++ea940f8aa495798f88cfe1b9ce6f773d1da9a35af6106b434fb01e8afdd5c5de1d1c4f71fbd78a020b52481a900471236351d29c283d9bcffcb2b809a0205411  bcmdhd-oriole.diff
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff b/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
+index 3a717d59ae..a8754d78c3 100644
+--- a/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
++++ b/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
+@@ -102,7 +102,7 @@ index 59d72d3..00fa265 100644
+  	# LB RXP Flow control to avoid OOM
+  	DHDCFLAGS += -DLB_RXP_STOP_THR=500 -DLB_RXP_STRT_THR=499
+ diff --git a/dhd_custom_google.c b/dhd_custom_google.c
+-index c10f23e..a86fb05 100644
++index c10f23e..1a7e9cd 100644
+ --- a/dhd_custom_google.c
+ +++ b/dhd_custom_google.c
+ @@ -56,7 +56,8 @@
+@@ -124,19 +124,30 @@ index c10f23e..a86fb05 100644
+  #ifdef PRINT_WAKEUP_GPIO_STATUS
+  extern void exynos_pin_dbg_show(unsigned int pin, const char* str);
+  #endif /* PRINT_WAKEUP_GPIO_STATUS */
+-@@ -533,8 +536,9 @@ dhd_wifi_init_gpio(void)
++@@ -533,8 +536,12 @@ dhd_wifi_init_gpio(void)
+  
+  	wlan_reg_on = of_get_named_gpio(root_node, WIFI_WL_REG_ON_PROPNAME, 0);
+  	if (!gpio_is_valid(wlan_reg_on)) {
+ -		DHD_ERROR(("Invalid gpio pin : %d\n", wlan_reg_on));
+ -		return -ENODEV;
+-+		/* Pixel 6/pmOS (C.2): WLAN_EN gehört pcie-gs101 (pm_resume/pm_suspend) */
+++		/*
+++		 * Pixel 6/pmOS (C.2): WLAN_EN gehört pcie-gs101 (pm_resume/pm_suspend).
+++		 * S.1b: die Weckleitung trotzdem einrichten.
+++		 */
+ +		DHD_ERROR(("%s: kein wl_reg_on, Strom über pcie-gs101\n", __FUNCTION__));
+-+		return 0;
+++		goto host_wake;
+  	}
+  
+  	/* ========== WLAN_PWR_EN ============ */
+-@@ -602,6 +606,14 @@ dhd_wlan_power(int onoff)
++@@ -570,6 +577,7 @@ dhd_wifi_init_gpio(void)
++ 	/* Wait for WIFI_TURNON_DELAY due to power stability */
++ 	msleep(WIFI_TURNON_DELAY);
++ 
+++host_wake:
++ #ifdef CONFIG_BCMDHD_OOB_HOST_WAKE
++ 	/* ========== WLAN_HOST_WAKE ============ */
++ 	wlan_host_wake_up = of_get_named_gpio(root_node,
++@@ -602,6 +610,14 @@ dhd_wlan_power(int onoff)
+  	DHD_INFO(("------------------------------------------------\n"));
+  	DHD_INFO(("%s Enter: power %s\n", __func__, onoff ? "on" : "off"));
+  
+@@ -151,7 +162,7 @@ index c10f23e..a86fb05 100644
+  	if (onoff) {
+  		if (gpio_direction_output(wlan_reg_on, 1)) {
+  			DHD_ERROR(("%s: WL_REG_ON is failed to pull up\n", __FUNCTION__));
+-@@ -631,6 +643,12 @@ dhd_wlan_power(int onoff)
++@@ -631,6 +647,12 @@ dhd_wlan_power(int onoff)
+  }
+  EXPORT_SYMBOL(dhd_wlan_power);
+  
+-- 
+2.56.1
+

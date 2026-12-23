@@ -1,0 +1,175 @@
+From 2740fb70e6d0b768089bca2dd3849ecdc469f9d1 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20device-google-oriole:=20r54=20?=
+ =?UTF-8?q?=E2=80=93=20Lautsprecher=20mit=20Werkskalibrierung=20und=20Vers?=
+ =?UTF-8?q?t=C3=A4rkung=2017=20wie=20Android,=20Karte=20erst=20danach=20f?=
+ =?UTF-8?q?=C3=BCr=20PulseAudio=20sichtbar?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../91-oriole-pulse.rules                     |  2 +
+ device/testing/device-google-oriole/APKBUILD  |  6 +-
+ .../testing/device-google-oriole/oriole-audio | 81 +++++++++++++++++--
+ 3 files changed, 79 insertions(+), 10 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/91-oriole-pulse.rules b/device/testing/device-google-oriole/91-oriole-pulse.rules
+index 51b9b12184..bfa6dbf64e 100644
+--- a/device/testing/device-google-oriole/91-oriole-pulse.rules
++++ b/device/testing/device-google-oriole/91-oriole-pulse.rules
+@@ -1,2 +1,4 @@
+ # AoC-Soundkarte: eigenes PulseAudio-Profil (Lautsprecher PCM 0, Mikrofon PCM 8)
+ SUBSYSTEM=="sound", KERNEL=="card*", ATTR{id}=="googleaocsndcar", ENV{PULSE_PROFILE_SET}="google-oriole-aoc.conf"
++# … und erst nach der Lautsprecher-Kalibrierung sichtbar (oriole-audio legt die Marke an und löst „change“ aus)
++SUBSYSTEM=="sound", KERNEL=="card*", ATTR{id}=="googleaocsndcar", TEST!="/run/oriole-audio-bereit", ENV{PULSE_IGNORE}="1"
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index cf8dade9a1..4c1d0f637f 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=52
++pkgrel=54
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -173,7 +173,7 @@ dccd9facec5d583388f27585abd2aad37c480357a3f9bb76e09c6148591dbe0f9e15b6245b7f7c5b
+ e0dd4bb2afa043d6695e19cc14dac3b7288675872284aa444ecce87e81c63098f98bc3468b811172e0a86cae70fe9535ce07ef98b2299e93f9a4d9fc5e0f73d7  oriole-mark-boot-successful
+ b202857bc330e79f45e80ec06f4c3779369e2bcb58061c8e2452a457a6179afffab2f1ff3107603c803ec9f1e90332260f3db03f0ddee2b69ce01a4a1092d90d  oriole-mark-boot-successful.service
+ 6cd40a5ddb1c57f611fbd869e56bd6c245bbc29f136bf30c4b613fd2f4f56b1596c68acb98b9657b27e828eb776c366ba505104d0e27941fffeff3b8bd0a1b05  90-oriole-wlan.conf
+-b4471c0d5425e64101793b13e10d0fe72602ba60bffc75a550125d9a2053a463539f6c0f687f4c0f395e6d3a3a9c1287eae1ac13b550f518ab20df004e3681ae  oriole-audio
++8480d8ea4c43366c5855ed3329560e34ebfb4f1b7ce15bed0dc011d0316315560c55ba3c4ad8f65583b3f7419dbcae761e686e4c4054e2b20dffa9e39ecccb79  oriole-audio
+ 028f5beb43d11f769179c5dbe4b2b7e10ab244b10a670bda834087f249db0dbc8ec4548b65304c9744bf3239c554b86ffad9e775ab3e2bc3e202fb81546f0eb8  oriole-audio.service
+ 1407c505e2345ed2b8a4fd1a3577d3a82255917d2beee5e6863b5223894d997764cc5910a42945e4832986de038d56c631bfb5cb4ad83e62e39f76bea7648162  oriole-aoc-registry
+ ea73538d33bdd3041b851cc436935ed82aa92010843d8ef8cded1c95b877207d081ae9a4eda3b7b3c0671793138c04e2d3ef9b3f146ad4fa0b7bb4a24521080d  oriole-aoc-registry.service
+@@ -182,7 +182,7 @@ ea73538d33bdd3041b851cc436935ed82aa92010843d8ef8cded1c95b877207d081ae9a4eda3b7b3
+ e1abae18e72936dd49dbcf6f66c3aee27d88faf0d73d60303a04af716715f0b524c099f661e755977b0923054817dd9a29883556e9b1ee290eaf2a7b66844f45  50-oriole-watchdog.conf
+ 22f74871874f56deb76e5631fdbccfc33ead62ddc2ef6e893f093b67985ac1b3d0c6a3e3a873c2802304dd0369dbd715a04cfe8acfa9cfd77ddcd4b19ff3e3e8  90-oriole-panic.conf
+ 3eed3b8c3ac40019ae6451d5c4254e924ce435a6d0d026ad6fb8fd27067b4341531868b23bcf0d885be3a43172f7d9a9e1b9be74d17ecbdd072224acb88ad5b7  google-oriole-aoc.conf
+-2dca289a9753dd19b7250b90cb8292cc12cc51ec05b6acdb6267987b82b7d054f0b4b5eadddf758102a775f2c6896dd04b8e77478b5efc1c8a070dbb534572ae  91-oriole-pulse.rules
++4390792e05ef84cd0b1337bfc0533d2452a968774d2dc7f9065dc0c1450c0b94894eb974b396bbea43de3939b99a6fd0782fb1ff93330bb0ac6df1e2443d97b8  91-oriole-pulse.rules
+ cbeddd7a1c4ef01e8337645873dd800588232ad0a579db45ac7f8f30544f250f8fee5f4b451042acb2c21ef890e86ebccd8d9515a3e0693125e80a61a1e7699c  90-oriole-48k.conf
+ 4d5b24e7d3ea30cb3426ed5a0ad5ab64254d0b2f1d0164a1958cbc99c34fdeabe2dac89ef97668bb7026ee5b2f88c29fe4f28686daebc78caa49342f38f1e6f2  zurueck
+ 5e928ea5bace27ba6384b4eb3e3b6d88a8db5895830013132c12c3802a4a1e9f6d41e1499307db52269a606751d02a3b0e684e42d1d30b5f11cd9924515f6411  oriole-zurueck.service
+diff --git a/device/testing/device-google-oriole/oriole-audio b/device/testing/device-google-oriole/oriole-audio
+index 36facf3f61..b5f7e53c59 100644
+--- a/device/testing/device-google-oriole/oriole-audio
++++ b/device/testing/device-google-oriole/oriole-audio
+@@ -4,9 +4,8 @@
+ # wird nur der Mixer gesetzt (kein erneutes Laden der AoC-Firmware, also kein
+ # Reset der laufenden Kette).
+ #
+-# Lautsprecher: lädt Googles CSPL-Schutz-/Abstimm-Firmware in den CS35L41-DSP
+-# (L/R DSP1 Preload) und setzt die Analogverstärkung auf 10/20. Android nutzt 13;
+-# ohne eingespielte CS35L41-Kalibrierung übersteuert das (ab 13 Kratzen).
++# Lautsprecher: lädt Googles CSPL-Schutz-/Abstimm-Firmware in die CS35L41-DSPs (oben und unten je
++# eigene Abstimmung), spielt die Werkskalibrierung ein und setzt dann Androids Verstärkung 17.
+ # Firmware: Paket firmware-google-oriole-audio.
+ set -u
+ AOC=/sys/devices/platform/19000000.aoc
+@@ -38,6 +37,16 @@ if [ ! -e /proc/asound/card0/id ]; then
+ 	exit 1
+ fi
+ 
++# PulseAudio sieht die Karte erst, wenn die Verstärker fertig sind (91-oriole-pulse.rules): wie Androids
++# HAL erst kalibrieren, dann abspielen. Ein früher geöffnetes PCM startet die DSPs ohne Kalibrierung.
++freigeben() {
++	[ -e /run/oriole-audio-bereit ] && return
++	: > /run/oriole-audio-bereit
++	udevadm trigger --action=change /sys/class/sound/card0
++}
++trap freigeben EXIT
++trap 'exit 1' TERM
++
+ set_c() { amixer -c0 cset name="$1" "$2" >/dev/null 2>&1; }
+ 
+ # Datenpfad AoC -> CS35L41 (TDM_0) und DSP-Eingang auf ASPRX1
+@@ -52,11 +61,69 @@ set_c 'R PCM Source' DSP
+ set_c 'L DSP RX2 Source' ASPRX1
+ set_c 'R DSP RX2 Source' ASPRX1
+ 
+-# Lautsprecher-DSP: Firmware-Variante „Protection“ (9) und Preload an -> CSPL lädt
++# Lautsprecher-DSP: Firmware-Variante „Protection“ (9) und Preload an -> CSPL lädt. Oben (L) und
++# unten (R) haben eigene Abstimmungen (Android-DT: cirrus,tuning-has-prefix); ab Kernel r303 fragt
++# der Treiber sie selbst an (cirrus,subsystem-id, Dateien cirrus/…-google-oriole-{l,r}.bin).
++set_c 'L DSP1 Preload Switch' 0
++set_c 'R DSP1 Preload Switch' 0
+ set_c 'L DSP1 Firmware'     9
+ set_c 'R DSP1 Firmware'     9
+ set_c 'L DSP1 Preload Switch' 1
+ set_c 'R DSP1 Preload Switch' 1
++# Das Laden läuft im Hintergrund: auf die CAL-Steuerungen warten, danach folgt noch die Abstimmung
++i=0
++while [ "$i" -lt 25 ]; do
++	amixer -c0 cget name='L DSP1 Protection cd CAL_R' >/dev/null 2>&1 &&
++	amixer -c0 cget name='R DSP1 Protection cd CAL_R' >/dev/null 2>&1 && break
++	sleep 0.2; i=$((i + 1))
++done
++sleep 1
++
++# Werkskalibrierung (persist/audio/speaker.cal) wie Androids audio_spk_35l41.so: je Verstärker sechs
++# u32 (cal_r, status, checksum = cal_r + status, ambient, amp_pcm_gain, digital_pcm_gain), oben zuerst;
++# CAL_* höchstwertiges Byte zuerst schreiben, Stille abspielen, CAL_SET_STATUS 2 = übernommen.
++# Androids Verstärkung (17) nur bei bestätigter Kalibrierung beider Verstärker, sonst 10.
++CAL=/var/lib/oriole/lautsprecher.cal
++if [ ! -s "$CAL" ] && [ -e /dev/disk/by-partlabel/persist ]; then
++	m=$(mktemp -d)
++	if mount -o ro,noload /dev/disk/by-partlabel/persist "$m"; then
++		mkdir -p /var/lib/oriole
++		cp "$m"/audio/speaker.cal "$CAL.neu" && mv "$CAL.neu" "$CAL"
++		umount "$m"
++	fi
++	rmdir "$m" 2>/dev/null
++fi
++be() { printf '0x%02x,0x%02x,0x%02x,0x%02x' $(($1 >> 24 & 255)) $(($1 >> 16 & 255)) $(($1 >> 8 & 255)) $(($1 & 255)); }
++cal_c() { set_c "$1 DSP1 Protection cd CAL_R" "$(be "$2")"
++	set_c "$1 DSP1 Protection cd CAL_STATUS" "$(be "$3")"
++	set_c "$1 DSP1 Protection cd CAL_CHECKSUM" "$(be "$4")"
++	set_c "$1 DSP1 Protection cd CAL_AMBIENT" "$(be "$5")"; }
++cal_ok() { amixer -c0 cget name="$1 DSP1 Protection cd CAL_SET_STATUS" 2>/dev/null | grep -q 'values=0x00,0x00,0x00,0x02'; }
++# Alter Kernel (vor r303): unten liefe mit der oberen Abstimmung -> bei 10 bleiben
++abst_ok() { for f in /sys/bus/spi/drivers/cs35l41/spi*/of_node/cirrus,subsystem-id; do [ -e "$f" ] && return 0; done; return 1; }
++verst=10
++kal='ohne Werkskalibrierung'
++if [ "$(stat -c %s "$CAL" 2>/dev/null)" = 48 ]; then
++	set -- $(od -An -v -tu4 "$CAL")
++	if [ $# -eq 12 ] && [ "$1" -gt 0 ] && [ "$2" -eq 1 ] && [ "$3" -eq $(($1 + $2)) ] &&
++	   [ "$7" -gt 0 ] && [ "$8" -eq 1 ] && [ "$9" -eq $(($7 + $8)) ]; then
++		cal_c L "$1" "$2" "$3" "$4"
++		cal_c R "$7" "$8" "$9" "${10}"
++		aplay -q -D hw:0,0 -f S16_LE -r 48000 -c 2 --period-size=480 --buffer-size=1920 \
++			-d 2 /dev/zero 2>/dev/null &
++		stille=$!
++		i=0
++		while [ "$i" -lt 8 ]; do
++			sleep 0.2; i=$((i + 1))
++			if cal_ok L && cal_ok R; then
++				kal='Werkskalibrierung übernommen'
++				[ "$5" -le 17 ] && [ "${11}" -le 17 ] && abst_ok && verst=$5
++				break
++			fi
++		done
++		kill "$stille" 2>/dev/null; wait
++	fi
++fi
+ 
+ # Mikrofon (E.2b): Androids Aufnahmeroute audio-recordC (mixer_paths.xml) – reine Auswahl,
+ # der AoC bindet erst beim Öffnen von PCM 8 (EP1 capture); PulseAudio-Quelle „mikrofon“
+@@ -70,7 +137,7 @@ set_c 'BUILDIN MIC ID CAPTURE LIST' 0,1,2,-1
+ set_c 'MIC DC Blocker' 1
+ set_c 'MIC Record Soft Gain (dB)' 22
+ 
+-set_c 'L Analog PCM Volume' 10
+-set_c 'R Analog PCM Volume' 10
++set_c 'L Analog PCM Volume' "$verst"
++set_c 'R Analog PCM Volume' "$verst"
+ 
+-echo "oriole-audio: AoC-Audio und Lautsprecher-DSP aktiv (Verstärkung 10)."
++echo "oriole-audio: AoC-Audio und Lautsprecher-DSP aktiv ($kal, Verstärkung $verst)."
+-- 
+2.56.1
+

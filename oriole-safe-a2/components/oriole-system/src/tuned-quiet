@@ -1,0 +1,15 @@
+#!/usr/bin/python3 -Es
+"""tuned-quiet <program> [arguments ...]: start tuned or tuned-ppd without their main loop waking up every second.
+
+Both only wait for their end and do so in steps of one second (meant for old Python versions). The work
+is done by their own threads, and a set end event wakes them at once. So one minute is enough here.
+"""
+import runpy
+import sys
+
+from tuned.utils.commands import commands
+
+wait = commands.wait
+commands.wait = lambda self, event, secs: wait(self, event, 60 if secs == 1 else secs)
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")

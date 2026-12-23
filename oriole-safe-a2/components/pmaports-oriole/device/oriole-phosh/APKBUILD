@@ -1,0 +1,19 @@
+# Phosh settings of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-phosh
+pkgname=oriole-phosh
+pkgver=1.0.0
+pkgrel=0
+pkgdesc="Google Pixel 6: Phosh settings (scaling, 90 Hz mode, on-screen keyboard)"
+url="https://github.com/Rocho-EL-Locho/oriole-phosh"
+arch="noarch"
+license="GPL-3.0-or-later"
+replaces="device-google-oriole"
+source="$pkgname-$pkgver.tar.gz::https://github.com/Rocho-EL-Locho/oriole-phosh/archive/refs/tags/v$pkgver.tar.gz"
+options="!check"
+
+package() {
+	make install DESTDIR="$pkgdir" PREFIX=/usr
+}
+
+sha512sums="
+a61fd61ed4734a21d61f8c28b9b051f8adb7d074a7492af2cf63a2104e72a9424637b5b310a0bf127550db520074d6fbcc61ba1e6fa52a43768e4a121dea535b  oriole-phosh-1.0.0.tar.gz
+"

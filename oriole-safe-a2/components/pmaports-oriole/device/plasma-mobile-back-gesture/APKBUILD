@@ -1,0 +1,31 @@
+# Android's back gesture for Plasma Mobile, built from https://github.com/Rocho-EL-Locho/plasma-mobile-back-gesture
+# The KWin plugin only loads into exactly the KWin version it was built against: rebuild (pkgrel+1) after every KWin
+# update. Until then the program falls back to the KWin script (taps at the screen edge are lost).
+pkgname=plasma-mobile-back-gesture
+pkgver=1.0.0
+pkgrel=0
+pkgdesc="Android's back gesture for Plasma Mobile (edge swipe, arrow, haptic tick)"
+url="https://github.com/Rocho-EL-Locho/plasma-mobile-back-gesture"
+arch="aarch64"
+license="GPL-2.0-or-later"
+depends="kwin py3-evdev py3-cairo py3-gobject3 gtk4.0 gtk4-layer-shell"
+makedepends="extra-cmake-modules kwin-dev samurai"
+replaces="device-google-oriole-zurueck kwin-rand-google-oriole"
+source="$pkgname-$pkgver.tar.gz::https://github.com/Rocho-EL-Locho/plasma-mobile-back-gesture/archive/refs/tags/v$pkgver.tar.gz"
+options="!check"	# tests run in the repository ("make check")
+
+build() {
+	cmake -B build -S kwin-plugin -G Ninja \
+		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
+		-DCMAKE_INSTALL_PREFIX=/usr
+	cmake --build build
+}
+
+package() {
+	DESTDIR="$pkgdir" cmake --install build
+	make install DESTDIR="$pkgdir" PREFIX=/usr
+}
+
+sha512sums="
+d2158ddd26f7a9193aeb64c3424faf0a2992884baf59c0eda9453624037b75b2a916d09e0b6b882726ec560bc3058b1c65ad1d053a657e05be81cd07e1de6637  plasma-mobile-back-gesture-1.0.0.tar.gz
+"

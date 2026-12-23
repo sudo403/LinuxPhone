@@ -1,0 +1,37 @@
+From 8f9be2b6c46689bee57ecb24e8795574f09788f7 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 12 Oct 2026 00:00:00 +0000
+Subject: [PATCH 017/262] =?UTF-8?q?local:=20temp/mesa:=20clang/libclc/spir?=
+ =?UTF-8?q?v-Abh=C3=A4ngigkeiten=20f=C3=BCr=20pmbootstrap=20sichtbar=20mac?=
+ =?UTF-8?q?hen?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ temp/mesa/APKBUILD | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/temp/mesa/APKBUILD b/temp/mesa/APKBUILD
+index de5cafdccd..50bdb7369b 100644
+--- a/temp/mesa/APKBUILD
++++ b/temp/mesa/APKBUILD
+@@ -1,4 +1,5 @@
+ # Fork von Alpine main/mesa 26.2.4-r1: Mali-G78 (gs101) für panfrost, lokal für das Pixel 6
++# lokal: clang/libclc/spirv in die Haupt-makedepends, weil pmbootstrap makedepends aus case-Blöcken nicht liest
+ # Contributor: David Heidelberg <david@ixit.cz>
+ maintainer=""
+ pkgname=mesa
+@@ -29,6 +30,9 @@ depends_dev="
+ 	"
+ makedepends="
+ 	$depends_dev
++	clang23-dev
++	libclc-dev
++	spirv-llvm-translator-dev
+ 	binutils
+ 	bison
+ 	cbindgen
+-- 
+2.56.1
+

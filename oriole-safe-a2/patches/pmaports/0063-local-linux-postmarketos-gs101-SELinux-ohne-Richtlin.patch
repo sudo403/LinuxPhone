@@ -1,0 +1,83 @@
+From 8a6be735088dc6915745f03565ad7ed9e528ba24 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 14 Oct 2026 00:00:00 +0000
+Subject: [PATCH 063/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20SE?=
+ =?UTF-8?q?Linux=20ohne=20Richtlinie=20f=C3=BCr=20Androids=20servicemanage?=
+ =?UTF-8?q?r=20(GPS=20G.0),=20pkgrel=2055?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../testing/linux-postmarketos-gs101/APKBUILD  |  4 ++--
+ .../config-postmarketos-gs101.aarch64          | 18 ++++++++++++++++--
+ 2 files changed, 18 insertions(+), 4 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index fc6de5d678..5531377575 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=54
++pkgrel=55
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -99,7 +99,7 @@ package() {
+ 
+ sha512sums="
+ 10dde8872a1d917254bd713ac3aba7fd288cb4d6ae0c2475b7eb33a055826e67dbe9939e0c38822118d6a62a1761e2b40fcf13a83afd25bde1a58ffd3c772320  linux-postmarketos-gs101-e8f42849a581ea8e915ad0f10c25951e696dc6b5.tar.gz
+-336566c32ede51ec9156d6063dd0f4cb5d32d8fda0fb17dce46744d4980950b1920e0ebe85e6032a4e0e244078dc8af13774fc102d134eb8a4d3b5d2d7caa6a2  config-postmarketos-gs101.aarch64
++adb40d120bfb26e414f09390fbd23ae8f237f76ed274590303fabac0dc464a1bcb184c35ea266d3999c85534b2bcad18851960e949271fc31c63de075a0a2a5f  config-postmarketos-gs101.aarch64
+ 638480308b5bd515a216218b6d034ad4fc834a645e8ca0c834cde6364315a0c0dd594092e71b13b799d4cfd754d9ff4ae80fce548d7d48e1a9108140f4b6298d  0001-drm-panfrost-add-Mali-G78.patch
+ 6b5aad02af7f041d992708f2d87f1b77f0bd36302f9f2bafc3ab9140ab8905fc1454f932d521a25decf3c15ef3912712a25a4af8f6ca56b967fb46e85668a9d8  0002-drm-sysfb-cache-sync.patch
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+diff --git a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64 b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+index 8bdd3ae9f5..38b4724623 100644
+--- a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
++++ b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+@@ -1161,7 +1161,9 @@ CONFIG_IPV6_MULTIPLE_TABLES=y
+ # CONFIG_IPV6_IOAM6_LWTUNNEL is not set
+ # CONFIG_NETLABEL is not set
+ # CONFIG_MPTCP is not set
+-# CONFIG_NETWORK_SECMARK is not set
++CONFIG_NETWORK_SECMARK=y
++# CONFIG_NF_CONNTRACK_SECMARK is not set
++# CONFIG_NETFILTER_XT_TARGET_SECMARK is not set
+ CONFIG_NET_PTP_CLASSIFY=y
+ # CONFIG_NETWORK_PHY_TIMESTAMPING is not set
+ CONFIG_NETFILTER=y
+@@ -7223,7 +7225,18 @@ CONFIG_PROC_MEM_ALWAYS_FORCE=y
+ CONFIG_SECURITY=y
+ CONFIG_HAS_SECURITY_AUDIT=y
+ CONFIG_SECURITYFS=y
+-# CONFIG_SECURITY_NETWORK is not set
++CONFIG_SECURITY_NETWORK=y
++# CONFIG_SECURITY_NETWORK_XFRM is not set
++CONFIG_LSM_MMAP_MIN_ADDR=32768
++# SELinux ohne Richtlinie (erlaubt alles) – für Androids servicemanager (GPS, lokal)
++CONFIG_SECURITY_SELINUX=y
++# CONFIG_SECURITY_SELINUX_BOOTPARAM is not set
++CONFIG_SECURITY_SELINUX_DEVELOP=y
++CONFIG_SECURITY_SELINUX_AVC_STATS=y
++CONFIG_SECURITY_SELINUX_SIDTAB_HASH_BITS=9
++CONFIG_SECURITY_SELINUX_SID2STR_CACHE_SIZE=256
++CONFIG_SECURITY_SELINUX_AVC_HASH_BITS=9
++# CONFIG_SECURITY_SELINUX_DEBUG is not set
+ CONFIG_SECURITY_PATH=y
+ # CONFIG_STATIC_USERMODEHELPER is not set
+ # CONFIG_SECURITY_SMACK is not set
+@@ -7245,6 +7258,7 @@ CONFIG_INTEGRITY_AUDIT=y
+ # CONFIG_IMA is not set
+ # CONFIG_IMA_SECURE_AND_OR_TRUSTED_BOOT is not set
+ # CONFIG_EVM is not set
++# CONFIG_DEFAULT_SECURITY_SELINUX is not set
+ CONFIG_DEFAULT_SECURITY_DAC=y
+ CONFIG_LSM="landlock,lockdown,yama,loadpin,safesetid,selinux,smack,tomoyo,ipe,bpf"
+ 
+-- 
+2.56.1
+

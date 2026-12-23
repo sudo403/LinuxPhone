@@ -1,0 +1,23 @@
+return 77 2>/dev/null || exit 77  # quarantined template
+# System services of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-system
+pkgname=oriole-system
+pkgver=1.9.0
+pkgrel=1
+pkgdesc="Google Pixel 6 local service subset"
+url="https://github.com/Rocho-EL-Locho/oriole-system"
+arch="aarch64"
+license="GPL-3.0-or-later"
+depends="python3 iw"
+# took these files over from the device package (r70 and older)
+replaces="device-google-oriole"
+checkdepends="python3"
+source="oriole-system-1.9.0.tar.gz"
+options="!check"	# tests need dbus/systemd parts that the build chroot lacks; run "make check" in the repository
+
+package() {
+	make install DESTDIR="$pkgdir" PREFIX=/usr
+}
+
+sha512sums="
+@SHA512@  oriole-system-1.9.0.tar.gz
+"

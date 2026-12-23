@@ -1,0 +1,31 @@
+From d22d2137a786e232f9315bc01e00a1eff207a1e7 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: oriole-fde 0.1.1 (cryptsetup-Ersatz im Initramfs)
+
+---
+ device/testing/oriole-fde/APKBUILD | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/device/testing/oriole-fde/APKBUILD b/device/testing/oriole-fde/APKBUILD
+index 5cc6711ab4..ead326cba1 100644
+--- a/device/testing/oriole-fde/APKBUILD
++++ b/device/testing/oriole-fde/APKBUILD
+@@ -1,6 +1,6 @@
+ # Disk encryption of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-fde
+ pkgname=oriole-fde
+-pkgver=0.1.0
++pkgver=0.1.1
+ pkgrel=0
+ pkgdesc="Google Pixel 6: disk encryption like Android (UFS inline encryption, PIN protected by the Titan M2)"
+ url="https://github.com/Rocho-EL-Locho/oriole-fde"
+@@ -21,5 +21,5 @@ package() {
+ }
+ 
+ sha512sums="
+-c8437cd283c3af4fe310a45a66e9eb941bc9b8d594eb58465afe6f01e5fc0415387078943b83021118f3d6000b87cec380e3a17338d0a123a536fa5942d3bd07  oriole-fde-0.1.0.tar.gz
++7c1691dd3e96345ea70affd8f72ff431ec4d3aa29c3ada3a15de58bccbae8099a3abad4ae1ba7043ade8dd7a0ebaa37d6a2fd1d4f6306977538ef873ab81cb22  oriole-fde-0.1.1.tar.gz
+ "
+-- 
+2.56.1
+

@@ -1,0 +1,87 @@
+From e28bd69f21038499f2d4ce01a8ca0b5f788ba8db Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 12 Oct 2026 00:00:00 +0000
+Subject: [PATCH 020/262] local: linux-postmarketos-gs101: simpledrm-Puffer
+ write-combined (Streifen mit GPU), pkgrel 5
+
+---
+ .../0002-drm-simpledrm-write-combine.patch    | 39 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 42 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0002-drm-simpledrm-write-combine.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0002-drm-simpledrm-write-combine.patch b/device/testing/linux-postmarketos-gs101/0002-drm-simpledrm-write-combine.patch
+new file mode 100644
+index 0000000000..c4591bf451
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0002-drm-simpledrm-write-combine.patch
+@@ -0,0 +1,39 @@
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Subject: [PATCH] drm/simpledrm: Puffer write-combined abbilden (lokal)
++
++Lokal für das Pixel 6, nicht für upstream.
++
++diff --git a/drivers/gpu/drm/sysfb/simpledrm.c b/drivers/gpu/drm/sysfb/simpledrm.c
++index 21ddf4502..04b65f09a 100644
++--- a/drivers/gpu/drm/sysfb/simpledrm.c
+++++ b/drivers/gpu/drm/sysfb/simpledrm.c
++@@ -887,8 +887,29 @@ static struct simpledrm_device *simpledrm_device_create(struct drm_driver *drv,
++ 
++ DEFINE_DRM_GEM_FOPS(simpledrm_fops);
++ 
+++/*
+++ * Lokal (Pixel 6): Puffer write-combined abbilden. Mesa (kmsro) legt die
+++ * Scanout-Puffer hier an und lässt eine nicht-kohärente GPU (panfrost)
+++ * hineinrendern; die gecachte CPU-Abbildung liefert sonst veraltete
+++ * Cache-Zeilen beim Kopieren in den Framebuffer (Streifen).
+++ */
+++static struct drm_gem_object *simpledrm_gem_create_object(struct drm_device *dev,
+++							  size_t size)
+++{
+++	struct drm_gem_shmem_object *obj;
+++
+++	obj = kzalloc(sizeof(*obj), GFP_KERNEL);
+++	if (!obj)
+++		return ERR_PTR(-ENOMEM);
+++
+++	obj->map_wc = true;
+++
+++	return &obj->base;
+++}
+++
++ static struct drm_driver simpledrm_driver = {
++ 	DRM_GEM_SHMEM_DRIVER_OPS,
+++	.gem_create_object	= simpledrm_gem_create_object,
++ 	DRM_FBDEV_SHMEM_DRIVER_OPS,
++ 	.name			= DRIVER_NAME,
++ 	.desc			= DRIVER_DESC,
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index ac1d906a67..1802926fcb 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=4
++pkgrel=5
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -34,6 +34,7 @@ source="
+ 	$pkgname-$_commit.tar.gz::https://gitlab.postmarketos.org/soc/tensor-exynos/linux/-/archive/$_commit/linux-$_commit.tar.gz
+ 	$_config
+ 	0001-drm-panfrost-add-Mali-G78.patch
++	0002-drm-simpledrm-write-combine.patch
+ "
+ builddir="$srcdir/linux-$_commit"
+ _outdir=".output"
+@@ -73,4 +74,5 @@ sha512sums="
+ 10dde8872a1d917254bd713ac3aba7fd288cb4d6ae0c2475b7eb33a055826e67dbe9939e0c38822118d6a62a1761e2b40fcf13a83afd25bde1a58ffd3c772320  linux-postmarketos-gs101-e8f42849a581ea8e915ad0f10c25951e696dc6b5.tar.gz
+ f668b4eaeca4ae4ff67755686cfb81f97b1c276a631d889c940402eefeb3d5e6bf4caa62f50e0d0a2c91c39f065f5f1415f32785cb5b16d80cd7686c22e3bc6c  config-postmarketos-gs101.aarch64
+ 638480308b5bd515a216218b6d034ad4fc834a645e8ca0c834cde6364315a0c0dd594092e71b13b799d4cfd754d9ff4ae80fce548d7d48e1a9108140f4b6298d  0001-drm-panfrost-add-Mali-G78.patch
++99e89b9db5f1e8eab1344bb00ba0dc97e6ddaca795a090539388d4d67fa121d41b56ec044396da222a829ade227825a20cbb001e0a034d329b63a19a3f006d14  0002-drm-simpledrm-write-combine.patch
+ "
+-- 
+2.56.1
+

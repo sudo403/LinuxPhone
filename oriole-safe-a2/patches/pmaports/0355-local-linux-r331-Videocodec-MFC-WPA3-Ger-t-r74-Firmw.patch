@@ -1,0 +1,3082 @@
+From d52514d680d7f45772ed78b31e16c45c73a9483c Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20linux=20r331=20(Videocodec=20MFC,=20WP?=
+ =?UTF-8?q?A3),=20Ger=C3=A4t=20r74,=20Firmware=20Video=20r0,=20ffmpeg=20r1?=
+ =?UTF-8?q?07,=20plasma-camera=20r101,=20oriole-system=201.7.0,=20oriole-c?=
+ =?UTF-8?q?amera=201.1.0?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+pmaports-oriole v1.22.0: Hardware-Videocodec (H.264, HEVC, VP8, VP9 dekodieren und
+enkodieren), Aufnahme in Plasma Camera und Snapshot, Firefox dekodiert in Hardware.
+bcmdhd 1.2: WPA3 geht. Kernel mit CONFIG_INIT_STACK_ALL_ZERO wie Android.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ device/testing/device-google-oriole/APKBUILD  |    3 +-
+ .../firmware-google-oriole-video/APKBUILD     |   19 +
+ .../firmware-google-oriole-video/mfc_fw.bin   |  Bin 0 -> 722016 bytes
+ .../testing/linux-postmarketos-gs101/APKBUILD |   12 +-
+ .../config-postmarketos-gs101.aarch64         |    5 +-
+ device/testing/oriole-camera/APKBUILD         |    4 +-
+ device/testing/oriole-system/APKBUILD         |    4 +-
+ temp/ffmpeg/9001-v4l2-m2m-drm-prime.patch     | 1082 +++++++++++++++++
+ .../9002-vulkan-portability-subset.patch      |   14 +
+ temp/ffmpeg/APKBUILD                          |  407 +++++++
+ ...av_stream_get_first_dts-for-chromium.patch |   45 +
+ temp/ffmpeg/fork.conf                         |    3 +
+ temp/ffmpeg/fork.diff                         |   25 +
+ temp/ffmpeg/posix-ioctl.patch                 |   30 +
+ temp/kdeconnect/fork.conf                     |    3 +
+ temp/kdeconnect/fork.diff                     |   35 +
+ .../0001-Libcamera-0.8-support.patch          |   44 +
+ .../9001-video-size-stream.patch              |  368 ++++++
+ .../9002-record-camera-frames.patch           |  297 +++++
+ .../plasma-camera/9003-hardware-encoder.patch |   75 ++
+ temp/plasma-camera/9004-video-rotation.patch  |  127 ++
+ temp/plasma-camera/9005-aac.patch             |   29 +
+ temp/plasma-camera/APKBUILD                   |   84 ++
+ temp/plasma-camera/fork.conf                  |    3 +
+ temp/plasma-camera/fork.diff                  |   40 +
+ temp/powerdevil/fork.conf                     |    3 +
+ temp/powerdevil/fork.diff                     |   33 +
+ 27 files changed, 2781 insertions(+), 13 deletions(-)
+ create mode 100644 device/testing/firmware-google-oriole-video/APKBUILD
+ create mode 100644 device/testing/firmware-google-oriole-video/mfc_fw.bin
+ create mode 100644 temp/ffmpeg/9001-v4l2-m2m-drm-prime.patch
+ create mode 100644 temp/ffmpeg/9002-vulkan-portability-subset.patch
+ create mode 100644 temp/ffmpeg/APKBUILD
+ create mode 100644 temp/ffmpeg/add-av_stream_get_first_dts-for-chromium.patch
+ create mode 100644 temp/ffmpeg/fork.conf
+ create mode 100644 temp/ffmpeg/fork.diff
+ create mode 100644 temp/ffmpeg/posix-ioctl.patch
+ create mode 100644 temp/kdeconnect/fork.conf
+ create mode 100644 temp/kdeconnect/fork.diff
+ create mode 100644 temp/plasma-camera/0001-Libcamera-0.8-support.patch
+ create mode 100644 temp/plasma-camera/9001-video-size-stream.patch
+ create mode 100644 temp/plasma-camera/9002-record-camera-frames.patch
+ create mode 100644 temp/plasma-camera/9003-hardware-encoder.patch
+ create mode 100644 temp/plasma-camera/9004-video-rotation.patch
+ create mode 100644 temp/plasma-camera/9005-aac.patch
+ create mode 100644 temp/plasma-camera/APKBUILD
+ create mode 100644 temp/plasma-camera/fork.conf
+ create mode 100644 temp/plasma-camera/fork.diff
+ create mode 100644 temp/powerdevil/fork.conf
+ create mode 100644 temp/powerdevil/fork.diff
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index fbd68a9458..8aab6f79ae 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -3,7 +3,7 @@ maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=73
++pkgrel=74
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -14,6 +14,7 @@ depends="
+ 	firmware-google-oriole-audio
+ 	firmware-google-oriole-bt
+ 	firmware-google-oriole-sensors
++	firmware-google-oriole-video
+ 	firmware-google-oriole-wlan
+ 	oriole-gnss
+ 	oriole-gnss-android
+diff --git a/device/testing/firmware-google-oriole-video/APKBUILD b/device/testing/firmware-google-oriole-video/APKBUILD
+new file mode 100644
+index 0000000000..f234c28b44
+--- /dev/null
++++ b/device/testing/firmware-google-oriole-video/APKBUILD
+@@ -0,0 +1,19 @@
++# Lokal und privat: Firmware des Videocodecs (Samsung MFC v14) aus dem Stock-Image des Pixel 6
++# (Android 17 CP3A.261005.002.A1, /vendor/firmware/mfc_fw.bin). Nicht veröffentlichen.
++pkgname=firmware-google-oriole-video
++pkgver=20250901
++pkgrel=0
++pkgdesc="Firmware des Videocodecs MFC des Pixel 6 (Stock, privat)"
++url="https://developers.google.com/android/images"
++arch="aarch64"
++license="proprietary"
++options="!check !strip !archcheck !tracedeps pmb:cross-native"
++source="mfc_fw.bin"
++
++package() {
++	# Name aus dem Treiber gs101-mfc (linux-gs101 ab r331)
++	install -Dm644 "$srcdir"/mfc_fw.bin "$pkgdir"/usr/lib/firmware/mfc/gs101-mfc.bin
++}
++sha512sums="
++38f4a5b6895df8e61940e1d20dcb426d2e159ccf356622f299804910ec168f8f4e45ed0b1f3abfca858bab272a9a42ac603bc4851b13b24c9d775253fadf0c85  mfc_fw.bin
++"
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 3af80c6acd..96101e3743 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -3,7 +3,7 @@
+ maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3.9
+-pkgrel=330
++pkgrel=331
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -36,8 +36,8 @@ makedepends="
+ # bcmdhd-gs101 and Google's cpif (modem) from cpif-gs101, each with our changes.
+ _config="config-$_flavor.$arch"
+ # tag of linux-gs101 the code comes from (pkgrel can be higher for packaging changes)
+-_tag="7.3.9-r329"
+-_bcmdhd_ver="1.1"
++_tag="7.3.9-r331"
++_bcmdhd_ver="1.2"
+ _cpif_ver="1.1"
+ source="
+ 	linux-gs101-$_tag.tar.gz::https://github.com/Rocho-EL-Locho/linux-gs101/archive/refs/tags/v$_tag.tar.gz
+@@ -102,8 +102,8 @@ package() {
+ }
+ 
+ sha512sums="
+-435750aaf3aedebe9218c69b34be60540cd88f0f8811bc0225c4635d33b844001691e403b53d97d5256cab8b6af939d531f75440aab621af2751830b3ff82a6b  linux-gs101-7.3.9-r329.tar.gz
+-9153060231c4103b0f75c29a8caddece8d35c5eb46823d9edae75d4671c22f032313ff39c5f393645422332c5dc0fd51c77ebdb57a0cb95c373b3635d4add000  bcmdhd-gs101-1.1.tar.gz
++cd3cd9dccb586e943dc43f3cbf72028eaea8feae1509a7e76acdd1c3cdab620f9932a22729d6d65617a621816c0e11cec35f91f0fa723863abc33c596f0dd207  linux-gs101-7.3.9-r331.tar.gz
++fb2fd21b21fdc6886e58cdfd3b3139cb7155a0f17f7090ff5f5179d43fe381cc204465c91a172c825325dcb0301df0925cdfe7f0174931d5247a7cb9124ab311  bcmdhd-gs101-1.2.tar.gz
+ b99d072c4e6220c881246320274e0d3764fb9dc71bc22c569eef18e9027f1e355282d5e7884c8cd7eaf155ee71516e60727adbdc6723d2120372d005618b8d55  cpif-gs101-1.1.tar.gz
+-42a2055945c4c2ce2deffdc5926f0e4056507297eecc6a076cbb3c0429492f5948909301c942aac449617f113d326705e1badc1643372dfe317ce0786f9cf1dc  config-postmarketos-gs101.aarch64
++05705ee8a47b6119fa2b1ef650651ea48f08291bf9b8ec927f26c70a3b83de5825588dbb9adbb2577ae24e82bb9dbd87f2749cc5e9207f728131958516520db0  config-postmarketos-gs101.aarch64
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64 b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+index 6c6e6730bc..46b14dd1c0 100644
+--- a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
++++ b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+@@ -7293,9 +7293,9 @@ CONFIG_LSM="landlock,lockdown,yama,loadpin,safesetid,selinux,smack,tomoyo,ipe,bp
+ CONFIG_CC_HAS_AUTO_VAR_INIT_PATTERN=y
+ CONFIG_CC_HAS_AUTO_VAR_INIT_ZERO_BARE=y
+ CONFIG_CC_HAS_AUTO_VAR_INIT_ZERO=y
+-CONFIG_INIT_STACK_NONE=y
++# CONFIG_INIT_STACK_NONE is not set
+ # CONFIG_INIT_STACK_ALL_PATTERN is not set
+-# CONFIG_INIT_STACK_ALL_ZERO is not set
++CONFIG_INIT_STACK_ALL_ZERO=y
+ CONFIG_CC_HAS_SANCOV_STACK_DEPTH_CALLBACK=y
+ # CONFIG_KSTACK_ERASE is not set
+ # CONFIG_INIT_ON_ALLOC_DEFAULT_ON is not set
+@@ -8072,5 +8072,6 @@ CONFIG_SND_SOC_CS35L41=m
+ CONFIG_SND_SOC_CS35L41_SPI=m
+ CONFIG_AOC_ALSA=m
+ CONFIG_VIDEO_GS101_CSIS=m
++CONFIG_VIDEO_GS101_MFC=m
+ CONFIG_VIDEO_AK7377=m
+ CONFIG_INPUT_GOODIX_FP=m
+diff --git a/device/testing/oriole-camera/APKBUILD b/device/testing/oriole-camera/APKBUILD
+index 6c5076c9b5..2bda3c72a2 100644
+--- a/device/testing/oriole-camera/APKBUILD
++++ b/device/testing/oriole-camera/APKBUILD
+@@ -2,7 +2,7 @@
+ # The services themselves are built with the Android NDK and shipped in the private package oriole-camera-android;
+ # this package installs the socket-activated systemd units.
+ pkgname=oriole-camera
+-pkgver=1.0.0
++pkgver=1.1.0
+ pkgrel=0
+ pkgdesc="Google Pixel 6: socket units for Google's gcam AE and PDAF services used by libcamera"
+ url="https://github.com/Rocho-EL-Locho/oriole-camera"
+@@ -17,5 +17,5 @@ package() {
+ }
+ 
+ sha512sums="
+-8df8a2bf7057abcfadcbd1f1d8cdeba5fa1972b6dbc493cf61d2661e457a44426ad071e8e847294e510245a52babe5389190416704975d8d90c11a05b00c434b  oriole-camera-1.0.0.tar.gz
++7b22dcc5b836534a79753b37dba5bb3b818021ce1f60661ad7a8af418ac8380947978a5d4a4c9c3fc12d3b2cd9c40101570c4ceb2ac1af16fc735ac60fc803ba  oriole-camera-1.1.0.tar.gz
+ "
+diff --git a/device/testing/oriole-system/APKBUILD b/device/testing/oriole-system/APKBUILD
+index 300efadef3..cd7acaf6e6 100644
+--- a/device/testing/oriole-system/APKBUILD
++++ b/device/testing/oriole-system/APKBUILD
+@@ -1,6 +1,6 @@
+ # System services of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-system
+ pkgname=oriole-system
+-pkgver=1.6.0
++pkgver=1.7.0
+ pkgrel=0
+ pkgdesc="Google Pixel 6: suspend like Android, Wi-Fi recovery, charging display, boot marker, haptics calibration"
+ url="https://github.com/Rocho-EL-Locho/oriole-system"
+@@ -18,5 +18,5 @@ package() {
+ }
+ 
+ sha512sums="
+-704e0a6f5e50ab9b5210da5edccae2c2a18418fd9d0e6dc601967edbe1f4e7f5d375609252e7b6bce83eb60b5561f247f8e7daecba145a09f9b5eb1eea44b5b2  oriole-system-1.6.0.tar.gz
++e6a1e551040c780b583e4025f5045ae908f0a9392144c0e48ba6ea59ec26198d63b9fc0c73faa0e2ce9716f5b0d7e429233a481c3a31f0a0617e84f8c96fe0f1  oriole-system-1.7.0.tar.gz
+ "
+diff --git a/temp/ffmpeg/9001-v4l2-m2m-drm-prime.patch b/temp/ffmpeg/9001-v4l2-m2m-drm-prime.patch
+new file mode 100644
+index 0000000000..1857dcd39d
+--- /dev/null
++++ b/temp/ffmpeg/9001-v4l2-m2m-drm-prime.patch
+@@ -0,0 +1,1082 @@
++v4l2_m2m: pass decoded frames as DMA-BUF, support seeking
++
++Firefox and mpv take frames of the stateful V4L2 decoders only as
++AV_PIX_FMT_DRM_PRIME. Offer this format through get_format() and export the
++capture buffers as DMA-BUF. Without a request for it nothing changes.
++
++Also:
++- add the missing flush callback, seeking and looping need it
++- do not wait for frames that a player still shows when the size changes
++  (DMA-BUFs stay valid without the driver, mapped buffers with any recent
++  kernel)
++- try again if the driver finds the stream header while the capture buffers
++  are being set up, their size may not fit any more
++- report an error if decoding cannot start; returning success without a
++  frame ends in an assertion
++- finish draining if the size changes just before the end
++- 10 bit frames (P010)
++- keep time stamps if the user sets no time base, pass on durations
++- queue a buffer only after its references are gone, it may be in use again
++  at once if another thread frees the frame
++- encoders: name the pixel formats, Qt ignores these encoders without them
++- encoders: copy frames with the line size of the driver, narrow pictures were
++  garbled
++- encoders: hand out copies of the packets, a muxer waiting for sound held all
++  buffers of the driver
++
++Local change for the Pixel 6.
++---
++diff --git a/libavcodec/v4l2_buffers.c b/libavcodec/v4l2_buffers.c
++index 3b79152..d701822 100644
++--- a/libavcodec/v4l2_buffers.c
+++++ b/libavcodec/v4l2_buffers.c
++@@ -21,14 +21,20 @@
++  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
++  */
++ 
+++#include "config.h"
+++
++ #include <linux/videodev2.h>
++ #include <sys/ioctl.h>
++ #include <sys/mman.h>
++ #include <unistd.h>
++ #include <fcntl.h>
++ #include <poll.h>
+++#if CONFIG_LIBDRM
+++#include <drm_fourcc.h>
+++#endif
++ #include "libavcodec/avcodec.h"
++ #include "libavutil/attributes.h"
+++#include "libavutil/imgutils.h"
++ #include "libavutil/pixdesc.h"
++ #include "libavutil/refstruct.h"
++ #include "v4l2_context.h"
++@@ -39,6 +45,10 @@
++ #define USEC_PER_SEC 1000000
++ #endif
++ 
+++#ifndef O_CLOEXEC
+++#define O_CLOEXEC 0
+++#endif
+++
++ static AVRational v4l2_timebase = { 1, USEC_PER_SEC };
++ 
++ static inline V4L2m2mContext *buf_to_m2mctx(V4L2Buffer *buf)
++@@ -59,6 +69,9 @@ static inline AVRational v4l2_get_timebase(V4L2Buffer *avbuf)
++ 
++     if (s->avctx->pkt_timebase.num)
++         return s->avctx->pkt_timebase;
+++    /* decoders need not be told a time base: pass the values through */
+++    if (!s->avctx->time_base.num)
+++        return v4l2_timebase;
++     return s->avctx->time_base;
++ }
++ 
++@@ -86,6 +99,33 @@ static inline int64_t v4l2_get_pts(V4L2Buffer *avbuf)
++     return av_rescale_q(v4l2_pts, v4l2_timebase, v4l2_get_timebase(avbuf));
++ }
++ 
+++static void v4l2_save_duration(V4L2Buffer *out, int64_t duration)
+++{
+++    V4L2m2mContext *s = buf_to_m2mctx(out);
+++    unsigned int i = s->next_duration++ % V4L2_M2M_NUM_DURATIONS;
+++
+++    s->durations[i].timestamp = (int64_t)out->buf.timestamp.tv_sec * USEC_PER_SEC +
+++                                out->buf.timestamp.tv_usec;
+++    s->durations[i].duration  = duration;
+++}
+++
+++static int64_t v4l2_get_duration(V4L2Buffer *avbuf)
+++{
+++    V4L2m2mContext *s = buf_to_m2mctx(avbuf);
+++    int64_t timestamp = (int64_t)avbuf->buf.timestamp.tv_sec * USEC_PER_SEC +
+++                        avbuf->buf.timestamp.tv_usec;
+++
+++    /* the latest one first */
+++    for (unsigned int i = 1; i <= V4L2_M2M_NUM_DURATIONS; i++) {
+++        unsigned int j = (s->next_duration - i) % V4L2_M2M_NUM_DURATIONS;
+++
+++        if (s->durations[j].timestamp == timestamp)
+++            return s->durations[j].duration;
+++    }
+++
+++    return 0;
+++}
+++
++ static enum AVColorPrimaries v4l2_get_color_primaries(V4L2Buffer *buf)
++ {
++     enum v4l2_ycbcr_encoding ycbcr;
++@@ -240,6 +280,12 @@ static void v4l2_free_buffer(void *opaque, uint8_t *unused)
++     V4L2m2mContext *s = buf_to_m2mctx(avbuf);
++ 
++     if (atomic_fetch_sub(&avbuf->context_refcount, 1) == 1) {
+++        /* once it is queued, the buffer may be in use again at any time */
+++        const V4L2m2mContext *context_ref = avbuf->context_ref;
+++        V4L2Buffer *set_ref = avbuf->set_ref;
+++
+++        avbuf->context_ref = NULL;
+++        avbuf->set_ref = NULL;
++         atomic_fetch_sub_explicit(&s->refcount, 1, memory_order_acq_rel);
++ 
++         if (s->reinit) {
++@@ -250,11 +296,16 @@ static void v4l2_free_buffer(void *opaque, uint8_t *unused)
++                 /* no need to queue more buffers to the driver */
++                 avbuf->status = V4L2BUF_AVAILABLE;
++             }
++-            else if (avbuf->context->streamon)
++-                ff_v4l2_buffer_enqueue(avbuf);
+++            else {
+++                ff_mutex_lock(&s->lock);
+++                if (!avbuf->orphaned && avbuf->context->streamon)
+++                    ff_v4l2_buffer_enqueue(avbuf);
+++                ff_mutex_unlock(&s->lock);
+++            }
++         }
++ 
++-        av_refstruct_unref(&avbuf->context_ref);
+++        av_refstruct_unref(&set_ref);
+++        av_refstruct_unref(&context_ref);
++     }
++ }
++ 
++@@ -266,6 +317,7 @@ static int v4l2_buf_increase_ref(V4L2Buffer *in)
++         atomic_fetch_add(&in->context_refcount, 1);
++     else {
++         in->context_ref = av_refstruct_ref(s->self_ref);
+++        in->set_ref = av_refstruct_ref(in->context->buffers);
++ 
++         in->context_refcount = 1;
++         atomic_fetch_add_explicit(&s->refcount, 1, memory_order_relaxed);
++@@ -319,6 +371,100 @@ static int v4l2_bufref_to_buf(V4L2Buffer *out, int plane, const uint8_t* data, i
++     return 0;
++ }
++ 
+++#if CONFIG_LIBDRM
+++static int v4l2_buffer_export_drm(V4L2Buffer *avbuf)
+++{
+++    V4L2Context *ctx = avbuf->context;
+++    AVDRMFrameDescriptor *desc = &avbuf->drm_frame;
+++    AVDRMLayerDescriptor *layer = &desc->layers[0];
+++    int pitch = avbuf->plane_info[0].bytesperline;
+++    int height = V4L2_TYPE_IS_MULTIPLANAR(ctx->type) ?
+++        ctx->format.fmt.pix_mp.height : ctx->format.fmt.pix.height;
+++    ptrdiff_t offset = 0;
+++    int i;
+++
+++    layer->nb_planes = 2;
+++    switch (ctx->av_pix_fmt) {
+++    case AV_PIX_FMT_NV12:
+++        layer->format = DRM_FORMAT_NV12;
+++        break;
+++    case AV_PIX_FMT_NV21:
+++        layer->format = DRM_FORMAT_NV21;
+++        break;
+++#ifdef DRM_FORMAT_P010
+++    case AV_PIX_FMT_P010LE:
+++        layer->format = DRM_FORMAT_P010;
+++        break;
+++#endif
+++    case AV_PIX_FMT_YUV420P:
+++        layer->format = DRM_FORMAT_YUV420;
+++        layer->nb_planes = 3;
+++        break;
+++    default:
+++        av_log(logger(avbuf), AV_LOG_ERROR, "no DRM format for %s\n",
+++               av_get_pix_fmt_name(ctx->av_pix_fmt));
+++        return AVERROR(ENOSYS);
+++    }
+++
+++    for (i = 0; i < avbuf->num_planes; i++) {
+++        struct v4l2_exportbuffer exp = {
+++            .type  = ctx->type,
+++            .index = avbuf->buf.index,
+++            .plane = i,
+++            .flags = O_RDONLY | O_CLOEXEC,
+++        };
+++
+++        if (ioctl(buf_to_m2mctx(avbuf)->fd, VIDIOC_EXPBUF, &exp) < 0)
+++            return AVERROR(errno);
+++        desc->objects[i].fd = exp.fd;
+++        desc->objects[i].size = avbuf->plane_info[i].length;
+++        desc->objects[i].format_modifier = DRM_FORMAT_MOD_LINEAR;
+++        desc->nb_objects++;
+++    }
+++    desc->nb_layers = 1;
+++
+++    for (i = 0; i < layer->nb_planes; i++) {
+++        AVDRMPlaneDescriptor *plane = &layer->planes[i];
+++
+++        if (avbuf->num_planes > 1) {
+++            if (i >= avbuf->num_planes)
+++                return AVERROR(EINVAL);
+++            plane->object_index = i;
+++            plane->pitch = avbuf->plane_info[i].bytesperline;
+++        } else {
+++            plane->pitch = i && layer->nb_planes == 3 ? pitch >> 1 : pitch;
+++            plane->offset = offset;
+++            offset += plane->pitch * (i ? AV_CEIL_RSHIFT(height, 1) : height);
+++        }
+++    }
+++
+++    return 0;
+++}
+++#endif
+++
+++static int v4l2_buffer_buf_to_drmframe(AVFrame *frame, V4L2Buffer *avbuf)
+++{
+++    int ret;
+++
+++    frame->hw_frames_ctx = av_buffer_ref(avbuf->context->frames_ref);
+++    if (!frame->hw_frames_ctx)
+++        return AVERROR(ENOMEM);
+++
+++    frame->buf[0] = av_buffer_create((uint8_t *)&avbuf->drm_frame, sizeof(avbuf->drm_frame),
+++                                     v4l2_free_buffer, avbuf, AV_BUFFER_FLAG_READONLY);
+++    if (!frame->buf[0])
+++        return AVERROR(ENOMEM);
+++
+++    ret = v4l2_buf_increase_ref(avbuf);
+++    if (ret)
+++        return ret;
+++
+++    frame->data[0] = frame->buf[0]->data;
+++    frame->format = AV_PIX_FMT_DRM_PRIME;
+++
+++    return 0;
+++}
+++
++ static int v4l2_buffer_buf_to_swframe(AVFrame *frame, V4L2Buffer *avbuf)
++ {
++     int i, ret;
++@@ -338,6 +484,7 @@ static int v4l2_buffer_buf_to_swframe(AVFrame *frame, V4L2Buffer *avbuf)
++     switch (avbuf->context->av_pix_fmt) {
++     case AV_PIX_FMT_NV12:
++     case AV_PIX_FMT_NV21:
+++    case AV_PIX_FMT_P010LE:
++         if (avbuf->num_planes > 1)
++             break;
++         frame->linesize[1] = avbuf->plane_info[0].bytesperline;
++@@ -396,22 +543,41 @@ static int v4l2_buffer_swframe_to_buf(const AVFrame *frame, V4L2Buffer *out)
++ 
++     if (!is_planar_format) {
++         const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(frame->format);
+++        uint8_t *dst = out->plane_info[0].mm_addr;
+++        size_t length = out->plane_info[0].length;
+++        size_t offset = 0;
++         int planes_nb = 0;
++-        int offset = 0;
++ 
++         for (i = 0; i < desc->nb_components; i++)
++             planes_nb = FFMAX(planes_nb, desc->comp[i].plane + 1);
++ 
++         for (i = 0; i < planes_nb; i++) {
++-            int size, h = height;
++-            if (i == 1 || i == 2) {
++-                h = AV_CEIL_RSHIFT(h, desc->log2_chroma_h);
++-            }
++-            size = frame->linesize[i] * h;
++-            ret = v4l2_bufref_to_buf(out, 0, frame->data[i], size, offset);
++-            if (ret)
+++            int chroma = i == 1 || i == 2;
+++            int h      = chroma ? AV_CEIL_RSHIFT(height, desc->log2_chroma_h) : height;
+++            int lines  = chroma ? AV_CEIL_RSHIFT(frame->height, desc->log2_chroma_h) : frame->height;
+++            int pitch  = out->plane_info[0].bytesperline;
+++
+++            /* The layout of the buffer is that of the driver, not that of the frame */
+++            if (!pitch)
+++                pitch = frame->linesize[i];
+++            else if (chroma && planes_nb > 2)
+++                pitch >>= desc->log2_chroma_w;
+++            ret = av_image_get_linesize(frame->format, frame->width, i);
+++            if (ret < 0)
++                 return ret;
++-            offset += size;
+++            if (ret > pitch || offset + (size_t)pitch * h > length)
+++                return AVERROR(EINVAL);
+++            av_image_copy_plane(dst + offset, pitch, frame->data[i], frame->linesize[i],
+++                                ret, FFMIN(lines, h));
+++            offset += (size_t)pitch * h;
+++        }
+++
+++        if (V4L2_TYPE_IS_MULTIPLANAR(out->buf.type)) {
+++            out->planes[0].bytesused = offset;
+++            out->planes[0].length = length;
+++        } else {
+++            out->buf.bytesused = offset;
+++            out->buf.length = length;
++         }
++         return 0;
++     }
++@@ -445,7 +611,10 @@ int ff_v4l2_buffer_buf_to_avframe(AVFrame *frame, V4L2Buffer *avbuf)
++     av_frame_unref(frame);
++ 
++     /* 1. get references to the actual data */
++-    ret = v4l2_buffer_buf_to_swframe(frame, avbuf);
+++    if (buf_to_m2mctx(avbuf)->output_drm)
+++        ret = v4l2_buffer_buf_to_drmframe(frame, avbuf);
+++    else
+++        ret = v4l2_buffer_buf_to_swframe(frame, avbuf);
++     if (ret)
++         return ret;
++ 
++@@ -458,6 +627,7 @@ int ff_v4l2_buffer_buf_to_avframe(AVFrame *frame, V4L2Buffer *avbuf)
++     frame->color_trc = v4l2_get_color_trc(avbuf);
++     frame->pts = v4l2_get_pts(avbuf);
++     frame->pkt_dts = AV_NOPTS_VALUE;
+++    frame->duration = v4l2_get_duration(avbuf);
++     v4l2_get_interlacing(frame, avbuf);
++ 
++     /* these values are updated also during re-init in v4l2_process_driver_event */
++@@ -508,6 +678,7 @@ int ff_v4l2_buffer_avpkt_to_buf(const AVPacket *pkt, V4L2Buffer *out)
++         return ret;
++ 
++     v4l2_set_pts(out, pkt->pts);
+++    v4l2_save_duration(out, pkt->duration);
++ 
++     if (pkt->flags & AV_PKT_FLAG_KEY)
++         out->flags = V4L2_BUF_FLAG_KEYFRAME;
++@@ -515,6 +686,31 @@ int ff_v4l2_buffer_avpkt_to_buf(const AVPacket *pkt, V4L2Buffer *out)
++     return 0;
++ }
++ 
+++static void v4l2_buffers_free(AVRefStructOpaque opaque, void *obj)
+++{
+++    V4L2Buffer *buffers = obj;
+++    intptr_t num = (intptr_t)opaque.nc;
+++
+++    for (int i = 0; i < num; i++) {
+++        V4L2Buffer *buffer = &buffers[i];
+++
+++        for (int j = 0; j < buffer->num_planes; j++) {
+++            struct V4L2Plane_info *p = &buffer->plane_info[j];
+++
+++            if (p->mm_addr && p->mm_addr != MAP_FAILED && p->length)
+++                munmap(p->mm_addr, p->length);
+++        }
+++        for (int j = 0; j < buffer->drm_frame.nb_objects; j++)
+++            close(buffer->drm_frame.objects[j].fd);
+++    }
+++}
+++
+++V4L2Buffer *ff_v4l2_buffers_alloc(int num)
+++{
+++    return av_refstruct_alloc_ext(num * sizeof(V4L2Buffer), 0, (void *)(intptr_t)num,
+++                                  v4l2_buffers_free);
+++}
+++
++ int ff_v4l2_buffer_initialize(V4L2Buffer* avbuf, int index)
++ {
++     V4L2Context *ctx = avbuf->context;
++@@ -570,6 +766,14 @@ int ff_v4l2_buffer_initialize(V4L2Buffer* avbuf, int index)
++     if (V4L2_TYPE_IS_OUTPUT(ctx->type))
++         return 0;
++ 
+++#if CONFIG_LIBDRM
+++    if (buf_to_m2mctx(avbuf)->output_drm) {
+++        ret = v4l2_buffer_export_drm(avbuf);
+++        if (ret < 0)
+++            return ret;
+++    }
+++#endif
+++
++     if (V4L2_TYPE_IS_MULTIPLANAR(ctx->type)) {
++         avbuf->buf.m.planes = avbuf->planes;
++         avbuf->buf.length   = avbuf->num_planes;
++diff --git a/libavcodec/v4l2_buffers.h b/libavcodec/v4l2_buffers.h
++index e35b161..6ee5580 100644
++--- a/libavcodec/v4l2_buffers.h
+++++ b/libavcodec/v4l2_buffers.h
++@@ -29,6 +29,7 @@
++ #include <linux/videodev2.h>
++ 
++ #include "libavutil/frame.h"
+++#include "libavutil/hwcontext_drm.h"
++ #include "packet.h"
++ 
++ enum V4L2Buffer_status {
++@@ -66,8 +67,24 @@ typedef struct V4L2Buffer {
++     int flags;
++     enum V4L2Buffer_status status;
++ 
+++    /* The array this buffer belongs to, a RefStruct reference that is held
+++     * while the user has the buffer. */
+++    struct V4L2Buffer *set_ref;
+++
+++    /* The driver has forgotten this buffer (protected by the lock of the
+++     * V4L2m2mContext): do not queue it again. */
+++    int orphaned;
+++
+++    /* The buffer as DMA-BUF, only with AV_PIX_FMT_DRM_PRIME */
+++    AVDRMFrameDescriptor drm_frame;
++ } V4L2Buffer;
++ 
+++/**
+++ * Allocates an array of V4L2Buffers as a RefStruct. Freeing it unmaps the
+++ * buffers and closes their DMA-BUFs.
+++ */
+++V4L2Buffer *ff_v4l2_buffers_alloc(int num);
+++
++ /**
++  * Extracts the data from a V4L2Buffer to an AVFrame
++  *
++diff --git a/libavcodec/v4l2_context.c b/libavcodec/v4l2_context.c
++index be1df37..707567d 100644
++--- a/libavcodec/v4l2_context.c
+++++ b/libavcodec/v4l2_context.c
++@@ -27,7 +27,9 @@
++ #include <unistd.h>
++ #include <fcntl.h>
++ #include <poll.h>
+++#include "libavutil/hwcontext.h"
++ #include "libavutil/mem.h"
+++#include "libavutil/refstruct.h"
++ #include "libavcodec/avcodec.h"
++ #include "decode.h"
++ #include "v4l2_buffers.h"
++@@ -87,10 +89,12 @@ static inline unsigned int v4l2_resolution_changed(V4L2Context *ctx, struct v4l2
++     struct v4l2_format *fmt1 = &ctx->format;
++     int ret =  V4L2_TYPE_IS_MULTIPLANAR(ctx->type) ?
++         fmt1->fmt.pix_mp.width != fmt2->fmt.pix_mp.width ||
++-        fmt1->fmt.pix_mp.height != fmt2->fmt.pix_mp.height
+++        fmt1->fmt.pix_mp.height != fmt2->fmt.pix_mp.height ||
+++        fmt1->fmt.pix_mp.pixelformat != fmt2->fmt.pix_mp.pixelformat
++         :
++         fmt1->fmt.pix.width != fmt2->fmt.pix.width ||
++-        fmt1->fmt.pix.height != fmt2->fmt.pix.height;
+++        fmt1->fmt.pix.height != fmt2->fmt.pix.height ||
+++        fmt1->fmt.pix.pixelformat != fmt2->fmt.pix.pixelformat;
++ 
++     if (ret)
++         av_log(logger(ctx), AV_LOG_DEBUG, "%s changed (%dx%d) -> (%dx%d)\n",
++@@ -324,8 +328,8 @@ start:
++         return NULL;
++     }
++ 
++-    /* 0. handle errors */
++-    if (pfd.revents & POLLERR) {
+++    /* 0. handle errors, but not before an event that may explain them */
+++    if ((pfd.revents & (POLLERR | POLLPRI)) == POLLERR) {
++         /* if we are trying to get free buffers but none have been queued yet,
++          * or if no buffers have been allocated yet, no need to raise a warning
++          */
++@@ -448,18 +452,15 @@ static int v4l2_release_buffers(V4L2Context* ctx)
++         .type = ctx->type,
++         .count = 0, /* 0 -> unmaps buffers from the driver */
++     };
++-    int i, j;
+++    V4L2m2mContext *s = ctx_to_m2mctx(ctx);
+++    int i;
++ 
++-    for (i = 0; i < ctx->num_buffers; i++) {
++-        V4L2Buffer *buffer = &ctx->buffers[i];
++-
++-        for (j = 0; j < buffer->num_planes; j++) {
++-            struct V4L2Plane_info *p = &buffer->plane_info[j];
++-            if (p->mm_addr && p->length)
++-                if (munmap(p->mm_addr, p->length) < 0)
++-                    av_log(logger(ctx), AV_LOG_ERROR, "%s unmap plane (%s))\n", ctx->name, av_err2str(AVERROR(errno)));
++-        }
++-    }
+++    /* Buffers that are still with the user stay valid until they are freed */
+++    ff_mutex_lock(&s->lock);
+++    for (i = 0; i < ctx->num_buffers; i++)
+++        ctx->buffers[i].orphaned = 1;
+++    ff_mutex_unlock(&s->lock);
+++    av_refstruct_unref(&ctx->buffers);
++ 
++     return ioctl(ctx_to_m2mctx(ctx)->fd, VIDIOC_REQBUFS, &req);
++ }
++@@ -707,7 +708,24 @@ void ff_v4l2_context_release(V4L2Context* ctx)
++     if (ret)
++         av_log(logger(ctx), AV_LOG_WARNING, "V4L2 failed to unmap the %s buffers\n", ctx->name);
++ 
++-    av_freep(&ctx->buffers);
+++    av_buffer_unref(&ctx->frames_ref);
+++}
+++
+++static int v4l2_init_drm_frames(V4L2Context *ctx)
+++{
+++    AVHWFramesContext *frames;
+++
+++    ctx->frames_ref = av_hwframe_ctx_alloc(ctx_to_m2mctx(ctx)->device_ref);
+++    if (!ctx->frames_ref)
+++        return AVERROR(ENOMEM);
+++
+++    frames = (AVHWFramesContext *)ctx->frames_ref->data;
+++    frames->format    = AV_PIX_FMT_DRM_PRIME;
+++    frames->sw_format = ctx->av_pix_fmt;
+++    frames->width     = v4l2_get_width(&ctx->format);
+++    frames->height    = v4l2_get_height(&ctx->format);
+++
+++    return av_hwframe_ctx_init(ctx->frames_ref);
++ }
++ 
++ int ff_v4l2_context_init(V4L2Context* ctx)
++@@ -735,13 +753,22 @@ int ff_v4l2_context_init(V4L2Context* ctx)
++         return AVERROR(errno);
++     }
++ 
+++#ifdef V4L2_BUF_CAP_SUPPORTS_ORPHANED_BUFS
+++    ctx->orphans = !!(req.capabilities & V4L2_BUF_CAP_SUPPORTS_ORPHANED_BUFS);
+++#endif
++     ctx->num_buffers = req.count;
++-    ctx->buffers = av_mallocz(ctx->num_buffers * sizeof(V4L2Buffer));
+++    ctx->buffers = ff_v4l2_buffers_alloc(ctx->num_buffers);
++     if (!ctx->buffers) {
++         av_log(logger(ctx), AV_LOG_ERROR, "%s malloc enomem\n", ctx->name);
++         return AVERROR(ENOMEM);
++     }
++ 
+++    if (s->output_drm && !V4L2_TYPE_IS_OUTPUT(ctx->type)) {
+++        ret = v4l2_init_drm_frames(ctx);
+++        if (ret < 0)
+++            goto error;
+++    }
+++
++     for (i = 0; i < req.count; i++) {
++         ctx->buffers[i].context = ctx;
++         ret = ff_v4l2_buffer_initialize(&ctx->buffers[i], i);
++@@ -762,9 +789,7 @@ int ff_v4l2_context_init(V4L2Context* ctx)
++     return 0;
++ 
++ error:
++-    v4l2_release_buffers(ctx);
++-
++-    av_freep(&ctx->buffers);
+++    ff_v4l2_context_release(ctx);
++ 
++     return ret;
++ }
++diff --git a/libavcodec/v4l2_context.h b/libavcodec/v4l2_context.h
++index fdd5cf5..103df47 100644
++--- a/libavcodec/v4l2_context.h
+++++ b/libavcodec/v4l2_context.h
++@@ -73,7 +73,12 @@ typedef struct V4L2Context {
++     AVRational sample_aspect_ratio;
++ 
++     /**
++-     * Indexed array of V4L2Buffers
+++     * Description of the frames for AV_PIX_FMT_DRM_PRIME
+++     */
+++    AVBufferRef *frames_ref;
+++
+++    /**
+++     * Indexed array of V4L2Buffers, a RefStruct
++      */
++     V4L2Buffer *buffers;
++ 
++@@ -82,6 +87,11 @@ typedef struct V4L2Context {
++      */
++     int num_buffers;
++ 
+++    /**
+++     * The driver allows to release buffers that the user still has mapped.
+++     */
+++    int orphans;
+++
++     /**
++      * Whether the stream has been started (VIDIOC_STREAMON has been sent).
++      */
++diff --git a/libavcodec/v4l2_fmt.c b/libavcodec/v4l2_fmt.c
++index 6df47e3..8a478f0 100644
++--- a/libavcodec/v4l2_fmt.c
+++++ b/libavcodec/v4l2_fmt.c
++@@ -51,6 +51,9 @@ static const struct fmt_conversion {
++     { AV_FMT(YUV410P),     AV_CODEC(RAWVIDEO),    V4L2_FMT(YUV410) },
++     { AV_FMT(YUV410P),     AV_CODEC(RAWVIDEO),    V4L2_FMT(YVU410) },
++     { AV_FMT(NV12),        AV_CODEC(RAWVIDEO),    V4L2_FMT(NV12) },
+++#ifdef V4L2_PIX_FMT_P010
+++    { AV_FMT(P010LE),      AV_CODEC(RAWVIDEO),    V4L2_FMT(P010) },
+++#endif
++     { AV_FMT(NONE),        AV_CODEC(MJPEG),       V4L2_FMT(MJPEG) },
++     { AV_FMT(NONE),        AV_CODEC(MJPEG),       V4L2_FMT(JPEG) },
++ #ifdef V4L2_PIX_FMT_SRGGB8
++diff --git a/libavcodec/v4l2_m2m.c b/libavcodec/v4l2_m2m.c
++index 07c7500..eb7faa3 100644
++--- a/libavcodec/v4l2_m2m.c
+++++ b/libavcodec/v4l2_m2m.c
++@@ -205,6 +205,75 @@ error:
++  *                  V4L2 M2M Interface
++  *
++  ******************************************************************************/
+++static void v4l2_release_capture(V4L2m2mContext *s)
+++{
+++    /* Old drivers want all buffers back before new ones can be requested.
+++     * Otherwise do not wait: that could block forever, as a player keeps the
+++     * picture it shows until it gets the next one.
+++     */
+++    if (!s->output_drm && !s->capture.orphans) {
+++        av_log(s->avctx, AV_LOG_DEBUG, "waiting for user to release AVBufferRefs\n");
+++        if (atomic_load(&s->refcount))
+++            while(sem_wait(&s->refsync) == -1 && errno == EINTR);
+++    }
+++
+++    ff_v4l2_context_release(&s->capture);
+++}
+++
+++int ff_v4l2_m2m_codec_flush(V4L2m2mContext *s)
+++{
+++    V4L2Context *const capture = &s->capture;
+++    V4L2Context *const output = &s->output;
+++    struct v4l2_event evt = { 0 };
+++    int i, ret, changed = 0;
+++
+++    av_packet_unref(&s->buf_pkt);
+++    if (!output->streamon)
+++        return 0;
+++
+++    ff_mutex_lock(&s->lock);
+++    ret = ff_v4l2_context_set_status(output, VIDIOC_STREAMOFF);
+++    if (ret < 0)
+++        goto unlock;
+++    for (i = 0; i < output->num_buffers; i++)
+++        output->buffers[i].status = V4L2BUF_AVAILABLE;
+++
+++    /* An old end of stream is of no interest any more */
+++    while (!ioctl(s->fd, VIDIOC_DQEVENT, &evt))
+++        changed |= evt.type == V4L2_EVENT_SOURCE_CHANGE;
+++
+++    if (capture->streamon) {
+++        ret = ff_v4l2_context_set_status(capture, VIDIOC_STREAMOFF);
+++        if (ret < 0)
+++            goto unlock;
+++        if (!changed) {
+++            for (i = 0; i < capture->num_buffers; i++)
+++                if (capture->buffers[i].status != V4L2BUF_RET_USER)
+++                    ff_v4l2_buffer_enqueue(&capture->buffers[i]);
+++            ret = ff_v4l2_context_set_status(capture, VIDIOC_STREAMON);
+++            if (ret < 0)
+++                goto unlock;
+++        }
+++    }
+++    /* output is started again with the next packet */
+++    ret = 0;
+++
+++unlock:
+++    ff_mutex_unlock(&s->lock);
+++
+++    /* The capture queue is set up again with the next packet */
+++    if (!ret && changed && capture->buffers) {
+++        s->reinit = 1;
+++        v4l2_release_capture(s);
+++        s->reinit = 0;
+++    }
+++
+++    s->draining = 0;
+++    output->done = capture->done = 0;
+++
+++    return ret;
+++}
+++
++ int ff_v4l2_m2m_codec_reinit(V4L2m2mContext *s)
++ {
++     void *log_ctx = s->avctx;
++@@ -217,15 +286,8 @@ int ff_v4l2_m2m_codec_reinit(V4L2m2mContext *s)
++     if (ret)
++         av_log(log_ctx, AV_LOG_ERROR, "capture VIDIOC_STREAMOFF\n");
++ 
++-    /* 2. unmap the capture buffers (v4l2 and ffmpeg):
++-     *    we must wait for all references to be released before being allowed
++-     *    to queue new buffers.
++-     */
++-    av_log(log_ctx, AV_LOG_DEBUG, "waiting for user to release AVBufferRefs\n");
++-    if (atomic_load(&s->refcount))
++-        while(sem_wait(&s->refsync) == -1 && errno == EINTR);
++-
++-    ff_v4l2_context_release(&s->capture);
+++    /* 2. unmap the capture buffers (v4l2 and ffmpeg) */
+++    v4l2_release_capture(s);
++ 
++     /* 3. get the new capture format */
++     ret = ff_v4l2_context_get_format(&s->capture, 0);
++@@ -242,7 +304,6 @@ int ff_v4l2_m2m_codec_reinit(V4L2m2mContext *s)
++     }
++ 
++     /* 5. complete reinit */
++-    s->draining = 0;
++     s->reinit = 0;
++ 
++     return 0;
++@@ -254,6 +315,8 @@ static void v4l2_m2m_destroy_context(AVRefStructOpaque unused, void *context)
++ 
++     ff_v4l2_context_release(&s->capture);
++     sem_destroy(&s->refsync);
+++    ff_mutex_destroy(&s->lock);
+++    av_buffer_unref(&s->device_ref);
++ 
++     if (s->fd >= 0)
++         close(s->fd);
++@@ -341,6 +404,7 @@ int ff_v4l2_m2m_create_context(V4L2m2mPriv *priv, V4L2m2mContext **s)
++     priv->context->output.num_buffers  = priv->num_output_buffers;
++     priv->context->self_ref = priv->context;
++     priv->context->fd = -1;
+++    ff_mutex_init(&priv->context->lock, NULL);
++ 
++     priv->context->frame = av_frame_alloc();
++     if (!priv->context->frame) {
++diff --git a/libavcodec/v4l2_m2m.h b/libavcodec/v4l2_m2m.h
++index 4ba33dc..8d0181a 100644
++--- a/libavcodec/v4l2_m2m.h
+++++ b/libavcodec/v4l2_m2m.h
++@@ -30,6 +30,7 @@
++ #include <linux/videodev2.h>
++ 
++ #include "libavcodec/avcodec.h"
+++#include "libavutil/thread.h"
++ #include "v4l2_context.h"
++ 
++ #define container_of(ptr, type, member) ({ \
++@@ -40,10 +41,16 @@
++     { "num_output_buffers", "Number of buffers in the output context",\
++         OFFSET(num_output_buffers), AV_OPT_TYPE_INT, { .i64 = 16 }, 2, INT_MAX, FLAGS }
++ 
+++#define V4L2_M2M_NUM_DURATIONS 64
+++
++ typedef struct V4L2m2mContext {
++     char devname[PATH_MAX];
++     int fd;
++ 
+++    /* Serializes requeueing of buffers, which happens in the thread that frees
+++     * a frame, with flushing and releasing them */
+++    AVMutex lock;
+++
++     /* the codec context queues */
++     V4L2Context capture;
++     V4L2Context output;
++@@ -58,6 +65,17 @@ typedef struct V4L2m2mContext {
++     int draining;
++     AVPacket buf_pkt;
++ 
+++    /* Frames are passed as DMA-BUF (AV_PIX_FMT_DRM_PRIME). Only used during decoding */
+++    int output_drm;
+++    AVBufferRef *device_ref;
+++
+++    /* V4L2 only passes the time stamps through, so remember the durations */
+++    struct {
+++        int64_t timestamp;
+++        int64_t duration;
+++    } durations[V4L2_M2M_NUM_DURATIONS];
+++    unsigned int next_duration;
+++
++     /* Reference to a frame. Only used during encoding */
++     AVFrame *frame;
++ 
++@@ -118,6 +136,15 @@ int ff_v4l2_m2m_codec_end(V4L2m2mPriv *priv);
++  */
++ int ff_v4l2_m2m_codec_reinit(V4L2m2mContext *ctx);
++ 
+++/**
+++ * Discards everything that is queued, e.g. for seeking.
+++ *
+++ * @param[in] ctx The V4L2m2mContext instantiated by the decoder.
+++ *
+++ * @returns 0 in case of success, negative number otherwise
+++ */
+++int ff_v4l2_m2m_codec_flush(V4L2m2mContext *ctx);
+++
++ /**
++  * Reinitializes the V4L2m2mContext when the driver cannot continue processing
++  * with the  any of the current V4L2Contexts (ie, changes in output and capture).
++diff --git a/libavcodec/v4l2_m2m_dec.c b/libavcodec/v4l2_m2m_dec.c
++index ba1fe76..db90e22 100644
++--- a/libavcodec/v4l2_m2m_dec.c
+++++ b/libavcodec/v4l2_m2m_dec.c
++@@ -23,24 +23,45 @@
++ 
++ #include <linux/videodev2.h>
++ #include <sys/ioctl.h>
+++#include "config.h"
+++#include "libavutil/hwcontext.h"
+++#include "libavutil/hwcontext_drm.h"
++ #include "libavutil/pixfmt.h"
++ #include "libavutil/pixdesc.h"
++ #include "libavutil/opt.h"
++ #include "libavcodec/avcodec.h"
++ #include "codec_internal.h"
+++#include "hwconfig.h"
++ #include "libavcodec/decode.h"
++ 
++ #include "v4l2_context.h"
++ #include "v4l2_m2m.h"
++ #include "v4l2_fmt.h"
++ 
+++static int v4l2_capture_changed(V4L2m2mContext *s, const struct v4l2_format *old)
+++{
+++    struct v4l2_format fmt = { .type = old->type };
+++
+++    if (ioctl(s->fd, VIDIOC_G_FMT, &fmt))
+++        return 0;
+++
+++    return V4L2_TYPE_IS_MULTIPLANAR(fmt.type) ?
+++        fmt.fmt.pix_mp.pixelformat != old->fmt.pix_mp.pixelformat ||
+++        fmt.fmt.pix_mp.width       != old->fmt.pix_mp.width       ||
+++        fmt.fmt.pix_mp.height      != old->fmt.pix_mp.height
+++        :
+++        fmt.fmt.pix.pixelformat != old->fmt.pix.pixelformat ||
+++        fmt.fmt.pix.width       != old->fmt.pix.width       ||
+++        fmt.fmt.pix.height      != old->fmt.pix.height;
+++}
+++
++ static int v4l2_try_start(AVCodecContext *avctx)
++ {
++     V4L2m2mContext *s = ((V4L2m2mPriv*)avctx->priv_data)->context;
++     V4L2Context *const capture = &s->capture;
++     V4L2Context *const output = &s->output;
++     struct v4l2_selection selection = { 0 };
++-    int ret;
+++    int ret, tries = 0;
++ 
++     /* 1. start the output process */
++     if (!output->streamon) {
++@@ -54,6 +75,7 @@ static int v4l2_try_start(AVCodecContext *avctx)
++     if (capture->streamon)
++         return 0;
++ 
+++retry:
++     /* 2. get the capture format */
++     capture->format.type = capture->type;
++     ret = ioctl(s->fd, VIDIOC_G_FMT, &capture->format);
++@@ -63,8 +85,9 @@ static int v4l2_try_start(AVCodecContext *avctx)
++     }
++ 
++     /* 2.1 update the AVCodecContext */
++-    avctx->pix_fmt = ff_v4l2_format_v4l2_to_avfmt(capture->format.fmt.pix_mp.pixelformat, AV_CODEC_ID_RAWVIDEO);
++-    capture->av_pix_fmt = avctx->pix_fmt;
+++    capture->av_pix_fmt = ff_v4l2_format_v4l2_to_avfmt(capture->format.fmt.pix_mp.pixelformat, AV_CODEC_ID_RAWVIDEO);
+++    avctx->sw_pix_fmt = capture->av_pix_fmt;
+++    avctx->pix_fmt = s->output_drm ? AV_PIX_FMT_DRM_PRIME : capture->av_pix_fmt;
++ 
++     /* 3. set the crop parameters */
++     selection.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
++@@ -86,6 +109,9 @@ static int v4l2_try_start(AVCodecContext *avctx)
++     /* 4. init the capture context now that we have the capture format */
++     if (!capture->buffers) {
++         ret = ff_v4l2_context_init(capture);
+++        /* Meanwhile the driver may have found the header of the stream */
+++        if (ret && tries++ < 3 && v4l2_capture_changed(s, &capture->format))
+++            goto retry;
++         if (ret) {
++             av_log(avctx, AV_LOG_ERROR, "can't request capture buffers\n");
++             return AVERROR(ENOMEM);
++@@ -138,7 +164,10 @@ static int v4l2_receive_frame(AVCodecContext *avctx, AVFrame *frame)
++     V4L2m2mContext *s = ((V4L2m2mPriv*)avctx->priv_data)->context;
++     V4L2Context *const capture = &s->capture;
++     V4L2Context *const output = &s->output;
++-    int ret;
+++    int i, ret;
+++
+++    if (s->draining)
+++        goto dequeue;
++ 
++     if (!s->buf_pkt.size) {
++         ret = ff_decode_get_packet(avctx, &s->buf_pkt);
++@@ -150,9 +179,6 @@ static int v4l2_receive_frame(AVCodecContext *avctx, AVFrame *frame)
++         }
++     }
++ 
++-    if (s->draining)
++-        goto dequeue;
++-
++     ret = ff_v4l2_context_enqueue_packet(output, &s->buf_pkt);
++     if (ret < 0 && ret != AVERROR(EAGAIN))
++         goto fail;
++@@ -166,20 +192,64 @@ static int v4l2_receive_frame(AVCodecContext *avctx, AVFrame *frame)
++         if (ret) {
++             /* can't recover */
++             if (ret != AVERROR(ENOMEM))
++-                ret = 0;
+++                ret = AVERROR_EXTERNAL;
++             goto fail;
++         }
++     }
++ 
++ dequeue:
++-    return ff_v4l2_context_dequeue_frame(capture, frame, -1);
+++    for (i = 0;; i++) {
+++        /* The driver wanted new capture buffers in between */
+++        if (s->draining && output->streamon && !capture->streamon && v4l2_try_start(avctx))
+++            return AVERROR_EXTERNAL;
+++        ret = ff_v4l2_context_dequeue_frame(capture, frame, -1);
+++        /* While draining there is no more input that could be asked for */
+++        if (ret != AVERROR(EAGAIN) || !s->draining || i == 16)
+++            return ret;
+++    }
++ fail:
++     av_packet_unref(&s->buf_pkt);
++     return ret;
++ }
++ 
+++static av_cold int v4l2_init_drm_device(AVCodecContext *avctx, V4L2m2mContext *s)
+++{
+++    if (avctx->hw_device_ctx &&
+++        ((AVHWDeviceContext *)avctx->hw_device_ctx->data)->type == AV_HWDEVICE_TYPE_DRM) {
+++        s->device_ref = av_buffer_ref(avctx->hw_device_ctx);
+++        return s->device_ref ? 0 : AVERROR(ENOMEM);
+++    }
+++
+++    /* The frames do not belong to any DRM device */
+++    s->device_ref = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_DRM);
+++    if (!s->device_ref)
+++        return AVERROR(ENOMEM);
+++    ((AVDRMDeviceContext *)((AVHWDeviceContext *)s->device_ref->data)->hwctx)->fd = -1;
+++
+++    return av_hwdevice_ctx_init(s->device_ref);
+++}
+++
+++static void v4l2_decode_flush(AVCodecContext *avctx)
+++{
+++    V4L2m2mContext *s = ((V4L2m2mPriv*)avctx->priv_data)->context;
+++
+++    if (ff_v4l2_m2m_codec_flush(s) < 0)
+++        av_log(avctx, AV_LOG_ERROR, "flushing failed\n");
+++}
+++
++ static av_cold int v4l2_decode_init(AVCodecContext *avctx)
++ {
+++    const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(avctx->pix_fmt);
+++    enum AVPixelFormat sw_fmt = desc && !(desc->flags & AV_PIX_FMT_FLAG_HWACCEL) ?
+++                                avctx->pix_fmt : AV_PIX_FMT_NV12;
+++    const enum AVPixelFormat fmts[] = {
+++#if CONFIG_LIBDRM
+++        AV_PIX_FMT_DRM_PRIME,
+++#endif
+++        sw_fmt,
+++        AV_PIX_FMT_NONE
+++    };
+++    enum AVPixelFormat fmt;
++     V4L2Context *capture, *output;
++     V4L2m2mContext *s;
++     V4L2m2mPriv *priv = avctx->priv_data;
++@@ -192,6 +262,18 @@ static av_cold int v4l2_decode_init(AVCodecContext *avctx)
++     capture = &s->capture;
++     output = &s->output;
++ 
+++    /* The driver chooses the software format, this is only about DMA-BUFs */
+++    fmt = ff_get_format(avctx, fmts);
+++    if (fmt == AV_PIX_FMT_NONE)
+++        return AVERROR(EINVAL);
+++    if (fmt == AV_PIX_FMT_DRM_PRIME) {
+++        ret = v4l2_init_drm_device(avctx, s);
+++        if (ret < 0)
+++            return ret;
+++        s->output_drm = 1;
+++        avctx->pix_fmt = AV_PIX_FMT_DRM_PRIME;
+++    }
+++
++     /* if these dimensions are invalid (ie, 0 or too small) an event will be raised
++      * by the v4l2 driver; this event will trigger a full pipeline reconfig and
++      * the proper values will be retrieved from the kernel driver.
++@@ -203,7 +285,7 @@ static av_cold int v4l2_decode_init(AVCodecContext *avctx)
++     output->av_pix_fmt  = AV_PIX_FMT_NONE;
++ 
++     capture->av_codec_id = AV_CODEC_ID_RAWVIDEO;
++-    capture->av_pix_fmt = avctx->pix_fmt;
+++    capture->av_pix_fmt = sw_fmt;
++ 
++     s->avctx = avctx;
++     ret = ff_v4l2_m2m_codec_init(priv);
++@@ -230,6 +312,21 @@ static const AVOption options[] = {
++     { NULL},
++ };
++ 
+++static const AVCodecHWConfigInternal *const v4l2_m2m_hw_configs[] = {
+++#if CONFIG_LIBDRM
+++    &(const AVCodecHWConfigInternal) {
+++        .public = {
+++            .pix_fmt     = AV_PIX_FMT_DRM_PRIME,
+++            .methods     = AV_CODEC_HW_CONFIG_METHOD_INTERNAL |
+++                           AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX,
+++            .device_type = AV_HWDEVICE_TYPE_DRM,
+++        },
+++        .hwaccel = NULL,
+++    },
+++#endif
+++    NULL
+++};
+++
++ #define M2MDEC_CLASS(NAME) \
++     static const AVClass v4l2_m2m_ ## NAME ## _dec_class = { \
++         .class_name = #NAME "_v4l2m2m_decoder", \
++@@ -250,6 +347,8 @@ static const AVOption options[] = {
++         .init           = v4l2_decode_init, \
++         FF_CODEC_RECEIVE_FRAME_CB(v4l2_receive_frame), \
++         .close          = v4l2_decode_close, \
+++        .flush          = v4l2_decode_flush, \
+++        .hw_configs     = v4l2_m2m_hw_configs, \
++         .bsfs           = bsf_name, \
++         .p.capabilities = AV_CODEC_CAP_HARDWARE | AV_CODEC_CAP_DELAY | AV_CODEC_CAP_AVOID_PROBING, \
++         .caps_internal  = FF_CODEC_CAP_NOT_INIT_THREADSAFE | \
++diff --git a/libavcodec/v4l2_m2m_enc.c b/libavcodec/v4l2_m2m_enc.c
++index 93703cc..1491b0a 100644
++--- a/libavcodec/v4l2_m2m_enc.c
+++++ b/libavcodec/v4l2_m2m_enc.c
++@@ -290,6 +290,7 @@ static int v4l2_receive_packet(AVCodecContext *avctx, AVPacket *avpkt)
++     V4L2Context *const capture = &s->capture;
++     V4L2Context *const output = &s->output;
++     AVFrame *frame = s->frame;
+++    AVBufferRef *buf;
++     int ret;
++ 
++     if (s->draining)
++@@ -328,7 +329,26 @@ static int v4l2_receive_packet(AVCodecContext *avctx, AVPacket *avpkt)
++     }
++ 
++ dequeue:
++-    return ff_v4l2_context_dequeue_packet(capture, avpkt);
+++    ret = ff_v4l2_context_dequeue_packet(capture, avpkt);
+++    if (ret < 0)
+++        return ret;
+++
+++    /*
+++     * Muxers keep packets until they have those of the other streams. Hand out
+++     * a copy, or they would hold all buffers of the driver and stop the encoder.
+++     */
+++    buf = av_buffer_alloc(avpkt->size + AV_INPUT_BUFFER_PADDING_SIZE);
+++    if (!buf) {
+++        av_packet_unref(avpkt);
+++        return AVERROR(ENOMEM);
+++    }
+++    memcpy(buf->data, avpkt->data, avpkt->size);
+++    memset(buf->data + avpkt->size, 0, AV_INPUT_BUFFER_PADDING_SIZE);
+++    av_buffer_unref(&avpkt->buf);
+++    avpkt->buf  = buf;
+++    avpkt->data = buf->data;
+++
+++    return 0;
++ }
++ 
++ static av_cold int v4l2_encode_init(AVCodecContext *avctx)
++@@ -419,7 +439,11 @@ static const FFCodecDefault v4l2_m2m_defaults[] = {
++         .version    = LIBAVUTIL_VERSION_INT, \
++     };
++ 
++-#define M2MENC(NAME, LONGNAME, OPTIONS_NAME, CODEC) \
+++/* What most hardware takes; the driver has the last word. Qt opens the encoder
+++ * once per format until one works, so formats that rarely work cost time. */
+++#define M2MENC_8BIT AV_PIX_FMT_NV12, AV_PIX_FMT_YUV420P, AV_PIX_FMT_NV21
+++
+++#define M2MENC(NAME, LONGNAME, OPTIONS_NAME, CODEC, ...) \
++     M2MENC_CLASS(NAME, OPTIONS_NAME) \
++     const FFCodec ff_ ## NAME ## _v4l2m2m_encoder = { \
++         .p.name         = #NAME "_v4l2m2m" , \
++@@ -433,14 +457,15 @@ static const FFCodecDefault v4l2_m2m_defaults[] = {
++         .close          = v4l2_encode_close, \
++         .defaults       = v4l2_m2m_defaults, \
++         .p.capabilities = AV_CODEC_CAP_HARDWARE | AV_CODEC_CAP_DELAY, \
+++        CODEC_PIXFMTS(__VA_ARGS__), \
++         .color_ranges   = AVCOL_RANGE_MPEG, \
++         .caps_internal  = FF_CODEC_CAP_NOT_INIT_THREADSAFE | \
++                           FF_CODEC_CAP_INIT_CLEANUP, \
++         .p.wrapper_name = "v4l2m2m", \
++     }
++ 
++-M2MENC(mpeg4,"MPEG4", mpeg4_options, AV_CODEC_ID_MPEG4);
++-M2MENC(h263, "H.263", options,       AV_CODEC_ID_H263);
++-M2MENC(h264, "H.264", options,       AV_CODEC_ID_H264);
++-M2MENC(hevc, "HEVC",  options,       AV_CODEC_ID_HEVC);
++-M2MENC(vp8,  "VP8",   options,       AV_CODEC_ID_VP8);
+++M2MENC(mpeg4,"MPEG4", mpeg4_options, AV_CODEC_ID_MPEG4, M2MENC_8BIT);
+++M2MENC(h263, "H.263", options,       AV_CODEC_ID_H263, M2MENC_8BIT);
+++M2MENC(h264, "H.264", options,       AV_CODEC_ID_H264, M2MENC_8BIT);
+++M2MENC(hevc, "HEVC",  options,       AV_CODEC_ID_HEVC, M2MENC_8BIT, AV_PIX_FMT_P010LE);
+++M2MENC(vp8,  "VP8",   options,       AV_CODEC_ID_VP8, M2MENC_8BIT);
+diff --git a/temp/ffmpeg/9002-vulkan-portability-subset.patch b/temp/ffmpeg/9002-vulkan-portability-subset.patch
+new file mode 100644
+index 0000000000..59b9986b3d
+--- /dev/null
++++ b/temp/ffmpeg/9002-vulkan-portability-subset.patch
+@@ -0,0 +1,14 @@
++Build with Vulkan headers 1.4.372, which no longer define
++VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME. Same change as in FFmpeg master.
++---
++--- a/libavutil/hwcontext_vulkan.c
+++++ b/libavutil/hwcontext_vulkan.c
++@@ -760,7 +760,7 @@
++ 
++ static const VulkanOptExtension optional_device_exts[] = {
++     /* Misc or required by other extensions */
++-    { VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME,               FF_VK_EXT_PORTABILITY_SUBSET     },
+++    { "VK_KHR_portability_subset",                            FF_VK_EXT_PORTABILITY_SUBSET     },
++     { VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME,                  FF_VK_EXT_PUSH_DESCRIPTOR        },
++     { VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME,              FF_VK_EXT_DEVICE_DRM             },
++     { VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME,              FF_VK_EXT_ATOMIC_FLOAT           },
+diff --git a/temp/ffmpeg/APKBUILD b/temp/ffmpeg/APKBUILD
+new file mode 100644
+index 0000000000..0e774e9bf6
+--- /dev/null
++++ b/temp/ffmpeg/APKBUILD
+@@ -0,0 +1,407 @@
++# Fork of Alpine community/ffmpeg: DMA-BUF output of the V4L2 decoders, local change for the Pixel 6
++# local change for the Pixel 6: svt-av1-dev in the main makedepends, because pmbootstrap does not read makedepends from case blocks
++# Contributor: Sergei Lukin <sergej.lukin@gmail.com>
++# Contributor: Łukasz Jendrysik <scadu@yandex.com>
++# Contributor: Jakub Skrzypnik <j.skrzypnik@openmailbox.org>
++# Contributor: Achill Gilgenast <achill@achill.org>
++maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
++pkgname=ffmpeg
++pkgver=9.1
++pkgrel=107
++pkgdesc="Complete and free Internet live audio and video broadcasting solution for Linux/Unix"
++url="https://ffmpeg.org/"
++arch="all"
++license="GPL-2.0-or-later AND LGPL-2.1-or-later"
++makedepends="
++	alsa-lib-dev
++	aom-dev
++	bzip2-dev
++	coreutils
++	dav1d-dev
++	fontconfig-dev
++	freetype-dev
++	fribidi-dev
++	harfbuzz-dev
++	ladspa-dev
++	lame-dev
++	libass-dev
++	libbluray-dev
++	libdrm-dev
++	libdvdnav-dev
++	libdvdread-dev
++	libjxl-dev
++	libopenmpt-dev
++	libplacebo-dev
++	librist-dev
++	libsrt-dev
++	libssh-dev
++	libtheora-dev
++	libva-dev
++	libvdpau-dev
++	libvorbis-dev
++	libvpx-dev
++	libwebp-dev
++	libxfixes-dev
++	libxml2-dev
++	lilv-dev
++	nasm
++	openssl-dev
++	opus-dev
++	perl-dev
++	pulseaudio-dev
++	rav1e-dev
++	sdl2-dev
++	sndio-dev
++	soxr-dev
++	svt-av1-dev
++	v4l-utils-dev
++	vidstab-dev
++	vulkan-loader-dev
++	x264-dev
++	x265-dev
++	xvidcore-dev
++	zeromq-dev
++	zimg-dev
++	zlib-dev
++	"
++checkdepends="rsync"
++subpackages="
++	ffplay
++	$pkgname-dbg
++	$pkgname-dev
++	$pkgname-doc
++	$pkgname-libavcodec
++	$pkgname-libavdevice
++	$pkgname-libavfilter
++	$pkgname-libavformat
++	$pkgname-libavutil
++	$pkgname-libswresample
++	$pkgname-libswscale
++	$pkgname-libs
++	"
++source="https://ffmpeg.org/releases/ffmpeg-$pkgver.tar.xz
++	add-av_stream_get_first_dts-for-chromium.patch
++	posix-ioctl.patch
++	9001-v4l2-m2m-drm-prime.patch
++	9002-vulkan-portability-subset.patch
++	"
++options="!check" # tests/data/hls-lists.append.m3u8 fails
++
++# secfixes:
++#   9.0.2-r0:
++#     - CVE-2026-12706
++#     - CVE-2026-30997
++#     - CVE-2026-30998
++#     - CVE-2026-30999
++#     - CVE-2026-66038
++#     - CVE-2026-70629
++#     - CVE-2026-70631
++#   8.1.2-r0:
++#     - CVE-2026-8461
++#   8.0-r0:
++#     - CVE-2023-6602
++#     - CVE-2023-6604
++#     - CVE-2023-6605
++#     - CVE-2025-0518
++#     - CVE-2025-1373
++#     - CVE-2025-1594
++#     - CVE-2025-1816
++#     - CVE-2025-22919
++#     - CVE-2025-22920
++#     - CVE-2025-25471
++#     - CVE-2025-59728
++#     - CVE-2025-59729
++#     - CVE-2025-59730
++#     - CVE-2025-59731
++#     - CVE-2025-59732
++#     - CVE-2025-59733
++#     - CVE-2025-59734
++#     - CVE-2025-59734
++#   7.1.1-r0:
++#     - CVE-2023-49501
++#     - CVE-2023-49502
++#     - CVE-2023-50007
++#     - CVE-2023-50008
++#     - CVE-2024-28661
++#     - CVE-2024-31578
++#     - CVE-2024-31582
++#     - CVE-2024-35367
++#     - CVE-2024-36617
++#     - CVE-2024-7055
++#     - CVE-2025-1594
++#     - CVE-2024-7055
++#     - CVE-2024-35368
++#     - CVE-2023-6602
++#     - CVE-2023-6604
++#     - CVE-2023-6605
++#     - CVE-2025-0518
++#     - CVE-2025-1816
++#     - CVE-2025-22919
++#   6.1-r0:
++#     - CVE-2023-47470
++#     - CVE-2023-46407
++#   6.0.1-r0:
++#     - CVE-2023-47342
++#   6.0-r0:
++#     - CVE-2022-3964
++#     - CVE-2022-3965
++#   5.1-r1:
++#     - ALPINE-14094
++#   4.4.1-r0:
++#     - CVE-2020-20446
++#     - CVE-2020-20453
++#     - CVE-2020-22015
++#     - CVE-2020-22019
++#     - CVE-2020-22021
++#     - CVE-2020-22037
++#     - CVE-2021-38114
++#     - CVE-2021-38171
++#     - CVE-2021-38291
++#   4.4-r1:
++#     - CVE-2021-33815
++#   4.4-r0:
++#     - CVE-2020-20450
++#     - CVE-2020-21041
++#     - CVE-2020-22038
++#     - CVE-2020-22042
++#     - CVE-2020-24020
++#     - CVE-2021-30123
++#   4.3.2-r0:
++#     - CVE-2020-35964
++#     - CVE-2020-35965
++#   4.3.1-r0:
++#     - CVE-2020-14212
++#   4.3-r0:
++#     - CVE-2020-13904
++#     - CVE-2020-12284
++#   4.2.1-r0:
++#     - CVE-2019-15942
++#   4.2-r0:
++#     - CVE-2019-17539
++#     - CVE-2019-17542
++#   4.1.4-r0:
++#     - CVE-2019-12730
++#   4.1.3-r0:
++#     - CVE-2019-9718
++#     - CVE-2019-9721
++#     - CVE-2019-11338
++#     - CVE-2019-11339
++#   4.1.1-r0:
++#     - CVE-2019-1000016
++#   4.1-r0:
++#     - CVE-2018-13305
++#     - CVE-2018-15822
++#   4.0.2-r0:
++#     - CVE-2018-13301
++#     - CVE-2018-13303
++#     - CVE-2018-13304
++#     - CVE-2018-1999010
++#     - CVE-2018-1999011
++#     - CVE-2018-1999012
++#     - CVE-2018-1999013
++#     - CVE-2018-1999014
++#     - CVE-2018-1999015
++#   4.0.1-r0:
++#     - CVE-2018-12459
++#     - CVE-2018-12460
++#   4.0.0-r0:
++#     - CVE-2018-6912
++#     - CVE-2018-7757
++#     - CVE-2018-9841
++#   3.4.4-r0:
++#     - CVE-2018-14395
++#   3.4.3-r0:
++#     - CVE-2018-7557
++#     - CVE-2018-7751
++#     - CVE-2018-10001
++#     - CVE-2018-12458
++#     - CVE-2018-13300
++#     - CVE-2018-13302
++#     - CVE-2018-14394
++#   3.3.4-r0:
++#     - CVE-2017-14054
++#     - CVE-2017-14055
++#     - CVE-2017-14056
++#     - CVE-2017-14057
++#     - CVE-2017-14058
++#     - CVE-2017-14059
++#     - CVE-2017-14169
++#     - CVE-2017-14170
++#     - CVE-2017-14171
++#     - CVE-2017-14222
++#     - CVE-2017-14223
++#     - CVE-2017-14225
++
++case "$CARCH" in
++x86|armhf|armv7)
++	;;
++*)
++	makedepends="$makedepends svt-av1-dev"
++	_svt_av1="--enable-libsvtav1"
++	;;
++esac
++
++case "$CARCH" in
++x86_64)
++	makedepends="$makedepends libvpl-dev"
++	_libvpl="--enable-libvpl"
++	;;
++esac
++
++build() {
++	case "$CARCH" in
++	x86) local asm="--disable-asm" ;;
++	esac
++
++	./configure \
++		--prefix=/usr \
++		--disable-librtmp \
++		--disable-lzma \
++		--disable-static \
++		--disable-stripping \
++		--enable-avfilter \
++		--enable-gpl \
++		--enable-ladspa \
++		--enable-libaom \
++		--enable-libass \
++		--enable-libbluray \
++		--enable-libdav1d \
++		--enable-libdrm \
++		--enable-libdvdnav \
++		--enable-libdvdread \
++		--enable-libfontconfig \
++		--enable-libfreetype \
++		--enable-libfribidi \
++		--enable-libharfbuzz \
++		--enable-libjxl \
++		--enable-libmp3lame \
++		--enable-libopenmpt \
++		--enable-libopus \
++		--enable-libplacebo \
++		--enable-libpulse \
++		--enable-librav1e \
++		--enable-librist \
++		--enable-libsoxr \
++		--enable-libsrt \
++		--enable-libssh \
++		--enable-libtheora \
++		--enable-libv4l2 \
++		--enable-libvidstab \
++		--enable-libvorbis \
++		--enable-libvpx \
++		--enable-libwebp \
++		--enable-libx264 \
++		--enable-libx265 \
++		--enable-libxcb \
++		--enable-libxml2 \
++		--enable-libxvid \
++		--enable-libzimg \
++		--enable-libzmq \
++		--enable-lto=auto \
++		--enable-lv2 \
++		--enable-openssl \
++		--enable-pic \
++		--enable-pthreads \
++		--enable-shared \
++		--enable-sndio \
++		--enable-vaapi \
++		--enable-vdpau \
++		--enable-version3 \
++		--enable-vulkan \
++		--optflags="-O3" \
++		$asm \
++		$_svt_av1 \
++		$_libvpl
++	make
++	${CC:-gcc} -o tools/qt-faststart $CFLAGS $LDFLAGS tools/qt-faststart.c
++}
++
++# https://ffmpeg.org/fate.html
++check() {
++	./configure \
++		--samples=fate-suite/
++	make fate-rsync
++	make fate-list
++	make fate
++}
++
++package() {
++	make DESTDIR="$pkgdir" install install-man
++	install -D -m755 tools/qt-faststart "$pkgdir/usr/bin/qt-faststart"
++}
++
++doc() {
++	default_doc
++
++	amove usr/share/ffmpeg/examples
++}
++
++libavcodec() {
++	pkgdesc="$pkgdesc (libavcodec library)"
++
++	amove usr/lib/libavcodec.so.*
++}
++
++libavdevice() {
++	pkgdesc="$pkgdesc (libavdevice library)"
++
++	amove usr/lib/libavdevice.so.*
++}
++
++libavfilter() {
++	pkgdesc="$pkgdesc (libavfilter library)"
++
++	amove usr/lib/libavfilter.so.*
++}
++
++libavformat() {
++	pkgdesc="$pkgdesc (libavformat library)"
++
++	amove usr/lib/libavformat.so.*
++}
++
++libavutil() {
++	pkgdesc="$pkgdesc (libavutil library)"
++
++	amove usr/lib/libavutil.so.*
++}
++
++libswresample() {
++	pkgdesc="$pkgdesc (libswresample library)"
++
++	amove usr/lib/libswresample.so.*
++}
++
++libswscale() {
++	pkgdesc="$pkgdesc (libswscale library)"
++
++	amove usr/lib/libswscale.so.*
++}
++
++libs() {
++	pkgdesc="compat hack for all ffmpeg libs"
++
++	mkdir -p "$subpkgdir"
++	depends="
++		$pkgname-libavcodec=$pkgver-r$pkgrel
++		$pkgname-libavdevice=$pkgver-r$pkgrel
++		$pkgname-libavfilter=$pkgver-r$pkgrel
++		$pkgname-libavformat=$pkgver-r$pkgrel
++		$pkgname-libavutil=$pkgver-r$pkgrel
++		$pkgname-libswresample=$pkgver-r$pkgrel
++		$pkgname-libswscale=$pkgver-r$pkgrel
++		"
++}
++
++ffplay() {
++	pkgdesc="$pkgdesc (example media player)"
++	amove usr/bin/ffplay
++}
++
++sha512sums="
++9f1578270ebe924fad8309d254b6adbef9a710d0d5a8a78628b94ef01ae0f8ce9286a780901d9aa37f663d26c685acffaa8f4c2d6ffce956a06b6a0928d2cf96  ffmpeg-9.1.tar.xz
++0c2284bc053c92478ce6e3665e03273cb93926534c6f927eb60e060c7770c68dca12724853adbcac03c4a58df81f2de938d54e82f43c7e789d345bed872ffc69  add-av_stream_get_first_dts-for-chromium.patch
++790b3ea796855f0572531eec8bb436f8ae2b894e29ea7fa2bf7fcddbbc1a58da5c403b366bc116729b92da54ca6d74c82df3bb71c5069e41ae8540a38f7151ae  posix-ioctl.patch
++7262400cc350b8eee5bf2a0f08f7a5e7fefb6868fcdded7f17df8af4a324d13b65d10f42db822cdcb5864f82495d6c7abbdab9ee5ed1bf4cd9331ae7e130bb1b  9001-v4l2-m2m-drm-prime.patch
++77c2e91880a8d0966f9c1f48d7be3ed1e76872a9bdb3296d5dd77557607659ccf59665e708bbc8bfb1e313f788db7454f53566ad6c32ac9c57b4f290adcf7330  9002-vulkan-portability-subset.patch
++"
+diff --git a/temp/ffmpeg/add-av_stream_get_first_dts-for-chromium.patch b/temp/ffmpeg/add-av_stream_get_first_dts-for-chromium.patch
+new file mode 100644
+index 0000000000..c7b0903b35
+--- /dev/null
++++ b/temp/ffmpeg/add-av_stream_get_first_dts-for-chromium.patch
+@@ -0,0 +1,45 @@
++Patch-Source: https://github.com/archlinux/svntogit-packages/blob/afdf00ac125851675c1599ab46545f6c58cfb655/trunk/add-av_stream_get_first_dts-for-chromium.patch
++From 95aab0fd83619408995720ce53d7a74790580220 Mon Sep 17 00:00:00 2001
++From: "liberato@chromium.org" <liberato@chromium.org>
++Date: Wed, 7 Jul 2021 19:01:22 -0700
++Subject: [PATCH] Add av_stream_get_first_dts for Chromium
++
++[foutrelis: adjust for new FFStream struct replacing AVStreamInternal]
++---
++ libavformat/avformat.h | 4 ++++
++ libavformat/utils.c    | 7 +++++++
++ 2 files changed, 11 insertions(+)
++
++diff --git a/libavformat/avformat.h b/libavformat/avformat.h
++index 56c1c80..75221d9 100644
++--- a/libavformat/avformat.h
+++++ b/libavformat/avformat.h
++@@ -1202,6 +1202,10 @@ typedef struct AVStreamGroup {
++ 
++ struct AVCodecParserContext *av_stream_get_parser(const AVStream *s);
++ 
+++// Chromium: We use the internal field first_dts vvv
+++int64_t    av_stream_get_first_dts(const AVStream *st);
+++// Chromium: We use the internal field first_dts ^^^
+++
++ #define AV_PROGRAM_RUNNING 1
++ 
++ /**
++diff --git a/libavformat/demux_utils.c b/libavformat/demux_utils.c
++index 86f5512..8b535a8 100644
++--- a/libavformat/demux_utils.c
+++++ b/libavformat/demux_utils.c
++@@ -29,6 +29,13 @@
++ #include "demux.h"
++ #include "internal.h"
++ 
+++// Chromium: We use the internal field first_dts vvv
+++int64_t av_stream_get_first_dts(const AVStream *st)
+++{
+++  return cffstream(st)->first_dts;
+++}
+++// Chromium: We use the internal field first_dts ^^^
+++
++ struct AVCodecParserContext *av_stream_get_parser(const AVStream *st)
++ {
++     return cffstream(st)->parser;
+diff --git a/temp/ffmpeg/fork.conf b/temp/ffmpeg/fork.conf
+new file mode 100644
+index 0000000000..971f0d8de8
+--- /dev/null
++++ b/temp/ffmpeg/fork.conf
+@@ -0,0 +1,3 @@
++# upstream recipe this fork follows, and our own files kept as they are (see tools/refresh-fork.py)
++upstream=alpine:community/ffmpeg
++ours=9001-v4l2-m2m-drm-prime.patch 9002-vulkan-portability-subset.patch
+diff --git a/temp/ffmpeg/fork.diff b/temp/ffmpeg/fork.diff
+new file mode 100644
+index 0000000000..34c34b9cdd
+--- /dev/null
++++ b/temp/ffmpeg/fork.diff
+@@ -0,0 +1,25 @@
++--- a/APKBUILD
+++++ b/APKBUILD
++@@ -1,3 +1,5 @@
+++# Fork of Alpine community/ffmpeg: DMA-BUF output of the V4L2 decoders, local change for the Pixel 6
+++# local change for the Pixel 6: svt-av1-dev in the main makedepends, because pmbootstrap does not read makedepends from case blocks
++ # Contributor: Sergei Lukin <sergej.lukin@gmail.com>
++ # Contributor: Łukasz Jendrysik <scadu@yandex.com>
++ # Contributor: Jakub Skrzypnik <j.skrzypnik@openmailbox.org>
++@@ -48,6 +50,7 @@
++ 	sdl2-dev
++ 	sndio-dev
++ 	soxr-dev
+++	svt-av1-dev
++ 	v4l-utils-dev
++ 	vidstab-dev
++ 	vulkan-loader-dev
++@@ -76,6 +79,8 @@
++ source="https://ffmpeg.org/releases/ffmpeg-$pkgver.tar.xz
++ 	add-av_stream_get_first_dts-for-chromium.patch
++ 	posix-ioctl.patch
+++	9001-v4l2-m2m-drm-prime.patch
+++	9002-vulkan-portability-subset.patch
++ 	"
++ options="!check" # tests/data/hls-lists.append.m3u8 fails
++ 
+diff --git a/temp/ffmpeg/posix-ioctl.patch b/temp/ffmpeg/posix-ioctl.patch
+new file mode 100644
+index 0000000000..926b07032d
+--- /dev/null
++++ b/temp/ffmpeg/posix-ioctl.patch
+@@ -0,0 +1,30 @@
++commit 6408745f54ada32bad44227e6b4173e46641afaa
++Author: q66 <q66@chimera-linux.org>
++Date:   Tue Nov 11 18:12:01 2025 +0100
++
++    fix posix ioctl on musl
++    
++    The libv4l2 is built with posix ioctl but to make it known to
++    the header the macro needs to be defined which is unfortunate.
++    
++    ffmpeg had it work for a while but then it broke when this
++    commit was introduced:
++    
++    https://github.com/FFmpeg/FFmpeg/commit/5fea5e3e11d6ff425db48f44489916399822aece
++    
++    due to the macro previously being accidentally defined
++
++diff --git a/libavdevice/v4l2.c b/libavdevice/v4l2.c
++index c38ecbb..3457b43 100644
++--- a/libavdevice/v4l2.c
+++++ b/libavdevice/v4l2.c
++@@ -49,6 +49,9 @@
++ #include <dirent.h>
++ 
++ #if CONFIG_LIBV4L2
+++#if HAVE_IOCTL_POSIX
+++#define LIBV4L_HAVE_POSIX_IOCTL
+++#endif
++ #include <libv4l2.h>
++ #endif
++ 
+diff --git a/temp/kdeconnect/fork.conf b/temp/kdeconnect/fork.conf
+new file mode 100644
+index 0000000000..6a4cfd90bf
+--- /dev/null
++++ b/temp/kdeconnect/fork.conf
+@@ -0,0 +1,3 @@
++# upstream recipe this fork follows, and our own files kept as they are (see tools/refresh-fork.py)
++upstream=alpine:community/kdeconnect
++ours=0001-keep-the-links-across-system-sleep.patch 0002-close-the-links-to-unpaired-devices-before-sleep.patch
+diff --git a/temp/kdeconnect/fork.diff b/temp/kdeconnect/fork.diff
+new file mode 100644
+index 0000000000..f822d8c7f9
+--- /dev/null
++++ b/temp/kdeconnect/fork.diff
+@@ -0,0 +1,35 @@
++--- a/APKBUILD
+++++ b/APKBUILD
++@@ -1,5 +1,11 @@
++ # The group tag is just to easily find this APKBUILD by some scripts for automation
++ # group=kde-applications
+++# Fork of Alpine community/kdeconnect (local change for the Pixel 6, not for upstream):
+++# patch 0001 keeps the links across system sleep, so a phone that suspends every few seconds does not
+++# re-announce itself after every wakeup (the answers of the peers woke it up again).
+++# patch 0002 closes the links to unpaired devices before sleep (their keepalives woke the phone).
+++# The OpenMP values only matter for our cross build (pmbootstrap): CMake's OpenMP test fails there, and
+++# Kirigami's CMake config needs OpenMP.
++ pkgname=kdeconnect
++ pkgver=26.08.3
++ pkgdesc="Adds communication between KDE and your smartphone"
++@@ -47,6 +53,8 @@
++ _repo_url="https://invent.kde.org/network/kdeconnect-kde.git"
++ source="https://download.kde.org/stable/release-service/$pkgver/src/kdeconnect-kde-$pkgver.tar.xz
++ 	60_kdeconnect.nft
+++	0001-keep-the-links-across-system-sleep.patch
+++	0002-close-the-links-to-unpaired-devices-before-sleep.patch
++ 	"
++ builddir="$srcdir/$pkgname-kde-$pkgver"
++ 
++@@ -62,7 +69,10 @@
++ 		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
++ 		-DCMAKE_INSTALL_PREFIX=/usr \
++ 		-DCMAKE_INSTALL_LIBDIR=lib \
++-		-DCMAKE_INSTALL_LIBEXECDIR=lib
+++		-DCMAKE_INSTALL_LIBEXECDIR=lib \
+++		-DOpenMP_C_FLAGS=-fopenmp -DOpenMP_CXX_FLAGS=-fopenmp \
+++		-DOpenMP_C_LIB_NAMES=gomp -DOpenMP_CXX_LIB_NAMES=gomp \
+++		-DOpenMP_gomp_LIBRARY=/usr/lib/libgomp.so
++ 	cmake --build build
++ }
++ 
+diff --git a/temp/plasma-camera/0001-Libcamera-0.8-support.patch b/temp/plasma-camera/0001-Libcamera-0.8-support.patch
+new file mode 100644
+index 0000000000..de57e3418a
+--- /dev/null
++++ b/temp/plasma-camera/0001-Libcamera-0.8-support.patch
+@@ -0,0 +1,44 @@
++From 8c2170153b7c9ed1bbf5e9fe81b3491887e29790 Mon Sep 17 00:00:00 2001
++From: Robert Mader <robert.mader@collabora.com>
++Date: Sun, 1 Nov 2026 16:42:11 +0100
++Subject: [PATCH] Libcamera 0.8 support
++
++Some enums changed their names - support both the new and the old ones.
++
++(cherry picked from commit 7faa4d51fb38b6734111297adaf25232f471bdd8)
++---
++ src/plasmacamera.cpp      | 4 ++++
++ src/plasmacameramanager.h | 1 +
++ 2 files changed, 5 insertions(+)
++
++diff --git a/src/plasmacamera.cpp b/src/plasmacamera.cpp
++index c67502c9b60c..f19d1728f863 100644
++--- a/src/plasmacamera.cpp
+++++ b/src/plasmacamera.cpp
++@@ -627,7 +627,11 @@ bool PlasmaCamera::acquire()
++ 
++     // Find whether the camera output needs to be mirrored (ex. selife cam)
++     std::optional<int> location = m_camera->properties().get(libcamera::properties::Location);
+++#if LIBCAMERA_VERSION_MAJOR > 0 || (LIBCAMERA_VERSION_MAJOR == 0 && LIBCAMERA_VERSION_MINOR >= 8)
+++    m_mirrorOutput = location.value_or(libcamera::properties::LocationExternal) == libcamera::properties::LocationFront;
+++#else
++     m_mirrorOutput = location.value_or(libcamera::properties::CameraLocationExternal) == libcamera::properties::CameraLocationFront;
+++#endif
++ 
++     return true;
++ }
++diff --git a/src/plasmacameramanager.h b/src/plasmacameramanager.h
++index c890c172054b..e9775f28fdc1 100644
++--- a/src/plasmacameramanager.h
+++++ b/src/plasmacameramanager.h
++@@ -11,6 +11,7 @@
++ 
++ #include <libcamera/libcamera.h>
++ #include <libcamera/camera_manager.h>
+++#include <libcamera/version.h>
++ 
++ #include "plasmacamera.h"
++ 
++-- 
++2.56.0
++
+diff --git a/temp/plasma-camera/9001-video-size-stream.patch b/temp/plasma-camera/9001-video-size-stream.patch
+new file mode 100644
+index 0000000000..bea2514556
+--- /dev/null
++++ b/temp/plasma-camera/9001-video-size-stream.patch
+@@ -0,0 +1,368 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 22 Dec 2026 02:21:40 +0100
++Subject: [PATCH] Record videos from a stream in the size of the video
++
++The viewfinder stream has the full size of the sensor on many cameras. A
++video then had to be made of 12 megapixel frames, whatever resolution was
++selected: far too much for the software ISP, the conversion and the encoder.
++
++Restart the camera with the size of the video when switching to video mode.
++"Auto" is 1080p. Photos keep the full size.
++
++Local change for the Pixel 6.
++---
++ src/contents/ui/camera/CameraPage.qml |  1 +
++ src/plasmacamera.cpp                  | 19 +++++++
++ src/plasmacamera.h                    | 10 ++++
++ src/plasmacamera/worker.cpp           | 33 ++++++++++++
++ src/plasmacamera/worker.h             |  7 +++
++ src/plasmacameramanager.cpp           | 77 +++++++++++++++++++--------
++ src/plasmacameramanager.h             | 20 +++++++
++ 7 files changed, 146 insertions(+), 21 deletions(-)
++
++diff --git a/src/contents/ui/camera/CameraPage.qml b/src/contents/ui/camera/CameraPage.qml
++index 311d6c0..e01c15e 100644
++--- a/src/contents/ui/camera/CameraPage.qml
+++++ b/src/contents/ui/camera/CameraPage.qml
++@@ -38,6 +38,7 @@ Kirigami.Page {
++         id: captureSession
++         plasmaCamera: root.camera
++         videoSink: viewfinder.videoSink
+++        videoMode: root.captureMode === CameraPage.CaptureMode.Video
++ 
++         recorder: MediaRecorder {}
++         onErrorOccurred: {
++diff --git a/src/plasmacamera.cpp b/src/plasmacamera.cpp
++index f19d172..259565b 100644
++--- a/src/plasmacamera.cpp
+++++ b/src/plasmacamera.cpp
++@@ -237,6 +237,11 @@ float PlasmaCamera::fps() const
++     return m_fps;
++ }
++ 
+++QSize PlasmaCamera::videoSize() const
+++{
+++    return m_videoSize;
+++}
+++
++ int PlasmaCamera::softwareRotationDegrees() const
++ {
++     return m_softwareRotationDegrees;
++@@ -427,6 +432,20 @@ void PlasmaCamera::setFps(const float fps)
++     }
++ }
++ 
+++void PlasmaCamera::setVideoSize(const QSize &size)
+++{
+++    if (m_videoSize == size) {
+++        return;
+++    }
+++    m_videoSize = size;
+++
+++    if (m_state == State::Running) {
+++        // The camera restarts, the worker reports when it is running again
+++        setBusy(true);
+++    }
+++    QMetaObject::invokeMethod(m_cameraWorker, "setVideoSize", Qt::QueuedConnection, Q_ARG(QSize, size));
+++}
+++
++ void PlasmaCamera::setError(const QString &errorString)
++ {
++     m_error = true;
++diff --git a/src/plasmacamera.h b/src/plasmacamera.h
++index 86af1af..1d5ebfb 100644
++--- a/src/plasmacamera.h
+++++ b/src/plasmacamera.h
++@@ -162,6 +162,7 @@ public:
++     // Camera settings
++     Settings settings() const;
++     float fps() const;
+++    QSize videoSize() const;
++     int softwareRotationDegrees() const;
++     bool mirrorOutput() const;
++ 
++@@ -220,6 +221,12 @@ public Q_SLOTS:
++ 
++     void setFps(float fps);
++ 
+++    /*!
+++     * Set the size of the camera stream for videos. An invalid size selects
+++     * the default stream of the camera (photos).
+++     */
+++    void setVideoSize(const QSize &size);
+++
++ private Q_SLOTS:
++ 	void setError(const QString &errorString);
++ 	void unsetError();
++@@ -275,6 +282,9 @@ private:
++ 
++     float m_fps = 30.0f;
++ 
+++    // Size of the camera stream for videos, invalid for photos
+++    QSize m_videoSize;
+++
++     // The amount of degrees to rotate captured input by.
++     int m_softwareRotationDegrees = 0;
++ 
++diff --git a/src/plasmacamera/worker.cpp b/src/plasmacamera/worker.cpp
++index db11662..7bf14e5 100644
++--- a/src/plasmacamera/worker.cpp
+++++ b/src/plasmacamera/worker.cpp
++@@ -95,6 +95,34 @@ void Worker::setSettings(const Settings& settings)
++     m_settings = settings;
++ }
++ 
+++void Worker::setVideoSize(const QSize &size)
+++{
+++    if (size == m_videoSize) {
+++        return;
+++    }
+++    m_videoSize = size;
+++
+++    if (m_state != State::Running) {
+++        return; // used at the next start
+++    }
+++
+++    setMode(CaptureMode::None);
+++    setState(State::SwitchingCamera);
+++
+++    // This also releases the camera
+++    const std::shared_ptr<libcamera::Camera> camera = m_camera;
+++    stopViewFinder();
+++    if (const int ret = camera->acquire(); ret < 0) {
+++        setError(ret);
+++        return;
+++    }
+++    m_camera = camera;
+++    startViewFinder();
+++
+++    setState(State::Running);
+++    setMode(CaptureMode::ViewFinder);
+++}
+++
++ void Worker::setError(const QString &errorString)
++ {
++     m_error = true;
++@@ -466,6 +494,11 @@ void Worker::configure()
++         }
++     }
++ 
+++    // The default is often the full size of the sensor, too much work for each frame of a video
+++    if (m_videoSize.isValid()) {
+++        streamConfig.size = libcamera::Size(m_videoSize.width(), m_videoSize.height());
+++    }
+++
++     // TODO: allow user to override config
++     //  - https://git.libcamera.org/libcamera/libcamera.git/tree/src/apps/qcam/main_window.cpp#n399
++ 
++diff --git a/src/plasmacamera/worker.h b/src/plasmacamera/worker.h
++index f2e92c7..d2664b6 100644
++--- a/src/plasmacamera/worker.h
+++++ b/src/plasmacamera/worker.h
++@@ -71,6 +71,12 @@ public Q_SLOTS:
++ 
++     void setSettings(const Settings &settings);
++ 
+++    /*!
+++     * Set the size of the stream for videos, restarts a running camera.
+++     * An invalid size selects the default stream of the camera (photos).
+++     */
+++    void setVideoSize(const QSize &size);
+++
++ private Q_SLOTS:
++     void setError(int libcameraError);
++     void setError(const QString &errorString);
++@@ -135,6 +141,7 @@ private:
++     std::shared_ptr<libcamera::Camera> m_camera;
++     std::unique_ptr<libcamera::CameraConfiguration> m_config;
++ 
+++    QSize m_videoSize;
++     QSize m_size;
++     QImage m_image;
++     Converter m_converter;
++diff --git a/src/plasmacameramanager.cpp b/src/plasmacameramanager.cpp
++index ceedb3a..d801664 100644
++--- a/src/plasmacameramanager.cpp
+++++ b/src/plasmacameramanager.cpp
++@@ -121,6 +121,11 @@ PlasmaCameraManager::VideoCodec PlasmaCameraManager::videoCodec() const
++     return m_videoCodec;
++ }
++ 
+++bool PlasmaCameraManager::videoMode() const
+++{
+++    return m_videoMode;
+++}
+++
++ bool PlasmaCameraManager::audioRecordingEnabled() const
++ {
++     return m_audioRecordingEnabled;
++@@ -271,6 +276,8 @@ void PlasmaCameraManager::setPlasmaCamera(PlasmaCamera *plasmaCamera)
++             connect(plasmaCamera, &PlasmaCamera::stillCaptureFrames, this, &PlasmaCameraManager::processCaptureImage);
++         }
++ 
+++        updateCameraVideoSize();
+++
++         Q_EMIT plasmaCameraChanged();
++     }
++ }
++@@ -309,6 +316,9 @@ void PlasmaCameraManager::setRecorder(QMediaRecorder *recorder)
++         // - Saving video happens in the gap between calling m_recorder->stop() and stopping state
++         setIsSavingVideo(false);
++ 
+++        // The size may have been changed while recording
+++        updateCameraVideoSize();
+++
++         Q_EMIT isRecordingVideoChanged();
++     });
++ 
++@@ -364,27 +374,7 @@ void PlasmaCameraManager::updateRecorderSettings()
++         break;
++     }
++ 
++-    // Set the resolution
++-    switch (m_videoResolution) {
++-    case ResolutionAuto:
++-        m_recorder->setVideoResolution(QSize());
++-        break;
++-    case Resolution540p:
++-        m_recorder->setVideoResolution(QSize(960, 540));
++-        break;
++-    case Resolution720p:
++-        m_recorder->setVideoResolution(QSize(1280, 720));
++-        break;
++-    case Resolution1080p:
++-        m_recorder->setVideoResolution(QSize(1920, 1080));
++-        break;
++-    case Resolution1440p:
++-        m_recorder->setVideoResolution(QSize(2560, 1440));
++-        break;
++-    case Resolution2160p:
++-        m_recorder->setVideoResolution(QSize(3840, 2160));
++-        break;
++-    }
+++    m_recorder->setVideoResolution(videoSize());
++ 
++     // Set the frame rate (let recorder decide)
++     // m_recorder->setVideoFrameRate(m_videoRecordingFps);
++@@ -447,6 +437,51 @@ void PlasmaCameraManager::setVideoResolution(Resolution resolution)
++ 
++     // TODO: persist video resolution, but it needs to be per-camera
++     updateRecorderSettings();
+++    updateCameraVideoSize();
+++}
+++
+++void PlasmaCameraManager::setVideoMode(bool videoMode)
+++{
+++    if (m_videoMode == videoMode) {
+++        return;
+++    }
+++
+++    m_videoMode = videoMode;
+++    Q_EMIT videoModeChanged();
+++
+++    updateCameraVideoSize();
+++}
+++
+++QSize PlasmaCameraManager::videoSize() const
+++{
+++    switch (m_videoResolution) {
+++    case Resolution540p:
+++        return QSize(960, 540);
+++    case Resolution720p:
+++        return QSize(1280, 720);
+++    case Resolution1440p:
+++        return QSize(2560, 1440);
+++    case Resolution2160p:
+++        return QSize(3840, 2160);
+++    case ResolutionAuto:
+++    case Resolution1080p:
+++        break;
+++    }
+++    return QSize(1920, 1080);
+++}
+++
+++void PlasmaCameraManager::updateCameraVideoSize()
+++{
+++    if (!m_plasmaCamera) {
+++        return;
+++    }
+++
+++    // All frames of a video need to have the same size
+++    if (m_recorder && m_recorder->recorderState() != QMediaRecorder::StoppedState) {
+++        return;
+++    }
+++
+++    m_plasmaCamera->setVideoSize(m_videoMode ? videoSize() : QSize());
++ }
++ 
++ void PlasmaCameraManager::setVideoCodec(VideoCodec codec)
++diff --git a/src/plasmacameramanager.h b/src/plasmacameramanager.h
++index e9775f2..abd0465 100644
++--- a/src/plasmacameramanager.h
+++++ b/src/plasmacameramanager.h
++@@ -43,6 +43,7 @@ class PlasmaCameraManager : public QObject
++     Q_PROPERTY(QAudioInput *audioInput READ audioInput WRITE setAudioInput NOTIFY audioInputChanged)
++     Q_PROPERTY(float videoRecordingFps READ videoRecordingFps WRITE setVideoRecordingFps NOTIFY videoRecordingFpsChanged)
++     Q_PROPERTY(Resolution videoResolution READ videoResolution WRITE setVideoResolution NOTIFY videoResolutionChanged)
+++    Q_PROPERTY(bool videoMode READ videoMode WRITE setVideoMode NOTIFY videoModeChanged)
++     Q_PROPERTY(VideoCodec videoCodec READ videoCodec WRITE setVideoCodec NOTIFY videoCodecChanged)
++ 
++     Q_PROPERTY(bool isRecordingVideo READ isRecordingVideo NOTIFY isRecordingVideoChanged)
++@@ -134,6 +135,12 @@ public:
++     Resolution videoResolution() const;
++     VideoCodec videoCodec() const;
++ 
+++    /*!
+++     * Whether the camera is used for videos. The camera then delivers frames in
+++     * the size of the video, not in the size for photos.
+++     */
+++    bool videoMode() const;
+++
++     bool audioRecordingEnabled() const;
++     void setAudioRecordingEnabled(bool enabled);
++ 
++@@ -169,6 +176,7 @@ Q_SIGNALS:
++     void videoRecordingFpsChanged(float fps);
++     void videoResolutionChanged();
++     void videoCodecChanged();
+++    void videoModeChanged();
++     void imageSaved(int id, const QString &fileName);
++ 
++     void audioRecordingEnabledChanged();
++@@ -201,6 +209,7 @@ public Q_SLOTS:
++     void setVideoRecordingFps(float fps);
++     void setVideoResolution(Resolution resolution);
++     void setVideoCodec(VideoCodec codec);
+++    void setVideoMode(bool videoMode);
++ 
++ private Q_SLOTS:
++     // error handling
++@@ -235,6 +244,16 @@ private:
++ 
++     void setAudioRecordingEnabledInternal(bool enabled);
++ 
+++    /*!
+++     * Size of the recorded video. Auto means 1080p.
+++     */
+++    QSize videoSize() const;
+++
+++    /*!
+++     * Select the size of the camera stream for the current mode and resolution.
+++     */
+++    void updateCameraVideoSize();
+++
++     int captureImageInternal();
++ 
++     /*!
++@@ -276,6 +295,7 @@ private:
++     bool m_audioRecordingEnabled = true;
++     Resolution m_videoResolution = Resolution::ResolutionAuto;
++     VideoCodec m_videoCodec = VideoCodec::H264;
+++    bool m_videoMode = false;
++ 
++     // Device orientation for correct rotation
++     QOrientationSensor m_orientationSensor;
++-- 
++2.56.1
++
+diff --git a/temp/plasma-camera/9002-record-camera-frames.patch b/temp/plasma-camera/9002-record-camera-frames.patch
+new file mode 100644
+index 0000000000..3db619f37a
+--- /dev/null
++++ b/temp/plasma-camera/9002-record-camera-frames.patch
+@@ -0,0 +1,297 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 22 Dec 2026 02:21:40 +0100
++Subject: [PATCH] Record the frames of the camera with their own times
++
++A timer sent the latest frame to the encoder, always the same QVideoFrame
++object. The encoder keeps references to it, so its times changed while it
++was still waiting in the queue: frames with equal time stamps, "Failed to
++write packet" and files without a moov atom. Slow cameras also sent the same
++frame several times, fast ones lost frames.
++
++Send each frame of the camera once, as an object of its own and with the time
++of its capture. Leave out frames if the camera is faster than the selected
++frame rate.
++
++Local change for the Pixel 6.
++---
++ src/plasmacamera.h          |  2 +-
++ src/plasmacamera/worker.cpp |  6 ++-
++ src/plasmacamera/worker.h   |  3 +-
++ src/plasmacameramanager.cpp | 81 ++++++++++++++++++-------------------
++ src/plasmacameramanager.h   | 24 +++++++----
++ 5 files changed, 64 insertions(+), 52 deletions(-)
++
++diff --git a/src/plasmacamera.h b/src/plasmacamera.h
++index 1d5ebfb..ad67ada 100644
++--- a/src/plasmacamera.h
+++++ b/src/plasmacamera.h
++@@ -181,7 +181,7 @@ Q_SIGNALS:
++      * While it would make the most sense to switch the libcamera config to StillCapture
++      * for higher quality capture it requires restarting the camera which is simply too slow
++      */
++-    void viewFinderFrame(const QImage &frame); // connect to this to get new frames
+++    void viewFinderFrame(const QImage &frame, qint64 timestamp); // connect to this to get new frames, timestamp in microseconds
++     void stillCaptureFrames(const QQueue<QImage> &frames); // connect to this to get captures
++ 
++     // Focus
++diff --git a/src/plasmacamera/worker.cpp b/src/plasmacamera/worker.cpp
++index 7bf14e5..33d7b40 100644
++--- a/src/plasmacamera/worker.cpp
+++++ b/src/plasmacamera/worker.cpp
++@@ -242,7 +242,7 @@ void Worker::processRequestDataAndEmit()
++     }
++ 
++     // Emit view finder frame, m_image is moved for performance
++-    Q_EMIT viewFinderFrame(std::move(m_image));
+++    Q_EMIT viewFinderFrame(std::move(m_image), m_imageTimestamp);
++ }
++ 
++ void Worker::processRequestData()
++@@ -267,6 +267,10 @@ void Worker::processRequestData()
++     libcamera::FrameBuffer *buffer = request->buffers().at(m_stream);
++     Image *image = m_mappedBuffers[buffer].get();
++ 
+++    // Time of the capture
+++    const auto sensorTimestamp = request->metadata().get(libcamera::controls::SensorTimestamp);
+++    m_imageTimestamp = sensorTimestamp.value_or(buffer->metadata().timestamp) / 1000;
+++
++     // Load frame into m_image
++     size_t size = buffer->metadata().planes()[0].bytesused;
++     if (getNativeFormats().contains(m_format)) {
++diff --git a/src/plasmacamera/worker.h b/src/plasmacamera/worker.h
++index d2664b6..f95bd1c 100644
++--- a/src/plasmacamera/worker.h
+++++ b/src/plasmacamera/worker.h
++@@ -49,7 +49,7 @@ Q_SIGNALS:
++     // TODO: https://stackoverflow.com/questions/8455887/stack-object-qt-signal-and-parameter-as-reference
++     //		- might not work properly for QQueue unless copy constructor is done recursively
++     //		- it looks like slots with queued connection might work really nicely?
++-    void viewFinderFrame(const QImage &frame); // connect to this to get new frames
+++    void viewFinderFrame(const QImage &frame, qint64 timestamp); // connect to this to get new frames, timestamp in microseconds
++     void stillCaptureFrames(const QQueue<QImage> &frames); // connect to this to get captures
++ 
++ public Q_SLOTS:
++@@ -144,6 +144,7 @@ private:
++     QSize m_videoSize;
++     QSize m_size;
++     QImage m_image;
+++    qint64 m_imageTimestamp = 0; // microseconds
++     Converter m_converter;
++     libcamera::PixelFormat m_format;
++ 
++diff --git a/src/plasmacameramanager.cpp b/src/plasmacameramanager.cpp
++index d801664..a87e493 100644
++--- a/src/plasmacameramanager.cpp
+++++ b/src/plasmacameramanager.cpp
++@@ -27,7 +27,6 @@ PlasmaCameraManager::PlasmaCameraManager(QObject *parent)
++ 
++     // m_session links m_videoInput and m_audioInput to m_recorder
++     m_session.setVideoFrameInput(&m_videoInput);
++-    connect(&m_videoFrameTimer, &QTimer::timeout, this, &PlasmaCameraManager::processVideoFrame);
++     connect(&m_orientationSensor, &QOrientationSensor::readingChanged, this, &PlasmaCameraManager::updateFromOrientationSensor);
++ 
++     m_orientationSensor.start();
++@@ -174,7 +173,8 @@ void PlasmaCameraManager::startRecordingVideo()
++     }
++ 
++     m_droppedFrames = false; // reset
++-    m_frameRecordingCount = 0; // reset frame count for correct timestamps
+++    m_videoStartTimestamp.reset();
+++    m_nextVideoFrameTime = 0;
++ 
++     // Set the correct rotation metadata prior to recording
++     QMediaMetaData metaData;
++@@ -192,8 +192,6 @@ void PlasmaCameraManager::stopRecordingVideo()
++     }
++     m_recorder->stop();
++     setIsSavingVideo(true);
++-
++-    m_videoFrameTimer.stop();
++ }
++ 
++ int PlasmaCameraManager::captureImage()
++@@ -306,12 +304,6 @@ void PlasmaCameraManager::setRecorder(QMediaRecorder *recorder)
++ 
++     m_session.setRecorder(recorder);
++     connect(m_recorder, &QMediaRecorder::recorderStateChanged, this, [this]() {
++-        if (m_recorder->recorderState() == QMediaRecorder::RecordingState) {
++-            m_videoFrameTimer.start();
++-        } else {
++-            m_videoFrameTimer.stop();
++-        }
++-
++         // Once the recorder changes to any state, it no longer is saving video
++         // - Saving video happens in the gap between calling m_recorder->stop() and stopping state
++         setIsSavingVideo(false);
++@@ -379,9 +371,6 @@ void PlasmaCameraManager::updateRecorderSettings()
++     // Set the frame rate (let recorder decide)
++     // m_recorder->setVideoFrameRate(m_videoRecordingFps);
++     m_recorder->setVideoFrameRate(0);
++-
++-    // Set frame timer polling rate
++-    m_videoFrameTimer.setInterval(static_cast<int>(1000.0f / m_videoRecordingFps));
++ }
++ 
++ void PlasmaCameraManager::setAudioInput(QAudioInput *audioInput)
++@@ -531,13 +520,22 @@ void PlasmaCameraManager::setIsSavingVideo(bool isSavingVideo)
++     Q_EMIT isRecordingVideoChanged();
++ }
++ 
++-void PlasmaCameraManager::processViewfinderFrame(const QImage &image)
+++void PlasmaCameraManager::processViewfinderFrame(const QImage &image, qint64 timestamp)
++ {
++     if (image.isNull()) {
++         return;
++     }
++ 
++-    m_currentFrame = image;
+++    // Add to sink
+++    m_videoSink->setVideoFrame(createVideoFrame(image));
+++
+++    if (isRecordingVideo()) {
+++        recordVideoFrame(image, timestamp);
+++    }
+++}
+++
+++QVideoFrame PlasmaCameraManager::createVideoFrame(const QImage &image) const
+++{
++     QVideoFrame frame = QVideoFrame(image);
++ 
++     // Do software rotation
++@@ -560,12 +558,33 @@ void PlasmaCameraManager::processViewfinderFrame(const QImage &image)
++     // Mirror output if requested
++     frame.setMirrored(m_plasmaCamera->mirrorOutput());
++ 
++-    // Add to sink
++-    m_videoSink->setVideoFrame(frame);
+++    return frame;
+++}
++ 
++-    // Set as video frame for video recording
++-    m_videoFrame = std::move(frame);
++-    m_frameRecorded = false;
+++void PlasmaCameraManager::recordVideoFrame(const QImage &image, qint64 timestamp)
+++{
+++    if (!m_videoStartTimestamp) {
+++        m_videoStartTimestamp = timestamp;
+++    }
+++    const qint64 time = timestamp - *m_videoStartTimestamp;
+++
+++    // Leave out frames if the camera is faster than the chosen frame rate, allow for some jitter
+++    const qint64 frameLength = qRound64(1000.0 * 1000.0 / m_videoRecordingFps);
+++    if (time < m_nextVideoFrameTime - frameLength / 8) {
+++        return;
+++    }
+++    m_nextVideoFrameTime = qMax(m_nextVideoFrameTime + frameLength, time);
+++
+++    // The encoder keeps a reference to the frame, so each one needs its own object
+++    QVideoFrame frame = createVideoFrame(image);
+++    frame.setStartTime(time);
+++    frame.setEndTime(time + frameLength);
+++
+++    // The frame is lost if the encoder is too slow, the others keep their times
+++    if (!m_videoInput.sendVideoFrame(frame) && !m_droppedFrames) {
+++        m_droppedFrames = true;
+++        Q_EMIT framesDropped();
+++    }
++ }
++ 
++ void PlasmaCameraManager::processCaptureImage(const QQueue<QImage> &frames)
++@@ -651,28 +670,6 @@ void PlasmaCameraManager::writeExifData(const QString &fileName)
++     }
++ }
++ 
++-void PlasmaCameraManager::processVideoFrame()
++-{
++-    // Set the time in the video that the frame should show up.
++-    // This allows for frames to be dropped without impacting video speed.
++-    // TODO: This causes severe frame corruption on devices that drop frames, how do we make it smoother?
++-    int frameLengthMicroseconds = qRound(1000.0 * 1000.0 / m_videoRecordingFps);
++-    m_videoFrame.setStartTime(m_frameRecordingCount * frameLengthMicroseconds);
++-    m_videoFrame.setEndTime((m_frameRecordingCount + 1) * frameLengthMicroseconds - 1);
++-
++-    // Attempt to send frame
++-    bool success = m_videoInput.sendVideoFrame(m_videoFrame);
++-    if (success) {
++-        m_frameRecorded = true;
++-    } else {
++-        if (!m_droppedFrames) {
++-            Q_EMIT framesDropped();
++-            m_droppedFrames = true;
++-        }
++-    }
++-    m_frameRecordingCount++;
++-}
++-
++ void PlasmaCameraManager::updateFromOrientationSensor()
++ {
++     QOrientationReading *reading = m_orientationSensor.reading();
++diff --git a/src/plasmacameramanager.h b/src/plasmacameramanager.h
++index abd0465..97035bb 100644
++--- a/src/plasmacameramanager.h
+++++ b/src/plasmacameramanager.h
++@@ -9,6 +9,8 @@
++ #include <QQmlEngine>
++ #include <QtMultimedia>
++ 
+++#include <optional>
+++
++ #include <libcamera/libcamera.h>
++ #include <libcamera/camera_manager.h>
++ #include <libcamera/version.h>
++@@ -221,9 +223,8 @@ private Q_SLOTS:
++     void setSettings(const Settings &settings);
++ 
++     // image processing
++-    void processViewfinderFrame(const QImage &image);
+++    void processViewfinderFrame(const QImage &image, qint64 timestamp);
++     void processCaptureImage(const QQueue<QImage> &frames);
++-    void processVideoFrame();
++     void updateFromOrientationSensor();
++ 
++     void setIsSavingVideo(bool isSavingVideo);
++@@ -256,6 +257,16 @@ private:
++ 
++     int captureImageInternal();
++ 
+++    /*!
+++     * Turn an image of the camera into a frame with the right orientation.
+++     */
+++    QVideoFrame createVideoFrame(const QImage &image) const;
+++
+++    /*!
+++     * Add an image of the camera to the video, timestamp in microseconds.
+++     */
+++    void recordVideoFrame(const QImage &image, qint64 timestamp);
+++
++     /*!
++      * The amount of degrees to rotate the final output frame by.
++      * This adds the camera orientation and the device orientation degrees together.
++@@ -279,14 +290,9 @@ private:
++     // preview and video recording
++     PlasmaCamera *m_plasmaCamera = nullptr;
++ 
++-    QImage m_currentFrame;
++-    QVideoFrame m_videoFrame;
++     QVideoSink *m_videoSink = nullptr;
++-    int m_frameRecordingCount = 0;
++-    bool m_frameRecorded = false;
++ 
++     QMediaCaptureSession m_session;
++-    QTimer m_videoFrameTimer;
++     QMediaFormat m_format;
++     QVideoFrameInput m_videoInput;
++     QMediaRecorder *m_recorder = nullptr;
++@@ -309,4 +315,8 @@ private:
++ 
++     bool m_isSavingVideo = false;
++     bool m_droppedFrames = false;
+++
+++    // Times in microseconds: the first frame of the video, and the earliest time in the video for the next one
+++    std::optional<qint64> m_videoStartTimestamp;
+++    qint64 m_nextVideoFrameTime = 0;
++ };
++-- 
++2.56.1
++
+diff --git a/temp/plasma-camera/9003-hardware-encoder.patch b/temp/plasma-camera/9003-hardware-encoder.patch
+new file mode 100644
+index 0000000000..991d686552
+--- /dev/null
++++ b/temp/plasma-camera/9003-hardware-encoder.patch
+@@ -0,0 +1,75 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 22 Dec 2026 02:21:40 +0100
++Subject: [PATCH] Use the hardware encoder of the Google gs101, 30 frames/s by
++ default
++
++Qt sorts libx264 before h264_v4l2m2m. Exclude the software encoders if the
++video codec of the Pixel 6 (driver gs101-mfc) is there.
++
++Local change for the Pixel 6.
++---
++ src/camerasettings.kcfg |  2 +-
++ src/main.cpp            | 19 +++++++++++++++++++
++ 2 files changed, 20 insertions(+), 1 deletion(-)
++
++diff --git a/src/camerasettings.kcfg b/src/camerasettings.kcfg
++index 9677028..c4d0b0c 100644
++--- a/src/camerasettings.kcfg
+++++ b/src/camerasettings.kcfg
++@@ -14,7 +14,7 @@
++         <entry key="cameraPosition" type="int"></entry> <!-- Unused -->
++         <entry key="whiteBalanceMode" type="int"></entry> <!-- Unused -->
++         <entry key="videoRecordingFps" type="int">
++-            <default>24</default>
+++            <default>30</default>
++         </entry>
++         <entry key="videoRecordingQuality" type="int">
++             <default>2</default> <!-- PlasmaCameraManager::NormalQuality -->
++diff --git a/src/main.cpp b/src/main.cpp
++index b147eb7..8247af2 100644
++--- a/src/main.cpp
+++++ b/src/main.cpp
++@@ -2,6 +2,10 @@
++ // SPDX-FileCopyrightText: 2020 Jonah Brüchert <jbb@kaidan.im>
++ // SPDX-License-Identifier: GPL-3.0-or-later
++ 
+++#include <algorithm>
+++
+++#include <QDir>
+++#include <QFile>
++ #include <QQmlApplicationEngine>
++ #include <QQmlContext>
++ #include <QUrl>
++@@ -29,6 +33,17 @@ using namespace Qt::Literals::StringLiterals;
++ constexpr auto URI = "org.kde.plasmacamera";
++ 
++ 
+++// Whether there is a V4L2 device with this name
+++static bool hasV4l2Device(const QByteArray &name)
+++{
+++    const QDir devices(QStringLiteral("/sys/class/video4linux"));
+++    const QStringList entries = devices.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+++    return std::any_of(entries.begin(), entries.end(), [&](const QString &entry) {
+++        QFile file(devices.filePath(entry + QStringLiteral("/name")));
+++        return file.open(QIODevice::ReadOnly) && file.readAll().trimmed() == name;
+++    });
+++}
+++
++ Q_DECL_EXPORT int main(int argc, char *argv[])
++ {
++     // Use ffmpeg and force software encoding by removing all hardware encoding methods
++@@ -42,6 +57,10 @@ Q_DECL_EXPORT int main(int argc, char *argv[])
++      *  - ffmpeg -i file.mp4 -vf scale=1280x720 -c:v libx264 -preset ultrafast -crf 28 test.mp4
++      */
++     qputenv("QT_MEDIA_BACKEND", "ffmpeg");
+++    // Qt prefers libx264 to the V4L2 encoders. The one of the Google gs101 (Pixel 6) works well, use it.
+++    if (!qEnvironmentVariableIsSet("QT_FFMPEG_EXCLUDE_ENCODERS") && hasV4l2Device("gs101-mfc-enc")) {
+++        qputenv("QT_FFMPEG_EXCLUDE_ENCODERS", "libx264,libx264rgb,libx265");
+++    }
++     // qputenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", ",");
++     // qputenv("QT_FFMPEG_ENCODING_HW_DEVICE_TYPES", ",");
++ 
++-- 
++2.56.1
++
+diff --git a/temp/plasma-camera/9004-video-rotation.patch b/temp/plasma-camera/9004-video-rotation.patch
+new file mode 100644
+index 0000000000..f0c4897db3
+--- /dev/null
++++ b/temp/plasma-camera/9004-video-rotation.patch
+@@ -0,0 +1,127 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 22 Dec 2026 02:59:11 +0100
++Subject: [PATCH] Record videos with their rotation
++
++QVideoFrame::setRotation() only changes how a frame is shown. The recorder
++takes the rotation from the format of the frame, so videos taken upright lay
++on their side in every player.
++
++Wrap the images of the camera in a buffer whose format has the rotation. It
++is that of the start of the video. Videos of the front camera are not
++mirrored: many players only know the rotation, and Android does the same.
++
++Local change for the Pixel 6.
++---
++ src/plasmacameramanager.cpp | 52 +++++++++++++++++++++++++++++++++++--
++ src/plasmacameramanager.h   |  5 +++-
++ 2 files changed, 54 insertions(+), 3 deletions(-)
++
++diff --git a/src/plasmacameramanager.cpp b/src/plasmacameramanager.cpp
++index a87e493..6c909ba 100644
++--- a/src/plasmacameramanager.cpp
+++++ b/src/plasmacameramanager.cpp
++@@ -2,6 +2,7 @@
++ // SPDX-FileCopyrightText: 2025 Devin Lin <devin@kde.org>
++ // SPDX-License-Identifier: GPL-2.0-or-later
++ 
+++#include <QAbstractVideoBuffer>
++ #include <QSize>
++ 
++ #include "camerasettings.h"
++@@ -11,6 +12,48 @@
++ #include <exiv2/exiv2.hpp>
++ #include <memory>
++ 
+++namespace
+++{
+++
+++/*!
+++ * An image of the camera for the recorder. QVideoFrame::setRotation() only
+++ * changes how a frame is shown, the recorder writes the rotation of the format
+++ * to the file.
+++ */
+++class RecordingBuffer : public QAbstractVideoBuffer
+++{
+++public:
+++    RecordingBuffer(const QImage &image, QtVideo::Rotation rotation)
+++        : m_image(image)
+++        , m_format(image.size(), QVideoFrameFormat::pixelFormatFromImageFormat(image.format()))
+++    {
+++        m_format.setRotation(rotation);
+++    }
+++
+++    MapData map(QVideoFrame::MapMode mode) override
+++    {
+++        MapData data;
+++        if (mode == QVideoFrame::ReadOnly) {
+++            data.planeCount = 1;
+++            data.bytesPerLine[0] = static_cast<int>(m_image.bytesPerLine());
+++            data.data[0] = const_cast<uchar *>(m_image.constBits());
+++            data.dataSize[0] = static_cast<int>(m_image.sizeInBytes());
+++        }
+++        return data;
+++    }
+++
+++    QVideoFrameFormat format() const override
+++    {
+++        return m_format;
+++    }
+++
+++private:
+++    const QImage m_image;
+++    QVideoFrameFormat m_format;
+++};
+++
+++}
+++
++ PlasmaCameraManager::PlasmaCameraManager(QObject *parent)
++     : QObject(parent)
++ {
++@@ -176,6 +219,9 @@ void PlasmaCameraManager::startRecordingVideo()
++     m_videoStartTimestamp.reset();
++     m_nextVideoFrameTime = 0;
++ 
+++    // The device may turn while recording, the video keeps the orientation of its start
+++    m_videoRotation = static_cast<QtVideo::Rotation>((qRound(outputOrientationDegrees() / 90) * 90) % 360);
+++
++     // Set the correct rotation metadata prior to recording
++     QMediaMetaData metaData;
++     metaData.insert(QMediaMetaData::Orientation, outputOrientationDegrees());
++@@ -575,8 +621,10 @@ void PlasmaCameraManager::recordVideoFrame(const QImage &image, qint64 timestamp
++     }
++     m_nextVideoFrameTime = qMax(m_nextVideoFrameTime + frameLength, time);
++ 
++-    // The encoder keeps a reference to the frame, so each one needs its own object
++-    QVideoFrame frame = createVideoFrame(image);
+++    // The encoder keeps a reference to the frame, so each one needs its own object.
+++    // Videos are not mirrored: many players only know the rotation.
+++    const bool supported = QVideoFrameFormat::pixelFormatFromImageFormat(image.format()) != QVideoFrameFormat::Format_Invalid;
+++    QVideoFrame frame(std::make_unique<RecordingBuffer>(supported ? image : image.convertToFormat(QImage::Format_RGBX8888), m_videoRotation));
++     frame.setStartTime(time);
++     frame.setEndTime(time + frameLength);
++ 
++diff --git a/src/plasmacameramanager.h b/src/plasmacameramanager.h
++index 97035bb..291eb59 100644
++--- a/src/plasmacameramanager.h
+++++ b/src/plasmacameramanager.h
++@@ -258,7 +258,7 @@ private:
++     int captureImageInternal();
++ 
++     /*!
++-     * Turn an image of the camera into a frame with the right orientation.
+++     * Turn an image of the camera into a frame for the viewfinder with the right orientation.
++      */
++     QVideoFrame createVideoFrame(const QImage &image) const;
++ 
++@@ -319,4 +319,7 @@ private:
++     // Times in microseconds: the first frame of the video, and the earliest time in the video for the next one
++     std::optional<qint64> m_videoStartTimestamp;
++     qint64 m_nextVideoFrameTime = 0;
+++
+++    // Rotation that players apply to the video
+++    QtVideo::Rotation m_videoRotation = QtVideo::Rotation::None;
++ };
++-- 
++2.56.1
++
+diff --git a/temp/plasma-camera/9005-aac.patch b/temp/plasma-camera/9005-aac.patch
+new file mode 100644
+index 0000000000..7444ff1824
+--- /dev/null
++++ b/temp/plasma-camera/9005-aac.patch
+@@ -0,0 +1,29 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 22 Dec 2026 02:59:11 +0100
++Subject: [PATCH] Record sound as AAC
++
++MP3 in MP4 files is unusual and some players do not know it. AAC is what
++Android uses.
++
++Local change for the Pixel 6.
++---
++ src/plasmacameramanager.cpp | 2 +-
++ 1 file changed, 1 insertion(+), 1 deletion(-)
++
++diff --git a/src/plasmacameramanager.cpp b/src/plasmacameramanager.cpp
++index 6c909ba..6d35803 100644
++--- a/src/plasmacameramanager.cpp
+++++ b/src/plasmacameramanager.cpp
++@@ -371,7 +371,7 @@ void PlasmaCameraManager::updateRecorderSettings()
++ 
++     // We use mp4 container with mp3 audio stream for simplicity
++     m_format.setFileFormat(QMediaFormat::FileFormat::MPEG4);
++-    m_format.setAudioCodec(QMediaFormat::AudioCodec::MP3);
+++    m_format.setAudioCodec(QMediaFormat::AudioCodec::AAC);
++ 
++     switch (m_videoCodec) {
++     case PlasmaCameraManager::MPEG2:
++-- 
++2.56.1
++
+diff --git a/temp/plasma-camera/APKBUILD b/temp/plasma-camera/APKBUILD
+new file mode 100644
+index 0000000000..f507e3f948
+--- /dev/null
++++ b/temp/plasma-camera/APKBUILD
+@@ -0,0 +1,84 @@
++# The group tag is just to easily find this APKBUILD by some scripts for automation
++# group=kde-applications
++# Fork of Alpine community/plasma-camera (local change for the Pixel 6, not for upstream):
++# patch 9001 records videos from a stream in the size of the video instead of the full sensor size,
++# patch 9002 records the frames of the camera with their own times (files were broken),
++# patch 9003 uses the hardware encoder (driver gs101-mfc),
++# patch 9004 writes the rotation of videos to the file,
++# patch 9005 records sound as AAC instead of MP3.
++# The OpenMP values only matter for our cross build (pmbootstrap): CMake's OpenMP test fails there, and
++# Kirigami's CMake config needs OpenMP.
++# Contributor: Bart Ribbers <bribbers@disroot.org>
++maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
++pkgname=plasma-camera
++pkgver=26.08.3
++pkgrel=101
++pkgdesc="Camera application for Plasma Mobile"
++# armhf blocked by qt6-qtdeclarative
++arch="all !armhf"
++url="https://invent.kde.org/plasma-mobile/plasma-camera"
++license="GPL-3.0-or-later AND BSD-3-Clause"
++depends="
++	gst-plugins-bad
++	gst-plugins-good
++	kirigami
++	kirigami-addons
++	libcamera
++	qt6-qtmultimedia
++	qt6-qtsensors
++	"
++makedepends="
++	extra-cmake-modules
++	kcoreaddons-dev
++	ki18n-dev
++	kirigami-dev
++	libcamera-dev
++	libkexiv2-dev
++	qt6-qtbase-dev
++	qt6-qtdeclarative-dev
++	qt6-qtmultimedia-dev
++	qt6-qtsensors-dev
++	qt6-qtsvg-dev
++	samurai
++	"
++checkdepends="appstream"
++subpackages="$pkgname-lang"
++_repo_url="https://invent.kde.org/plasma-mobile/plasma-camera.git"
++source="https://download.kde.org/stable/release-service/$pkgver/src/plasma-camera-$pkgver.tar.xz
++	0001-Libcamera-0.8-support.patch
++	9001-video-size-stream.patch
++	9002-record-camera-frames.patch
++	9003-hardware-encoder.patch
++	9004-video-rotation.patch
++	9005-aac.patch
++	"
++
++build() {
++	cmake -B build -G Ninja \
++		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
++		-DCMAKE_INSTALL_PREFIX=/usr \
++		-DCMAKE_INSTALL_LIBDIR=lib \
++		-DCMAKE_CXX_STANDARD=20 \
++		-DOpenMP_C_FLAGS=-fopenmp -DOpenMP_CXX_FLAGS=-fopenmp \
++		-DOpenMP_C_LIB_NAMES=gomp -DOpenMP_CXX_LIB_NAMES=gomp \
++		-DOpenMP_gomp_LIBRARY=/usr/lib/libgomp.so
++	cmake --build build
++}
++
++check() {
++	ctest --test-dir build
++}
++
++package() {
++	DESTDIR="$pkgdir" cmake --install build
++}
++
++sha512sums="
++79e78339f5944e31adf04934f41fdbcdfe07f92e4a0658c86b3b2b5565d0a849f79461984677c4b1aea30ed5ee215400816025611a84ea47a265b2bee8bce62e  plasma-camera-26.08.3.tar.xz
++8a3ff9f94478864ceada300d6a6c7490c577e44574e2c5a733332b1524177fd129cbaddfdf7adce5110d1d25bf63ebd55fd063ca125c9dd21a0a6ef5499d1596  0001-Libcamera-0.8-support.patch
++a3393dde177ca8ba505702140920cc6b3c70981b56a3ae06dd0cc04b4bb8ac206b1034254ed3edfba86c7f4d4288ced0a8b908af0a167dfd1cd95c15737e20ba  9001-video-size-stream.patch
++4ebc4b8a7ea5def8ab3129e7e7083d1784bf99a8d4742d840b4ec8fea46c1acc6a2103909be150501d4dc8bf0e6a9147ecd7cfbf1e74090023394d0db7643bef  9002-record-camera-frames.patch
++12b07870dabd6f989435521953cdc239411c08483e11ae8b8df9009db1c405270f42b69f308e2fcae8af7b7f10d9c24b9b27443f6c49f90fdcf2f21b5b13ee87  9003-hardware-encoder.patch
++459f32279af23d51d5129b4e1fe3a7d53317d642b0a4c1cb07dfc1176a1f478fa0117f910359679869ea523a64ce4eed39bef463855ffb1a33c00aec23ba6dd1  9004-video-rotation.patch
++dd906a97d93a1d69a59b94e7eb33defc5a255a21ac80b2f7269f9cb6c1345865b12af0f4a374f190e8730b1085707764f0ce16f1805bcd806dadad44b7fe0638  9005-aac.patch
++"
+diff --git a/temp/plasma-camera/fork.conf b/temp/plasma-camera/fork.conf
+new file mode 100644
+index 0000000000..6be601a092
+--- /dev/null
++++ b/temp/plasma-camera/fork.conf
+@@ -0,0 +1,3 @@
++# upstream recipe this fork follows, and our own files kept as they are (see tools/refresh-fork.py)
++upstream=alpine:community/plasma-camera
++ours=9001-video-size-stream.patch 9002-record-camera-frames.patch 9003-hardware-encoder.patch 9004-video-rotation.patch 9005-aac.patch
+diff --git a/temp/plasma-camera/fork.diff b/temp/plasma-camera/fork.diff
+new file mode 100644
+index 0000000000..69a8fad94c
+--- /dev/null
++++ b/temp/plasma-camera/fork.diff
+@@ -0,0 +1,40 @@
++--- a/APKBUILD
+++++ b/APKBUILD
++@@ -1,5 +1,13 @@
++ # The group tag is just to easily find this APKBUILD by some scripts for automation
++ # group=kde-applications
+++# Fork of Alpine community/plasma-camera (local change for the Pixel 6, not for upstream):
+++# patch 9001 records videos from a stream in the size of the video instead of the full sensor size,
+++# patch 9002 records the frames of the camera with their own times (files were broken),
+++# patch 9003 uses the hardware encoder (driver gs101-mfc),
+++# patch 9004 writes the rotation of videos to the file,
+++# patch 9005 records sound as AAC instead of MP3.
+++# The OpenMP values only matter for our cross build (pmbootstrap): CMake's OpenMP test fails there, and
+++# Kirigami's CMake config needs OpenMP.
++ pkgname=plasma-camera
++ pkgver=26.08.3
++ pkgdesc="Camera application for Plasma Mobile"
++@@ -39,6 +47,11 @@
++ _repo_url="https://invent.kde.org/plasma-mobile/plasma-camera.git"
++ source="https://download.kde.org/stable/release-service/$pkgver/src/plasma-camera-$pkgver.tar.xz
++ 	0001-Libcamera-0.8-support.patch
+++	9001-video-size-stream.patch
+++	9002-record-camera-frames.patch
+++	9003-hardware-encoder.patch
+++	9004-video-rotation.patch
+++	9005-aac.patch
++ 	"
++ 
++ build() {
++@@ -46,7 +59,10 @@
++ 		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
++ 		-DCMAKE_INSTALL_PREFIX=/usr \
++ 		-DCMAKE_INSTALL_LIBDIR=lib \
++-		-DCMAKE_CXX_STANDARD=20
+++		-DCMAKE_CXX_STANDARD=20 \
+++		-DOpenMP_C_FLAGS=-fopenmp -DOpenMP_CXX_FLAGS=-fopenmp \
+++		-DOpenMP_C_LIB_NAMES=gomp -DOpenMP_CXX_LIB_NAMES=gomp \
+++		-DOpenMP_gomp_LIBRARY=/usr/lib/libgomp.so
++ 	cmake --build build
++ }
++ 
+diff --git a/temp/powerdevil/fork.conf b/temp/powerdevil/fork.conf
+new file mode 100644
+index 0000000000..103a969fb5
+--- /dev/null
++++ b/temp/powerdevil/fork.conf
+@@ -0,0 +1,3 @@
++# upstream recipe this fork follows, and our own files kept as they are (see tools/refresh-fork.py)
++upstream=alpine:community/powerdevil
++ours=0001-dpms-keep-the-display-off-when-a-suspend-was-aborted.patch
+diff --git a/temp/powerdevil/fork.diff b/temp/powerdevil/fork.diff
+new file mode 100644
+index 0000000000..00ed4681cf
+--- /dev/null
++++ b/temp/powerdevil/fork.diff
+@@ -0,0 +1,33 @@
++--- a/APKBUILD
+++++ b/APKBUILD
++@@ -1,5 +1,9 @@
++ # The group tag is just to easily find this APKBUILD by some scripts for automation
++ # group=kde-plasma
+++# Fork of Alpine community/powerdevil (local change for the Pixel 6, not for upstream):
+++# patch 0001 keeps the display off when a suspend was aborted (no wakeup source counted), like Android.
+++# The OpenMP values only matter for our cross build (pmbootstrap): CMake's OpenMP test fails there, and
+++# Kirigami's CMake config needs OpenMP.
++ pkgname=powerdevil
++ pkgver=6.8.4
++ pkgdesc="Manages the power consumption settings of a Plasma Shell"
++@@ -54,13 +58,18 @@
++ 	$pkgname-lang
++ 	"
++ _repo_url="https://invent.kde.org/plasma/powerdevil.git"
++-source="https://download.kde.org/$_rel/plasma/$pkgver/powerdevil-$pkgver.tar.xz"
+++source="https://download.kde.org/$_rel/plasma/$pkgver/powerdevil-$pkgver.tar.xz
+++	0001-dpms-keep-the-display-off-when-a-suspend-was-aborted.patch
+++	"
++ 
++ build() {
++ 	cmake -B build -G Ninja \
++ 		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
++ 		-DCMAKE_INSTALL_PREFIX=/usr \
++-		-DCMAKE_INSTALL_LIBDIR=lib
+++		-DCMAKE_INSTALL_LIBDIR=lib \
+++		-DOpenMP_C_FLAGS=-fopenmp -DOpenMP_CXX_FLAGS=-fopenmp \
+++		-DOpenMP_C_LIB_NAMES=gomp -DOpenMP_CXX_LIB_NAMES=gomp \
+++		-DOpenMP_gomp_LIBRARY=/usr/lib/libgomp.so
++ 	cmake --build build
++ }
++ 
+-- 
+2.56.1
+

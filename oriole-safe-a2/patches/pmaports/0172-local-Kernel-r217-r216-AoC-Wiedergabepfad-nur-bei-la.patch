@@ -1,0 +1,201 @@
+From 07c13a0a0263debeae7b4581b6c15c89cce8a687 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 00:00:00 +0000
+Subject: [PATCH 172/262] =?UTF-8?q?local:=20Kernel=20r217=20(=3D=20r216=20?=
+ =?UTF-8?q?+=20AoC-Wiedergabepfad=20nur=20bei=20laufendem=20Ausgang=20gebu?=
+ =?UTF-8?q?nden)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0110-aoc-alsa-pfad-folgt-stream.patch     | 145 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 148 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0110-aoc-alsa-pfad-folgt-stream.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0110-aoc-alsa-pfad-folgt-stream.patch b/device/testing/linux-postmarketos-gs101/0110-aoc-alsa-pfad-folgt-stream.patch
+new file mode 100644
+index 0000000000..506cd10655
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0110-aoc-alsa-pfad-folgt-stream.patch
+@@ -0,0 +1,145 @@
++From b453043abd3bad9878d255918e1c01723d702f13 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 21 Nov 2026 09:24:23 +0100
++Subject: [PATCH] soc: google: aoc-alsa: Wiedergabepfad nur bei laufendem
++ Ausgang binden (lokal)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Googles Treiber bindet den AoC-Pfad sofort beim Setzen des Mixer-Reglers
++(z. B. „TDM_0_RX Mixer EP1“). Androids HAL setzt den Regler erst vor dem
++Öffnen des PCM und nimmt ihn danach zurück. Unter Linux muss die Route vor
++dem Öffnen stehen (DPCM) und bleibt gesetzt; der gebundene Pfad ließ TDM und
++den HF-Kern des AoC dauernd laufen (s2idle 192 statt 174 mA).
++
++Der Regler bleibt die Routenwahl; gewöhnliche Wiedergabepfade werden in
++be_prepare gebunden und in be_shutdown gelöst. Aufnahme, hostlose Pfade,
++Telefonie und VoIP binden weiter sofort.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/soc/google/aoc-alsa/aoc_alsa_path.c | 60 ++++++++++++++++++---
++ drivers/soc/google/aoc-alsa/aoc_alsa_path.h |  2 +
++ 2 files changed, 56 insertions(+), 6 deletions(-)
++
++diff --git a/drivers/soc/google/aoc-alsa/aoc_alsa_path.c b/drivers/soc/google/aoc-alsa/aoc_alsa_path.c
++index 263c3e3ab..f6875eed9 100644
++--- a/drivers/soc/google/aoc-alsa/aoc_alsa_path.c
+++++ b/drivers/soc/google/aoc-alsa/aoc_alsa_path.c
++@@ -960,6 +960,39 @@ static int aoc_capture_eps_trigger(struct aoc_chip *chip, int hw_id, bool on)
++ 	return 0;
++ }
++ 
+++/*
+++ * Gewöhnliche Wiedergabepfade (FE -> Ausgang) bindet der AoC nur, solange der
+++ * Ausgang läuft: Ein gebundener Pfad hält den TDM-Takt und den HF-Kern des AoC
+++ * dauernd wach (18 mA im s2idle). Androids HAL setzt den Mixer-Regler dafür
+++ * erst vor dem Öffnen des PCM und nimmt ihn nach dem Schließen zurück; hier
+++ * bleibt der Regler die Routenwahl, gebunden wird in be_prepare/be_shutdown.
+++ * Aufnahme, hostlose Pfade, Telefonie und VoIP binden weiter sofort.
+++ */
+++static bool aoc_path_follows_stream(uint32_t ep_id)
+++{
+++	uint32_t ep_idx = AOC_ID_TO_INDEX(ep_id);
+++
+++	if (ep_id & (AOC_TX | AOC_NOHOST))
+++		return false;
+++	return ep_idx != IDX_EP5 && ep_idx != IDX_VOIP;
+++}
+++
+++/* Aufrufer hält path_mutex */
+++static void aoc_stream_paths_bind(struct aoc_chip *chip, uint32_t hw_id, bool on)
+++{
+++	uint32_t hw_idx = AOC_ID_TO_INDEX(hw_id);
+++	int bit;
+++
+++	mutex_lock(&chip->audio_mutex);
+++	for_each_set_bit(bit, port_array[hw_idx].fe_stream_mask, IDX_FE_MAX) {
+++		if (on)
+++			aoc_audio_path_open(chip, AOC_FE | AOC_RX | bit, hw_id, true);
+++		else
+++			aoc_audio_path_close(chip, AOC_FE | AOC_RX | bit, hw_id, true);
+++	}
+++	mutex_unlock(&chip->audio_mutex);
+++}
+++
++ static int be_prepare(struct snd_pcm_substream *stream, struct snd_soc_dai *dai)
++ {
++ 	struct snd_soc_pcm_runtime *rtd = stream->private_data;
++@@ -992,6 +1025,8 @@ static int be_prepare(struct snd_pcm_substream *stream, struct snd_soc_dai *dai)
++ 	default:
++ 		break;
++ 	}
+++	if (!port_array[hw_idx].on)
+++		aoc_stream_paths_bind(chip, dai->id, true);
++ 	port_array[hw_idx].on = true;
++ 	mutex_unlock(&path_mutex);
++ 	return 0;
++@@ -1028,6 +1063,8 @@ static void be_shutdown(struct snd_pcm_substream *stream,
++ 	default:
++ 		break;
++ 	}
+++	if (port_array[hw_idx].on)
+++		aoc_stream_paths_bind(chip, dai->id, false);
++ 	port_array[hw_idx].on = false;
++ 	mutex_unlock(&path_mutex);
++ }
++@@ -1237,6 +1274,7 @@ static int aoc_path_put(uint32_t ep_id, uint32_t hw_id,
++ 	uint32_t ep_idx, hw_idx;
++ 
++ 	int enable = ucontrol->value.integer.value[0];
+++	bool follows, was;
++ 	int ret;
++ 
++ 	ep_idx = AOC_ID_TO_INDEX(ep_id);
++@@ -1253,16 +1291,26 @@ static int aoc_path_put(uint32_t ep_id, uint32_t hw_id,
++ 
++ 	mutex_lock(&path_mutex);
++ 
+++	follows = aoc_path_follows_stream(ep_id);
+++	was = test_bit(ep_idx, port_array[hw_idx].fe_put_mask);
+++
++ 	if (enable) {
++ 		set_bit(ep_idx, port_array[hw_idx].fe_put_mask);
++-		mutex_lock(&chip->audio_mutex);
++-		aoc_audio_path_open(chip, ep_id, hw_id, port_array[hw_idx].on);
++-		mutex_unlock(&chip->audio_mutex);
+++		if (follows)
+++			set_bit(ep_idx, port_array[hw_idx].fe_stream_mask);
+++		if (!follows || (port_array[hw_idx].on && !was)) {
+++			mutex_lock(&chip->audio_mutex);
+++			aoc_audio_path_open(chip, ep_id, hw_id, port_array[hw_idx].on);
+++			mutex_unlock(&chip->audio_mutex);
+++		}
++ 	} else {
++ 		clear_bit(ep_idx, port_array[hw_idx].fe_put_mask);
++-		mutex_lock(&chip->audio_mutex);
++-		aoc_audio_path_close(chip, ep_id, hw_id, port_array[hw_idx].on);
++-		mutex_unlock(&chip->audio_mutex);
+++		clear_bit(ep_idx, port_array[hw_idx].fe_stream_mask);
+++		if (!follows || (port_array[hw_idx].on && was)) {
+++			mutex_lock(&chip->audio_mutex);
+++			aoc_audio_path_close(chip, ep_id, hw_id, port_array[hw_idx].on);
+++			mutex_unlock(&chip->audio_mutex);
+++		}
++ 	}
++ 
++ 	mutex_unlock(&path_mutex);
++diff --git a/drivers/soc/google/aoc-alsa/aoc_alsa_path.h b/drivers/soc/google/aoc-alsa/aoc_alsa_path.h
++index 62affd08a..6b093e740 100644
++--- a/drivers/soc/google/aoc-alsa/aoc_alsa_path.h
+++++ b/drivers/soc/google/aoc-alsa/aoc_alsa_path.h
++@@ -12,6 +12,8 @@
++ 
++ struct be_path_cache {
++ 	DECLARE_BITMAP(fe_put_mask, IDX_FE_MAX);
+++	/* Wiedergabepfade, deren Bindung im AoC dem Stream folgt */
+++	DECLARE_BITMAP(fe_stream_mask, IDX_FE_MAX);
++ 	bool on;
++ };
++ bool aoc_alsa_usb_playback_enabled(void);
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index de67faf99e..32117483e4 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=216
++pkgrel=217
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -145,6 +145,7 @@ source="
+ 	0107-clk-gs101-cis-clk1-behelf-weg.patch
+ 	0108-dts-gs101-thermal-isp-tpu.patch
+ 	0109-clk-gs101-cis-clk1-nicht-kritisch.patch
++	0110-aoc-alsa-pfad-folgt-stream.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -302,6 +303,7 @@ cc758f1f957c29e8633ca9665c3041bdb7b91bcf9bc8ad4fd2e17798f134c68db52c72c91de36f81
+ c2e59714008f863f9b49b2d70488f1d27cebba345c96b66c61a04bea20a16fc506096e05f43f21746587e231ca3ec06ec82f96c5db0138f60a25ec5732085fa4  0107-clk-gs101-cis-clk1-behelf-weg.patch
+ c58215ab2e2caea5fd887e8c6f9275c659c7c3532cb3d68f46f835f660f09e314c501ddca49a3e1ef1073b2bfae3d056676d705b890a6114a449715a91ef60ee  0108-dts-gs101-thermal-isp-tpu.patch
+ 1fd841707d95ca4a0b09cd8980d138645139784156d660fddcd15a03c47d62278577489eed5fa1598c78fa3419f539686ce97c709ec72b3aeb1f442d6d4f0a68  0109-clk-gs101-cis-clk1-nicht-kritisch.patch
++777e76b56ddfd83b7e460a6181f11679313f217a5bd1f095a0146b775cc9eb373fef54e679a22becec61837fc412151dd8627e1bf82069458ee1b87ad16c9bd2  0110-aoc-alsa-pfad-folgt-stream.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

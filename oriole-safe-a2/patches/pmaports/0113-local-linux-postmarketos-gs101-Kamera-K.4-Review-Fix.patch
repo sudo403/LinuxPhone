@@ -1,0 +1,129 @@
+From f0636e0bb0d514637bddc308cd4d394352ad87c3 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 20 Oct 2026 00:00:00 +0000
+Subject: [PATCH 113/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20Ka?=
+ =?UTF-8?q?mera=20K.4=20=E2=80=93=20Review-Fixes=20(Patch=200068),=20pkgre?=
+ =?UTF-8?q?l=20143?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+imx355 lehnt ACTIVE-Formate bei laufender Pipeline ab (I1); Sturmschutz
+des CSIS-Links hält die DMA im Videobetrieb an (I2). Gebaut, nicht am
+Gerät geprüft.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0068-k4-review-fixes.patch                | 69 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 72 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0068-k4-review-fixes.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0068-k4-review-fixes.patch b/device/testing/linux-postmarketos-gs101/0068-k4-review-fixes.patch
+new file mode 100644
+index 0000000000..98fc02cb75
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0068-k4-review-fixes.patch
+@@ -0,0 +1,69 @@
++From 2e71a2c35d40d66f62556bd716c51aac0997e0b0 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 16:55:40 +0200
++Subject: [PATCH] media: imx355, gs101-csis: Review-Fixes K.4 (Format bei
++ laufender Pipeline, Sturmschutz)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Abschluss-Review K.4:
++- I1: imx355 nahm ACTIVE-Formate auch bei laufender Media-Pipeline an.
++  gs101-csis prüft das Sensorformat vor s_stream, seine WDMA hat keine
++  Zeilengrenze; ein größeres Format im Fenster bis zum Sensorstart (bzw.
++  beim Wiederanlauf nach dem Suspend) hätte über die Puffer geschrieben.
++  Jetzt -EBUSY, solange der Pad zu einer Pipeline gehört.
++- I2: Der Interrupt-Sturmschutz des Links maskierte die Fehler-IRQs bzw.
++  sperrte den Link-IRQ, ließ die DMA aber laufen – damit fiel der Stopp
++  bei Bildfehlern weg. Jetzt hält er die DMA im Videobetrieb an
++  (gs101_csis_dma_fault, vb2 meldet den Fehler).
++
++KUnit 24/24; Gerätetest scripts/k4-schranken.py Fall 4 steht aus.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/media/i2c/imx355.c                                | 8 ++++++++
++ .../media/platform/samsung/gs101-csis/gs101_csis_stream.c | 7 +++++++
++ 2 files changed, 15 insertions(+)
++
++diff --git a/drivers/media/i2c/imx355.c b/drivers/media/i2c/imx355.c
++index 5baca136f..a56491866 100644
++--- a/drivers/media/i2c/imx355.c
+++++ b/drivers/media/i2c/imx355.c
++@@ -753,6 +753,14 @@ imx355_set_pad_format(struct v4l2_subdev *sd,
++ 	struct v4l2_rect *crop;
++ 	s64 h_blank;
++ 
+++	/*
+++	 * Pixel 6 (lokal): nicht bei laufender Pipeline. gs101-csis prüft das
+++	 * Format vor s_stream, seine WDMA hat keine Zeilengrenze – ein größeres
+++	 * Format dazwischen schriebe über die Puffer (Review K.4 I1).
+++	 */
+++	if (fmt->which == V4L2_SUBDEV_FORMAT_ACTIVE && media_pad_pipeline(&imx355->pad))
+++		return -EBUSY;
+++
++ 	/*
++ 	 * Only one bayer order is supported.
++ 	 * It depends on the flip settings.
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++index 26863dc09..b7e056e63 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++@@ -174,6 +174,13 @@ static irqreturn_t gs101_csis_irq(int irq, void *data)
++ 	}
++ 	spin_unlock(&c->cnt_lock);
++ 
+++	/*
+++	 * Ohne Fehler-IRQs gibt es keinen Stopp bei Bildfehlern mehr, die WDMA
+++	 * hat keine Zeilengrenze: im Videobetrieb anhalten (Review K.4 I2).
+++	 */
+++	if (warn)
+++		gs101_csis_dma_fault(c);
+++
++ 	if (warn == 1)
++ 		dev_warn(c->dev, "Interrupt-Sturm auf Link %u: Fehlermasken aus\n",
++ 			 c->stream_link);
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 72a50d811c..c01f163650 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=142
++pkgrel=143
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -103,6 +103,7 @@ source="
+ 	0065-dts-oriole-kamera-rotation-270.patch
+ 	0066-gs101-csis-gecachte-puffer.patch
+ 	0067-gs101-csis-dma-masse-pruefen.patch
++	0068-k4-review-fixes.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -218,6 +219,7 @@ f22164908f903fe8ebaa77c631548cffc8a7a85911588801364057d6fc01daa976e52229d91fe835
+ f94a3da8f14e45be41cf26b27c525e68905dfa7bc2f9b6a8c46f110c2fb149ab2d608941e0c1230ce63cf79766502add20c226e2be51ffc8f744c080c1491d5e  0065-dts-oriole-kamera-rotation-270.patch
+ 450da44964e9cf2eb9530f33ef3b2993fdd7c64e7211c0fbd8060e4873009087eb5a9ef7a6f1180c78b1be6ea33964b99c37a399bb1e904bfee3a31344c406d7  0066-gs101-csis-gecachte-puffer.patch
+ fc92b949e237b4fcfb5c3733d67ad759ff82c9aa714559645041644bf8d3dbb1cbdd60a2873a3bf30706a13407ac6586ff5414463b3f170c33a33a7ebb9b1ac3  0067-gs101-csis-dma-masse-pruefen.patch
++214009bc8a0f0f05134f6ea3a0ac3d21c8dda6387b946927e9ede50770937bb76cd43abb54ed52a5213e3a26a662d57e095954e9471d34979fc4b7b6e466d4cd  0068-k4-review-fixes.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

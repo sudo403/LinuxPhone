@@ -1,0 +1,116 @@
+From 5f13b222b4ea5ae53b235877ae200492b9e256a0 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 00:00:00 +0000
+Subject: [PATCH 224/262] =?UTF-8?q?local:=20Kernel=20r273=20(PCTRLSEL-Boot?=
+ =?UTF-8?q?loader-Werte=20protokollieren,=20nur=20Diagnose)=20=E2=80=93=20?=
+ =?UTF-8?q?erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0158-gs101-pctrlsel-protokoll.patch       | 60 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 63 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0158-gs101-pctrlsel-protokoll.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0158-gs101-pctrlsel-protokoll.patch b/device/testing/linux-postmarketos-gs101/0158-gs101-pctrlsel-protokoll.patch
+new file mode 100644
+index 0000000000..8ea976bada
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0158-gs101-pctrlsel-protokoll.patch
+@@ -0,0 +1,60 @@
++From dfeebe60378cf09b0bebe169b5ca2973f0bb0d42 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Fri, 27 Nov 2026 08:50:23 +0100
++Subject: [PATCH] regulator: s2mps11: gs101 vorgefundene PCTRLSEL-Werte
++ protokollieren
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Android schreibt PCTRLSEL nie, es gilt der Bootloader-Wert. Mainline wählt das
++Signal über samsung,ext-control. Vor dem Schreiben den vorgefundenen Wert
++ausgeben, damit Abweichungen vom Android-Verhalten sichtbar werden (S.2.3:
++L3M/L4M ziehen wach ~185 mW, auch im SICD).
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/regulator/s2mps11.c | 19 +++++++++++++++++++
++ 1 file changed, 19 insertions(+)
++
++diff --git a/drivers/regulator/s2mps11.c b/drivers/regulator/s2mps11.c
++index 5ec2ceaea..151e02477 100644
++--- a/drivers/regulator/s2mps11.c
+++++ b/drivers/regulator/s2mps11.c
++@@ -554,6 +554,7 @@ static int s2mpg10_enable_ext_control(struct s2mps11_info *s2mps11,
++ 				      struct regulator_dev *rdev)
++ {
++ 	const struct s2mpg10_regulator_desc *s2mpg10_desc;
+++	unsigned int alt, shift;
++ 	int ret;
++ 
++ 	switch (s2mps11->dev_type) {
++@@ -566,6 +567,24 @@ static int s2mpg10_enable_ext_control(struct s2mps11_info *s2mps11,
++ 		return 0;
++ 	}
++ 
+++	/*
+++	 * Lokal (Pixel 6, S.2.3): vorgefundene Signalwahl festhalten. Android
+++	 * schreibt PCTRLSEL nie (regulator-initial-mode = SEC_OPMODE_SUSPEND
+++	 * ohne Signalwahl), es gilt also der Wert, den der Bootloader
+++	 * hinterlässt. Weicht samsung,ext-control davon ab, folgt die Schiene
+++	 * einem anderen Signal als unter Android.
+++	 */
+++	shift = ffs(s2mpg10_desc->pctrlsel_mask) - 1;
+++	if (!regmap_read(rdev_get_regmap(rdev), s2mpg10_desc->pctrlsel_reg, &alt))
+++		dev_info(rdev_get_dev(rdev),
+++			 "%s: PCTRLSEL-Register 0x%02x Bits %d–%d vorgefunden 0x%x, neu 0x%x%s\n",
+++			 rdev->desc->name, s2mpg10_desc->pctrlsel_reg, shift,
+++			 fls(s2mpg10_desc->pctrlsel_mask) - 1,
+++			 (alt & s2mpg10_desc->pctrlsel_mask) >> shift,
+++			 s2mpg10_desc->pctrlsel_val >> shift,
+++			 (alt & s2mpg10_desc->pctrlsel_mask) == s2mpg10_desc->pctrlsel_val ?
+++			 "" : " (weicht ab)");
+++
++ 	ret = regmap_update_bits(rdev_get_regmap(rdev),
++ 				 s2mpg10_desc->pctrlsel_reg,
++ 				 s2mpg10_desc->pctrlsel_mask,
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 7ba70cf76c..96677cd04e 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=272
++pkgrel=273
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -193,6 +193,7 @@ source="
+ 	0155-gs101-befunde-durchsicht.patch
+ 	0156-gs101-sicd-betrieb.patch
+ 	0157-gs101-nscode-decon-rettung.patch
++	0158-gs101-pctrlsel-protokoll.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -398,6 +399,7 @@ f74006a05d4fd26803b5306fa3fe4d8c28e761b7a51514ebe1dc30cdf8a5541b78e6fcb31ae90b59
+ f3b2328b4cf9f8aa4de5e12a147b4b49eba001e9d9a97bda25af82d69b500aec6c079da9832b1926c19b6bfa1d74c7f479946c1b2fe07b1c09251b65c9ee2612  0155-gs101-befunde-durchsicht.patch
+ b66552481771fa44670f08ae9e7aa4341ded56a3dac475e6c3c0312ffb3c70751a83c15ce3bfd6aee21ebb94f1e58ac1d8a18a621546f845ae45861ecc607f90  0156-gs101-sicd-betrieb.patch
+ 109fcbbd82892f4e9f94fb7a3700c3080dcca202d86021b4922189675f407ddb7ce91c39082f88888bff3569432aeb40de808d5ad692c9644a10fba3c0bc4770  0157-gs101-nscode-decon-rettung.patch
++68270bab352895bd80eaedb58491d7e81c5daedfa84ae119d27dcf5d5e9551fe36eae2d8cfb2f04d166d98eef0162f3c54201584d38e81fbaac09ae8d9f101ac  0158-gs101-pctrlsel-protokoll.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

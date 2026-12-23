@@ -1,0 +1,181 @@
+From 8053c878739c86697f5f18bc0761c32cd5e3ef8b Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 19 Oct 2026 00:00:00 +0000
+Subject: [PATCH 096/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20I2?=
+ =?UTF-8?q?C-Zeitlimit=20aus=20der=20L=C3=A4nge=20(Patch=200019)=20+=20hsi?=
+ =?UTF-8?q?2c=5F8=20400=20kHz=20=E2=80=93=20Haptik-Firmware=20l=C3=A4dt=20?=
+ =?UTF-8?q?(E.1),=20pkgrel=2080?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../0008-dts-gs101-display.patch              | 22 ++++++----
+ .../0019-i2c-exynos5-zeitlimit.patch          | 41 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  6 ++-
+ 3 files changed, 60 insertions(+), 9 deletions(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0019-i2c-exynos5-zeitlimit.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch b/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
+index d133ca0ec4..dbc6e92587 100644
+--- a/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
++++ b/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
+@@ -36,7 +36,7 @@ index 6df720304..07b820a39 100644
+ +	};
+ +};
+ diff --git a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+-index 92fb591b3..1ba74e5f5 100644
++index 92fb591b3..8d6e9da24 100644
+ --- a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+ +++ b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+ @@ -18,6 +18,7 @@
+@@ -122,7 +122,15 @@ index 92fb591b3..1ba74e5f5 100644
+  			};
+  
+  			/* ldo12s is unused */
+-@@ -646,6 +678,49 @@ eeprom: eeprom@50 {
++@@ -640,12 +672,57 @@ &ext_200m {
++ };
++ 
++ &hsi2c_8 {
+++	/* 400 kHz wie Android (gs101-raviole-audio.dtsi), sonst lädt die Haptik-Firmware 4× langsamer (lokal) */
+++	clock-frequency = <400000>;
++ 	status = "okay";
++ 
++ 	eeprom: eeprom@50 {
+  		compatible = "atmel,24c08";
+  		reg = <0x50>;
+  	};
+@@ -172,7 +180,7 @@ index 92fb591b3..1ba74e5f5 100644
+  };
+  
+  &gpu {
+-@@ -808,7 +883,38 @@ rsoc@a {
++@@ -808,7 +885,38 @@ rsoc@a {
+  	};
+  };
+  
+@@ -211,7 +219,7 @@ index 92fb591b3..1ba74e5f5 100644
+  	key_voldown: key-voldown-pins {
+  		samsung,pins = "gpa7-3";
+  		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+-@@ -836,6 +942,13 @@ if_pmic_int: if-pmic-int-pins {
++@@ -836,6 +944,13 @@ if_pmic_int: if-pmic-int-pins {
+  		samsung,pin-pud = <GS101_PIN_PULL_UP>;
+  		samsung,pin-drv = <GS101_PIN_DRV_2_5_MA>;
+  	};
+@@ -225,7 +233,7 @@ index 92fb591b3..1ba74e5f5 100644
+  };
+  
+  &pinctrl_gpio_alive {
+-@@ -878,6 +991,74 @@ aoc2ap_irq: aoc2ap-irq {
++@@ -878,6 +993,74 @@ aoc2ap_irq: aoc2ap-irq {
+  	};
+  };
+  
+@@ -300,7 +308,7 @@ index 92fb591b3..1ba74e5f5 100644
+  &pinctrl_peric1 {
+  	ts_reset: ts-reset {
+  		samsung,pins = "gpp26-0";
+-@@ -891,12 +1072,48 @@ ap2aoc: ap2aoc {
++@@ -891,12 +1074,48 @@ ap2aoc: ap2aoc {
+  		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+  		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
+  	};
+@@ -349,7 +357,7 @@ index 92fb591b3..1ba74e5f5 100644
+  &ufs_0 {
+  	vcc-supply = <&ufs_0_fixed_vcc_reg>;
+  
+-@@ -948,6 +1165,49 @@ usbdrd31_phy_orien_switch: endpoint {
++@@ -948,6 +1167,49 @@ usbdrd31_phy_orien_switch: endpoint {
+  	};
+  };
+  
+diff --git a/device/testing/linux-postmarketos-gs101/0019-i2c-exynos5-zeitlimit.patch b/device/testing/linux-postmarketos-gs101/0019-i2c-exynos5-zeitlimit.patch
+new file mode 100644
+index 0000000000..b1e931d6d1
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0019-i2c-exynos5-zeitlimit.patch
+@@ -0,0 +1,41 @@
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Subject: [PATCH] i2c: exynos5: Zeitlimit aus der Nachrichtenlänge wie Android (Phase E.1) (lokal)
++
++Lokal für das Pixel 6, nicht für upstream.
++
++diff --git a/drivers/i2c/busses/i2c-exynos5.c b/drivers/i2c/busses/i2c-exynos5.c
++index 9c1c5f3c0..d4add8ba2 100644
++--- a/drivers/i2c/busses/i2c-exynos5.c
+++++ b/drivers/i2c/busses/i2c-exynos5.c
++@@ -790,9 +790,17 @@ static bool exynos5_i2c_poll_irqs_timeout(struct exynos5_i2c *i2c,
++ static int exynos5_i2c_xfer_msg(struct exynos5_i2c *i2c,
++ 			      struct i2c_msg *msgs, int stop)
++ {
++-	unsigned long time_left;
+++	unsigned long time_left, timeout;
++ 	int ret;
++ 
+++	/*
+++	 * Lange Nachrichten (DSP-Firmware der Haptik, 4 KiB je Block) dauern
+++	 * länger als 100 ms: Zeitlimit wie Androids i2c-exynos5 aus der Länge
+++	 * (9 Bit je Byte, Faktor 3), mindestens EXYNOS5_I2C_TIMEOUT (lokal).
+++	 */
+++	timeout = max(EXYNOS5_I2C_TIMEOUT,
+++		      msecs_to_jiffies(msgs->len * 9 * 1000 / i2c->op_clock * 3));
+++
++ 	i2c->msg = msgs;
++ 	i2c->msg_ptr = 0;
++ 	i2c->trans_done = 0;
++@@ -803,10 +811,9 @@ static int exynos5_i2c_xfer_msg(struct exynos5_i2c *i2c,
++ 
++ 	if (!i2c->atomic)
++ 		time_left = wait_for_completion_timeout(&i2c->msg_complete,
++-							EXYNOS5_I2C_TIMEOUT);
+++							timeout);
++ 	else
++-		time_left = exynos5_i2c_poll_irqs_timeout(i2c,
++-							  EXYNOS5_I2C_TIMEOUT);
+++		time_left = exynos5_i2c_poll_irqs_timeout(i2c, timeout);
++ 
++ 	if (time_left == 0)
++ 		ret = -ETIMEDOUT;
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 0bad8b424a..6e90fb3079 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=79
++pkgrel=80
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -55,6 +55,7 @@ source="
+ 	0015-rtc-s5m-s2mpg10-udr.patch
+ 	0016-pinctrl-gs101-s2idle-filter.patch
+ 	0018-input-cs40l2x-haptics.patch
++	0019-i2c-exynos5-zeitlimit.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -112,7 +113,7 @@ sha512sums="
+ ae06db8a08157986870ec96dcbb72c4f60c96fd2dfbaf2b9ff8c9f4b0dcce2728773e0182b514a4ce95830afc282cdeed561192e71467ed567bebb1ed8ff46cc  0005-max17042-kapazitaet-oriole.patch
+ addca5bd372e7935c82003b4dfc2ce446f429a7e29ab46efb38c945c762fa7fd9ace72424d2243dd9a84d7edcef464bb8c75915cc224ab50165a2e1b93029bf9  0006-drm-gs101-display.patch
+ f1d851d8456b35fc8f69010669ac34a91f25154f4ff0bdb3ab692059fb3150d4489e284924a9a540f9f78837b862d48851d6341578a9872c369a6f404ab698ec  0007-drm-panel-samsung-s6e3fc3.patch
+-2aaac579327405578124930d5e39a8b8327d6cf4fece422beb99cb0941cc901db79a00f85a1c1723fab504812f9c26f5f0d68727a2504df8bcf081065d09e13d  0008-dts-gs101-display.patch
++e1b880de068f543e5bf39b6c9cc6b8f6d201e895d962d7e8063aa1b7d64235af8b6493a8a26089da1691bcfa0a5e0fdbe5b15d5727a34d270b506958e592759c  0008-dts-gs101-display.patch
+ bbabaedb4eee22c389b1ea9e34d53960fffc5f42c12b3feeeaaa330d823250e44b3d2914afe888be92026afdc6919662cbf0b6db3ce66841d9e61aad255d5042  0009-pmdomain-gs101.patch
+ a8d696afcb204c8459371b861b88d560484996a9db1fd4536c68be18dcc984b93e28044e42eb5679d9b6ad0f7ef8c8c9b52b41a4b5da2db7bda88abf8570072f  0010-clk-gs101-cmu-dpu-pm.patch
+ c07f22c68ea08793f175986eba7406b4235aca91f6665afbe8481d74acbbedd411cc7c05bf9fa5c5e6d90acb8e605632465822b10618b424f6944b07eb2e52d8  0011-pci-gs101.patch
+@@ -122,6 +123,7 @@ d1d776052ca7dcda281cbc3e05e49e1d9967e86383228a0a71e7992a5f91b72013c0c2450364efae
+ 8f2663d45fb2675ee079303727b6c1e4b20ca593a966488626ba57bdf6f1c592f855c769f0c32413822a5d28bbe83d2a7e4afc09ac8e34b999a4ff623a12781e  0015-rtc-s5m-s2mpg10-udr.patch
+ c5f2ba6bf3eca0b2dac2eee3ebc72d186f19a3e7ee859131eb63f97e18d4bc67eb8fad408956b5d88d9a5210069c941d318aeeaf6ba17a5bdd04ac992018092b  0016-pinctrl-gs101-s2idle-filter.patch
+ 3e16756677687daaa2d7aa93c3395c3e4e2386809aa674b8451ddcb0e3411db9e5ebf76e237e6b1e0f3b3f8bde9fff4c573acd477aebf46853d5ca1abd043dc3  0018-input-cs40l2x-haptics.patch
++9e5a9ba889c11d95e6dd1170bc68036cb2816e555684c6f5f873c0121742288f49d01299bfd7e5f04207aca584da5457d4ab71cd08475311132bf248fff6fd2f  0019-i2c-exynos5-zeitlimit.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

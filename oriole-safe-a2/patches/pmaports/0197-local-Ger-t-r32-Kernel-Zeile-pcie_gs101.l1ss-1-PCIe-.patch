@@ -1,0 +1,54 @@
+From 685afd81f2dd14ae506b60b61d47ed424d176c69 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 00:00:00 +0000
+Subject: [PATCH 197/262] =?UTF-8?q?local:=20Ger=C3=A4t=20r32=20(Kernel-Zei?=
+ =?UTF-8?q?le=20pcie=5Fgs101.l1ss=3D1:=20PCIe-L1ss=20am=20WLAN-Link=20wie?=
+ =?UTF-8?q?=20Android)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ device/testing/device-google-oriole/APKBUILD            | 4 ++--
+ device/testing/device-google-oriole/kernel-cmdline.conf | 4 ++++
+ 2 files changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 1a99e36d72..fb8e7a04f5 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=31
++pkgrel=32
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -111,7 +111,7 @@ package() {
+ 
+ sha512sums="
+ 7f52c3a5d477d648dca32d4aad61e62fb625598f15a1fb254975ac5f15fe94a99783517952ddf416427e494c012e466c7033245f958656ee5e27b7117f5dc8d7  deviceinfo
+-24028f7e41944b43fc420f88287877fbc8c9dd50c5db36194194e5bde11533038431cad3bb2f8cdc1c71b317701c2469cf9b4a31a83cbb3447d6eeece07fcae3  kernel-cmdline.conf
++0757c66ec7bd13a18b0a6cef0ff245083f3ae5c787340dc2d7a9f6eaeb39026ec352884a797d9f601635890fed357cde3ed4ec1761dc8747e42f89b6275fe3e4  kernel-cmdline.conf
+ a5171dc7a4221a5a63c02820bac1e372c557cee72db9f777099f67eb272595fad6019f876cb47dd1bf455eeb3a45a74f215f2e8c44a6e1bf7cf3d7d9f49d98ad  modules-initfs
+ cdfa963f52c21dc4defbce6186b1a5444a825b546226596450d25325e64d84586603b0ac800567cfef29559345eff08cf21679c35cd8acfcd23575de7ab5b9f8  phoc.ini
+ 72b86434432b8107594d88ccb24fa22a53233ef81d25983f267f506c646f27d2ae6c0f7f52110395d8775da1e890ef1dcc6d75642e9b9b0b713a785f3b36eb27  90_google-oriole.gschema.override
+diff --git a/device/testing/device-google-oriole/kernel-cmdline.conf b/device/testing/device-google-oriole/kernel-cmdline.conf
+index 39a9c5ea88..aebb9a1b88 100644
+--- a/device/testing/device-google-oriole/kernel-cmdline.conf
++++ b/device/testing/device-google-oriole/kernel-cmdline.conf
+@@ -8,3 +8,7 @@ mem_sleep_default=s2idle
+ # (pcie_gs101.l1ss, exynos_pcie_rc_l1ss_ctrl); der ASPM-Kern des Kernels bleibt still,
+ # sonst schaltet er L0s/L1 schon vor dem Firmware-Download ein.
+ pcie_aspm=off
++# C.2 (r32): ASPM L1/L1-Substates am WLAN-Link wie Android (ab Kernel r251; spart wach ~78 mA).
++# Notschalter: diese Zeile entfernen bzw. zur Laufzeit 0 in /sys/module/pcie_gs101/parameters/l1ss
++# und bcmdhd4389 neu laden.
++pcie_gs101.l1ss=1
+-- 
+2.56.1
+

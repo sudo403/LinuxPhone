@@ -1,0 +1,41 @@
+From 7a33ed327675444fa6325a097102109aeb2f6d22 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20finger-google-oriole=20r4:=20Ber=C3=BC?=
+ =?UTF-8?q?hrung=20mit=20PointerContext=20melden,=20sonst=20endet=20jede?=
+ =?UTF-8?q?=20Pr=C3=BCfung=20sofort?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/finger-google-oriole/APKBUILD  |   4 ++--
+ .../android-finger-root.tar.gz                | Bin 18384000 -> 18385214 bytes
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/device/testing/finger-google-oriole/APKBUILD b/device/testing/finger-google-oriole/APKBUILD
+index 5c7fe3f039..6df54fdc6f 100644
+--- a/device/testing/finger-google-oriole/APKBUILD
++++ b/device/testing/finger-google-oriole/APKBUILD
+@@ -3,7 +3,7 @@
+ # Schnittstelle von fprintd. Nicht veröffentlichen. Quelle: tools/fingerabdruck/ und scripts/export-finger.sh.
+ pkgname=finger-google-oriole
+ pkgver=1
+-pkgrel=3
++pkgrel=4
+ pkgdesc="Fingerabdrucksensor des Pixel 6 (privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+@@ -56,7 +56,7 @@ package() {
+ }
+ 
+ sha512sums="
+-bb875103060c2c629b835ef4620e710c8c42ded26ac4e3404aaa2abc6810f31c9e04b0b5a15fb7913d80ee70b4ba57c9d63f6f0cb0217b3d2d8b544ca62f4f56  android-finger-root.tar.gz
++77cddd7799c7f28bcb4c1776c43d2c43614107741e4240c69a46804040a1925783846ac31995e9980658610f181a4cf19465f8de881b74f57b00529101ec00a2  android-finger-root.tar.gz
+ 345b3b245337cd610d5113ca79038d68a87f5d1a04115f968cca675313b1ff2021748918218c178159b16e523328a2b40abbe3d03cf8fd28c264e4ec7dbd0edb  dummy.pol
+ 9028752f153efe293214079a8746a9594c3bb3066552ed9fa8d174747509845c601c1d60daeee2d6e681a2fd10357435a03809a42cd54e3750fbf210c1377cd0  oriole-finger
+ e8cc6c6dea6173f1a7adfd0c838516eb682b98db436e80afb5dcf4380eb69180931a7b12047517efd3375104be1f6307a17fc2ccea3e05f728c923099ab78ef1  freigabe.py
+-- 
+2.56.1
+

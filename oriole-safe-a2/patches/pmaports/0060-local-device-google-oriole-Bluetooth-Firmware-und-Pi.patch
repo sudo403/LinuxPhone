@@ -1,0 +1,40 @@
+From 4175a835a066935074ecec2ddc729f112890a555 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 14 Oct 2026 00:00:00 +0000
+Subject: [PATCH 060/262] =?UTF-8?q?local:=20device-google-oriole:=20Blueto?=
+ =?UTF-8?q?oth-Firmware=20und=20PipeWire-BlueZ=20als=20Abh=C3=A4ngigkeit?=
+ =?UTF-8?q?=20(C.3),=20pkgrel=2011?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ device/testing/device-google-oriole/APKBUILD | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 94a7e5165e..4599a25f98 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,15 +2,17 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=10
++pkgrel=11
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+ options="!check !archcheck"
+ depends="
+ 	android-tools
++	firmware-google-oriole-bt
+ 	firmware-google-oriole-wlan
+ 	linux-postmarketos-gs101
++	pipewire-spa-bluez
+ 	postmarketos-base
+ 	soc-google-gs101
+ "
+-- 
+2.56.1
+

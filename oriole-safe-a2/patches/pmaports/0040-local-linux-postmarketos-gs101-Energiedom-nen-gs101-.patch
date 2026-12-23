@@ -1,0 +1,654 @@
+From 25f36b0eb5c6a1df40f41565a182940bc92017ad Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 13 Oct 2026 00:00:00 +0000
+Subject: [PATCH 040/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20En?=
+ =?UTF-8?q?ergiedom=C3=A4nen=20gs101=20(Linaro=20v8)=20+=20ungenutzte=20Do?=
+ =?UTF-8?q?m=C3=A4nen=20im=20DT,=20pkgrel=2026?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../0008-dts-gs101-display.patch              | 211 +++++++++-
+ .../0009-pmdomain-gs101.patch                 | 363 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   6 +-
+ 3 files changed, 575 insertions(+), 5 deletions(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0009-pmdomain-gs101.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch b/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
+index 2616ce4302..a5177edd59 100644
+--- a/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
++++ b/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
+@@ -1,5 +1,5 @@
+ From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+-Subject: [PATCH] arm64: dts: gs101: Anzeigekette und Panel (lokal)
++Subject: [PATCH] arm64: dts: gs101: Anzeigekette, Panel und Energiedomänen (lokal)
+ 
+ Lokal für das Pixel 6, nicht für upstream.
+ 
+@@ -36,10 +36,194 @@ index 6df720304..07b820a39 100644
+ +	};
+ +};
+ diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+-index 1ea03e2a6..e2008aa2b 100644
++index 1ea03e2a6..12423023a 100644
+ --- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+ +++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+-@@ -1907,6 +1907,59 @@ sysreg_dpu: syscon@1c020000 {
++@@ -1804,6 +1804,9 @@ sysreg_apm: syscon@17420000 {
++ 		pmu_system_controller: system-controller@17460000 {
++ 			compatible = "google,gs101-pmu";
++ 			reg = <0x17460000 0x10000>;
+++			#address-cells = <1>;
+++			#size-cells = <1>;
+++			ranges = <0x0 0x17460000 0x10000>;
++ 			google,pmu-intr-gen-syscon = <&pmu_intr_gen>;
++ 
++ 			poweroff: syscon-poweroff {
++@@ -1830,6 +1833,120 @@ reboot-mode {
++ 				mode-shutdown-thermal = <0x51>;
++ 				mode-shutdown-thermal-battery = <0x51>;
++ 			};
+++
+++			/*
+++			 * Lokal (Phase 5d.1): Energiedomänen ohne Linux-Nutzer.
+++			 * genpd schaltet sie nach sync_state ab; der Treiber ruft
+++			 * vor dem Aus/nach dem An den TZPC-SMC (samsung,dtzpc).
+++			 * Alle übrigen Domänen stehen bewusst nicht im DT und
+++			 * bleiben, wie der Bootloader sie lässt, an.
+++			 */
+++
+++			pd_g2d: power-domain@2300 {
+++				compatible = "google,gs101-pd";
+++				reg = <0x2300 0x80>;
+++				#power-domain-cells = <0>;
+++				label = "g2d";
+++				samsung,dtzpc = <&dtzpc_g2d>;
+++			};
+++
+++			pd_mfc: power-domain@2380 {
+++				compatible = "google,gs101-pd";
+++				reg = <0x2380 0x80>;
+++				#power-domain-cells = <0>;
+++				label = "mfc";
+++				samsung,dtzpc = <&dtzpc_mfc>;
+++			};
+++
+++			pd_csis: power-domain@2400 {
+++				compatible = "google,gs101-pd";
+++				reg = <0x2400 0x80>;
+++				#power-domain-cells = <0>;
+++				label = "csis";
+++				samsung,dtzpc = <&dtzpc_csis>;
+++			};
+++
+++			pd_pdp: power-domain@2480 {
+++				compatible = "google,gs101-pd";
+++				reg = <0x2480 0x80>;
+++				#power-domain-cells = <0>;
+++				label = "pdp";
+++				samsung,dtzpc = <&dtzpc_pdp>;
+++			};
+++
+++			pd_dns: power-domain@2500 {
+++				compatible = "google,gs101-pd";
+++				reg = <0x2500 0x80>;
+++				#power-domain-cells = <0>;
+++				power-domains = <&pd_itp>;
+++				label = "dns";
+++				samsung,dtzpc = <&dtzpc_dns>;
+++			};
+++
+++			pd_g3aa: power-domain@2580 {
+++				compatible = "google,gs101-pd";
+++				reg = <0x2580 0x80>;
+++				#power-domain-cells = <0>;
+++				label = "g3aa";
+++				samsung,dtzpc = <&dtzpc_g3aa>;
+++			};
+++
+++			pd_ipp: power-domain@2600 {
+++				compatible = "google,gs101-pd";
+++				reg = <0x2600 0x80>;
+++				#power-domain-cells = <0>;
+++				power-domains = <&pd_pdp>;
+++				label = "ipp";
+++				samsung,dtzpc = <&dtzpc_ipp>;
+++			};
+++
+++			pd_itp: power-domain@2680 {
+++				compatible = "google,gs101-pd";
+++				reg = <0x2680 0x80>;
+++				#power-domain-cells = <0>;
+++				label = "itp";
+++				samsung,dtzpc = <&dtzpc_itp>;
+++			};
+++
+++			pd_mcsc: power-domain@2700 {
+++				compatible = "google,gs101-pd";
+++				reg = <0x2700 0x80>;
+++				#power-domain-cells = <0>;
+++				label = "mcsc";
+++				samsung,dtzpc = <&dtzpc_mcsc>;
+++			};
+++
+++			pd_gdc: power-domain@2780 {
+++				compatible = "google,gs101-pd";
+++				reg = <0x2780 0x80>;
+++				#power-domain-cells = <0>;
+++				label = "gdc";
+++				samsung,dtzpc = <&dtzpc_gdc>;
+++			};
+++
+++			pd_tnr: power-domain@2800 {
+++				compatible = "google,gs101-pd";
+++				reg = <0x2800 0x80>;
+++				#power-domain-cells = <0>;
+++				label = "tnr";
+++				samsung,dtzpc = <&dtzpc_tnr>;
+++			};
+++
+++			pd_bo: power-domain@2880 {
+++				compatible = "google,gs101-pd";
+++				reg = <0x2880 0x80>;
+++				#power-domain-cells = <0>;
+++				label = "bo";
+++				samsung,dtzpc = <&dtzpc_bo>;
+++			};
+++
+++			pd_tpu: power-domain@2900 {
+++				compatible = "google,gs101-pd";
+++				reg = <0x2900 0x80>;
+++				#power-domain-cells = <0>;
+++				label = "tpu";
+++				samsung,dtzpc = <&dtzpc_tpu>;
+++			};
++ 		};
++ 
++ 		pmu_intr_gen: syscon@17470000 {
++@@ -1890,6 +2007,52 @@ pinctrl_gsacore: pinctrl@17a80000 {
++ 			status = "disabled";
++ 		};
++ 
+++		/* Lokal (Phase 5d.1): DTZPC-Adressen für den TZPC-SMC der Energiedomänen */
+++		dtzpc_csis: dtzpc@1a410000 {
+++			compatible = "google,gs101-dtzpc";
+++			reg = <0x1a410000 0x10000>;
+++		};
+++
+++		dtzpc_g3aa: dtzpc@1a810000 {
+++			compatible = "google,gs101-dtzpc";
+++			reg = <0x1a810000 0x10000>;
+++		};
+++
+++		dtzpc_pdp: dtzpc@1aa10000 {
+++			compatible = "google,gs101-dtzpc";
+++			reg = <0x1aa10000 0x10000>;
+++		};
+++
+++		dtzpc_ipp: dtzpc@1ac10000 {
+++			compatible = "google,gs101-dtzpc";
+++			reg = <0x1ac10000 0x10000>;
+++		};
+++
+++		dtzpc_dns: dtzpc@1b010000 {
+++			compatible = "google,gs101-dtzpc";
+++			reg = <0x1b010000 0x10000>;
+++		};
+++
+++		dtzpc_itp: dtzpc@1b410000 {
+++			compatible = "google,gs101-dtzpc";
+++			reg = <0x1b410000 0x10000>;
+++		};
+++
+++		dtzpc_mcsc: dtzpc@1b710000 {
+++			compatible = "google,gs101-dtzpc";
+++			reg = <0x1b710000 0x10000>;
+++		};
+++
+++		dtzpc_gdc: dtzpc@1ba10000 {
+++			compatible = "google,gs101-dtzpc";
+++			reg = <0x1ba10000 0x10000>;
+++		};
+++
+++		dtzpc_tnr: dtzpc@1bc10000 {
+++			compatible = "google,gs101-dtzpc";
+++			reg = <0x1bc10000 0x10000>;
+++		};
+++
++ 		cmu_dpu: clock-controller@1c000000 {
++ 			compatible = "google,gs101-cmu-dpu";
++ 			reg = <0x1c000000 0x10000>;
++@@ -1907,6 +2070,80 @@ sysreg_dpu: syscon@1c020000 {
+  			clocks = <&cmu_dpu CLK_GOUT_DPU_SYSREG_DPU_PCLK>;
+  		};
+  
+@@ -95,6 +279,27 @@ index 1ea03e2a6..e2008aa2b 100644
+ +			clock-names = "pclk", "busp", "busd", "aclk_dma", "aclk_dpp";
+ +			status = "disabled";
+ +		};
+++
+++		/* Lokal (Phase 5d.1): DTZPC-Adressen für den TZPC-SMC der Energiedomänen */
+++		dtzpc_g2d: dtzpc@1c610000 {
+++			compatible = "google,gs101-dtzpc";
+++			reg = <0x1c610000 0x10000>;
+++		};
+++
+++		dtzpc_mfc: dtzpc@1c810000 {
+++			compatible = "google,gs101-dtzpc";
+++			reg = <0x1c810000 0x10000>;
+++		};
+++
+++		dtzpc_bo: dtzpc@1ca10000 {
+++			compatible = "google,gs101-dtzpc";
+++			reg = <0x1ca10000 0x10000>;
+++		};
+++
+++		dtzpc_tpu: dtzpc@1cc10000 {
+++			compatible = "google,gs101-dtzpc";
+++			reg = <0x1cc10000 0x10000>;
+++		};
+ +
+  		cmu_top: clock-controller@1e080000 {
+  			compatible = "google,gs101-cmu-top";
+diff --git a/device/testing/linux-postmarketos-gs101/0009-pmdomain-gs101.patch b/device/testing/linux-postmarketos-gs101/0009-pmdomain-gs101.patch
+new file mode 100644
+index 0000000000..35cf1e1225
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0009-pmdomain-gs101.patch
+@@ -0,0 +1,363 @@
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Subject: [PATCH] pmdomain: samsung: gs101 mit TZPC-SMC (Linaro-Serie v8 von André Draszik, Patches 5–10) (lokal)
++
++Lokal für das Pixel 6, nicht für upstream.
++
++diff --git a/drivers/pmdomain/samsung/exynos-pm-domains.c b/drivers/pmdomain/samsung/exynos-pm-domains.c
++index 5c3aa8983..3b5e84ca2 100644
++--- a/drivers/pmdomain/samsung/exynos-pm-domains.c
+++++ b/drivers/pmdomain/samsung/exynos-pm-domains.c
++@@ -9,68 +9,164 @@
++ // conjunction with runtime-pm. Support for both device-tree and non-device-tree
++ // based power domain support is included.
++ 
++-#include <linux/io.h>
+++#include <linux/arm-smccc.h>
++ #include <linux/err.h>
++ #include <linux/platform_device.h>
++ #include <linux/slab.h>
+++#include <linux/mfd/syscon.h>
++ #include <linux/pm_domain.h>
++ #include <linux/delay.h>
++ #include <linux/of.h>
++ #include <linux/of_address.h>
++ #include <linux/pm_runtime.h>
+++#include <linux/regmap.h>
+++#include <linux/regulator/consumer.h>
+++
+++#define EXYNOS_SMC_CMD_PREPARE_PD_ONOFF		0x82000410
+++#define EXYNOS_GET_IN_PD_DOWN			0
+++#define EXYNOS_WAKEUP_PD_DOWN			1
+++#define EXYNOS_RUNTIME_PM_TZPC_GROUP		2
+++
+++#define to_exynos_pd(gpd) container_of_const(gpd, struct exynos_pm_domain, pd)
++ 
++ struct exynos_pm_domain_config {
++ 	/* Value for LOCAL_PWR_CFG and STATUS fields for each domain */
++ 	u32 local_pwr_cfg;
+++	u32 smc_offset;
+++	bool use_parent_regmap;
++ };
++ 
++ /*
++  * Exynos specific wrapper around the generic power domain
++  */
++ struct exynos_pm_domain {
++-	void __iomem *base;
+++	struct regmap *regmap;
+++	struct device *dev;
+++	struct regulator *supply;
++ 	struct generic_pm_domain pd;
++-	u32 local_pwr_cfg;
+++	const struct exynos_pm_domain_config *cfg;
+++	u32 configuration_reg;
+++	u32 status_reg;
+++	phys_addr_t ac_pa;
++ };
++ 
+++static int exynos_pd_access_controller_power(struct exynos_pm_domain *pd,
+++					     bool power_on)
+++{
+++	struct arm_smccc_res res;
+++
+++	if (!pd->ac_pa || !pd->cfg->smc_offset)
+++		return 0;
+++
+++	arm_smccc_smc(EXYNOS_SMC_CMD_PREPARE_PD_ONOFF,
+++		      power_on ? EXYNOS_WAKEUP_PD_DOWN : EXYNOS_GET_IN_PD_DOWN,
+++		      pd->ac_pa + pd->cfg->smc_offset,
+++		      EXYNOS_RUNTIME_PM_TZPC_GROUP, 0, 0, 0, 0, &res);
+++
+++	return res.a0;
+++}
+++
++ static int exynos_pd_power(struct generic_pm_domain *domain, bool power_on)
++ {
++-	struct exynos_pm_domain *pd;
++-	void __iomem *base;
+++	struct exynos_pm_domain *pd = to_exynos_pd(domain);
++ 	u32 timeout, pwr;
++-	char *op;
+++	int err;
++ 
++-	pd = container_of(domain, struct exynos_pm_domain, pd);
++-	base = pd->base;
+++	if (!power_on) {
+++		err = exynos_pd_access_controller_power(pd, power_on);
+++		if (err) {
+++			dev_err(pd->dev,
+++				"SMC for power domain %s %sable failed: %d\n",
+++				domain->name, power_on ? "en" : "dis", err);
+++			return err;
+++		}
+++	}
++ 
++-	pwr = power_on ? pd->local_pwr_cfg : 0;
++-	writel_relaxed(pwr, base);
+++	pwr = power_on ? pd->cfg->local_pwr_cfg : 0;
+++	err = regmap_write(pd->regmap, pd->configuration_reg, pwr);
+++	if (err) {
+++		dev_err(pd->dev,
+++			"Regmap write for power domain %s %sable failed: %d\n",
+++			domain->name, power_on ? "en" : "dis", err);
+++		return err;
+++	}
++ 
++ 	/* Wait max 1ms */
++ 	timeout = 10;
+++	while (timeout-- > 0) {
+++		unsigned int val;
++ 
++-	while ((readl_relaxed(base + 0x4) & pd->local_pwr_cfg) != pwr) {
++-		if (!timeout) {
++-			op = (power_on) ? "enable" : "disable";
++-			pr_err("Power domain %s %s failed\n", domain->name, op);
++-			return -ETIMEDOUT;
+++		err = regmap_read(pd->regmap, pd->status_reg, &val);
+++		if (err || ((val & pd->cfg->local_pwr_cfg) != pwr)) {
+++			cpu_relax();
+++			usleep_range(80, 100);
+++			continue;
++ 		}
++-		timeout--;
++-		cpu_relax();
++-		usleep_range(80, 100);
+++
+++		break;
++ 	}
++ 
++-	return 0;
+++	if (!timeout && !err)
+++		/* Only return timeout if no other error also occurred. */
+++		err = -ETIMEDOUT;
+++	if (err) {
+++		dev_err(pd->dev, "Power domain %s %sable failed: %d\n",
+++			domain->name, power_on ? "en" : "dis", err);
+++		return err;
+++	}
+++
+++	if (power_on) {
+++		err = exynos_pd_access_controller_power(pd, power_on);
+++		if (err) {
+++			dev_err(pd->dev,
+++				"SMC for power domain %s %sable failed: %d\n",
+++				domain->name, power_on ? "en" : "dis", err);
+++			return err;
+++		}
+++	}
+++
+++	return err;
+++}
+++
+++static int exynos_pd_regulator_enable(struct regulator *supply)
+++{
+++	return supply ? regulator_enable(supply) : 0;
+++}
+++
+++static int exynos_pd_regulator_disable(struct regulator *supply)
+++{
+++	return supply ? regulator_disable(supply) : 0;
++ }
++ 
++ static int exynos_pd_power_on(struct generic_pm_domain *domain)
++ {
++-	return exynos_pd_power(domain, true);
+++	struct exynos_pm_domain *pd = to_exynos_pd(domain);
+++	int ret;
+++
+++	ret = exynos_pd_regulator_enable(pd->supply);
+++	if (ret)
+++		return ret;
+++
+++	ret = exynos_pd_power(domain, true);
+++	if (ret)
+++		exynos_pd_regulator_disable(pd->supply);
+++
+++	return ret;
++ }
++ 
++ static int exynos_pd_power_off(struct generic_pm_domain *domain)
++ {
++-	return exynos_pd_power(domain, false);
+++	struct exynos_pm_domain *pd = to_exynos_pd(domain);
+++	int ret;
+++
+++	ret = exynos_pd_power(domain, false);
+++	if (ret)
+++		return ret;
+++
+++	/* Ignore regulator errors - the domain was disabled after all. */
+++	exynos_pd_regulator_disable(pd->supply);
+++
+++	return 0;
++ }
++ 
++ static const struct exynos_pm_domain_config exynos4210_cfg = {
++@@ -81,8 +177,17 @@ static const struct exynos_pm_domain_config exynos5433_cfg = {
++ 	.local_pwr_cfg		= 0xf,
++ };
++ 
+++static const struct exynos_pm_domain_config gs101_cfg = {
+++	.local_pwr_cfg		= BIT(0),
+++	.smc_offset		= 0x0204,
+++	.use_parent_regmap	= true,
+++};
+++
++ static const struct of_device_id exynos_pm_domain_of_match[] = {
++ 	{
+++		.compatible = "google,gs101-pd",
+++		.data = &gs101_cfg,
+++	}, {
++ 		.compatible = "samsung,exynos4210-pd",
++ 		.data = &exynos4210_cfg,
++ 	}, {
++@@ -102,6 +207,38 @@ static const char *exynos_get_domain_name(struct device *dev,
++ 	return devm_kstrdup_const(dev, name, GFP_KERNEL);
++ }
++ 
+++static int exynos_pd_get_access_controller(struct exynos_pm_domain *pd)
+++{
+++	struct device_node *ac_np;
+++	struct resource ac_res;
+++	int ret;
+++
+++	ac_np = of_parse_phandle(pd->dev->of_node, "samsung,dtzpc", 0);
+++	if (!ac_np)
+++		return 0;
+++
+++	ret = of_address_to_resource(ac_np, 0, &ac_res);
+++	of_node_put(ac_np);
+++	if (ret)
+++		return dev_err_probe(pd->dev, ret,
+++				     "failed to get access controller\n");
+++
+++	pd->ac_pa = ac_res.start;
+++
+++	/*
+++	 * For some domains, TZ save/restore might not be implemented. If that
+++	 * is the case, simply mark it as always on, as otherwise a power cycle
+++	 * will lead to lost TZ configuration, making it impossible to access
+++	 * registers from Linux afterwards.
+++	 */
+++	if (exynos_pd_access_controller_power(pd, false) == -ENOENT) {
+++		pd->ac_pa = 0;
+++		pd->pd.flags |= GENPD_FLAG_ALWAYS_ON;
+++	}
+++
+++	return 0;
+++}
+++
++ static int exynos_pd_probe(struct platform_device *pdev)
++ {
++ 	const struct exynos_pm_domain_config *pm_domain_cfg;
++@@ -109,6 +246,8 @@ static int exynos_pd_probe(struct platform_device *pdev)
++ 	struct device_node *np = dev->of_node;
++ 	struct of_phandle_args child, parent;
++ 	struct exynos_pm_domain *pd;
+++	struct resource *res;
+++	unsigned int val;
++ 	int on, ret;
++ 
++ 	pm_domain_cfg = of_device_get_match_data(dev);
++@@ -116,17 +255,84 @@ static int exynos_pd_probe(struct platform_device *pdev)
++ 	if (!pd)
++ 		return -ENOMEM;
++ 
+++	pd->dev = dev;
+++
++ 	pd->pd.name = exynos_get_domain_name(dev, np);
++ 	if (!pd->pd.name)
++ 		return -ENOMEM;
++ 
++-	pd->base = of_iomap(np, 0);
++-	if (!pd->base)
++-		return -ENODEV;
+++	/*
+++	 * The resource typically points into the address space of the PMU and
+++	 * we have to consider two cases:
+++	 *   1) some implementations require a custom regmap (from PMU parent)
+++	 *   2) this driver might map the same addresses as the PMU driver
+++	 * Therefore, avoid using devm_platform_get_and_ioremap_resource() and
+++	 * instead use platform_get_resource() here, and below for case 1) use
+++	 * syscon_node_to_regmap() while for case 2) use devm_ioremap() to avoid
+++	 * conflicts due to address space overlap.
+++	 */
+++	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+++	if (!res)
+++		return dev_err_probe(dev, -ENXIO, "missing IO resources\n");
+++
+++	if (pm_domain_cfg->use_parent_regmap) {
+++		const struct resource *pres;
+++
+++		pres = platform_get_resource(to_platform_device(dev->parent),
+++					     IORESOURCE_MEM, 0);
+++		if (!pres)
+++			return dev_err_probe(dev, -ENXIO,
+++					     "missing parent IO resources\n");
+++
+++		pd->regmap = syscon_node_to_regmap(dev->parent->of_node);
+++		if (IS_ERR(pd->regmap))
+++			return dev_err_probe(dev, PTR_ERR(pd->regmap),
+++					     "failed to acquire PMU regmap\n");
+++
+++		pd->configuration_reg = res->start - pres->start;
+++		pd->status_reg = res->start - pres->start;
+++	} else {
+++		void __iomem *base;
+++
+++		const struct regmap_config reg_config = {
+++			.reg_bits = 32,
+++			.val_bits = 32,
+++			.reg_stride = 4,
+++			.use_relaxed_mmio = true,
+++			.max_register = (resource_size(res)
+++					 - reg_config.reg_stride),
+++		};
+++
+++		base = devm_ioremap(dev, res->start, resource_size(res));
+++		if (!base)
+++			return dev_err_probe(dev, -ENOMEM,
+++					     "failed to ioremap PMU regs\n");
+++
+++		pd->regmap = devm_regmap_init_mmio(dev, base, &reg_config);
+++		if (IS_ERR(pd->regmap))
+++			return dev_err_probe(dev, PTR_ERR(base),
+++					     "failed to init regmap\n");
+++	}
++ 
++ 	pd->pd.power_off = exynos_pd_power_off;
++ 	pd->pd.power_on = exynos_pd_power_on;
++-	pd->local_pwr_cfg = pm_domain_cfg->local_pwr_cfg;
+++	pd->cfg = pm_domain_cfg;
+++	pd->configuration_reg += 0;
+++	pd->status_reg += 4;
+++
+++	ret = exynos_pd_get_access_controller(pd);
+++	if (ret)
+++		return ret;
+++
+++	/* get the domain power supply if required */
+++	pd->supply = devm_regulator_get_optional(dev, "domain");
+++	if (IS_ERR(pd->supply)) {
+++		if (PTR_ERR(pd->supply) != -ENODEV)
+++			return dev_err_probe(dev, PTR_ERR(pd->supply),
+++					     "failed to get domain supply\n");
+++
+++		pd->supply = NULL;
+++	}
++ 
++ 	/*
++ 	 * Some Samsung platforms with bootloaders turning on the splash-screen
++@@ -137,7 +343,11 @@ static int exynos_pd_probe(struct platform_device *pdev)
++ 	    of_device_is_compatible(np, "samsung,exynos4210-pd"))
++ 		exynos_pd_power_off(&pd->pd);
++ 
++-	on = readl_relaxed(pd->base + 0x4) & pd->local_pwr_cfg;
+++	ret = regmap_read(pd->regmap, pd->status_reg, &val);
+++	if (ret)
+++		return dev_err_probe(dev, ret, "failed to read status\n");
+++
+++	on = val & pd->cfg->local_pwr_cfg;
++ 
++ 	pm_genpd_init(&pd->pd, NULL, !on);
++ 	ret = of_genpd_add_provider_simple(np, &pd->pd);
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index f23de85df4..c8683c7b9a 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=25
++pkgrel=26
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -41,6 +41,7 @@ source="
+ 	0006-drm-gs101-display.patch
+ 	0007-drm-panel-samsung-s6e3fc3.patch
+ 	0008-dts-gs101-display.patch
++	0009-pmdomain-gs101.patch
+ "
+ builddir="$srcdir/linux-$_commit"
+ _outdir=".output"
+@@ -86,5 +87,6 @@ sha512sums="
+ ae06db8a08157986870ec96dcbb72c4f60c96fd2dfbaf2b9ff8c9f4b0dcce2728773e0182b514a4ce95830afc282cdeed561192e71467ed567bebb1ed8ff46cc  0005-max17042-kapazitaet-oriole.patch
+ 48c9bb5cc94032f4b837987124ac10fa4d5132a992656586a901160088e750911f19f63c2b996740dbb42b7a31a2746fe970a7540ff9ab2f7ff2607526031db4  0006-drm-gs101-display.patch
+ dcc258e73f583d58eb1c3b7ddd7d7884059430129d2ad29cff29c0d0aa51a6083f02948e8cfdbafab07c81d21b75a0da2cb3ef77f84c6b08c6a82cd5fc5e7bb0  0007-drm-panel-samsung-s6e3fc3.patch
+-88a1e9f8c984556200553314efb5fe4665ebd7b15d3250efa911d1ca5f9e3a20ff585c27c3ca36ad50487a79b48b1a8a8f316bccf3cc118fb077d85d32c3c3ef  0008-dts-gs101-display.patch
++9183193ba0b0d807fbd0a18d70c3fc249da2c4bee8d794f43e1e7e70b9455df28e50df31cf489d19f76d83ecf27d80ac8d0e077174aca9200164d23388d7fc9e  0008-dts-gs101-display.patch
++786b4c1a9bc891d2e28b83a9f65d79385d155f41cb5c74965b49ef3ba3f03dc6a2ae8cdfd3450f0d992886663b6d6e550e41c66963bcbf60497be0a6b16cade2  0009-pmdomain-gs101.patch
+ "
+-- 
+2.56.1
+

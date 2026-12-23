@@ -1,0 +1,348 @@
+From 4efa242bb7f498dac210c0140780662747a52cbb Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 17 Oct 2026 00:00:00 +0000
+Subject: [PATCH 085/262] =?UTF-8?q?local:=20temp/gnome-settings-daemon:=20?=
+ =?UTF-8?q?Fork=20von=20Alpine=2051.0=20=E2=80=93=20Hintergrund-Wecken=20b?=
+ =?UTF-8?q?leibt=20dunkel,=20Nachtlicht=20ohne=20GeoClue=20wenn=20aus=20(S?=
+ =?UTF-8?q?.1c),=20pkgrel=20102?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ temp/gnome-settings-daemon/APKBUILD           |  89 +++++++++++++++
+ .../gnome-settings-daemon/desktop-files.patch | 105 ++++++++++++++++++
+ .../nachtlicht-geoclue.patch                  |  46 ++++++++
+ .../gnome-settings-daemon/resume-dunkel.patch |  59 ++++++++++
+ 4 files changed, 299 insertions(+)
+ create mode 100644 temp/gnome-settings-daemon/APKBUILD
+ create mode 100644 temp/gnome-settings-daemon/desktop-files.patch
+ create mode 100644 temp/gnome-settings-daemon/nachtlicht-geoclue.patch
+ create mode 100644 temp/gnome-settings-daemon/resume-dunkel.patch
+
+diff --git a/temp/gnome-settings-daemon/APKBUILD b/temp/gnome-settings-daemon/APKBUILD
+new file mode 100644
+index 0000000000..320b87960b
+--- /dev/null
++++ b/temp/gnome-settings-daemon/APKBUILD
+@@ -0,0 +1,89 @@
++# Forked from Alpine (community/gnome-settings-daemon 51.0-r0) – Pixel 6 lokal:
++# gsd-power schaltet das Display nach dem Aufwachen nicht ein (auch nicht auf
++# Phoshs WakeUpScreen direkt danach); das Nachtlicht
++# nutzt GeoClue nur, wenn es mit automatischem Zeitplan an ist (S.1c).
++# pkgrel ≥ 100, damit Alpine-Neubauten von 51.0 es nicht ersetzen; bei einer neuen
++# Alpine-Version (51.x) diesen Fork nachziehen, sonst ist der Patch weg.
++# Contributor: Rasmus Thomsen <oss@cogitri.dev>
++maintainer="team/gnome <achill@achill.org>"
++pkgname=gnome-settings-daemon
++pkgver=51.0
++pkgrel=102
++pkgdesc="GNOME settings daemon"
++url="https://gitlab.gnome.org/GNOME/gnome-settings-daemon"
++arch="all"
++options="!check" # tests fail on builders
++license="GPL-2.0-only AND LGPL-2.1-only"
++depends="pulseaudio"
++depends_dev="
++	alsa-lib-dev
++	colord-dev
++	cups-dev
++	elogind-dev
++	geoclue-dev
++	geocode-glib-dev>=3.26.4-r1
++	libcanberra-dev
++	libgweather4-dev
++	libnotify-dev
++	libwacom-dev
++	modemmanager-dev
++	networkmanager-dev
++	pango-dev
++	polkit-dev
++	pulseaudio-dev
++	upower-dev
++	"
++makedepends="
++	$depends_dev
++	coreutils
++	gcr4-dev
++	glib-dev
++	gnome-desktop-dev
++	gsettings-desktop-schemas-dev
++	gtk+3.0-dev
++	libxml2-utils
++	meson
++	"
++checkdepends="
++	gnome-session
++	gnome-shell
++	py3-dbusmock
++	py3-gobject3
++	umockdev-dev
++	"
++subpackages="
++	$pkgname-dev
++	$pkgname-lang
++	$pkgname-systemd
++	$pkgname-udev
++	"
++source="https://download.gnome.org/sources/gnome-settings-daemon/${pkgver%.*}/gnome-settings-daemon-$pkgver.tar.xz
++	desktop-files.patch
++	resume-dunkel.patch
++	nachtlicht-geoclue.patch
++	"
++
++build() {
++	abuild-meson \
++		-Db_lto=true \
++		-Dsystemd=false \
++		-Dsystemd-units=true \
++		-Delogind=true \
++		. output
++	meson compile -C output
++}
++
++check() {
++	meson test --print-errorlogs -C output
++}
++
++package() {
++	DESTDIR="$pkgdir" meson install --no-rebuild -C output
++}
++
++sha512sums="
++4af72476435cb53298afcf051f56b29ea5a5044577c7607926b840d15a4605eb4ea76b75dd61d32000ab04b32bcbc3473269ac47c4e60b005822446f34096ec3  gnome-settings-daemon-51.0.tar.xz
++d39388615fa253d2b062289a40fb87dd707d1401e39463274b62db44bb99d20d06a8d53879e25e00b173986f647ad33bad06c22bba34e361af7bc00c233731f1  desktop-files.patch
++b5677558cda3c29e089887630cb39bc8d175a92826b03aa83217841ae81cb6a5d88db236b43e2ec45c2086dac806c50557e3dd6a059b0d43fdb89e6c368f0b74  resume-dunkel.patch
++2ab6912844b91ac80793ba0c5bb9498ae35159dbada7139b934767fd6411e426095aa4a3f2f1ce4d346365db3390f12d6a2b1d1bd22ca4ea27c616b7d2bf5a98  nachtlicht-geoclue.patch
++"
+diff --git a/temp/gnome-settings-daemon/desktop-files.patch b/temp/gnome-settings-daemon/desktop-files.patch
+new file mode 100644
+index 0000000000..3e4941bbd2
+--- /dev/null
++++ b/temp/gnome-settings-daemon/desktop-files.patch
+@@ -0,0 +1,105 @@
++From 90732cdef6db316a8d9fbbcb18da85a766fef3fe Mon Sep 17 00:00:00 2001
++From: Achill Gilgenast <achill@achill.org>
++Date: Sun, 15 Mar 2026 11:04:47 +0100
++Subject: [PATCH] Revert "plugins: Drop .desktop files"
++
++This reverts commit 242752d489b40f7cac20fc244a76eac8572cd955.
++
++Signed-off-by: Achill Gilgenast <achill@achill.org>
++---
++ meson.build                                   |  2 ++
++ plugins/meson.build                           | 25 +++++++++++++++++--
++ .../org.gnome.SettingsDaemon.Dummy.desktop.in |  7 ++++++
++ .../org.gnome.SettingsDaemon.Real.desktop.in  | 10 ++++++++
++ 4 files changed, 42 insertions(+), 2 deletions(-)
++ create mode 100644 plugins/org.gnome.SettingsDaemon.Dummy.desktop.in
++ create mode 100644 plugins/org.gnome.SettingsDaemon.Real.desktop.in
++
++diff --git a/meson.build b/meson.build
++index 09257cd514a8..55be97809c76 100644
++--- a/meson.build
+++++ b/meson.build
++@@ -37,6 +37,8 @@ gsd_pkglibdir = join_paths(gsd_libdir, gsd_api_name)
++ 
++ gsd_schemadir = join_paths(gsd_datadir, 'glib-2.0', 'schemas')
++ 
+++gsd_xdg_autostart = join_paths(gsd_sysconfdir, 'xdg', 'autostart')
+++
++ gsd_3_0_api_name = '@0@-@1@'.format(meson.project_name(), '3.0')
++ gsd_gtk_modules_directory = join_paths(gsd_libdir, gsd_3_0_api_name, 'gtk-modules')
++ 
++diff --git a/plugins/meson.build b/plugins/meson.build
++index d8881029cd13..27c2a7cbfc27 100644
++--- a/plugins/meson.build
+++++ b/plugins/meson.build
++@@ -82,15 +82,36 @@ foreach plugin: all_plugins
++     plugin_description = plugin[2]
++     plugin_dbus_name='org.gnome.SettingsDaemon.@0@'.format(plugin_name_case)
++ 
+++    desktop = 'org.gnome.SettingsDaemon.@0@.desktop'.format(plugin[1])
+++
+++    if disabled_plugins.contains(plugin_name)
+++        desktop_in_file = files('org.gnome.SettingsDaemon.Dummy.desktop.in')
+++    else
+++        desktop_in_file = files('org.gnome.SettingsDaemon.Real.desktop.in')
+++    endif
+++
++     cflags = [
++         '-DG_LOG_DOMAIN="@0@-plugin"'.format(plugin_name),
++         '-DPLUGIN_NAME="@0@"'.format(plugin_name),
++         '-DPLUGIN_DBUS_NAME="@0@"'.format(plugin_dbus_name),
++     ] + plugins_cflags
++ 
+++    desktop = 'org.gnome.SettingsDaemon.@0@.desktop'.format(plugin[1])
+++    desktop_conf = configuration_data()
+++    desktop_conf.set('libexecdir', gsd_libexecdir)
+++    desktop_conf.set('systemd_hidden', enable_systemd ? 'true' : 'false')
+++    desktop_conf.set('pluginname', plugin_name)
+++    desktop_conf.set('description', plugin_description)
+++    configure_file(
+++        input: desktop_in_file,
+++        output: desktop,
+++        configuration: desktop_conf,
+++        install_dir: gsd_xdg_autostart
+++    )
+++
++     if not disabled_plugins.contains(plugin_name)
++-        user_target = 'org.gnome.SettingsDaemon.@0@.target'.format(plugin_name_case)
++-        user_service = 'org.gnome.SettingsDaemon.@0@.service'.format(plugin_name_case)
+++        user_target = 'org.gnome.SettingsDaemon.@0@.target'.format(plugin[1])
+++        user_service = 'org.gnome.SettingsDaemon.@0@.service'.format(plugin[1])
++ 
++         unit_conf = configuration_data()
++         unit_conf.set('plugin_name', plugin_name)
++diff --git a/plugins/org.gnome.SettingsDaemon.Dummy.desktop.in b/plugins/org.gnome.SettingsDaemon.Dummy.desktop.in
++new file mode 100644
++index 000000000000..f4cc7a278093
++--- /dev/null
+++++ b/plugins/org.gnome.SettingsDaemon.Dummy.desktop.in
++@@ -0,0 +1,7 @@
+++[Desktop Entry]
+++Type=Application
+++Name=GNOME Settings Daemon's @pluginname@ dummy autostart file
+++Exec=false
+++OnlyShowIn=GNOME;
+++NoDisplay=true
+++Hidden=true
++diff --git a/plugins/org.gnome.SettingsDaemon.Real.desktop.in b/plugins/org.gnome.SettingsDaemon.Real.desktop.in
++new file mode 100644
++index 000000000000..3034e7125550
++--- /dev/null
+++++ b/plugins/org.gnome.SettingsDaemon.Real.desktop.in
++@@ -0,0 +1,10 @@
+++[Desktop Entry]
+++Type=Application
+++Name=@description@
+++Exec=@libexecdir@/gsd-@pluginname@
+++OnlyShowIn=GNOME;
+++NoDisplay=true
+++X-GNOME-Autostart-Phase=Initialization
+++X-GNOME-Autostart-Notify=true
+++X-GNOME-AutoRestart=true
+++X-GNOME-HiddenUnderSystemd=@systemd_hidden@
++-- 
++2.53.0
++
+diff --git a/temp/gnome-settings-daemon/nachtlicht-geoclue.patch b/temp/gnome-settings-daemon/nachtlicht-geoclue.patch
+new file mode 100644
+index 0000000000..26389a174d
+--- /dev/null
++++ b/temp/gnome-settings-daemon/nachtlicht-geoclue.patch
+@@ -0,0 +1,46 @@
++Pixel 6 (lokal, nicht upstream): Das Nachtlicht hält einen GeoClue-Client nur,
++wenn es eingeschaltet ist und den automatischen Zeitplan nutzt (sonst weckt der
++WLAN-Ortungsdienst das Handy nach jedem Aufwachen erneut).
++
++--- a/plugins/color/gsd-night-light.c	2026-10-17 21:17:44.336471948 +0200
+++++ b/plugins/color/gsd-night-light.c	2026-10-17 21:17:44.371981514 +0200
++@@ -78,6 +78,7 @@
++ static void poll_timeout_destroy (GsdNightLight *self);
++ static void poll_timeout_create (GsdNightLight *self);
++ static void night_light_recheck (GsdNightLight *self);
+++static void check_location_settings (GsdNightLight *self);
++ 
++ G_DEFINE_TYPE (GsdNightLight, gsd_night_light, G_TYPE_OBJECT);
++ 
++@@ -460,6 +461,9 @@
++         GsdNightLight *self = GSD_NIGHT_LIGHT (user_data);
++         g_debug ("settings changed");
++         night_light_recheck (self);
+++        if (g_strcmp0 (key, "night-light-enabled") == 0 ||
+++            g_strcmp0 (key, "night-light-schedule-automatic") == 0)
+++                check_location_settings (self);
++ }
++ 
++ static void
++@@ -541,10 +545,18 @@
++ static void
++ check_location_settings (GsdNightLight *self)
++ {
++-        if (g_settings_get_boolean (self->location_settings, "enabled") && self->geoclue_enabled)
++-                start_geoclue (self);
++-        else
+++        /* Pixel 6 (lokal): GeoClue nur, wenn das Nachtlicht mit automatischem
+++         * Zeitplan an ist. Sonst fragt GeoClue nach jedem Aufwachen den
+++         * WLAN-Ortungsdienst ab, und dessen Verbindungsabbau weckt das Handy
+++         * aus dem Schlaf. Ohne GeoClue gelten night-light-last-coordinates. */
+++        if (g_settings_get_boolean (self->location_settings, "enabled") && self->geoclue_enabled &&
+++            g_settings_get_boolean (self->settings, "night-light-enabled") &&
+++            g_settings_get_boolean (self->settings, "night-light-schedule-automatic")) {
+++                if (self->cancellable == NULL)
+++                        start_geoclue (self);
+++        } else {
++                 stop_geoclue (self);
+++        }
++ }
++ 
++ void
+diff --git a/temp/gnome-settings-daemon/resume-dunkel.patch b/temp/gnome-settings-daemon/resume-dunkel.patch
+new file mode 100644
+index 0000000000..0cb12ee2fb
+--- /dev/null
++++ b/temp/gnome-settings-daemon/resume-dunkel.patch
+@@ -0,0 +1,59 @@
++Pixel 6 (lokal, nicht upstream): Hintergrund-Wecken bleibt dunkel – gsd-power
++schaltet das Display nach dem Aufwachen nicht ein und ignoriert das WakeUpScreen,
++das Phosh direkt danach sendet (2 s). Eingaben schalten es weiter ein.
++Ursprüngliches Verhalten: GSD_POWER_RESUME_UNBLANK=1 in der Umgebung von gsd-power.
++
++--- a/plugins/power/gsd-power-manager.c	2026-10-17 21:31:49.671581348 +0200
+++++ b/plugins/power/gsd-power-manager.c	2026-10-17 21:31:49.729744314 +0200
++@@ -195,6 +195,7 @@
++         gboolean                 inhibit_lid_switch_taken;
++         gint                     inhibit_suspend_fd;
++         gboolean                 inhibit_suspend_taken;
+++        gint64                   resume_time;
++         guint                    inhibit_lid_switch_timer_id;
++         gboolean                 is_virtual_machine;
++ 
++@@ -2420,9 +2421,26 @@
++         }
++ }
++ 
+++/* Pixel 6 (lokal): wie in handle_resume_actions() – das ursprüngliche Verhalten
+++ * (Display nach jedem Aufwachen an) nur mit GSD_POWER_RESUME_UNBLANK=1 */
+++static gboolean
+++resume_unblank (void)
+++{
+++        return g_strcmp0 (g_getenv ("GSD_POWER_RESUME_UNBLANK"), "1") == 0;
+++}
+++
++ static void
++ handle_wake_up_screen (GsdPowerManager *manager)
++ {
+++        /* Pixel 6 (lokal): Phosh sendet nach jedem Aufwachen WakeUpScreen.
+++         * Direkt danach ignorieren, damit ein Hintergrund-Wecken dunkel bleibt;
+++         * Eingaben (Power-Taste) schalten das Display über den Leerlauf-Monitor
+++         * ein, spätere WakeUpScreen (Benachrichtigungen) wirken wie bisher. */
+++        if (!resume_unblank () &&
+++            g_get_monotonic_time () - manager->resume_time < 2 * G_USEC_PER_SEC) {
+++                g_debug ("ignoring WakeUpScreen right after resume");
+++                return;
+++        }
++         update_temporary_unidle_on_ac (manager);
++ }
++ 
++@@ -2950,8 +2968,14 @@
++ static void
++ handle_resume_actions (GsdPowerManager *manager)
++ {
++-        /* ensure we turn the panel back on after resume */
++-        enable_monitors (manager);
+++        /* Pixel 6 (lokal): Display nach dem Aufwachen nicht einschalten – ein
+++         * Hintergrund-Wecken (WLAN, Wecker) soll dunkel bleiben; nach einem
+++         * Druck auf die Power-Taste schaltet die Eingabe (Leerlauf-Monitor) das
+++         * Display ein. GSD_POWER_RESUME_UNBLANK=1 stellt das ursprüngliche
+++         * Verhalten her. */
+++        manager->resume_time = g_get_monotonic_time ();
+++        if (resume_unblank ())
+++                enable_monitors (manager);
++ 
++         /* set up the delay again */
++         inhibit_suspend (manager);
+-- 
+2.56.1
+

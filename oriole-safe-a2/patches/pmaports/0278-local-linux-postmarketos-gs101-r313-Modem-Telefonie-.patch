@@ -1,0 +1,3826 @@
+From b5cda29dda545edd1ba5400d1f0db1bc249b5977 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20r313=20?=
+ =?UTF-8?q?=E2=80=93=20Modem=20(Telefonie=20M.1/M.2)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+CMU_HSI1, PCIe-Kanal 0 mit zwei Lanes, Modem im Gerätebaum, Googles cpif als
+Modul (lädt nicht von selbst). Schienen L16M/L18M nur bei laufendem Modem,
+nach deep wieder aus; Root-Port wartet beim Aufwachen nicht auf das Modem.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../0194-clk-gs101-cmu-hsi1.patch             |  498 ++++
+ .../0195-pcie-gs101-kanal-0-modem.patch       | 2001 +++++++++++++++++
+ .../0196-dts-oriole-modem.patch               |  793 +++++++
+ .../0197-pcie-gs101-modem-klasse-aspm.patch   |   91 +
+ .../0198-dts-gs101-pcie0-fenster.patch        |   15 +
+ .../0199-pinctrl-exynos-weckmeldung.patch     |   13 +
+ .../0200-dts-gs101-pci-domaenen.patch         |   20 +
+ .../0201-pcie-gs101-modem-schienen.patch      |  136 ++
+ .../0202-regulator-s2mpg10-suspend-an.patch   |   63 +
+ .../0203-pcie-gs101-modem-aufwachen.patch     |   18 +
+ .../testing/linux-postmarketos-gs101/APKBUILD |   34 +-
+ .../cpif-oriole.tar.gz                        |  Bin 0 -> 133246 bytes
+ 12 files changed, 3681 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0194-clk-gs101-cmu-hsi1.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0195-pcie-gs101-kanal-0-modem.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0196-dts-oriole-modem.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0197-pcie-gs101-modem-klasse-aspm.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0198-dts-gs101-pcie0-fenster.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0199-pinctrl-exynos-weckmeldung.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0200-dts-gs101-pci-domaenen.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0201-pcie-gs101-modem-schienen.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0202-regulator-s2mpg10-suspend-an.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0203-pcie-gs101-modem-aufwachen.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/cpif-oriole.tar.gz
+
+diff --git a/device/testing/linux-postmarketos-gs101/0194-clk-gs101-cmu-hsi1.patch b/device/testing/linux-postmarketos-gs101/0194-clk-gs101-cmu-hsi1.patch
+new file mode 100644
+index 0000000000..80c6e5ecd3
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0194-clk-gs101-cmu-hsi1.patch
+@@ -0,0 +1,498 @@
++diff --git a/drivers/clk/samsung/clk-gs101.c b/drivers/clk/samsung/clk-gs101.c
++index 161107f27..81ab1384f 100644
++--- a/drivers/clk/samsung/clk-gs101.c
+++++ b/drivers/clk/samsung/clk-gs101.c
++@@ -23,6 +23,7 @@
++ #define CLKS_NR_APM	(CLK_APM_PLL_DIV16_APM + 1)
++ #define CLKS_NR_DPU	(CLK_GOUT_DPU_SYSREG_DPU_PCLK + 1)
++ #define CLKS_NR_HSI0	(CLK_GOUT_HSI0_XIU_P_HSI0_ACLK + 1)
+++#define CLKS_NR_HSI1	(CLK_GOUT_HSI1_XIU_P_HSI1_ACLK + 1)
++ #define CLKS_NR_HSI2	(CLK_GOUT_HSI2_XIU_P_HSI2_ACLK + 1)
++ #define CLKS_NR_MISC	(CLK_GOUT_MISC_XIU_D_MISC_ACLK + 1)
++ #define CLKS_NR_PERIC0	(CLK_GOUT_PERIC0_SYSREG_PERIC0_PCLK + 1)
++@@ -2704,6 +2705,413 @@ static const struct samsung_cmu_info hsi0_cmu_info __initconst = {
++ 	.memclk_offset		= GS101_MEMCLK_OFFSET,
++ };
++ 
+++/* ---- CMU_HSI1 ------------------------------------------------------------ */
+++
+++/*
+++ * Lokal (Telefonie M.1): HSI1 trägt PCIe-Kanal 0 (Modem) und GPH0/GPH1.
+++ * Erzeugt von scripts/gen-gs101-cmu-hsi1.py aus Googles cal-if-Tabellen nach
+++ * dem Vorbild von CMU_HSI2.
+++ */
+++
+++/* Register Offset definitions for CMU_HSI1 (0x11800000) */
+++#define PLL_CON0_MUX_CLKCMU_HSI1_BUS_USER												0x0600
+++#define PLL_CON1_MUX_CLKCMU_HSI1_BUS_USER												0x0604
+++#define PLL_CON0_MUX_CLKCMU_HSI1_PCIE_USER												0x0610
+++#define PLL_CON1_MUX_CLKCMU_HSI1_PCIE_USER												0x0614
+++#define HSI1_CMU_HSI1_CONTROLLER_OPTION													0x0800
+++#define CLK_CON_GAT_CLK_BLK_HSI1_UID_HSI1_CMU_HSI1_IPCLKPORT_PCLK									0x2000
+++#define CLK_CON_GAT_CLK_BLK_HSI1_UID_SSMT_PCIE_IA_GEN4A_0_IPCLKPORT_ACLK								0x2004
+++#define CLK_CON_GAT_CLK_BLK_HSI1_UID_SSMT_PCIE_IA_GEN4A_0_IPCLKPORT_PCLK								0x2008
+++#define CLK_CON_GAT_CLK_BLK_HSI1_UID_SSMT_PCIE_IA_GEN4B_0_IPCLKPORT_ACLK								0x200c
+++#define CLK_CON_GAT_CLK_BLK_HSI1_UID_SSMT_PCIE_IA_GEN4B_0_IPCLKPORT_PCLK								0x2010
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_D_TZPC_HSI1_IPCLKPORT_PCLK									0x2014
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_GPC_HSI1_IPCLKPORT_PCLK										0x2018
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_GPIO_HSI1_IPCLKPORT_PCLK										0x201c
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_LHM_AXI_P_HSI1_IPCLKPORT_I_CLK									0x2020
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_LHS_ACEL_D_HSI1_IPCLKPORT_I_CLK									0x2024
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_003_G4X2_DWC_PCIE_CTL_INST_0_DBI_ACLK_UG				0x2028
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_003_G4X2_DWC_PCIE_CTL_INST_0_MSTR_ACLK_UG				0x202c
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_003_G4X2_DWC_PCIE_CTL_INST_0_SLV_ACLK_UG				0x2030
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_003_PCIE_SUB_CTRL_INST_0_I_DRIVER_APB_CLK				0x2034
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_003_PCIE_SUB_CTRL_INST_0_PHY_REFCLK_IN					0x2038
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_004_G4X1_DWC_PCIE_CTL_INST_0_DBI_ACLK_UG				0x203c
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_004_G4X1_DWC_PCIE_CTL_INST_0_MSTR_ACLK_UG				0x2040
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_004_G4X1_DWC_PCIE_CTL_INST_0_SLV_ACLK_UG				0x2044
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_004_PCIE_SUB_CTRL_INST_0_I_DRIVER_APB_CLK				0x2048
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_004_PCIE_SUB_CTRL_INST_0_PHY_REFCLK_IN					0x204c
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCS_PMA_INST_0_PHY_UDBG_I_APB_PCLK						0x2050
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCS_PMA_INST_0_PIPE_PAL_PCIE_INST_0_I_APB_PCLK				0x2054
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCS_PMA_INST_0_SF_PCIEPHY210X2_LN05LPE_QCH_TM_WRAPPER_INST_0_I_APB_PCLK	0x2058
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_IA_GEN4A_0_IPCLKPORT_I_CLK									0x205c
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_IA_GEN4B_0_IPCLKPORT_I_CLK									0x2060
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PPMU_HSI1_IPCLKPORT_ACLK										0x2064
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_PPMU_HSI1_IPCLKPORT_PCLK										0x2068
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_QE_PCIE_GEN4A_HSI1_IPCLKPORT_ACLK									0x206c
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_QE_PCIE_GEN4A_HSI1_IPCLKPORT_PCLK									0x2070
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_QE_PCIE_GEN4B_HSI1_IPCLKPORT_ACLK									0x2074
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_QE_PCIE_GEN4B_HSI1_IPCLKPORT_PCLK									0x2078
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_RSTNSYNC_CLK_HSI1_BUS_IPCLKPORT_CLK								0x207c
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_RSTNSYNC_CLK_HSI1_OSCCLK_IPCLKPORT_CLK								0x2080
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_SSMT_HSI1_IPCLKPORT_ACLK										0x2084
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_SSMT_HSI1_IPCLKPORT_PCLK										0x2088
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_SYSMMU_HSI1_IPCLKPORT_CLK_S2									0x208c
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_SYSREG_HSI1_IPCLKPORT_PCLK									0x2090
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4A_DBI_0_IPCLKPORT_ACLK								0x2094
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4A_DBI_0_IPCLKPORT_PCLK								0x2098
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4A_SLV_0_IPCLKPORT_ACLK								0x209c
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4A_SLV_0_IPCLKPORT_PCLK								0x20a0
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4B_DBI_0_IPCLKPORT_ACLK								0x20a4
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4B_DBI_0_IPCLKPORT_PCLK								0x20a8
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4B_SLV_0_IPCLKPORT_ACLK								0x20ac
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4B_SLV_0_IPCLKPORT_PCLK								0x20b0
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_XIU_D_HSI1_IPCLKPORT_ACLK										0x20b4
+++#define CLK_CON_GAT_GOUT_BLK_HSI1_UID_XIU_P_HSI1_IPCLKPORT_ACLK										0x20b8
+++#define DMYQCH_CON_PCIE_GEN4_0_QCH													0x3000
+++#define DMYQCH_CON_PCIE_GEN4_0_QCH_SCLK_1												0x3004
+++#define QCH_CON_D_TZPC_HSI1_QCH														0x3010
+++#define QCH_CON_GPC_HSI1_QCH														0x3014
+++#define QCH_CON_GPIO_HSI1_QCH														0x3018
+++#define QCH_CON_HSI1_CMU_HSI1_QCH													0x301c
+++#define QCH_CON_LHM_AXI_P_HSI1_QCH													0x3020
+++#define QCH_CON_LHS_ACEL_D_HSI1_QCH													0x3024
+++#define QCH_CON_PCIE_GEN4_0_QCH_APB_1													0x3028
+++#define QCH_CON_PCIE_GEN4_0_QCH_APB_2													0x302c
+++#define QCH_CON_PCIE_GEN4_0_QCH_AXI_1													0x3030
+++#define QCH_CON_PCIE_GEN4_0_QCH_AXI_2													0x3034
+++#define QCH_CON_PCIE_GEN4_0_QCH_DBG_1													0x3038
+++#define QCH_CON_PCIE_GEN4_0_QCH_DBG_2													0x303c
+++#define QCH_CON_PCIE_GEN4_0_QCH_PCS_APB													0x3040
+++#define QCH_CON_PCIE_GEN4_0_QCH_PMA_APB													0x3044
+++#define QCH_CON_PCIE_GEN4_0_QCH_UDBG													0x3048
+++#define QCH_CON_PCIE_IA_GEN4A_0_QCH													0x304c
+++#define QCH_CON_PCIE_IA_GEN4B_0_QCH													0x3050
+++#define QCH_CON_PPMU_HSI1_QCH														0x3054
+++#define QCH_CON_QE_PCIE_GEN4A_HSI1_QCH													0x3058
+++#define QCH_CON_QE_PCIE_GEN4B_HSI1_QCH													0x305c
+++#define QCH_CON_SSMT_HSI1_QCH														0x3060
+++#define QCH_CON_SSMT_PCIE_IA_GEN4A_0_QCH												0x3064
+++#define QCH_CON_SSMT_PCIE_IA_GEN4B_0_QCH												0x3068
+++#define QCH_CON_SYSMMU_HSI1_QCH														0x306c
+++#define QCH_CON_SYSREG_HSI1_QCH														0x3070
+++#define QCH_CON_UASC_PCIE_GEN4A_DBI_0_QCH												0x3074
+++#define QCH_CON_UASC_PCIE_GEN4A_SLV_0_QCH												0x3078
+++#define QCH_CON_UASC_PCIE_GEN4B_DBI_0_QCH												0x307c
+++#define QCH_CON_UASC_PCIE_GEN4B_SLV_0_QCH												0x3080
+++
+++static const unsigned long hsi1_clk_regs[] __initconst = {
+++	PLL_CON0_MUX_CLKCMU_HSI1_BUS_USER,
+++	PLL_CON1_MUX_CLKCMU_HSI1_BUS_USER,
+++	PLL_CON0_MUX_CLKCMU_HSI1_PCIE_USER,
+++	PLL_CON1_MUX_CLKCMU_HSI1_PCIE_USER,
+++	HSI1_CMU_HSI1_CONTROLLER_OPTION,
+++	CLK_CON_GAT_CLK_BLK_HSI1_UID_HSI1_CMU_HSI1_IPCLKPORT_PCLK,
+++	CLK_CON_GAT_CLK_BLK_HSI1_UID_SSMT_PCIE_IA_GEN4A_0_IPCLKPORT_ACLK,
+++	CLK_CON_GAT_CLK_BLK_HSI1_UID_SSMT_PCIE_IA_GEN4A_0_IPCLKPORT_PCLK,
+++	CLK_CON_GAT_CLK_BLK_HSI1_UID_SSMT_PCIE_IA_GEN4B_0_IPCLKPORT_ACLK,
+++	CLK_CON_GAT_CLK_BLK_HSI1_UID_SSMT_PCIE_IA_GEN4B_0_IPCLKPORT_PCLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_D_TZPC_HSI1_IPCLKPORT_PCLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_GPC_HSI1_IPCLKPORT_PCLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_GPIO_HSI1_IPCLKPORT_PCLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_LHM_AXI_P_HSI1_IPCLKPORT_I_CLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_LHS_ACEL_D_HSI1_IPCLKPORT_I_CLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_003_G4X2_DWC_PCIE_CTL_INST_0_DBI_ACLK_UG,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_003_G4X2_DWC_PCIE_CTL_INST_0_MSTR_ACLK_UG,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_003_G4X2_DWC_PCIE_CTL_INST_0_SLV_ACLK_UG,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_003_PCIE_SUB_CTRL_INST_0_I_DRIVER_APB_CLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_003_PCIE_SUB_CTRL_INST_0_PHY_REFCLK_IN,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_004_G4X1_DWC_PCIE_CTL_INST_0_DBI_ACLK_UG,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_004_G4X1_DWC_PCIE_CTL_INST_0_MSTR_ACLK_UG,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_004_G4X1_DWC_PCIE_CTL_INST_0_SLV_ACLK_UG,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_004_PCIE_SUB_CTRL_INST_0_I_DRIVER_APB_CLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_004_PCIE_SUB_CTRL_INST_0_PHY_REFCLK_IN,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCS_PMA_INST_0_PHY_UDBG_I_APB_PCLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCS_PMA_INST_0_PIPE_PAL_PCIE_INST_0_I_APB_PCLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCS_PMA_INST_0_SF_PCIEPHY210X2_LN05LPE_QCH_TM_WRAPPER_INST_0_I_APB_PCLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_IA_GEN4A_0_IPCLKPORT_I_CLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_IA_GEN4B_0_IPCLKPORT_I_CLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PPMU_HSI1_IPCLKPORT_ACLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_PPMU_HSI1_IPCLKPORT_PCLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_QE_PCIE_GEN4A_HSI1_IPCLKPORT_ACLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_QE_PCIE_GEN4A_HSI1_IPCLKPORT_PCLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_QE_PCIE_GEN4B_HSI1_IPCLKPORT_ACLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_QE_PCIE_GEN4B_HSI1_IPCLKPORT_PCLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_RSTNSYNC_CLK_HSI1_BUS_IPCLKPORT_CLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_RSTNSYNC_CLK_HSI1_OSCCLK_IPCLKPORT_CLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_SSMT_HSI1_IPCLKPORT_ACLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_SSMT_HSI1_IPCLKPORT_PCLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_SYSMMU_HSI1_IPCLKPORT_CLK_S2,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_SYSREG_HSI1_IPCLKPORT_PCLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4A_DBI_0_IPCLKPORT_ACLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4A_DBI_0_IPCLKPORT_PCLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4A_SLV_0_IPCLKPORT_ACLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4A_SLV_0_IPCLKPORT_PCLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4B_DBI_0_IPCLKPORT_ACLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4B_DBI_0_IPCLKPORT_PCLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4B_SLV_0_IPCLKPORT_ACLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4B_SLV_0_IPCLKPORT_PCLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_XIU_D_HSI1_IPCLKPORT_ACLK,
+++	CLK_CON_GAT_GOUT_BLK_HSI1_UID_XIU_P_HSI1_IPCLKPORT_ACLK,
+++	DMYQCH_CON_PCIE_GEN4_0_QCH,
+++	DMYQCH_CON_PCIE_GEN4_0_QCH_SCLK_1,
+++	QCH_CON_D_TZPC_HSI1_QCH,
+++	QCH_CON_GPC_HSI1_QCH,
+++	QCH_CON_GPIO_HSI1_QCH,
+++	QCH_CON_HSI1_CMU_HSI1_QCH,
+++	QCH_CON_LHM_AXI_P_HSI1_QCH,
+++	QCH_CON_LHS_ACEL_D_HSI1_QCH,
+++	QCH_CON_PCIE_GEN4_0_QCH_APB_1,
+++	QCH_CON_PCIE_GEN4_0_QCH_APB_2,
+++	QCH_CON_PCIE_GEN4_0_QCH_AXI_1,
+++	QCH_CON_PCIE_GEN4_0_QCH_AXI_2,
+++	QCH_CON_PCIE_GEN4_0_QCH_DBG_1,
+++	QCH_CON_PCIE_GEN4_0_QCH_DBG_2,
+++	QCH_CON_PCIE_GEN4_0_QCH_PCS_APB,
+++	QCH_CON_PCIE_GEN4_0_QCH_PMA_APB,
+++	QCH_CON_PCIE_GEN4_0_QCH_UDBG,
+++	QCH_CON_PCIE_IA_GEN4A_0_QCH,
+++	QCH_CON_PCIE_IA_GEN4B_0_QCH,
+++	QCH_CON_PPMU_HSI1_QCH,
+++	QCH_CON_QE_PCIE_GEN4A_HSI1_QCH,
+++	QCH_CON_QE_PCIE_GEN4B_HSI1_QCH,
+++	QCH_CON_SSMT_HSI1_QCH,
+++	QCH_CON_SSMT_PCIE_IA_GEN4A_0_QCH,
+++	QCH_CON_SSMT_PCIE_IA_GEN4B_0_QCH,
+++	QCH_CON_SYSMMU_HSI1_QCH,
+++	QCH_CON_SYSREG_HSI1_QCH,
+++	QCH_CON_UASC_PCIE_GEN4A_DBI_0_QCH,
+++	QCH_CON_UASC_PCIE_GEN4A_SLV_0_QCH,
+++	QCH_CON_UASC_PCIE_GEN4B_DBI_0_QCH,
+++	QCH_CON_UASC_PCIE_GEN4B_SLV_0_QCH,
+++};
+++
+++/* List of parent clocks for Muxes in CMU_HSI1 */
+++PNAME(mout_hsi1_bus_user_p)	= { "oscclk", "dout_cmu_hsi1_bus" };
+++PNAME(mout_hsi1_pcie_user_p)	= { "oscclk", "dout_cmu_hsi1_pcie" };
+++
+++static const struct samsung_mux_clock hsi1_mux_clks[] __initconst = {
+++	MUX(CLK_MOUT_HSI1_BUS_USER, "mout_hsi1_bus_user", mout_hsi1_bus_user_p,
+++	    PLL_CON0_MUX_CLKCMU_HSI1_BUS_USER, 4, 1),
+++	MUX(CLK_MOUT_HSI1_PCIE_USER, "mout_hsi1_pcie_user", mout_hsi1_pcie_user_p,
+++	    PLL_CON0_MUX_CLKCMU_HSI1_PCIE_USER, 4, 1),
+++};
+++
+++static const struct samsung_gate_clock hsi1_gate_clks[] __initconst = {
+++	/* Disabling this clock makes the system hang. Mark the clock as critical. */
+++	GATE(CLK_GOUT_HSI1_HSI1_CMU_HSI1_PCLK,
+++	     "gout_hsi1_hsi1_cmu_hsi1_pclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_CLK_BLK_HSI1_UID_HSI1_CMU_HSI1_IPCLKPORT_PCLK,
+++	     21, CLK_IS_CRITICAL, 0),
+++	GATE(CLK_GOUT_HSI1_SSMT_PCIE_IA_GEN4A_0_ACLK,
+++	     "gout_hsi1_ssmt_pcie_ia_gen4a_0_aclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_CLK_BLK_HSI1_UID_SSMT_PCIE_IA_GEN4A_0_IPCLKPORT_ACLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_SSMT_PCIE_IA_GEN4A_0_PCLK,
+++	     "gout_hsi1_ssmt_pcie_ia_gen4a_0_pclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_CLK_BLK_HSI1_UID_SSMT_PCIE_IA_GEN4A_0_IPCLKPORT_PCLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_SSMT_PCIE_IA_GEN4B_0_ACLK,
+++	     "gout_hsi1_ssmt_pcie_ia_gen4b_0_aclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_CLK_BLK_HSI1_UID_SSMT_PCIE_IA_GEN4B_0_IPCLKPORT_ACLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_SSMT_PCIE_IA_GEN4B_0_PCLK,
+++	     "gout_hsi1_ssmt_pcie_ia_gen4b_0_pclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_CLK_BLK_HSI1_UID_SSMT_PCIE_IA_GEN4B_0_IPCLKPORT_PCLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_D_TZPC_HSI1_PCLK,
+++	     "gout_hsi1_d_tzpc_hsi1_pclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_D_TZPC_HSI1_IPCLKPORT_PCLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_GPC_HSI1_PCLK,
+++	     "gout_hsi1_gpc_hsi1_pclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_GPC_HSI1_IPCLKPORT_PCLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_GPIO_HSI1_PCLK,
+++	     "gout_hsi1_gpio_hsi1_pclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_GPIO_HSI1_IPCLKPORT_PCLK,
+++	     21, CLK_IGNORE_UNUSED, 0),
+++	/* Disabling this clock makes the system hang. Mark the clock as critical. */
+++	GATE(CLK_GOUT_HSI1_LHM_AXI_P_HSI1_I_CLK,
+++	     "gout_hsi1_lhm_axi_p_hsi1_i_clk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_LHM_AXI_P_HSI1_IPCLKPORT_I_CLK,
+++	     21, CLK_IS_CRITICAL, 0),
+++	/* TODO: should have a driver for this */
+++	GATE(CLK_GOUT_HSI1_LHS_ACEL_D_HSI1_I_CLK,
+++	     "gout_hsi1_lhs_acel_d_hsi1_i_clk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_LHS_ACEL_D_HSI1_IPCLKPORT_I_CLK,
+++	     21, CLK_IGNORE_UNUSED, 0),
+++	GATE(CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_003_DBI_ACLK_UG,
+++	     "gout_hsi1_pcie_gen4_0_pcie_003_dbi_aclk_ug", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_003_G4X2_DWC_PCIE_CTL_INST_0_DBI_ACLK_UG,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_003_MSTR_ACLK_UG,
+++	     "gout_hsi1_pcie_gen4_0_pcie_003_mstr_aclk_ug", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_003_G4X2_DWC_PCIE_CTL_INST_0_MSTR_ACLK_UG,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_003_SLV_ACLK_UG,
+++	     "gout_hsi1_pcie_gen4_0_pcie_003_slv_aclk_ug", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_003_G4X2_DWC_PCIE_CTL_INST_0_SLV_ACLK_UG,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_003_I_DRIVER_APB_CLK,
+++	     "gout_hsi1_pcie_gen4_0_pcie_003_i_driver_apb_clk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_003_PCIE_SUB_CTRL_INST_0_I_DRIVER_APB_CLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_003_PHY_REFCLK_IN,
+++	     "gout_hsi1_pcie_gen4_0_pcie_003_phy_refclk_in", "mout_hsi1_pcie_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_003_PCIE_SUB_CTRL_INST_0_PHY_REFCLK_IN,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_004_DBI_ACLK_UG,
+++	     "gout_hsi1_pcie_gen4_0_pcie_004_dbi_aclk_ug", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_004_G4X1_DWC_PCIE_CTL_INST_0_DBI_ACLK_UG,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_004_MSTR_ACLK_UG,
+++	     "gout_hsi1_pcie_gen4_0_pcie_004_mstr_aclk_ug", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_004_G4X1_DWC_PCIE_CTL_INST_0_MSTR_ACLK_UG,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_004_SLV_ACLK_UG,
+++	     "gout_hsi1_pcie_gen4_0_pcie_004_slv_aclk_ug", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_004_G4X1_DWC_PCIE_CTL_INST_0_SLV_ACLK_UG,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_004_I_DRIVER_APB_CLK,
+++	     "gout_hsi1_pcie_gen4_0_pcie_004_i_driver_apb_clk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_004_PCIE_SUB_CTRL_INST_0_I_DRIVER_APB_CLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_004_PHY_REFCLK_IN,
+++	     "gout_hsi1_pcie_gen4_0_pcie_004_phy_refclk_in", "mout_hsi1_pcie_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCIE_004_PCIE_SUB_CTRL_INST_0_PHY_REFCLK_IN,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_PCIE_GEN4_0_PCS_PMA_PHY_UDBG_I_APB_PCLK,
+++	     "gout_hsi1_pcie_gen4_0_pcs_pma_phy_udbg_i_apb_pclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCS_PMA_INST_0_PHY_UDBG_I_APB_PCLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_PCIE_GEN4_0_PCS_PMA_PIPE_PAL_PCIE_I_APB_PCLK,
+++	     "gout_hsi1_pcie_gen4_0_pcs_pma_pipe_pal_pcie_i_apb_pclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCS_PMA_INST_0_PIPE_PAL_PCIE_INST_0_I_APB_PCLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_PCIE_GEN4_0_PCS_PMA_PCIEPHY210X2_QCH_I_APB_PCLK,
+++	     "gout_hsi1_pcie_gen4_0_pcs_pma_pciephy210x2_qch_i_apb_pclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_GEN4_0_IPCLKPORT_PCS_PMA_INST_0_SF_PCIEPHY210X2_LN05LPE_QCH_TM_WRAPPER_INST_0_I_APB_PCLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_PCIE_IA_GEN4A_0_I_CLK,
+++	     "gout_hsi1_pcie_ia_gen4a_0_i_clk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_IA_GEN4A_0_IPCLKPORT_I_CLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_PCIE_IA_GEN4B_0_I_CLK,
+++	     "gout_hsi1_pcie_ia_gen4b_0_i_clk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PCIE_IA_GEN4B_0_IPCLKPORT_I_CLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_PPMU_HSI1_ACLK,
+++	     "gout_hsi1_ppmu_hsi1_aclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PPMU_HSI1_IPCLKPORT_ACLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_PPMU_HSI1_PCLK,
+++	     "gout_hsi1_ppmu_hsi1_pclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_PPMU_HSI1_IPCLKPORT_PCLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_QE_PCIE_GEN4A_HSI1_ACLK,
+++	     "gout_hsi1_qe_pcie_gen4a_hsi1_aclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_QE_PCIE_GEN4A_HSI1_IPCLKPORT_ACLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_QE_PCIE_GEN4A_HSI1_PCLK,
+++	     "gout_hsi1_qe_pcie_gen4a_hsi1_pclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_QE_PCIE_GEN4A_HSI1_IPCLKPORT_PCLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_QE_PCIE_GEN4B_HSI1_ACLK,
+++	     "gout_hsi1_qe_pcie_gen4b_hsi1_aclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_QE_PCIE_GEN4B_HSI1_IPCLKPORT_ACLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_QE_PCIE_GEN4B_HSI1_PCLK,
+++	     "gout_hsi1_qe_pcie_gen4b_hsi1_pclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_QE_PCIE_GEN4B_HSI1_IPCLKPORT_PCLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_CLK_HSI1_BUS_CLK,
+++	     "gout_hsi1_clk_hsi1_bus_clk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_RSTNSYNC_CLK_HSI1_BUS_IPCLKPORT_CLK,
+++	     21, CLK_IS_CRITICAL, 0),
+++	GATE(CLK_GOUT_HSI1_CLK_HSI1_OSCCLK_CLK,
+++	     "gout_hsi1_clk_hsi1_oscclk_clk", "oscclk",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_RSTNSYNC_CLK_HSI1_OSCCLK_IPCLKPORT_CLK,
+++	     21, 0, 0),
+++	/* TODO: should have a driver for this */
+++	GATE(CLK_GOUT_HSI1_SSMT_HSI1_ACLK,
+++	     "gout_hsi1_ssmt_hsi1_aclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_SSMT_HSI1_IPCLKPORT_ACLK,
+++	     21, CLK_IGNORE_UNUSED, 0),
+++	/* TODO: should have a driver for this */
+++	GATE(CLK_GOUT_HSI1_SSMT_HSI1_PCLK,
+++	     "gout_hsi1_ssmt_hsi1_pclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_SSMT_HSI1_IPCLKPORT_PCLK,
+++	     21, CLK_IGNORE_UNUSED, 0),
+++	/* TODO: should have a driver for this */
+++	GATE(CLK_GOUT_HSI1_SYSMMU_HSI1_CLK_S2,
+++	     "gout_hsi1_sysmmu_hsi1_clk_s2", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_SYSMMU_HSI1_IPCLKPORT_CLK_S2,
+++	     21, CLK_IGNORE_UNUSED, 0),
+++	GATE(CLK_GOUT_HSI1_SYSREG_HSI1_PCLK,
+++	     "gout_hsi1_sysreg_hsi1_pclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_SYSREG_HSI1_IPCLKPORT_PCLK,
+++	     21, CLK_IS_CRITICAL, 0),
+++	GATE(CLK_GOUT_HSI1_UASC_PCIE_GEN4A_DBI_0_ACLK,
+++	     "gout_hsi1_uasc_pcie_gen4a_dbi_0_aclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4A_DBI_0_IPCLKPORT_ACLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_UASC_PCIE_GEN4A_DBI_0_PCLK,
+++	     "gout_hsi1_uasc_pcie_gen4a_dbi_0_pclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4A_DBI_0_IPCLKPORT_PCLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_UASC_PCIE_GEN4A_SLV_0_ACLK,
+++	     "gout_hsi1_uasc_pcie_gen4a_slv_0_aclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4A_SLV_0_IPCLKPORT_ACLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_UASC_PCIE_GEN4A_SLV_0_PCLK,
+++	     "gout_hsi1_uasc_pcie_gen4a_slv_0_pclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4A_SLV_0_IPCLKPORT_PCLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_UASC_PCIE_GEN4B_DBI_0_ACLK,
+++	     "gout_hsi1_uasc_pcie_gen4b_dbi_0_aclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4B_DBI_0_IPCLKPORT_ACLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_UASC_PCIE_GEN4B_DBI_0_PCLK,
+++	     "gout_hsi1_uasc_pcie_gen4b_dbi_0_pclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4B_DBI_0_IPCLKPORT_PCLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_UASC_PCIE_GEN4B_SLV_0_ACLK,
+++	     "gout_hsi1_uasc_pcie_gen4b_slv_0_aclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4B_SLV_0_IPCLKPORT_ACLK,
+++	     21, 0, 0),
+++	GATE(CLK_GOUT_HSI1_UASC_PCIE_GEN4B_SLV_0_PCLK,
+++	     "gout_hsi1_uasc_pcie_gen4b_slv_0_pclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_UASC_PCIE_GEN4B_SLV_0_IPCLKPORT_PCLK,
+++	     21, 0, 0),
+++	/* TODO: should have a driver for this */
+++	GATE(CLK_GOUT_HSI1_XIU_D_HSI1_ACLK,
+++	     "gout_hsi1_xiu_d_hsi1_aclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_XIU_D_HSI1_IPCLKPORT_ACLK,
+++	     21, CLK_IGNORE_UNUSED, 0),
+++	/* TODO: should have a driver for this */
+++	GATE(CLK_GOUT_HSI1_XIU_P_HSI1_ACLK,
+++	     "gout_hsi1_xiu_p_hsi1_aclk", "mout_hsi1_bus_user",
+++	     CLK_CON_GAT_GOUT_BLK_HSI1_UID_XIU_P_HSI1_IPCLKPORT_ACLK,
+++	     21, CLK_IGNORE_UNUSED, 0),
+++};
+++
+++static const struct samsung_cmu_info hsi1_cmu_info __initconst = {
+++	.mux_clks		= hsi1_mux_clks,
+++	.nr_mux_clks		= ARRAY_SIZE(hsi1_mux_clks),
+++	.gate_clks		= hsi1_gate_clks,
+++	.nr_gate_clks		= ARRAY_SIZE(hsi1_gate_clks),
+++	.nr_clk_ids		= CLKS_NR_HSI1,
+++	.clk_regs		= hsi1_clk_regs,
+++	.nr_clk_regs		= ARRAY_SIZE(hsi1_clk_regs),
+++	.sysreg_clk_regs	= dcrg_memclk_sysreg,
+++	.nr_sysreg_clk_regs	= ARRAY_SIZE(dcrg_memclk_sysreg),
+++	.clk_name		= "bus",
+++	.auto_clock_gate        = true,
+++	.gate_dbg_offset        = GS101_GATE_DBG_OFFSET,
+++	.option_offset		= HSI1_CMU_HSI1_CONTROLLER_OPTION,
+++	.drcg_offset		= GS101_DRCG_EN_OFFSET,
+++	.memclk_offset		= GS101_MEMCLK_OFFSET,
+++};
+++
++ /* ---- CMU_HSI2 ------------------------------------------------------------ */
++ 
++ /* Register Offset definitions for CMU_HSI2 (0x14400000) */
++@@ -4786,6 +5194,9 @@ static const struct of_device_id gs101_cmu_of_match[] = {
++ 	}, {
++ 		.compatible = "google,gs101-cmu-hsi0",
++ 		.data = &hsi0_cmu_info,
+++	}, {
+++		.compatible = "google,gs101-cmu-hsi1",
+++		.data = &hsi1_cmu_info,
++ 	}, {
++ 		.compatible = "google,gs101-cmu-hsi2",
++ 		.data = &hsi2_cmu_info,
++diff --git a/include/dt-bindings/clock/google,gs101.h b/include/dt-bindings/clock/google,gs101.h
++index 7a14dcb9f..faf0f6180 100644
++--- a/include/dt-bindings/clock/google,gs101.h
+++++ b/include/dt-bindings/clock/google,gs101.h
++@@ -403,6 +403,57 @@
++ #define CLK_GOUT_HSI0_XIU_D1_HSI0_ACLK				51
++ #define CLK_GOUT_HSI0_XIU_P_HSI0_ACLK				52
++ 
+++/* CMU_HSI1 */
+++#define CLK_MOUT_HSI1_BUS_USER						1
+++#define CLK_MOUT_HSI1_PCIE_USER						2
+++#define CLK_GOUT_HSI1_HSI1_CMU_HSI1_PCLK				3
+++#define CLK_GOUT_HSI1_SSMT_PCIE_IA_GEN4A_0_ACLK				4
+++#define CLK_GOUT_HSI1_SSMT_PCIE_IA_GEN4A_0_PCLK				5
+++#define CLK_GOUT_HSI1_SSMT_PCIE_IA_GEN4B_0_ACLK				6
+++#define CLK_GOUT_HSI1_SSMT_PCIE_IA_GEN4B_0_PCLK				7
+++#define CLK_GOUT_HSI1_D_TZPC_HSI1_PCLK					8
+++#define CLK_GOUT_HSI1_GPC_HSI1_PCLK					9
+++#define CLK_GOUT_HSI1_GPIO_HSI1_PCLK					10
+++#define CLK_GOUT_HSI1_LHM_AXI_P_HSI1_I_CLK				11
+++#define CLK_GOUT_HSI1_LHS_ACEL_D_HSI1_I_CLK				12
+++#define CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_003_DBI_ACLK_UG			13
+++#define CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_003_MSTR_ACLK_UG			14
+++#define CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_003_SLV_ACLK_UG			15
+++#define CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_003_I_DRIVER_APB_CLK		16
+++#define CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_003_PHY_REFCLK_IN		17
+++#define CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_004_DBI_ACLK_UG			18
+++#define CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_004_MSTR_ACLK_UG			19
+++#define CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_004_SLV_ACLK_UG			20
+++#define CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_004_I_DRIVER_APB_CLK		21
+++#define CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_004_PHY_REFCLK_IN		22
+++#define CLK_GOUT_HSI1_PCIE_GEN4_0_PCS_PMA_PHY_UDBG_I_APB_PCLK		23
+++#define CLK_GOUT_HSI1_PCIE_GEN4_0_PCS_PMA_PIPE_PAL_PCIE_I_APB_PCLK	24
+++#define CLK_GOUT_HSI1_PCIE_GEN4_0_PCS_PMA_PCIEPHY210X2_QCH_I_APB_PCLK	25
+++#define CLK_GOUT_HSI1_PCIE_IA_GEN4A_0_I_CLK				26
+++#define CLK_GOUT_HSI1_PCIE_IA_GEN4B_0_I_CLK				27
+++#define CLK_GOUT_HSI1_PPMU_HSI1_ACLK					28
+++#define CLK_GOUT_HSI1_PPMU_HSI1_PCLK					29
+++#define CLK_GOUT_HSI1_QE_PCIE_GEN4A_HSI1_ACLK				30
+++#define CLK_GOUT_HSI1_QE_PCIE_GEN4A_HSI1_PCLK				31
+++#define CLK_GOUT_HSI1_QE_PCIE_GEN4B_HSI1_ACLK				32
+++#define CLK_GOUT_HSI1_QE_PCIE_GEN4B_HSI1_PCLK				33
+++#define CLK_GOUT_HSI1_CLK_HSI1_BUS_CLK					34
+++#define CLK_GOUT_HSI1_CLK_HSI1_OSCCLK_CLK				35
+++#define CLK_GOUT_HSI1_SSMT_HSI1_ACLK					36
+++#define CLK_GOUT_HSI1_SSMT_HSI1_PCLK					37
+++#define CLK_GOUT_HSI1_SYSMMU_HSI1_CLK_S2				38
+++#define CLK_GOUT_HSI1_SYSREG_HSI1_PCLK					39
+++#define CLK_GOUT_HSI1_UASC_PCIE_GEN4A_DBI_0_ACLK			40
+++#define CLK_GOUT_HSI1_UASC_PCIE_GEN4A_DBI_0_PCLK			41
+++#define CLK_GOUT_HSI1_UASC_PCIE_GEN4A_SLV_0_ACLK			42
+++#define CLK_GOUT_HSI1_UASC_PCIE_GEN4A_SLV_0_PCLK			43
+++#define CLK_GOUT_HSI1_UASC_PCIE_GEN4B_DBI_0_ACLK			44
+++#define CLK_GOUT_HSI1_UASC_PCIE_GEN4B_DBI_0_PCLK			45
+++#define CLK_GOUT_HSI1_UASC_PCIE_GEN4B_SLV_0_ACLK			46
+++#define CLK_GOUT_HSI1_UASC_PCIE_GEN4B_SLV_0_PCLK			47
+++#define CLK_GOUT_HSI1_XIU_D_HSI1_ACLK					48
+++#define CLK_GOUT_HSI1_XIU_P_HSI1_ACLK					49
+++
++ /* CMU_HSI2 */
++ #define CLK_MOUT_HSI2_BUS_USER						1
++ #define CLK_MOUT_HSI2_MMC_CARD_USER					2
+diff --git a/device/testing/linux-postmarketos-gs101/0195-pcie-gs101-kanal-0-modem.patch b/device/testing/linux-postmarketos-gs101/0195-pcie-gs101-kanal-0-modem.patch
+new file mode 100644
+index 0000000000..7d6556f541
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0195-pcie-gs101-kanal-0-modem.patch
+@@ -0,0 +1,2001 @@
++diff --git a/drivers/pci/controller/dwc/Kconfig b/drivers/pci/controller/dwc/Kconfig
++index 1bad33d2c..25bedcac3 100644
++--- a/drivers/pci/controller/dwc/Kconfig
+++++ b/drivers/pci/controller/dwc/Kconfig
++@@ -404,7 +404,7 @@ config PCI_EXYNOS
++ 	  functions to implement the driver.
++ 
++ config PCIE_GS101
++-	tristate "Google gs101 PCIe controller (Pixel 6, WLAN-Kanal, lokal)"
+++	tristate "Google gs101 PCIe controller (Pixel 6, WLAN und Modem, lokal)"
++ 	depends on ARCH_EXYNOS || COMPILE_TEST
++ 	depends on PCI_MSI
++ 	select PCIE_DW_HOST
++@@ -412,7 +412,7 @@ config PCIE_GS101
++ 	  PCIe-Kanal 1 (HSI2) des Google Tensor gs101 zum WLAN-Chip BCM4389
++ 	  im Pixel 6. Baut den Link beim Probe auf (x1 Gen2, INTx, ohne ASPM).
++ 	  Stellt außerdem die exynos_pcie_*-Funktionen für Googles bcmdhd
++-	  bereit (Phase C.2).
+++	  bereit (Phase C.2). Dazu Kanal 0 (HSI1) zum Modem für Googles cpif.
++ 	  Lokal für das Pixel 6, nicht für upstream.
++ 
++ config PCIE_GS101_KUNIT_TEST
++diff --git a/drivers/pci/controller/dwc/pcie-designware-host.c b/drivers/pci/controller/dwc/pcie-designware-host.c
++index f5a38e6fd..015f81635 100644
++--- a/drivers/pci/controller/dwc/pcie-designware-host.c
+++++ b/drivers/pci/controller/dwc/pcie-designware-host.c
++@@ -85,6 +85,8 @@ void dw_handle_msi_irq(struct dw_pcie_rp *pp)
++ 			generic_handle_demux_domain_irq(pp->irq_domain, irq_off + pos);
++ 	}
++ }
+++/* Lokal (Pixel 6, Modem): pcie-gs101 verteilt die MSI aus dem eigenen Handler */
+++EXPORT_SYMBOL_GPL(dw_handle_msi_irq);
++ 
++ /* Chained MSI interrupt service routine */
++ static void dw_chained_msi_isr(struct irq_desc *desc)
++diff --git a/drivers/pci/controller/dwc/pcie-gs101-cal.c b/drivers/pci/controller/dwc/pcie-gs101-cal.c
++index 93051e872..9bd29b9f7 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101-cal.c
+++++ b/drivers/pci/controller/dwc/pcie-gs101-cal.c
++@@ -1,8 +1,9 @@
++ // SPDX-License-Identifier: GPL-2.0-only
++ /*
++- * PHY-Abläufe des gs101-PCIe-Kanals 1 (WLAN) als Daten. ERZEUGT von
+++ * PHY-Abläufe der gs101-PCIe-Kanäle 0 (Modem, zwei Lanes: „_2l“, „_ch0“)
+++ * und 1 (WLAN, eine Lane) als Daten. ERZEUGT von
++  * scripts/gen-pcie-gs101-cal.py aus Googles pcie-exynos-gs101-rc-cal.c
++- * (soc/gs, android-gs-raviole-6.1-android16), num_lanes = 1 – nicht von
+++ * (soc/gs, android-gs-raviole-6.1-android16) – nicht von
++  * Hand ändern, sondern neu erzeugen. Phase C.1. Dazu der I/A-Sequenzer
++  * (exynos_pcie_rc_use_ia aus pcie-exynos-rc.c) für den L1.2-Ausstieg.
++  *
++@@ -190,6 +191,230 @@ static const struct gs101_pcie_op gs101_pcie_phy_config_ops[] = {
++ };
++ const struct gs101_pcie_seq gs101_pcie_phy_config = { gs101_pcie_phy_config_ops, ARRAY_SIZE(gs101_pcie_phy_config_ops) };
++ 
+++static const struct gs101_pcie_op gs101_pcie_phy_config_2l_ops[] = {
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x0D8, 0x28),
+++	GS101_PCIE_RMW(GS101_PCIE_RG_PCS, 0x008, 0x80, 0x80),
+++	GS101_PCIE_RMW(GS101_PCIE_RG_PCS, 0x808, 0x80, 0x80),
+++	GS101_PCIE_W(GS101_PCIE_RG_ELBI, 0x1404, 0x01),
+++	GS101_PCIE_W(GS101_PCIE_RG_ELBI, 0x1408, 0x01),
+++	GS101_PCIE_W(GS101_PCIE_RG_ELBI, 0x1400, 0x01),
+++	GS101_PCIE_W(GS101_PCIE_RG_ELBI, 0x1404, 0x00),
+++	GS101_PCIE_W(GS101_PCIE_RG_ELBI, 0x1408, 0x00),
+++	GS101_PCIE_W(GS101_PCIE_RG_ELBI, 0x1400, 0x00),
+++	GS101_PCIE_DELAY(10),
+++	GS101_PCIE_W(GS101_PCIE_RG_ELBI, 0x1404, 0x01),
+++	GS101_PCIE_DELAY(10),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x018, 0x50),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x048, 0x33),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x068, 0x01),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x070, 0x12),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x08C, 0x00),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x090, 0x21),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x0B0, 0x14),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x0B8, 0x50),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x0E0, 0x51),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x100, 0x00),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x104, 0x80),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x140, 0x38),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x180, 0xA4),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x188, 0x03),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x2A8, 0x38),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x2E4, 0x12),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x400, 0x80),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x408, 0x20),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x550, 0x00),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x5A8, 0x00),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x5EC, 0xFF),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x458, 0x02),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x5B0, 0x34),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x450, 0x20),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x82C, 0x08),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x830, 0x24),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x878, 0x80),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x894, 0x40),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x8C0, 0x00),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x8F4, 0x30),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x908, 0x05),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x90C, 0xE0),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x914, 0xD4),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x91C, 0xD3),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x920, 0xCE),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x924, 0x01),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x928, 0x35),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x92C, 0xBA),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x930, 0x41),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x934, 0x15),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x938, 0x13),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x93C, 0x4E),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x948, 0x43),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x94C, 0xFC),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x954, 0x10),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x958, 0x69),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x964, 0x40),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x9B4, 0xF6),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x9C0, 0x2D),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x9C4, 0xB7),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x9CC, 0x3C),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x9DC, 0x7E),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xA40, 0x02),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xA70, 0x26),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xA74, 0x00),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xB40, 0x06),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xB44, 0x06),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xB48, 0x04),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xB4C, 0x03),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xB50, 0x03),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xB54, 0x03),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xB58, 0x03),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xB5C, 0x03),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xC10, 0x1B),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xC44, 0x10),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xC48, 0x10),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xC4C, 0x10),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xC50, 0x10),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xC54, 0x02),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xC58, 0x02),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xC5C, 0x02),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xC60, 0x02),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xC6C, 0x02),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xC70, 0x02),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xCA8, 0xE7),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xCAC, 0x00),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xCB0, 0x0E),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xCCC, 0x1C),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xCD4, 0x05),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xCD8, 0x77),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xCDC, 0x7A),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xDB4, 0x2F),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x9CC, 0x00),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xCD8, 0xFF),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xCDC, 0x6E),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x82C, 0x0F),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x830, 0x60),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x834, 0x7E),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x824, 0x10),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x82C, 0x4F),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x818, 0x1F),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x820, 0x00),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x928, 0x3D),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x920, 0xCA),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xA08, 0x2F),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x92C, 0xB8),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x914, 0xF4),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x96C, 0x55),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x988, 0x78),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x934, 0x17),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x93C, 0x4C),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x994, 0x3B),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x948, 0x73),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xB9C, 0x3F),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x9C8, 0x20),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x9C4, 0xFF),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xC08, 0x05),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xC3C, 0x04),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xC40, 0x04),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x102C, 0x08),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1030, 0x24),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1078, 0x80),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1094, 0x40),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x10C0, 0x00),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x10F4, 0x30),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1108, 0x05),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x110C, 0xE0),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1114, 0xD4),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x111C, 0xD3),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1120, 0xCE),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1124, 0x01),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1128, 0x35),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x112C, 0xBA),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1130, 0x41),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1134, 0x15),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1138, 0x13),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x113C, 0x4E),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1148, 0x43),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x114C, 0xFC),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1154, 0x10),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1158, 0x69),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1164, 0x40),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x11B4, 0xF6),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x11C0, 0x2D),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x11C4, 0xB7),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x11CC, 0x3C),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x11DC, 0x7E),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1240, 0x02),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1270, 0x26),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1274, 0x00),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1340, 0x06),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1344, 0x06),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1348, 0x04),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x134C, 0x03),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1350, 0x03),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1354, 0x03),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1358, 0x03),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x135C, 0x03),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1410, 0x1B),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1444, 0x10),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1448, 0x10),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x144C, 0x10),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1450, 0x10),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1454, 0x02),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1458, 0x02),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x145C, 0x02),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1460, 0x02),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x146C, 0x02),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1470, 0x02),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x14A8, 0xE7),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x14AC, 0x00),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x14B0, 0x0E),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x14CC, 0x1C),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x14D4, 0x05),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x14D8, 0x77),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x14DC, 0x7A),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x15B4, 0x2F),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x11CC, 0x00),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x14D8, 0xFF),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x14DC, 0x6E),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x102C, 0x0F),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1030, 0x60),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1034, 0x7E),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1024, 0x10),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x102C, 0x4F),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1018, 0x1F),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1020, 0x00),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1128, 0x3D),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1120, 0xCA),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1208, 0x2F),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x112C, 0xB8),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1114, 0xF4),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x116C, 0x55),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1188, 0x78),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1134, 0x17),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x113C, 0x4C),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1194, 0x3B),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1148, 0x73),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x139C, 0x3F),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x11C8, 0x20),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x11C4, 0xFF),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1408, 0x05),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x143C, 0x04),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0x1440, 0x04),
+++	GS101_PCIE_W(GS101_PCIE_RG_PCS, 0x004, 0x00),
+++	GS101_PCIE_W(GS101_PCIE_RG_PCS, 0x804, 0x00),
+++	GS101_PCIE_W(GS101_PCIE_RG_PCS, 0x154, 0x700D5),
+++	GS101_PCIE_W(GS101_PCIE_RG_PCS, 0x954, 0x700D5),
+++	GS101_PCIE_W(GS101_PCIE_RG_PCS, 0x150, 0x300FF),
+++	GS101_PCIE_W(GS101_PCIE_RG_PCS, 0x950, 0x300FF),
+++	GS101_PCIE_W(GS101_PCIE_RG_PCS, 0x170, 0x40),
+++	GS101_PCIE_W(GS101_PCIE_RG_PCS, 0x970, 0x40),
+++	GS101_PCIE_RMW(GS101_PCIE_RG_PCS, 0x008, 0x30, 0x10),
+++	GS101_PCIE_RMW(GS101_PCIE_RG_PCS, 0x808, 0x30, 0x10),
+++	GS101_PCIE_W(GS101_PCIE_RG_ELBI, 0x1400, 0x01),
+++	GS101_PCIE_W(GS101_PCIE_RG_ELBI, 0x1408, 0x01),
+++	GS101_PCIE_RMW(GS101_PCIE_RG_PHY, 0x5D0, 0x18, 0x10),
+++	GS101_PCIE_W(GS101_PCIE_RG_PHY, 0xBF4, 0x04),
+++};
+++const struct gs101_pcie_seq gs101_pcie_phy_config_2l = { gs101_pcie_phy_config_2l_ops, ARRAY_SIZE(gs101_pcie_phy_config_2l_ops) };
+++
++ static const struct gs101_pcie_op gs101_pcie_ia_ops[] = {
++ 	GS101_PCIE_W(GS101_PCIE_RG_ELBI, 0x388, 0x400),
++ 	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x030, GS101_PCIE_ELBI_PHYS),
++@@ -231,3 +456,45 @@ static const struct gs101_pcie_op gs101_pcie_ia_ops[] = {
++ 	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x000, 0x01),
++ };
++ const struct gs101_pcie_seq gs101_pcie_ia = { gs101_pcie_ia_ops, ARRAY_SIZE(gs101_pcie_ia_ops) };
+++
+++static const struct gs101_pcie_op gs101_pcie_ia_ch0_ops[] = {
+++	GS101_PCIE_W(GS101_PCIE_RG_ELBI, 0x388, 0x400),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x030, GS101_PCIE0_ELBI_PHYS),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x034, GS101_PCIE0_PHY_PHYS),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x038, GS101_PCIE0_IA_PHYS),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x040, 0x23000),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x100, 0x50000004),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x104, 0x100),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x108, 0x20420008),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x10C, 0x100),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x110, 0x50000004),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x114, 0x400),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x118, 0x10000008),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x11C, 0x00),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x120, 0x40020008),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x124, 0x100),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x128, 0x50000004),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x12C, 0xF0),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x130, 0x20D10FC0),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x134, 0xF0),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x138, 0x40010A48),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x13C, 0x20),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x140, 0x40010A48),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x144, 0x30),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x148, 0x40010A48),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x14C, 0x00),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x150, 0x40010BF4),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x154, 0x05),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x158, 0x40010BF4),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x15C, 0x04),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x160, 0x30010FC0),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x164, 0xF0),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x168, 0x40010BF4),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x16C, 0x05),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x170, 0x40000008),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x174, 0x400),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x178, 0x80000000),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x17C, 0x00),
+++	GS101_PCIE_W(GS101_PCIE_RG_IA, 0x000, 0x01),
+++};
+++const struct gs101_pcie_seq gs101_pcie_ia_ch0 = { gs101_pcie_ia_ch0_ops, ARRAY_SIZE(gs101_pcie_ia_ch0_ops) };
++diff --git a/drivers/pci/controller/dwc/pcie-gs101-drv.c b/drivers/pci/controller/dwc/pcie-gs101-drv.c
++index bb8b3bb3f..bc6e7bc1f 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101-drv.c
+++++ b/drivers/pci/controller/dwc/pcie-gs101-drv.c
++@@ -5,6 +5,9 @@
++  * Link auf (x1 Gen2, INTx; ASPM L1/L1-Substates nur mit pcie_gs101.l1ss=1,
++  * dann schaltet sie bcmdhd über pcie-gs101-exynos.c) und beim
++  * Remove/Shutdown wieder ab.
+++ * Dazu Kanal 0 (HSI1, „GEN4_0“) zum Modem Exynos 5123 (Telefonie M.1): x2,
+++ * MSI, beim Probe nur der Root-Port; den Link schaltet Googles cpif über
+++ * exynos_pcie_poweron/poweroff. Unterschiede: struct gs101_pcie_kanal.
++  * Reihenfolgen und Werte nach Googles pcie-exynos-rc.c (establish_link,
++  * poweron, poweroff, setup_rc) und pcie-exynos-gs101-rc-cal.c; die PHY-
++  * Abläufe stehen als Daten in pcie-gs101-cal.c. Phase C.1, Spec
++@@ -23,6 +26,7 @@
++ #include <linux/iopoll.h>
++ #include <linux/mfd/syscon.h>
++ #include <linux/module.h>
+++#include <linux/moduleparam.h>
++ #include <linux/mutex.h>
++ #include <linux/of.h>
++ #include <linux/pci.h>
++@@ -45,6 +49,7 @@
++ #define  IRQ0_INTX			(BIT(14) | BIT(16) | BIT(18) | BIT(20))
++ #define  IRQ0_PM_TO_ACK			BIT(29)
++ #define  IRQ1_LINK_DOWN			BIT(10)
+++#define  IRQ2_MSI_RISING		BIT(17)
++ #define  IRQ2_CPL_TIMEOUT		BIT(24)
++ #define ELBI_APP_LTSSM_ENABLE		0x054
++ #define ELBI_DEVICE_TYPE		0x080
++@@ -82,7 +87,14 @@
++ #define  AUX_CLK_FREQ_26MHZ		0x1a
++ #define DBI_L1_SUBSTATES_OFF		0xb44	/* Android: Dauer L1.2/L1.2-Eintritt */
++ #define  L1_SUB_VAL			0xea
++-#define GS101_PCIE_DEVICE_ID		(0xecec + 1)	/* Android: PCI_DEVICE_ID_EXYNOS + Kanal */
+++#define DBI_COHERENCY_CONTROL_3		0x8e8
+++#define  AXCACHE_KOHAERENT		0x10101010	/* Android set_iocc: AxCACHE[1] = 1 */
+++#define DBI2_BAR0_MASKE			0x100010	/* Android: „Disable BAR and Expansion ROM BAR“ */
+++#define DBI2_ROM_MASKE			0x100030
+++#define GS101_PCIE_DEVICE_ID		0xecec	/* Android: PCI_DEVICE_ID_EXYNOS, + Kanal */
+++
+++/* SYSREG_HSI1 0x704 (DT: samsung,sysreg), Android PCIE_SYSREG_HSIX_SHARABLE_* */
+++#define SYSREG_SHARABLE			GENMASK(1, 0)
++ 
++ /* CMU_HSI2 CONTROLLER_OPTION (Bereich „cmu“ = 0x14400800) */
++ #define CMU_OSCCLK_AUTO_GATING		BIT(28)
++@@ -93,13 +105,52 @@
++ #define GS101_PCIE_LOCK_TIMEOUT_US	10000		/* Android: 10000 × 1 µs */
++ #define GS101_PCIE_L0_TIMEOUT_US	48000		/* Android: MAX_TIMEOUT 4800 × 10 µs */
++ #define GS101_PCIE_L2_TIMEOUT_US	20000		/* Android: MAX_L2_TIMEOUT 2000 × 10 µs */
++-#define GS101_PCIE_PERST_DELAY_MS	20		/* Android: EP_BCM_WIFI */
++ 
++ static const char * const gs101_pcie_state_name[] = {
++ 	[GS101_PCIE_AUS] = "aus",
++ 	[GS101_PCIE_AN] = "an",
++ };
++ 
+++/*
+++ * Notschalter: ohne ihn fasst der Treiber Kanal 0 nicht an. Zur Laufzeit
+++ * wirksam mit „echo 11920000.pcie > /sys/bus/platform/drivers/gs101-pcie/bind“.
+++ */
+++static bool gs101_pcie_mit_modem = true;
+++module_param_named(modem, gs101_pcie_mit_modem, bool, 0644);
+++MODULE_PARM_DESC(modem, "PCIe-Kanal 0 (Modem) in Betrieb nehmen (Vorgabe 1)");
+++
+++static const struct gs101_pcie_kanal gs101_pcie_wlan = {
+++	.ch = GS101_PCIE_WLAN_CH,
+++	.debugfs = "pcie-gs101",
+++	.phys = {
+++		[GS101_PCIE_RG_ELBI] = GS101_PCIE_ELBI_PHYS,
+++		[GS101_PCIE_RG_PHY] = GS101_PCIE_PHY_PHYS,
+++		[GS101_PCIE_RG_IA] = GS101_PCIE_IA_PHYS,
+++	},
+++	.phy_config = &gs101_pcie_phy_config,
+++	.ia = &gs101_pcie_ia,
+++	.l1ss_ein = &gs101_pcie_l1ss_ein,
+++	.l1ss_aus = &gs101_pcie_l1ss_aus,
+++	.perst_ms = 20,			/* Android: EP_BCM_WIFI */
+++	.phy_isol = true,
+++};
+++
+++static const struct gs101_pcie_kanal gs101_pcie_modem = {
+++	.ch = GS101_PCIE_MODEM_CH,
+++	.debugfs = "pcie-gs101-modem",
+++	.phys = {
+++		[GS101_PCIE_RG_ELBI] = GS101_PCIE0_ELBI_PHYS,
+++		[GS101_PCIE_RG_PHY] = GS101_PCIE0_PHY_PHYS,
+++		[GS101_PCIE_RG_IA] = GS101_PCIE0_IA_PHYS,
+++	},
+++	.phy_config = &gs101_pcie_phy_config_2l,
+++	.ia = &gs101_pcie_ia_ch0,
+++	.l1ss_ein = &gs101_pcie_l1ss_modem_ein,
+++	.l1ss_aus = &gs101_pcie_l1ss_modem_aus,
+++	.perst_ms = 18,
+++	.modem = true,
+++};
+++
++ static u32 elbi_r(struct gs101_pcie *p, u32 off)
++ {
++ 	return readl(p->base[GS101_PCIE_RG_ELBI] + off);
++@@ -124,8 +175,11 @@ static void gs101_pcie_set_state(struct gs101_pcie *p, enum gs101_pcie_state s)
++ /* OSCCLK-Auto-Gating in CMU_HSI2 (Android: aus während des Link-Aufbaus) */
++ static void gs101_pcie_osc_gating(struct gs101_pcie *p, bool on)
++ {
++-	u32 v = readl(p->cmu);
+++	u32 v;
++ 
+++	if (!p->cmu)	/* Android: nur Kanal 1 */
+++		return;
+++	v = readl(p->cmu);
++ 	writel(on ? v | CMU_OSCCLK_AUTO_GATING : v & ~CMU_OSCCLK_AUTO_GATING, p->cmu);
++ }
++ 
++@@ -138,7 +192,7 @@ int gs101_pcie_chip_power(struct gs101_pcie *p, bool on)
++ {
++ 	int ret;
++ 
++-	if (on == p->chip_on)
+++	if (on == p->chip_on || !p->vpcie)	/* das Modem versorgt cpif */
++ 		return 0;
++ 	ret = on ? regulator_enable(p->vpcie) : regulator_disable(p->vpcie);	/* an: 200 ms (DT) */
++ 	if (!ret)
++@@ -228,7 +282,8 @@ static void gs101_pcie_power_off(struct gs101_pcie *p)
++ 		p->ia_clk_on = false;
++ 	}
++ 	clk_bulk_disable_unprepare(p->num_clks, p->clks);
++-	regmap_update_bits(p->pmu, p->pmu_off, PMU_PHY_BYPASS, 0);
+++	if (p->k->phy_isol)
+++		regmap_update_bits(p->pmu, p->pmu_off, PMU_PHY_BYPASS, 0);
++ 	regulator_disable(p->vdd085);
++ 	regulator_disable(p->vdd18);
++ 	p->powered = false;
++@@ -250,14 +305,14 @@ static int gs101_pcie_core_up(struct gs101_pcie *p)
++ 	if (!ret)
++ 		ret = gs101_pcie_seq_run(p->base, &gs101_pcie_phy_pwrdn_clear);
++ 	if (!ret)
++-		ret = gs101_pcie_seq_run(p->base, &gs101_pcie_phy_config);
+++		ret = gs101_pcie_seq_run(p->base, p->k->phy_config);
++ 	/*
++ 	 * Android exynos_pcie_rc_use_ia („Added for CDR Lock“), direkt nach
++ 	 * phy_config: Hardware-Ablauf für den L1.2-Ausstieg. Nur mit L1ss –
++ 	 * ohne den Schalter kein Zugriff auf den I/A-Block (Android: immer).
++ 	 */
++ 	if (!ret && p->l1ss_link)
++-		ret = gs101_pcie_seq_run(p->base, &gs101_pcie_ia);
+++		ret = gs101_pcie_seq_run(p->base, p->k->ia);
++ 	if (ret)
++ 		return ret;
++ 
++@@ -289,7 +344,7 @@ static int gs101_pcie_core_up(struct gs101_pcie *p)
++ 	dw_pcie_writel_dbi(&p->pci, DBI_GEN3_RELATED_OFF, GEN3_EQ_OFF);
++ 
++ 	gpiod_set_value_cansleep(p->perst, 0);
++-	msleep(GS101_PCIE_PERST_DELAY_MS);
+++	msleep(p->k->perst_ms);
++ 
++ 	v = elbi_r(p, ELBI_APP_REQ_EXIT_L1_MODE);
++ 	elbi_w(p, ELBI_APP_REQ_EXIT_L1_MODE, v | APP_REQ_EXIT_L1_MODE | L1_REQ_NAK_CONTROL_MASTER);
++@@ -309,8 +364,12 @@ static void gs101_pcie_rc_setup(struct gs101_pcie *p)
++ 	u32 v;
++ 
++ 	dw_pcie_dbi_ro_wr_en(pci);
+++	if (p->k->modem) {
+++		dw_pcie_writel_dbi(pci, DBI2_BAR0_MASKE, 0);
+++		dw_pcie_writel_dbi(pci, DBI2_ROM_MASKE, 0);
+++	}
++ 	dw_pcie_writew_dbi(pci, PCI_VENDOR_ID, PCI_VENDOR_ID_SAMSUNG);
++-	dw_pcie_writew_dbi(pci, PCI_DEVICE_ID, GS101_PCIE_DEVICE_ID);
+++	dw_pcie_writew_dbi(pci, PCI_DEVICE_ID, GS101_PCIE_DEVICE_ID + p->k->ch);
++ 
++ 	/*
++ 	 * Ohne L1ss ohne ASPM-Unterstützung melden: 7.3 schaltet auf DT-Plattformen
++@@ -323,7 +382,9 @@ static void gs101_pcie_rc_setup(struct gs101_pcie *p)
++ 	v &= ~(PCI_EXP_LNKCAP_L1EL | PCI_EXP_LNKCAP_SLS);
++ 	if (!p->l1ss_link)
++ 		v &= ~PCI_EXP_LNKCAP_ASPMS;
++-	v |= FIELD_PREP(PCI_EXP_LNKCAP_L1EL, 7) | pci->max_link_speed;	/* L1-Exit 64 µs */
+++	v |= FIELD_PREP(PCI_EXP_LNKCAP_L1EL, 7);	/* L1-Exit 64 µs */
+++	/* Android meldet immer Gen3; das Modem wechselt je Aufbau zwischen Gen1 und Gen3 */
+++	v |= p->k->modem ? PCI_EXP_LNKCAP_SLS_8_0GB : pci->max_link_speed;
++ 	dw_pcie_writel_dbi(pci, exp + PCI_EXP_LNKCAP, v);
++ 
++ 	dw_pcie_writel_dbi(pci, DBI_AUX_CLK_FREQ_OFF, AUX_CLK_FREQ_26MHZ);
++@@ -336,6 +397,12 @@ static void gs101_pcie_rc_setup(struct gs101_pcie *p)
++ 	v = (v & ~PCI_EXP_LNKCTL2_TLS) | pci->max_link_speed;
++ 	dw_pcie_writel_dbi(pci, exp + PCI_EXP_LNKCTL2, v);
++ 	dw_pcie_dbi_ro_wr_dis(pci);
+++
+++	/* Android exynos_pcie_rc_set_iocc, direkt nach setup_rc */
+++	if (p->sysreg) {
+++		dw_pcie_writel_dbi(pci, DBI_COHERENCY_CONTROL_3, AXCACHE_KOHAERENT);
+++		regmap_update_bits(p->sysreg, p->sysreg_off, SYSREG_SHARABLE, SYSREG_SHARABLE);
+++	}
++ }
++ 
++ static u32 gs101_pcie_ltssm(struct gs101_pcie *p)
++@@ -436,6 +503,36 @@ static void gs101_pcie_pme_turn_off(struct gs101_pcie *p)
++ 		dev_warn(p->dev, "kein L2_IDLE (LTSSM 0x%02x)\n", v & GS101_LTSSM_MASK);
++ }
++ 
+++/*
+++ * Android exynos_pcie_set_ready_cto_recovery: nach einer Störung (Link-Abbruch,
+++ * Completion-Timeout) das Endgerät in den Reset und das Training anhalten. Den
+++ * Rest räumt gs101_pcie_link_off() vor dem nächsten Aufbau ab.
+++ */
+++void gs101_pcie_abschuetteln(struct gs101_pcie *p)
+++{
+++	gpiod_set_value_cansleep(p->perst, 1);
+++	if (p->powered)
+++		elbi_w(p, ELBI_APP_LTSSM_ENABLE, 0);
+++}
+++
+++/* Für cpif bei einer Störung (Android exynos_pcie_rc_register_dump, gekürzt) */
+++void gs101_pcie_melden(struct gs101_pcie *p)
+++{
+++	struct dw_pcie *pci = &p->pci;
+++	u8 exp;
+++
+++	if (!p->powered) {
+++		dev_info(p->dev, "Zustand: Link aus, PHY stromlos\n");
+++		return;
+++	}
+++	exp = dw_pcie_find_capability(pci, PCI_CAP_ID_EXP);
+++	dev_info(p->dev, "Zustand: %s, LTSSM 0x%02x %s, LNKSTA 0x%04x, IRQ0–2 0x%08x 0x%08x 0x%08x\n",
+++		 gs101_pcie_state_name[READ_ONCE(p->state)], gs101_pcie_ltssm(p),
+++		 gs101_pcie_ltssm_name(gs101_pcie_ltssm(p)),
+++		 dw_pcie_readw_dbi(pci, exp + PCI_EXP_LNKSTA),
+++		 elbi_r(p, ELBI_IRQ0), elbi_r(p, ELBI_IRQ1), elbi_r(p, ELBI_IRQ2));
+++}
+++
++ /* Link-Aus (Spec 3.4); auch bei endgültigem Scheitern und beim Shutdown */
++ void gs101_pcie_link_off(struct gs101_pcie *p)
++ {
++@@ -492,7 +589,19 @@ static int gs101_pcie_host_init(struct dw_pcie_rp *pp)
++ 	ret = gs101_pcie_power_on(p);
++ 	if (ret)
++ 		return dev_err_probe(p->dev, ret, "Einschalten fehlgeschlagen\n");
++-	ret = gs101_pcie_core_up(p);
+++	if (p->k->modem) {
+++		/*
+++		 * Das Modem ist noch aus: wie Androids Probe (resumed_phydown)
+++		 * nur Takte an, Freigaben 0, PHY abgeschaltet. PERST# bleibt
+++		 * gesetzt, die DBI-Register gehen auch so.
+++		 */
+++		memset(p->irq_en, 0, sizeof(p->irq_en));
+++		ret = gs101_pcie_seq_run(p->base, &gs101_pcie_core_pre);
+++		if (!ret)
+++			ret = gs101_pcie_seq_run(p->base, &gs101_pcie_phy_pwrdn);
+++	} else {
+++		ret = gs101_pcie_core_up(p);
+++	}
++ 	if (ret) {
++ 		gs101_pcie_all_off(p);
++ 		return dev_err_probe(p->dev, ret, "PHY/Controller-Init fehlgeschlagen\n");
++@@ -538,9 +647,10 @@ static void gs101_pcie_host_post_init(struct dw_pcie_rp *pp)
++ 	elbi_w(p, ELBI_IRQ0, elbi_r(p, ELBI_IRQ0));
++ 	elbi_w(p, ELBI_IRQ1, elbi_r(p, ELBI_IRQ1));
++ 	elbi_w(p, ELBI_IRQ2, elbi_r(p, ELBI_IRQ2));
++-	p->irq_en[0] = elbi_r(p, ELBI_IRQ0_EN) | IRQ0_INTX;
+++	p->irq_en[0] = elbi_r(p, ELBI_IRQ0_EN) | (p->k->modem ? 0 : IRQ0_INTX);
++ 	p->irq_en[1] = elbi_r(p, ELBI_IRQ1_EN) | IRQ1_LINK_DOWN;
++-	p->irq_en[2] = elbi_r(p, ELBI_IRQ2_EN) | IRQ2_CPL_TIMEOUT;
+++	p->irq_en[2] = elbi_r(p, ELBI_IRQ2_EN) | IRQ2_CPL_TIMEOUT |
+++		       (p->k->modem ? IRQ2_MSI_RISING : 0);
++ 	gs101_pcie_set_state(p, GS101_PCIE_AN);
++ 	elbi_w(p, ELBI_IRQ0_EN, p->irq_en[0]);
++ 	elbi_w(p, ELBI_IRQ1_EN, p->irq_en[1]);
++@@ -571,6 +681,15 @@ int gs101_pcie_bring_up(struct gs101_pcie *p)
++ 	return 0;
++ }
++ 
+++/* Modem: Root-Port ist aufgezählt, bis cpif den Link verlangt, alles aus */
+++static void gs101_pcie_modem_post_init(struct dw_pcie_rp *pp)
+++{
+++	struct gs101_pcie *p = to_gs101_pcie(to_dw_pcie_from_pp(pp));
+++
+++	gs101_pcie_rp_sichern(p);
+++	gs101_pcie_link_off(p);
+++}
+++
++ static void gs101_pcie_host_deinit(struct dw_pcie_rp *pp)
++ {
++ 	gs101_pcie_all_off(to_gs101_pcie(to_dw_pcie_from_pp(pp)));
++@@ -594,6 +713,42 @@ static const struct dw_pcie_ops gs101_pcie_dw_ops = {
++ 	.start_link = gs101_pcie_start_link,
++ };
++ 
+++/*
+++ * Modem: MSI über den Empfänger im DesignWare-Kern (iMSI-RX). Seine Leitung
+++ * ist dieselbe SPI wie ELBI – der eigene Handler verteilt die MSI, deshalb
+++ * meldet der Probe dem Kern keine MSI-Leitung (pp.msi_irq[0] < 0).
+++ */
+++static const struct dw_pcie_host_ops gs101_pcie_modem_host_ops = {
+++	.init = gs101_pcie_host_init,
+++	.deinit = gs101_pcie_host_deinit,
+++	.post_init = gs101_pcie_modem_post_init,
+++};
+++
+++static const struct dw_pcie_ops gs101_pcie_modem_dw_ops = {
+++	.link_up = gs101_pcie_link_up,
+++};
+++
+++/*
+++ * Android exynos_pcie_msi_post_process: Die ELBI-Leitung meldet nur die
+++ * steigende Flanke. Kommt während des Abarbeitens eine weitere MSI, bliebe sie
+++ * liegen; kurz alles sperren und wieder freigeben erzeugt eine neue Flanke.
+++ */
+++static void gs101_pcie_msi(struct gs101_pcie *p)
+++{
+++	struct dw_pcie_rp *pp = &p->pci.pp;
+++	u32 ctrl;
+++
+++	p->msis++;
+++	dw_handle_msi_irq(pp);
+++	guard(raw_spinlock)(&pp->lock);
+++	for (ctrl = 0; ctrl < pp->num_vectors / MAX_MSI_IRQS_PER_CTRL; ctrl++) {
+++		dw_pcie_writel_dbi(&p->pci, PCIE_MSI_INTR0_MASK + ctrl * MSI_REG_CTRL_BLOCK_SIZE,
+++				   ~0);
+++		dw_pcie_writel_dbi(&p->pci, PCIE_MSI_INTR0_MASK + ctrl * MSI_REG_CTRL_BLOCK_SIZE,
+++				   pp->irq_mask[ctrl]);
+++	}
+++}
+++
++ /*
++  * Geteilt mit dem INTx des Endgeräts und den Root-Port-Diensten (PME, AER,
++  * bwctrl) auf derselben SPI. Quittiert wie Android alle ELBI-Statusbits,
++@@ -618,6 +773,8 @@ static irqreturn_t gs101_pcie_irq(int irq, void *data)
++ 	if (!gs101_pcie_irq_owned(st, p->irq_en))
++ 		return IRQ_NONE;
++ 
+++	if (st[2] & p->irq_en[2] & IRQ2_MSI_RISING)
+++		gs101_pcie_msi(p);
++ 	if (st[1] & p->irq_en[1] & IRQ1_LINK_DOWN) {
++ 		p->link_downs++;
++ 		p->irq_en[1] &= ~IRQ1_LINK_DOWN;
++@@ -664,6 +821,9 @@ static int gs101_pcie_status_show(struct seq_file *s, void *data)
++ 		   p->pll, p->cdr, p->oc);
++ 	seq_printf(s, "Link-Abbrüche  %u\n", p->link_downs);
++ 	seq_printf(s, "CPL-Timeouts   %u\n", p->cpl_timeouts);
+++	if (p->k->modem)
+++		seq_printf(s, "MSI            %u\nStörung        %s%s\n", p->msis,
+++			   p->linkdown ? "Link-Abbruch " : "", p->cto ? "CPL-Timeout" : "");
++ 	return 0;
++ }
++ DEFINE_SHOW_ATTRIBUTE(gs101_pcie_status);
++@@ -704,25 +864,28 @@ static int gs101_pcie_probe(struct platform_device *pdev)
++ 		[GS101_PCIE_RG_PCS] = "pcs",
++ 		[GS101_PCIE_RG_IA] = "ia",
++ 	};
++-	static const resource_size_t rg_phys[GS101_PCIE_RG_COUNT] = {
++-		[GS101_PCIE_RG_ELBI] = GS101_PCIE_ELBI_PHYS,
++-		[GS101_PCIE_RG_PHY] = GS101_PCIE_PHY_PHYS,
++-		[GS101_PCIE_RG_IA] = GS101_PCIE_IA_PHYS,
++-	};
++ 	struct device *dev = &pdev->dev;
++ 	struct resource *res;
+++	const struct gs101_pcie_kanal *k = of_device_get_match_data(dev);
++ 	struct gs101_pcie *p;
++ 	unsigned int i;
++ 	int ret;
++ 
+++	if (k->modem && !gs101_pcie_mit_modem) {
+++		dev_info(dev, "Kanal 0 (Modem) abgeschaltet (pcie_gs101.modem=0)\n");
+++		return -ENODEV;
+++	}
++ 	p = devm_kzalloc(dev, sizeof(*p), GFP_KERNEL);
++ 	if (!p)
++ 		return -ENOMEM;
++ 	p->dev = dev;
+++	p->k = k;
++ 	p->idle_ip = -1;
++ 	p->pci.dev = dev;
++-	p->pci.ops = &gs101_pcie_dw_ops;
++-	p->pci.pp.ops = &gs101_pcie_host_ops;
+++	p->pci.ops = p->k->modem ? &gs101_pcie_modem_dw_ops : &gs101_pcie_dw_ops;
+++	p->pci.pp.ops = p->k->modem ? &gs101_pcie_modem_host_ops : &gs101_pcie_host_ops;
+++	if (p->k->modem)
+++		p->pci.pp.msi_irq[0] = -ENXIO;	/* s. gs101_pcie_modem_host_ops */
++ 	ret = devm_mutex_init(dev, &p->lock);
++ 	if (ret)
++ 		return ret;
++@@ -735,8 +898,8 @@ static int gs101_pcie_probe(struct platform_device *pdev)
++ 			p->ia_ok = false;
++ 			continue;
++ 		}
++-		/* der I/A-Ablauf bekommt die Basen von Kanal 1 als feste Werte */
++-		if (res && rg_phys[i] && res->start != rg_phys[i])
+++		/* der I/A-Ablauf bekommt die Basen des Kanals als feste Werte */
+++		if (res && p->k->phys[i] && res->start != p->k->phys[i])
++ 			p->ia_ok = false;
++ 		p->base[i] = devm_platform_ioremap_resource_byname(pdev, rg_names[i]);
++ 		if (IS_ERR(p->base[i]))
++@@ -746,11 +909,19 @@ static int gs101_pcie_probe(struct platform_device *pdev)
++ 	p->pci.elbi_base = p->base[GS101_PCIE_RG_ELBI];
++ 	/* nur ein Wort in CMU_HSI2, die der Takttreiber schon belegt: nicht anfordern */
++ 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "cmu");
++-	if (!res)
+++	if (!res && !p->k->modem)
++ 		return dev_err_probe(dev, -EINVAL, "Bereich „cmu“ fehlt\n");
++-	p->cmu = devm_ioremap(dev, res->start, resource_size(res));
++-	if (!p->cmu)
++-		return -ENOMEM;
+++	if (res) {
+++		p->cmu = devm_ioremap(dev, res->start, resource_size(res));
+++		if (!p->cmu)
+++			return -ENOMEM;
+++	}
+++	if (p->k->modem) {
+++		p->sysreg = syscon_regmap_lookup_by_phandle_args(dev->of_node, "samsung,sysreg",
+++								 1, &p->sysreg_off);
+++		if (IS_ERR(p->sysreg))
+++			return dev_err_probe(dev, PTR_ERR(p->sysreg), "SYSREG fehlt\n");
+++	}
++ 
++ 	p->pmu = syscon_regmap_lookup_by_phandle_args(dev->of_node, "samsung,pmu-syscon",
++ 						      1, &p->pmu_off);
++@@ -780,9 +951,11 @@ static int gs101_pcie_probe(struct platform_device *pdev)
++ 	p->vdd085 = devm_regulator_get(dev, "vdd085");
++ 	if (IS_ERR(p->vdd085))
++ 		return dev_err_probe(dev, PTR_ERR(p->vdd085), "vdd085 fehlt\n");
++-	p->vpcie = devm_regulator_get(dev, "vpcie");
++-	if (IS_ERR(p->vpcie))
++-		return dev_err_probe(dev, PTR_ERR(p->vpcie), "vpcie (WL_REG_ON) fehlt\n");
+++	if (!p->k->modem) {
+++		p->vpcie = devm_regulator_get(dev, "vpcie");
+++		if (IS_ERR(p->vpcie))
+++			return dev_err_probe(dev, PTR_ERR(p->vpcie), "vpcie (WL_REG_ON) fehlt\n");
+++	}
++ 
++ 	p->perst = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);	/* PERST# gesetzt */
++ 	if (IS_ERR(p->perst))
++@@ -794,7 +967,7 @@ static int gs101_pcie_probe(struct platform_device *pdev)
++ 
++ 	platform_set_drvdata(pdev, p);
++ 
++-	p->debugfs = debugfs_create_dir("pcie-gs101", NULL);
+++	p->debugfs = debugfs_create_dir(p->k->debugfs, NULL);
++ 	debugfs_create_file("status", 0444, p->debugfs, p, &gs101_pcie_status_fops);
++ 	debugfs_create_file("regs", 0400, p->debugfs, p, &gs101_pcie_regs_fops);
++ 	ret = devm_add_action_or_reset(dev, gs101_pcie_debugfs_remove, p->debugfs);
++@@ -839,7 +1012,8 @@ static void gs101_pcie_shutdown(struct platform_device *pdev)
++ }
++ 
++ static const struct of_device_id gs101_pcie_of_match[] = {
++-	{ .compatible = "google,gs101-pcie" },
+++	{ .compatible = "google,gs101-pcie", .data = &gs101_pcie_wlan },
+++	{ .compatible = "google,gs101-pcie-modem", .data = &gs101_pcie_modem },
++ 	{ }
++ };
++ MODULE_DEVICE_TABLE(of, gs101_pcie_of_match);
++@@ -887,7 +1061,7 @@ static int gs101_pcie_resume_noirq(struct device *dev)
++ 	elbi_w(p, ELBI_IRQ1_EN, 0);
++ 	elbi_w(p, ELBI_IRQ2_EN, 0);
++ 	regmap_update_bits(p->pmu, p->pmu_off, PMU_PHY_BYPASS, PMU_PHY_BYPASS);
++-	if (!regmap_read(p->pmu, PMU_TCXO_BUF_CTRL, &tcxo) &&
+++	if (p->cmu && !regmap_read(p->pmu, PMU_TCXO_BUF_CTRL, &tcxo) &&
++ 	    (tcxo & PMU_TCXO_CHECK_MASK) != PMU_TCXO_CHECK_MASK) {
++ 		dev_err(dev, "PMU TCXO_BUF_CTRL = %#x, setze %#x\n", tcxo,
++ 			PMU_TCXO_CHECK_MASK);
++@@ -912,7 +1086,7 @@ static int gs101_pcie_prepare(struct device *dev)
++ 	struct gs101_pcie *p = dev_get_drvdata(dev);
++ 
++ 	guard(mutex)(&p->lock);
++-	if (READ_ONCE(p->state) != GS101_PCIE_AN && !p->powered)
+++	if (p->k->phy_isol && READ_ONCE(p->state) != GS101_PCIE_AN && !p->powered)
++ 		regmap_update_bits(p->pmu, p->pmu_off, PMU_PHY_BYPASS, PMU_PHY_BYPASS);
++ 	return 0;
++ }
++@@ -922,7 +1096,7 @@ static void gs101_pcie_complete(struct device *dev)
++ 	struct gs101_pcie *p = dev_get_drvdata(dev);
++ 
++ 	guard(mutex)(&p->lock);
++-	if (READ_ONCE(p->state) != GS101_PCIE_AN && !p->powered)
+++	if (p->k->phy_isol && READ_ONCE(p->state) != GS101_PCIE_AN && !p->powered)
++ 		regmap_update_bits(p->pmu, p->pmu_off, PMU_PHY_BYPASS, 0);
++ }
++ 
++@@ -944,5 +1118,5 @@ static struct platform_driver gs101_pcie_driver = {
++ };
++ module_platform_driver(gs101_pcie_driver);
++ 
++-MODULE_DESCRIPTION("Google gs101 PCIe-Controller (Pixel 6, WLAN-Kanal) – lokal");
+++MODULE_DESCRIPTION("Google gs101 PCIe-Controller (Pixel 6, WLAN und Modem) – lokal");
++ MODULE_LICENSE("GPL");
++diff --git a/drivers/pci/controller/dwc/pcie-gs101-exynos.c b/drivers/pci/controller/dwc/pcie-gs101-exynos.c
++index 00f97ae38..5ec9d70de 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101-exynos.c
+++++ b/drivers/pci/controller/dwc/pcie-gs101-exynos.c
++@@ -1,7 +1,8 @@
++ // SPDX-License-Identifier: GPL-2.0-only
++ /*
++- * gs101-PCIe, Kanal 1: Kompatibilitätsschicht für Googles bcmdhd (Phase C.2,
++- * Spec docs/superpowers/specs/2026-10-14-pixel6-c2-wlan-bcmdhd-design.md 3.3).
+++ * gs101-PCIe: Kompatibilitätsschicht für Googles bcmdhd an Kanal 1 (Phase C.2,
+++ * Spec docs/superpowers/specs/2026-10-14-pixel6-c2-wlan-bcmdhd-design.md 3.3)
+++ * und für Googles Modemtreiber cpif an Kanal 0 (Telefonie M.1, weiter unten).
++  * Die sechs exynos_pcie_*-Funktionen, die bcmdhd aus Samsungs pcie-exynos-rc.c
++  * erwartet, mit derselben Semantik wie exynos_pcie_rc_poweron/poweroff:
++  * Aus/An lässt das PCI-Gerät bestehen (bcmdhd stellt seine Konfiguration
++@@ -19,6 +20,7 @@
++ #include <linux/exynos-pci-ctrl.h>
++ #include <linux/exynos-pci-noti.h>
++ #include <linux/fs.h>
+++#include <linux/gpio/consumer.h>
++ #include <linux/io.h>
++ #include <linux/module.h>
++ #include <linux/moduleparam.h>
++@@ -31,9 +33,22 @@
++ 
++ #include "pcie-gs101.h"
++ 
++-/* einzige Instanz (Kanal 1); die Sperre serialisiert auch alle An/Aus-Aufrufe */
++-static struct gs101_pcie *gs101_pcie_inst;
++-static DEFINE_MUTEX(gs101_pcie_pm_lock);
+++/*
+++ * Je Kanal die Instanz; die Sperre serialisiert auch alle An/Aus-Aufrufe.
+++ * Getrennt, damit ein hakender Link-Aufbau zum Modem das WLAN nicht aufhält.
+++ */
+++static struct gs101_pcie_ch {
+++	struct mutex lock;
+++	struct gs101_pcie *inst;
+++} gs101_pcie_chs[GS101_PCIE_KANAELE] = {
+++	[GS101_PCIE_MODEM_CH] = { .lock = __MUTEX_INITIALIZER(gs101_pcie_chs[GS101_PCIE_MODEM_CH].lock) },
+++	[GS101_PCIE_WLAN_CH] = { .lock = __MUTEX_INITIALIZER(gs101_pcie_chs[GS101_PCIE_WLAN_CH].lock) },
+++};
+++
+++static struct gs101_pcie_ch *gs101_pcie_ch(struct gs101_pcie *p)
+++{
+++	return &gs101_pcie_chs[p->k->ch];
+++}
++ 
++ /* Referenzen mit pci_dev_put() abgeben */
++ static struct pci_dev *gs101_pcie_rp(struct gs101_pcie *p)
++@@ -135,6 +150,26 @@ static struct pci_ops gs101_pcie_child_ops = {
++ 	.write = gs101_pcie_child_write,
++ };
++ 
+++void gs101_pcie_rp_sichern(struct gs101_pcie *p)
+++{
+++	struct pci_dev *rp = gs101_pcie_rp(p);
+++
+++	if (!rp)
+++		return;
+++	pci_save_state(rp);
+++	kfree(p->rp_state);
+++	p->rp_state = pci_store_saved_state(rp);
+++	pci_dev_put(rp);
+++}
+++
+++static void gs101_pcie_restore_rp(struct gs101_pcie *p, struct pci_dev *rp)
+++{
+++	if (rp && p->rp_state) {
+++		pci_load_saved_state(rp, p->rp_state);
+++		pci_restore_state(rp);
+++	}
+++}
+++
++ static void gs101_pcie_rescan(struct gs101_pcie *p)
++ {
++ 	pci_lock_rescan_remove();
++@@ -151,8 +186,8 @@ int exynos_pcie_pm_resume(int ch_num)
++ 
++ 	if (gs101_pcie_compat_ch(ch_num))
++ 		return -ENODEV;
++-	guard(mutex)(&gs101_pcie_pm_lock);
++-	p = gs101_pcie_inst;
+++	guard(mutex)(&gs101_pcie_chs[ch_num].lock);
+++	p = gs101_pcie_chs[ch_num].inst;
++ 	if (!p)
++ 		return -ENODEV;
++ 	rp = gs101_pcie_rp(p);
++@@ -162,10 +197,7 @@ int exynos_pcie_pm_resume(int ch_num)
++ 		ret = gs101_pcie_bring_up(p);
++ 		if (!ret) {
++ 			p->pm_ons++;
++-			if (rp && p->rp_state) {
++-				pci_load_saved_state(rp, p->rp_state);
++-				pci_restore_state(rp);
++-			}
+++			gs101_pcie_restore_rp(p, rp);
++ 		}
++ 	}
++ 	if (!ret && (act & GS101_PCIE_RES_SCAN))
++@@ -178,7 +210,7 @@ EXPORT_SYMBOL_GPL(exynos_pcie_pm_resume);
++ 
++ static void gs101_pcie_l1ss_ruecknahme(struct gs101_pcie *p, struct pci_dev *ep);
++ 
++-/* Link aus, Chip bleibt versorgt; Endgerät ohne Treiber entfernen. Unter gs101_pcie_pm_lock. */
+++/* Link aus, Chip bleibt versorgt; Endgerät ohne Treiber entfernen. Unter der Kanalsperre. */
++ static void gs101_pcie_suspend_locked(struct gs101_pcie *p)
++ {
++ 	struct pci_dev *rp, *ep;
++@@ -198,11 +230,7 @@ static void gs101_pcie_suspend_locked(struct gs101_pcie *p)
++ 	if (act & GS101_PCIE_SUS_ENTFERNEN)
++ 		pci_stop_and_remove_bus_device_locked(ep);
++ 	if (act & GS101_PCIE_SUS_AUS) {
++-		if (rp) {
++-			pci_save_state(rp);
++-			kfree(p->rp_state);
++-			p->rp_state = pci_store_saved_state(rp);
++-		}
+++		gs101_pcie_rp_sichern(p);
++ 		gs101_pcie_link_off(p);
++ 		p->pm_offs++;
++ 	}
++@@ -215,18 +243,18 @@ void exynos_pcie_pm_suspend(int ch_num)
++ {
++ 	if (gs101_pcie_compat_ch(ch_num))
++ 		return;
++-	guard(mutex)(&gs101_pcie_pm_lock);
++-	if (gs101_pcie_inst)
++-		gs101_pcie_suspend_locked(gs101_pcie_inst);
+++	guard(mutex)(&gs101_pcie_chs[ch_num].lock);
+++	if (gs101_pcie_chs[ch_num].inst)
+++		gs101_pcie_suspend_locked(gs101_pcie_chs[ch_num].inst);
++ }
++ EXPORT_SYMBOL_GPL(exynos_pcie_pm_suspend);
++ 
++ int gs101_pcie_link_an(int ch_num)
++ {
++-	struct gs101_pcie *p = READ_ONCE(gs101_pcie_inst);
+++	int ret = gs101_pcie_compat_ch(ch_num);
+++	struct gs101_pcie *p = ret ? NULL : READ_ONCE(gs101_pcie_chs[ch_num].inst);
++ 
++-	return gs101_pcie_link_zustand(gs101_pcie_compat_ch(ch_num), p,
++-				       p && READ_ONCE(p->state) == GS101_PCIE_AN);
+++	return gs101_pcie_link_zustand(ret, p, p && READ_ONCE(p->state) == GS101_PCIE_AN);
++ }
++ EXPORT_SYMBOL_GPL(gs101_pcie_link_an);
++ 
++@@ -239,10 +267,10 @@ int gs101_pcie_wlan_power(int ch_num, int on)
++ {
++ 	struct gs101_pcie *p;
++ 
++-	if (gs101_pcie_compat_ch(ch_num))
+++	if (ch_num != GS101_PCIE_WLAN_CH)
++ 		return -ENODEV;
++-	guard(mutex)(&gs101_pcie_pm_lock);
++-	p = gs101_pcie_inst;
+++	guard(mutex)(&gs101_pcie_chs[ch_num].lock);
+++	p = gs101_pcie_chs[ch_num].inst;
++ 	if (!p)
++ 		return -ENODEV;
++ 	if (on)
++@@ -296,15 +324,23 @@ static const struct gs101_pcie_cfg_io gs101_pcie_l1ss_io = {
++ 	.wr = gs101_pcie_l1ss_wr,
++ };
++ 
++-/* Android schreibt an feste Offsets; hier vorher gegen die Capability-Listen geprüft */
++-static int gs101_pcie_l1ss_offsets(struct gs101_pcie *p, struct pci_dev *ep)
+++/*
+++ * Android schreibt an feste Offsets; hier vorher gegen die Capability-Listen
+++ * geprüft. Beim Modem sucht Android die des Endgeräts (@basen, s. cfg_op).
+++ */
+++static int gs101_pcie_l1ss_offsets(struct gs101_pcie *p, struct pci_dev *ep,
+++				   u32 basen[GS101_PCIE_CFG_BASEN])
++ {
++ 	u32 rc_exp = dw_pcie_find_capability(&p->pci, PCI_CAP_ID_EXP);
++ 	u32 rc_l1ss = dw_pcie_find_ext_capability(&p->pci, PCI_EXT_CAP_ID_L1SS);
++ 	u32 ep_ltr = pci_find_ext_capability(ep, PCI_EXT_CAP_ID_LTR);
++ 	u32 ep_l1ss = pci_find_ext_capability(ep, PCI_EXT_CAP_ID_L1SS);
++ 
++-	if (gs101_pcie_l1ss_offsets_ok(rc_exp, rc_l1ss, ep->pcie_cap, ep_ltr, ep_l1ss))
+++	basen[GS101_PCIE_CFG_EP_EXP] = ep->pcie_cap;
+++	basen[GS101_PCIE_CFG_EP_L1SS] = ep_l1ss;
+++	if (p->k->modem ? rc_exp == GS101_PCIE_RC_EXP_CAP && rc_l1ss == GS101_PCIE_RC_L1SS_CAP &&
+++			  ep->pcie_cap == GS101_PCIE_RC_EXP_CAP && ep_l1ss :
+++			  gs101_pcie_l1ss_offsets_ok(rc_exp, rc_l1ss, ep->pcie_cap, ep_ltr, ep_l1ss))
++ 		return 0;
++ 	dev_err(p->dev, "L1ss: Capabilities nicht an Androids Offsets (RC EXP 0x%x L1SS 0x%x, EP EXP 0x%x LTR 0x%x L1SS 0x%x), abgelehnt\n",
++ 		rc_exp, rc_l1ss, ep->pcie_cap, ep_ltr, ep_l1ss);
++@@ -323,7 +359,7 @@ static bool gs101_pcie_l1ss_waechter(struct gs101_pcie *p, struct pci_dev *ep)
++ 	if (p->l1ss_an)
++ 		return p->l1ss_fremd;
++ 	rc = dw_pcie_readl_dbi(&p->pci, GS101_PCIE_RC_EXP_CAP + PCI_EXP_LNKCTL);
++-	pci_read_config_dword(ep, GS101_PCIE_EP_EXP_CAP + PCI_EXP_LNKCTL, &epv);
+++	pci_read_config_dword(ep, ep->pcie_cap + PCI_EXP_LNKCTL, &epv);
++ 	if (!((rc | epv) & PCI_EXP_LNKCTL_ASPMC))
++ 		return p->l1ss_fremd;
++ 	if (!p->l1ss_fremd)
++@@ -333,39 +369,43 @@ static bool gs101_pcie_l1ss_waechter(struct gs101_pcie *p, struct pci_dev *ep)
++ 	return true;
++ }
++ 
++-/* Einschaltfolge (Android set_l1ss, enable, Maske 0). Unter gs101_pcie_pm_lock, Link an, @ep da. */
+++/* Einschaltfolge (Android set_l1ss, enable, Maske 0). Unter der Kanalsperre, Link an, @ep da. */
++ static int gs101_pcie_l1ss_einschalten(struct gs101_pcie *p, struct pci_dev *ep)
++ {
++ 	struct gs101_pcie_l1ss_ctx c = { p, ep };
+++	u32 basen[GS101_PCIE_CFG_BASEN] = {};
++ 	int ret;
++ 
++ 	if (!p->l1ss_link) {
++ 		dev_warn_ratelimited(p->dev, "L1ss: Link ohne L1ss-Vorbereitung aufgebaut – erst Link aus/an\n");
++ 		return -EAGAIN;
++ 	}
++-	ret = gs101_pcie_l1ss_offsets(p, ep);
+++	ret = gs101_pcie_l1ss_offsets(p, ep, basen);
++ 	if (ret)
++ 		return ret;
++ 	if (gs101_pcie_l1ss_waechter(p, ep))
++ 		return -EPERM;
++ 	p->l1ss_an = true;	/* ab jetzt können Bits stehen, auch wenn die Folge abbricht */
++ 	p->l1ss_ein++;
++-	ret = gs101_pcie_cfg_run(&gs101_pcie_l1ss_ein, &gs101_pcie_l1ss_io, &c, true);
+++	ret = gs101_pcie_cfg_run(p->k->l1ss_ein, &gs101_pcie_l1ss_io, &c, true, basen);
++ 	if (ret)
++ 		dev_err(p->dev, "L1ss: Einschaltfolge abgebrochen (%d)\n", ret);
++ 	return ret;
++ }
++ 
++-/* Ausschaltfolge, falls eingeschaltet; die Sperrmaske bleibt. Unter gs101_pcie_pm_lock. */
+++/* Ausschaltfolge, falls eingeschaltet; die Sperrmaske bleibt. Unter der Kanalsperre. */
++ static void gs101_pcie_l1ss_ruecknahme(struct gs101_pcie *p, struct pci_dev *ep)
++ {
++ 	struct gs101_pcie_l1ss_ctx c = { p, ep };
+++	u32 basen[GS101_PCIE_CFG_BASEN] = {};
++ 	int ret;
++ 
++ 	if (!p->l1ss_an || READ_ONCE(p->state) != GS101_PCIE_AN)
++ 		return;
++ 	p->l1ss_ausg++;
++-	ret = gs101_pcie_cfg_run(&gs101_pcie_l1ss_aus, &gs101_pcie_l1ss_io, &c, !!ep);
+++	if (ep)
+++		gs101_pcie_l1ss_offsets(p, ep, basen);
+++	ret = gs101_pcie_cfg_run(p->k->l1ss_aus, &gs101_pcie_l1ss_io, &c, !!ep, basen);
++ 	if (ret)
++ 		dev_err(p->dev, "L1ss: Ausschaltfolge abgebrochen (%d)\n", ret);
++ 	p->l1ss_an = false;
++@@ -389,9 +429,9 @@ int exynos_pcie_l1_exit(int ch_num)
++ 	u32 val = 0;
++ 	int ret = 0;
++ 
++-	if (gs101_pcie_compat_ch(ch_num))
+++	if (ch_num != GS101_PCIE_WLAN_CH)	/* Android: nur EP_BCM_WIFI */
++ 		return -ENODEV;
++-	p = READ_ONCE(gs101_pcie_inst);
+++	p = READ_ONCE(gs101_pcie_chs[ch_num].inst);
++ 	if (!gs101_pcie_l1ss_schalter() || !p)
++ 		return 0;
++ 	elbi = p->base[GS101_PCIE_RG_ELBI];
++@@ -426,7 +466,7 @@ EXPORT_SYMBOL_GPL(exynos_pcie_l1_exit);
++ /*
++  * Android exynos_pcie_rc_l1ss_ctrl/exynos_pcie_rc_set_l1ss (:3828–4282).
++  * Rückgaben wie dort: -1 bei Link aus (nur die Maske), 0 sonst; zusätzlich
++- * Fehler, wenn die Einschaltfolge abgelehnt wird. Sperre: gs101_pcie_pm_lock
+++ * Fehler, wenn die Einschaltfolge abgelehnt wird. Sperre: die des Kanals
++  * statt Androids conf_lock – alle Aufrufer laufen im Prozesskontext, und der
++  * Link kann darunter nicht aus- oder angehen.
++  */
++@@ -439,8 +479,8 @@ int exynos_pcie_rc_l1ss_ctrl(int enable, int id, int ch_num)
++ 
++ 	if (gs101_pcie_compat_ch(ch_num))
++ 		return -ENODEV;
++-	guard(mutex)(&gs101_pcie_pm_lock);
++-	p = gs101_pcie_inst;
+++	guard(mutex)(&gs101_pcie_chs[ch_num].lock);
+++	p = gs101_pcie_chs[ch_num].inst;
++ 	if (!p)
++ 		return 0;
++ 	rp = gs101_pcie_rp(p);
++@@ -476,21 +516,26 @@ EXPORT_SYMBOL_GPL(exynos_pcie_rc_l1ss_ctrl);
++ static int gs101_pcie_l1ss_param_set(const char *val, const struct kernel_param *kp)
++ {
++ 	struct pci_dev *rp, *ep;
+++	struct gs101_pcie *p;
++ 	bool neu;
++-	int ret;
+++	int ret, ch;
++ 
++ 	ret = kstrtobool(val, &neu);
++ 	if (ret)
++ 		return ret;
++-	guard(mutex)(&gs101_pcie_pm_lock);
++-	if (!neu && gs101_pcie_inst) {
++-		rp = gs101_pcie_rp(gs101_pcie_inst);
+++	/* erst der Schalter: ein Einschalten, das die Sperre schon hat, nimmt die Schleife zurück */
+++	WRITE_ONCE(gs101_pcie_l1ss, neu);
+++	for (ch = 0; !neu && ch < GS101_PCIE_KANAELE; ch++) {
+++		guard(mutex)(&gs101_pcie_chs[ch].lock);
+++		p = gs101_pcie_chs[ch].inst;
+++		if (!p)
+++			continue;
+++		rp = gs101_pcie_rp(p);
++ 		ep = gs101_pcie_ep(rp);
++-		gs101_pcie_l1ss_ruecknahme(gs101_pcie_inst, ep);
+++		gs101_pcie_l1ss_ruecknahme(p, ep);
++ 		pci_dev_put(ep);
++ 		pci_dev_put(rp);
++ 	}
++-	WRITE_ONCE(gs101_pcie_l1ss, neu);
++ 	return 0;
++ }
++ 
++@@ -499,14 +544,24 @@ static const struct kernel_param_ops gs101_pcie_l1ss_param_ops = {
++ 	.get = param_get_bool,
++ };
++ module_param_cb(l1ss, &gs101_pcie_l1ss_param_ops, &gs101_pcie_l1ss, 0644);
++-MODULE_PARM_DESC(l1ss, "ASPM L1/L1-Substates am WLAN-Kanal wie Android (0 = aus, Vorgabe)");
+++MODULE_PARM_DESC(l1ss, "ASPM L1/L1-Substates an WLAN und Modem wie Android (0 = aus, Vorgabe)");
+++
+++/*
+++ * Wie Android über das Endgerät in reg->user zum Kanal. Ohne die Kanalsperre:
+++ * cpif meldet sich im Probe seines PCI-Treibers an, und den ruft der Scan nach
+++ * dem Link-Aufbau auf. Die Instanz lebt, solange ihr Endgerät da ist.
+++ */
+++static struct gs101_pcie *gs101_pcie_von_user(struct exynos_pcie_register_event *reg)
+++{
+++	struct pci_dev *ep = reg ? reg->user : NULL;
+++
+++	return ep ? to_gs101_pcie(to_dw_pcie_from_pp(ep->bus->sysdata)) : NULL;
+++}
++ 
++ int exynos_pcie_register_event(struct exynos_pcie_register_event *reg)
++ {
++-	struct gs101_pcie *p;
+++	struct gs101_pcie *p = gs101_pcie_von_user(reg);
++ 
++-	guard(mutex)(&gs101_pcie_pm_lock);
++-	p = gs101_pcie_inst;
++ 	if (!p)
++ 		return -ENODEV;
++ 	guard(mutex)(&p->event_mutex);
++@@ -516,10 +571,8 @@ EXPORT_SYMBOL_GPL(exynos_pcie_register_event);
++ 
++ int exynos_pcie_deregister_event(struct exynos_pcie_register_event *reg)
++ {
++-	struct gs101_pcie *p;
+++	struct gs101_pcie *p = gs101_pcie_von_user(reg);
++ 
++-	guard(mutex)(&gs101_pcie_pm_lock);
++-	p = gs101_pcie_inst;
++ 	if (!p)
++ 		return -ENODEV;
++ 	guard(mutex)(&p->event_mutex);
++@@ -531,6 +584,16 @@ void gs101_pcie_event_raise(struct gs101_pcie *p, u32 event)
++ {
++ 	unsigned long flags;
++ 
+++	/* Modem: eine Störung, eine Meldung („already in recovery“) bis zum nächsten Aufbau */
+++	if (p->k->modem) {
+++		if (READ_ONCE(p->linkdown) || READ_ONCE(p->cto))
+++			return;
+++		if (event == EXYNOS_PCIE_EVENT_CPL_TIMEOUT)
+++			WRITE_ONCE(p->cto, true);
+++		else
+++			WRITE_ONCE(p->linkdown, true);
+++	}
+++
++ 	spin_lock_irqsave(&p->event_lock, flags);
++ 	p->event_pending |= event;
++ 	spin_unlock_irqrestore(&p->event_lock, flags);
++@@ -567,8 +630,8 @@ static int gs101_pcie_wlan_show(struct seq_file *s, void *data)
++ 	struct gs101_pcie *p = s->private;
++ 	struct pci_dev *rp, *ep;
++ 
++-	guard(mutex)(&gs101_pcie_pm_lock);
++-	if (gs101_pcie_inst != p) {	/* Remove läuft: Bus nicht mehr anfassen */
+++	guard(mutex)(&gs101_pcie_ch(p)->lock);
+++	if (gs101_pcie_ch(p)->inst != p) {	/* Remove läuft: Bus nicht mehr anfassen */
++ 		seq_puts(s, "Zustand    abgemeldet\n");
++ 		return 0;
++ 	}
++@@ -648,8 +711,8 @@ static int gs101_pcie_l1ss_show(struct seq_file *s, void *data)
++ 	u32 v, v2;
++ 	int i;
++ 
++-	guard(mutex)(&gs101_pcie_pm_lock);
++-	if (gs101_pcie_inst != p) {
+++	guard(mutex)(&gs101_pcie_ch(p)->lock);
+++	if (gs101_pcie_ch(p)->inst != p) {
++ 		seq_puts(s, "Zustand      abgemeldet\n");
++ 		return 0;
++ 	}
++@@ -726,6 +789,7 @@ static int gs101_pcie_l1ss_open(struct inode *inode, struct file *file)
++ static ssize_t gs101_pcie_l1ss_write(struct file *file, const char __user *ubuf,
++ 				     size_t len, loff_t *ppos)
++ {
+++	struct gs101_pcie *p = ((struct seq_file *)file->private_data)->private;
++ 	char buf[12];
++ 	int ret;
++ 
++@@ -737,11 +801,11 @@ static ssize_t gs101_pcie_l1ss_write(struct file *file, const char __user *ubuf,
++ 	if (!gs101_pcie_l1ss_schalter())
++ 		return -EACCES;		/* Schalter aus: abgelehnt */
++ 	if (sysfs_streq(buf, "an"))
++-		ret = exynos_pcie_rc_l1ss_ctrl(1, PCIE_L1SS_CTRL_TEST, GS101_PCIE_WLAN_CH);
+++		ret = exynos_pcie_rc_l1ss_ctrl(1, PCIE_L1SS_CTRL_TEST, p->k->ch);
++ 	else if (sysfs_streq(buf, "aus"))
++-		ret = exynos_pcie_rc_l1ss_ctrl(0, PCIE_L1SS_CTRL_TEST, GS101_PCIE_WLAN_CH);
+++		ret = exynos_pcie_rc_l1ss_ctrl(0, PCIE_L1SS_CTRL_TEST, p->k->ch);
++ 	else if (sysfs_streq(buf, "exit"))
++-		ret = exynos_pcie_l1_exit(GS101_PCIE_WLAN_CH);
+++		ret = exynos_pcie_l1_exit(p->k->ch);
++ 	else
++ 		return -EINVAL;
++ 	if (ret == -1)			/* Android: Link aus, nur die Maske geführt */
++@@ -758,6 +822,239 @@ static const struct file_operations gs101_pcie_l1ss_fops = {
++ 	.write = gs101_pcie_l1ss_write,
++ };
++ 
+++/*
+++ * Modem (Kanal 0): die Funktionen, die Googles cpif aus pcie-exynos-rc.c
+++ * nutzt. Der Link ist nur oben, solange Daten fließen: cpif schaltet ihn mit
+++ * poweron/poweroff, gesteuert von den Weckleitungen zwischen AP und Modem.
+++ * Anders als bei bcmdhd bleibt das Endgerät auch ohne Treiber stehen.
+++ */
+++static struct gs101_pcie *gs101_pcie_modem_inst(int ch_num)
+++{
+++	return ch_num == GS101_PCIE_MODEM_CH ? READ_ONCE(gs101_pcie_chs[ch_num].inst) : NULL;
+++}
+++
+++int exynos_pcie_poweron(int ch_num, int spd)
+++{
+++	struct pci_dev *rp, *ep;
+++	struct gs101_pcie *p;
+++	bool scan;
+++	int ret;
+++
+++	if (ch_num != GS101_PCIE_MODEM_CH || spd < 1 || spd > 3)
+++		return -EINVAL;
+++	scoped_guard(mutex, &gs101_pcie_chs[ch_num].lock) {
+++		p = gs101_pcie_chs[ch_num].inst;
+++		if (!p)
+++			return -ENODEV;
+++		/* nach einer Störung erst sauber abbauen, sonst wie Android: schon oben → fertig */
+++		if (READ_ONCE(p->linkdown) || READ_ONCE(p->cto))
+++			gs101_pcie_link_off(p);
+++		else if (READ_ONCE(p->state) == GS101_PCIE_AN)
+++			return 0;
+++		p->pci.max_link_speed = spd;
+++		ret = gs101_pcie_bring_up(p);
+++		if (ret)
+++			return ret;
+++		WRITE_ONCE(p->linkdown, false);
+++		WRITE_ONCE(p->cto, false);
+++		p->pm_ons++;
+++		rp = gs101_pcie_rp(p);
+++		ep = gs101_pcie_ep(rp);
+++		gs101_pcie_restore_rp(p, rp);
+++		scan = !ep;
+++		pci_dev_put(ep);
+++		pci_dev_put(rp);
+++	}
+++	/* ohne die Sperre: der Scan ruft den Probe von cpif auf, der uns wieder ruft */
+++	if (scan)
+++		gs101_pcie_rescan(p);
+++	return 0;
+++}
+++EXPORT_SYMBOL_GPL(exynos_pcie_poweron);
+++
+++void exynos_pcie_poweroff(int ch_num)
+++{
+++	struct pci_dev *rp, *ep;
+++	struct gs101_pcie *p;
+++
+++	if (ch_num != GS101_PCIE_MODEM_CH)
+++		return;
+++	guard(mutex)(&gs101_pcie_chs[ch_num].lock);
+++	p = gs101_pcie_chs[ch_num].inst;
+++	if (!p || READ_ONCE(p->state) != GS101_PCIE_AN)
+++		return;
+++	rp = gs101_pcie_rp(p);
+++	ep = gs101_pcie_ep(rp);
+++	if (exynos_pcie_rc_chk_link_status(ch_num))	/* toter Link: Endgerät nicht ansprechen */
+++		gs101_pcie_l1ss_ruecknahme(p, ep);
+++	gs101_pcie_rp_sichern(p);
+++	gs101_pcie_link_off(p);
+++	p->pm_offs++;
+++	pci_dev_put(ep);
+++	pci_dev_put(rp);
+++}
+++EXPORT_SYMBOL_GPL(exynos_pcie_poweroff);
+++
+++/* 1 = Link oben. Auch aus dem Interrupt-Kontext (cpif vor jeder Türklingel) */
+++int exynos_pcie_rc_chk_link_status(int ch_num)
+++{
+++	struct gs101_pcie *p = gs101_pcie_modem_inst(ch_num);
+++	unsigned long flags;
+++	int ret = 0;
+++
+++	if (!p || READ_ONCE(p->cto))
+++		return 0;
+++	raw_spin_lock_irqsave(&p->cfg_lock, flags);
+++	if (p->state == GS101_PCIE_AN)
+++		ret = gs101_pcie_ltssm_up(readl(p->base[GS101_PCIE_RG_ELBI] + ELBI_RDLH_LINKUP) &
+++					  GS101_LTSSM_MASK);
+++	raw_spin_unlock_irqrestore(&p->cfg_lock, flags);
+++	return ret;
+++}
+++EXPORT_SYMBOL_GPL(exynos_pcie_rc_chk_link_status);
+++
+++bool exynos_pcie_rc_get_sudden_linkdown_state(int ch_num)
+++{
+++	struct gs101_pcie *p = gs101_pcie_modem_inst(ch_num);
+++
+++	return p && READ_ONCE(p->linkdown);
+++}
+++EXPORT_SYMBOL_GPL(exynos_pcie_rc_get_sudden_linkdown_state);
+++
+++void exynos_pcie_rc_set_sudden_linkdown_state(int ch_num, bool recovery)
+++{
+++	struct gs101_pcie *p = gs101_pcie_modem_inst(ch_num);
+++
+++	if (p)
+++		WRITE_ONCE(p->linkdown, recovery);
+++}
+++EXPORT_SYMBOL_GPL(exynos_pcie_rc_set_sudden_linkdown_state);
+++
+++bool exynos_pcie_rc_get_cpl_timeout_state(int ch_num)
+++{
+++	struct gs101_pcie *p = gs101_pcie_modem_inst(ch_num);
+++
+++	return p && READ_ONCE(p->cto);
+++}
+++EXPORT_SYMBOL_GPL(exynos_pcie_rc_get_cpl_timeout_state);
+++
+++void exynos_pcie_rc_set_cpl_timeout_state(int ch_num, bool recovery)
+++{
+++	struct gs101_pcie *p = gs101_pcie_modem_inst(ch_num);
+++
+++	if (p)
+++		WRITE_ONCE(p->cto, recovery);
+++}
+++EXPORT_SYMBOL_GPL(exynos_pcie_rc_set_cpl_timeout_state);
+++
+++/* cpif hat den Link für tot erklärt (Türklingel liest ~0): wie ein Link-Abbruch behandeln */
+++void exynos_pcie_rc_force_linkdown_work(int ch_num)
+++{
+++	struct gs101_pcie *p = gs101_pcie_modem_inst(ch_num);
+++
+++	if (p)
+++		gs101_pcie_event_raise(p, EXYNOS_PCIE_EVENT_LINKDOWN);
+++}
+++EXPORT_SYMBOL_GPL(exynos_pcie_rc_force_linkdown_work);
+++
+++void exynos_pcie_set_perst_gpio(int ch_num, bool on)
+++{
+++	struct gs101_pcie *p = gs101_pcie_modem_inst(ch_num);
+++
+++	if (p)
+++		gpiod_set_value_cansleep(p->perst, !on);	/* @on: Pegel high = Reset frei */
+++}
+++EXPORT_SYMBOL_GPL(exynos_pcie_set_perst_gpio);
+++
+++void exynos_pcie_set_ready_cto_recovery(int ch_num)
+++{
+++	struct gs101_pcie *p = gs101_pcie_modem_inst(ch_num);
+++
+++	if (!p)
+++		return;
+++	guard(mutex)(&gs101_pcie_chs[ch_num].lock);
+++	gs101_pcie_abschuetteln(p);
+++}
+++EXPORT_SYMBOL_GPL(exynos_pcie_set_ready_cto_recovery);
+++
+++/*
+++ * Zieladresse der MSI (cpif: reservierter Bereich cp_msi_rmem). Wirkt ab dem
+++ * nächsten Aufbau (dw_pcie_msi_init) und für danach vergebene MSI.
+++ */
+++int exynos_pcie_set_msi_ctrl_addr(int ch_num, u64 msi_ctrl_addr)
+++{
+++	struct gs101_pcie *p = gs101_pcie_modem_inst(ch_num);
+++
+++	if (!p || !msi_ctrl_addr)
+++		return -EINVAL;
+++	p->pci.pp.msi_data = msi_ctrl_addr;
+++	return 0;
+++}
+++EXPORT_SYMBOL_GPL(exynos_pcie_set_msi_ctrl_addr);
+++
+++/* Androids Registerabzüge; hier eine Zeile mit dem Wesentlichen */
+++void exynos_pcie_rc_register_dump(int ch_num)
+++{
+++	struct gs101_pcie *p = gs101_pcie_modem_inst(ch_num);
+++
+++	if (p)
+++		gs101_pcie_melden(p);
+++}
+++EXPORT_SYMBOL_GPL(exynos_pcie_rc_register_dump);
+++
+++/* Handbetrieb zur Diagnose ohne cpif: „1“…„3“ = Link an mit Gen1…3, „0“ = aus */
+++static int gs101_pcie_link_show(struct seq_file *s, void *data)
+++{
+++	struct gs101_pcie *p = s->private;
+++	struct pci_dev *rp, *ep;
+++
+++	guard(mutex)(&gs101_pcie_ch(p)->lock);
+++	if (gs101_pcie_ch(p)->inst != p)
+++		return 0;
+++	rp = gs101_pcie_rp(p);
+++	ep = gs101_pcie_ep(rp);
+++	seq_printf(s, "Zustand    %s, An/Aus %u/%u\n",
+++		   READ_ONCE(p->state) == GS101_PCIE_AN ? "an" : "aus", p->pm_ons, p->pm_offs);
+++	if (ep)
+++		seq_printf(s, "Endgerät   %04x:%04x, %s\n", ep->vendor, ep->device,
+++			   ep->dev.driver ? ep->dev.driver->name : "ohne Treiber");
+++	else
+++		seq_puts(s, "Endgerät   keins\n");
+++	pci_dev_put(ep);
+++	pci_dev_put(rp);
+++	return 0;
+++}
+++
+++static int gs101_pcie_link_open(struct inode *inode, struct file *file)
+++{
+++	return single_open(file, gs101_pcie_link_show, inode->i_private);
+++}
+++
+++static ssize_t gs101_pcie_link_write(struct file *file, const char __user *ubuf,
+++				     size_t len, loff_t *ppos)
+++{
+++	unsigned int gen;
+++	int ret;
+++
+++	ret = kstrtouint_from_user(ubuf, len, 0, &gen);
+++	if (ret)
+++		return ret;
+++	if (!gen)
+++		exynos_pcie_poweroff(GS101_PCIE_MODEM_CH);
+++	else
+++		ret = exynos_pcie_poweron(GS101_PCIE_MODEM_CH, gen);
+++	return ret ? ret : len;
+++}
+++
+++static const struct file_operations gs101_pcie_link_fops = {
+++	.owner = THIS_MODULE,
+++	.open = gs101_pcie_link_open,
+++	.read = seq_read,
+++	.llseek = seq_lseek,
+++	.release = single_release,
+++	.write = gs101_pcie_link_write,
+++};
+++
++ int gs101_pcie_compat_init(struct gs101_pcie *p)
++ {
++ 	raw_spin_lock_init(&p->cfg_lock);
++@@ -788,17 +1085,21 @@ void gs101_pcie_compat_attach(struct gs101_pcie *p)
++ 		pm_runtime_forbid(&rp->dev);
++ 		pci_dev_put(rp);
++ 	}
++-	debugfs_create_file("wlan", 0600, p->debugfs, p, &gs101_pcie_wlan_fops);
+++	if (p->k->modem)
+++		debugfs_create_file("link", 0600, p->debugfs, p, &gs101_pcie_link_fops);
+++	else
+++		debugfs_create_file("wlan", 0600, p->debugfs, p, &gs101_pcie_wlan_fops);
++ 	debugfs_create_file("l1ss", 0600, p->debugfs, p, &gs101_pcie_l1ss_fops);
++-	guard(mutex)(&gs101_pcie_pm_lock);
++-	gs101_pcie_inst = p;
+++	guard(mutex)(&gs101_pcie_ch(p)->lock);
+++	WRITE_ONCE(gs101_pcie_ch(p)->inst, p);
++ 	/* Wächter gleich nach der Aufzählung: hat der ASPM-Kern schon etwas eingeschaltet? */
++-	if (p->l1ss_link) {
+++	if (p->l1ss_link && !p->k->modem) {
+++		u32 basen[GS101_PCIE_CFG_BASEN];
++ 		struct pci_dev *ep;
++ 
++ 		rp = gs101_pcie_rp(p);
++ 		ep = gs101_pcie_ep(rp);
++-		if (ep && !gs101_pcie_l1ss_offsets(p, ep))
+++		if (ep && !gs101_pcie_l1ss_offsets(p, ep, basen))
++ 			gs101_pcie_l1ss_waechter(p, ep);
++ 		pci_dev_put(ep);
++ 		pci_dev_put(rp);
++@@ -807,8 +1108,8 @@ void gs101_pcie_compat_attach(struct gs101_pcie *p)
++ 
++ void gs101_pcie_compat_detach(struct gs101_pcie *p)
++ {
++-	guard(mutex)(&gs101_pcie_pm_lock);
++-	gs101_pcie_inst = NULL;
+++	guard(mutex)(&gs101_pcie_ch(p)->lock);
+++	WRITE_ONCE(gs101_pcie_ch(p)->inst, NULL);
++ }
++ 
++ /* nach dw_pcie_host_deinit(): link_off hat die IRQ-Freigaben gelöscht, der Handler meldet nichts mehr */
++diff --git a/drivers/pci/controller/dwc/pcie-gs101-seq-test.c b/drivers/pci/controller/dwc/pcie-gs101-seq-test.c
++index fc1cc680d..810fe8f4e 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101-seq-test.c
+++++ b/drivers/pci/controller/dwc/pcie-gs101-seq-test.c
++@@ -129,6 +129,42 @@ static void gs101_pcie_test_phy_config_shape(struct kunit *test)
++ 	KUNIT_EXPECT_EQ(test, phy_w, 111U);	/* Android-CAL ohne Kommentare */
++ }
++ 
+++/*
+++ * Kanal 0 (Modem): zwei Lanes. Jeder Schritt an Lane 1 steht mit demselben
+++ * Wert 0x800 weiter; dazu kommt nur, was schon die eine Lane hat.
+++ */
+++static void gs101_pcie_test_phy_config_2l(struct kunit *test)
+++{
+++	const struct gs101_pcie_seq *s = &gs101_pcie_phy_config_2l;
+++	struct fix *f1 = fix_new(test, 0);
+++	struct fix *f2 = fix_new(test, 0);
+++	unsigned int i, phy_w = 0, lane1 = 0;
+++	u32 off;
+++
+++	for (i = 0; i < s->n; i++) {
+++		if (s->ops[i].kind != GS101_PCIE_OP_WRITE || s->ops[i].rg != GS101_PCIE_RG_PHY)
+++			continue;
+++		phy_w++;
+++		lane1 += s->ops[i].off >= 0x1000;
+++	}
+++	KUNIT_EXPECT_EQ(test, lane1, 85U);		/* Schleifenrumpf der CAL */
+++	KUNIT_EXPECT_EQ(test, phy_w, 111U + 85U);
+++
+++	KUNIT_ASSERT_EQ(test, gs101_pcie_seq_run(f1->base, &gs101_pcie_phy_config), 0);
+++	KUNIT_ASSERT_EQ(test, gs101_pcie_seq_run(f2->base, s), 0);
+++	for (off = 0; off < 0x1000; off += 4)
+++		KUNIT_EXPECT_EQ_MSG(test, reg(f2, GS101_PCIE_RG_PHY, off),
+++				    reg(f1, GS101_PCIE_RG_PHY, off), "Lane 0, 0x%x", off);
+++	/* 0xBF4 (AFC) setzt die CAL erst nach der Schleife, nur an Lane 0 */
+++	for (off = 0x800; off < 0x1000; off += 4)
+++		KUNIT_EXPECT_EQ_MSG(test, reg(f2, GS101_PCIE_RG_PHY, off + 0x800),
+++				    off == 0xbf4 ? 0 : reg(f1, GS101_PCIE_RG_PHY, off),
+++				    "Lane 1, 0x%x", off);
+++	for (off = 0; off < 0x800; off += 4)
+++		KUNIT_EXPECT_EQ_MSG(test, reg(f2, GS101_PCIE_RG_PCS, off + 0x800),
+++				    reg(f1, GS101_PCIE_RG_PCS, off), "PCS 0x%x", off);
+++}
+++
++ /* Vergiftungslauf: RMW setzt/löscht nur die vorgesehenen Bits; letzte Werte gelten */
++ static void gs101_pcie_test_phy_config_poison(struct kunit *test)
++ {
++@@ -262,11 +298,11 @@ static void gs101_pcie_test_core_pre(struct kunit *test)
++ 	KUNIT_EXPECT_EQ(test, reg(f, GS101_PCIE_RG_ELBI, 0x018), 0U);
++ }
++ 
++-/* C.2: Kompatibilitätsschicht für bcmdhd – nur Kanal 1 */
+++/* Kompatibilitätsschicht: Kanal 0 (cpif) und 1 (bcmdhd), sonst nichts */
++ static void gs101_pcie_test_compat_ch(struct kunit *test)
++ {
++ 	KUNIT_EXPECT_EQ(test, gs101_pcie_compat_ch(1), 0);
++-	KUNIT_EXPECT_EQ(test, gs101_pcie_compat_ch(0), -ENODEV);
+++	KUNIT_EXPECT_EQ(test, gs101_pcie_compat_ch(0), 0);
++ 	KUNIT_EXPECT_EQ(test, gs101_pcie_compat_ch(2), -ENODEV);
++ 	KUNIT_EXPECT_EQ(test, gs101_pcie_compat_ch(-1), -ENODEV);
++ }
++@@ -515,7 +551,7 @@ static void gs101_pcie_test_l1ss_ein(struct kunit *test)
++ 	c->cfg[0][0x1a0 / 4] = 0xffffffff;	/* ganz überschrieben */
++ 	c->cfg[1][0x1b4 / 4] = 0xffffffff;
++ 
++-	KUNIT_ASSERT_EQ(test, gs101_pcie_cfg_run(&gs101_pcie_l1ss_ein, &cfg_fix_io, c, true), 0);
+++	KUNIT_ASSERT_EQ(test, gs101_pcie_cfg_run(&gs101_pcie_l1ss_ein, &cfg_fix_io, c, true, NULL), 0);
++ 	KUNIT_ASSERT_EQ(test, c->n_log, 10U);
++ 	KUNIT_EXPECT_EQ(test, c->n_rd, 6U);
++ 	EXPECT_LOG(test, c, 0, 0, 0x1a0, 0x00000069U);
++@@ -540,7 +576,7 @@ static void gs101_pcie_test_l1ss_aus(struct kunit *test)
++ 	c->cfg[1][0x248 / 4] = 0x40a00a0f;
++ 	c->cfg[0][0x19c / 4] = 0x40a02a0f;
++ 
++-	KUNIT_ASSERT_EQ(test, gs101_pcie_cfg_run(&gs101_pcie_l1ss_aus, &cfg_fix_io, c, true), 0);
+++	KUNIT_ASSERT_EQ(test, gs101_pcie_cfg_run(&gs101_pcie_l1ss_aus, &cfg_fix_io, c, true, NULL), 0);
++ 	KUNIT_ASSERT_EQ(test, c->n_log, 4U);
++ 	EXPECT_LOG(test, c, 0, 1, 0x0bc, 0x10110140U);	/* CLKREQ-Freigabe und CCC bleiben */
++ 	EXPECT_LOG(test, c, 1, 0, 0x080, 0x10110040U);
++@@ -548,19 +584,69 @@ static void gs101_pcie_test_l1ss_aus(struct kunit *test)
++ 	EXPECT_LOG(test, c, 3, 0, 0x19c, 0x40a02a00U);
++ }
++ 
+++/*
+++ * Modem (EP_SAMSUNG_MODEM, :3887–3959 und :4137–4168): Lage der EP-
+++ * Capabilities gesucht, DEVCTL2 und 0x70C fest; fehlt eine Capability, wird
+++ * nichts mehr geschrieben.
+++ */
+++static void gs101_pcie_test_l1ss_modem(struct kunit *test)
+++{
+++	static const u32 basen[GS101_PCIE_CFG_BASEN] = {
+++		[GS101_PCIE_CFG_EP_EXP] = 0x70, [GS101_PCIE_CFG_EP_L1SS] = 0x2a0,
+++	};
+++	static const u32 ohne[GS101_PCIE_CFG_BASEN] = { [GS101_PCIE_CFG_EP_EXP] = 0x70 };
+++	struct cfg_fix *c = cfg_fix_new(test);
+++
+++	c->cfg[0][0x19c / 4] = 0x00000a00;
+++	c->cfg[0][0x098 / 4] = 0x00000010;	/* ganz überschrieben */
+++	c->cfg[1][0x098 / 4] = 0x00000010;	/* bleibt */
+++	c->cfg[1][0x70c / 4] = 0x18ffff00;
+++	c->cfg[0][0x080 / 4] = 0x10230001;
+++	c->cfg[1][0x080 / 4] = 0x10230000;
+++
+++	KUNIT_ASSERT_EQ(test, gs101_pcie_cfg_run(&gs101_pcie_l1ss_modem_ein, &cfg_fix_io, c,
+++						 true, basen), 0);
+++	KUNIT_ASSERT_EQ(test, c->n_log, 9U);
+++	EXPECT_LOG(test, c, 0, 0, 0x19c, 0x00002a0fU);
+++	EXPECT_LOG(test, c, 1, 0, 0x1a0, 0x000000a1U);
+++	EXPECT_LOG(test, c, 2, 0, 0x098, 0x00000400U);
+++	EXPECT_LOG(test, c, 3, 1, 0x098, 0x00000410U);
+++	EXPECT_LOG(test, c, 4, 1, 0x2ac, 0x000000a1U);
+++	EXPECT_LOG(test, c, 5, 1, 0x70c, 0x38ffff00U);
+++	EXPECT_LOG(test, c, 6, 1, 0x2a8, 0x0000000fU);
+++	EXPECT_LOG(test, c, 7, 0, 0x080, 0x10230042U);
+++	EXPECT_LOG(test, c, 8, 1, 0x080, 0x10230142U);
+++
+++	c->n_log = 0;
+++	KUNIT_ASSERT_EQ(test, gs101_pcie_cfg_run(&gs101_pcie_l1ss_modem_aus, &cfg_fix_io, c,
+++						 true, basen), 0);
+++	KUNIT_ASSERT_EQ(test, c->n_log, 4U);
+++	EXPECT_LOG(test, c, 0, 1, 0x080, 0x10230140U);
+++	EXPECT_LOG(test, c, 1, 0, 0x080, 0x10230040U);
+++	EXPECT_LOG(test, c, 2, 1, 0x2a8, 0x00000000U);
+++	EXPECT_LOG(test, c, 3, 0, 0x19c, 0x00002a00U);
+++
+++	c = cfg_fix_new(test);
+++	KUNIT_EXPECT_EQ(test, gs101_pcie_cfg_run(&gs101_pcie_l1ss_modem_ein, &cfg_fix_io, c,
+++						 true, ohne), -ENXIO);
+++	KUNIT_EXPECT_EQ(test, c->n_log, 4U);
+++	KUNIT_EXPECT_EQ(test, gs101_pcie_cfg_run(&gs101_pcie_l1ss_modem_aus, &cfg_fix_io, c,
+++						 true, NULL), -ENXIO);
+++}
+++
++ /* ohne Endgerät nur die RC-Schritte; ein Fehler bricht ab und kommt zurück */
++ static void gs101_pcie_test_cfg_run(struct kunit *test)
++ {
++ 	struct cfg_fix *c = cfg_fix_new(test);
++ 
++-	KUNIT_EXPECT_EQ(test, gs101_pcie_cfg_run(&gs101_pcie_l1ss_aus, &cfg_fix_io, c, false), 0);
+++	KUNIT_EXPECT_EQ(test, gs101_pcie_cfg_run(&gs101_pcie_l1ss_aus, &cfg_fix_io, c, false, NULL), 0);
++ 	KUNIT_ASSERT_EQ(test, c->n_log, 2U);
++ 	KUNIT_EXPECT_EQ(test, (u32)c->log[0].ep, 0U);
++ 	KUNIT_EXPECT_EQ(test, (u32)c->log[1].ep, 0U);
++ 
++ 	c = cfg_fix_new(test);
++ 	c->fehler_ab = 3;
++-	KUNIT_EXPECT_EQ(test, gs101_pcie_cfg_run(&gs101_pcie_l1ss_ein, &cfg_fix_io, c, true), -EIO);
+++	KUNIT_EXPECT_EQ(test, gs101_pcie_cfg_run(&gs101_pcie_l1ss_ein, &cfg_fix_io, c, true, NULL), -EIO);
++ 	KUNIT_EXPECT_EQ(test, c->n_log, 3U);
++ }
++ 
++@@ -590,6 +676,7 @@ static struct kunit_case gs101_pcie_cases[] = {
++ 	KUNIT_CASE(gs101_pcie_test_core_pre),
++ 	KUNIT_CASE(gs101_pcie_test_run),
++ 	KUNIT_CASE(gs101_pcie_test_phy_config_shape),
+++	KUNIT_CASE(gs101_pcie_test_phy_config_2l),
++ 	KUNIT_CASE(gs101_pcie_test_phy_config_poison),
++ 	KUNIT_CASE(gs101_pcie_test_pwrdn_pair),
++ 	KUNIT_CASE(gs101_pcie_test_next_step),
++@@ -604,6 +691,7 @@ static struct kunit_case gs101_pcie_cases[] = {
++ 	KUNIT_CASE(gs101_pcie_test_l1ss_step),
++ 	KUNIT_CASE(gs101_pcie_test_l1ss_ein),
++ 	KUNIT_CASE(gs101_pcie_test_l1ss_aus),
+++	KUNIT_CASE(gs101_pcie_test_l1ss_modem),
++ 	KUNIT_CASE(gs101_pcie_test_cfg_run),
++ 	KUNIT_CASE(gs101_pcie_test_l1ss_offsets),
++ 	KUNIT_CASE(gs101_pcie_test_pm_state),
++diff --git a/drivers/pci/controller/dwc/pcie-gs101-seq.c b/drivers/pci/controller/dwc/pcie-gs101-seq.c
++index 0d72d8073..c5051ad21 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101-seq.c
+++++ b/drivers/pci/controller/dwc/pcie-gs101-seq.c
++@@ -1,6 +1,6 @@
++ // SPDX-License-Identifier: GPL-2.0-only
++ /*
++- * gs101-PCIe, Kanal 1 (WLAN): Ausführer für die Registerabläufe aus
+++ * gs101-PCIe (Modem und WLAN): Ausführer für die Registerabläufe aus
++  * pcie-gs101-cal.c sowie LTSSM-Namen und Wiederholungsentscheidung. Rein
++  * genug für KUnit (pcie-gs101-seq-test.c), dort mit Speicher statt MMIO.
++  * Phase C.1.
++@@ -92,7 +92,7 @@ enum gs101_pcie_next gs101_pcie_next_step(u32 ltssm, u32 speed, u32 max_speed,
++ 
++ int gs101_pcie_compat_ch(int ch)
++ {
++-	return ch == GS101_PCIE_WLAN_CH ? 0 : -ENODEV;
+++	return ch >= 0 && ch < GS101_PCIE_KANAELE ? 0 : -ENODEV;
++ }
++ 
++ unsigned int gs101_pcie_resume_action(bool an, bool ep_da)
++@@ -227,11 +227,52 @@ const struct gs101_pcie_cfg_seq gs101_pcie_l1ss_aus = {
++ 	gs101_pcie_l1ss_aus_ops, ARRAY_SIZE(gs101_pcie_l1ss_aus_ops)
++ };
++ 
+++/*
+++ * Modem (EP_SAMSUNG_MODEM), Android exynos_pcie_rc_set_l1ss: andere
+++ * Reihenfolge und Werte als beim WLAN. DEVCTL2 und das Port-Logic-Register
+++ * 0x70C des Endgeräts spricht auch Android an festen Adressen an.
+++ */
+++#define TPOWERON_200US		0xa1		/* PORT_LINK_TPOWERON_200US */
+++#define EP_ACK_F_ASPM		0x70c		/* PCIE_ACK_F_ASPM_CONTROL */
+++#define L1_EINTRITT_64US	(0x7 << 27)	/* PCIE_L1_ENTERANCE_LATENCY(_64us) */
+++#define CLKREQ_EN		0x100		/* PCI_EXP_LNKCTL_CLKREQ_EN */
+++
+++#define CFG_EXP(o, c, s)	{ .ep = 1, .basis = GS101_PCIE_CFG_EP_EXP, .off = (o), .clr = (c), .set = (s) }
+++#define CFG_L1SS(o, c, s)	{ .ep = 1, .basis = GS101_PCIE_CFG_EP_L1SS, .off = (o), .clr = (c), .set = (s) }
+++
+++static const struct gs101_pcie_cfg_op gs101_pcie_l1ss_modem_ein_ops[] = {
+++	CFG_RMW(0, RC_L1SS_CTL1, 0, RC_TCOMMON | L1SS_ALLE),
+++	CFG_W(0, RC_L1SS_CTL2, TPOWERON_200US),
+++	CFG_W(0, RC_DEVCTL2, LTR_EN),
+++	CFG_RMW(1, RC_DEVCTL2, 0, LTR_EN),
+++	{ .ep = 1, .voll = 1, .basis = GS101_PCIE_CFG_EP_L1SS, .off = 0xc, .clr = ~0U,
+++	  .set = TPOWERON_200US },		/* PCI_L1SS_CTL2 */
+++	CFG_RMW(1, EP_ACK_F_ASPM, L1_EINTRITT_64US, L1_EINTRITT_64US),
+++	CFG_L1SS(0x8, 0, L1SS_ALLE),		/* PCI_L1SS_CTL1 */
+++	CFG_RMW(0, RC_LNKCTL, ASPMC, CCC | ASPM_L1),
+++	CFG_EXP(0x10, 0, CCC | CLKREQ_EN | ASPM_L1),	/* PCI_EXP_LNKCTL */
+++};
+++
+++const struct gs101_pcie_cfg_seq gs101_pcie_l1ss_modem_ein = {
+++	gs101_pcie_l1ss_modem_ein_ops, ARRAY_SIZE(gs101_pcie_l1ss_modem_ein_ops)
+++};
+++
+++static const struct gs101_pcie_cfg_op gs101_pcie_l1ss_modem_aus_ops[] = {
+++	CFG_EXP(0x10, ASPMC, 0),
+++	CFG_RMW(0, RC_LNKCTL, ASPMC, 0),
+++	CFG_L1SS(0x8, L1SS_ALLE, 0),
+++	CFG_RMW(0, RC_L1SS_CTL1, L1SS_ALLE, 0),
+++};
+++
+++const struct gs101_pcie_cfg_seq gs101_pcie_l1ss_modem_aus = {
+++	gs101_pcie_l1ss_modem_aus_ops, ARRAY_SIZE(gs101_pcie_l1ss_modem_aus_ops)
+++};
+++
++ int gs101_pcie_cfg_run(const struct gs101_pcie_cfg_seq *seq, const struct gs101_pcie_cfg_io *io,
++-		       void *ctx, bool mit_ep)
+++		       void *ctx, bool mit_ep, const u32 *basen)
++ {
++ 	unsigned int i;
++-	u32 val;
+++	u32 val, off;
++ 	int ret;
++ 
++ 	for (i = 0; i < seq->n; i++) {
++@@ -239,13 +280,19 @@ int gs101_pcie_cfg_run(const struct gs101_pcie_cfg_seq *seq, const struct gs101_
++ 
++ 		if (op->ep && !mit_ep)
++ 			continue;
+++		off = op->off;
+++		if (op->basis != GS101_PCIE_CFG_FEST) {
+++			if (!basen || op->basis >= GS101_PCIE_CFG_BASEN || !basen[op->basis])
+++				return -ENXIO;
+++			off += basen[op->basis];
+++		}
++ 		val = 0;
++ 		if (!op->voll) {
++-			ret = io->rd(ctx, op->ep, op->off, &val);
+++			ret = io->rd(ctx, op->ep, off, &val);
++ 			if (ret)
++ 				return ret;
++ 		}
++-		ret = io->wr(ctx, op->ep, op->off, (val & ~op->clr) | op->set);
+++		ret = io->wr(ctx, op->ep, off, (val & ~op->clr) | op->set);
++ 		if (ret)
++ 			return ret;
++ 	}
++diff --git a/drivers/pci/controller/dwc/pcie-gs101-seq.h b/drivers/pci/controller/dwc/pcie-gs101-seq.h
++index f7281d0df..66dfc18ce 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101-seq.h
+++++ b/drivers/pci/controller/dwc/pcie-gs101-seq.h
++@@ -1,10 +1,10 @@
++ /* SPDX-License-Identifier: GPL-2.0-only */
++ /*
++- * gs101-PCIe, Kanal 1 (WLAN): Registerabläufe als Daten und ihr Ausführer,
+++ * gs101-PCIe (Kanal 0 Modem, Kanal 1 WLAN): Registerabläufe als Daten und ihr Ausführer,
++  * dazu die reinen Helfer für LTSSM-Namen und die Wiederholungsentscheidung.
++  * Die PHY-Abläufe in pcie-gs101-cal.c erzeugt scripts/gen-pcie-gs101-cal.py
++- * aus Googles pcie-exynos-gs101-rc-cal.c (num_lanes = 1). KUnit:
++- * pcie-gs101-seq-test.c. Phase C.1.
+++ * aus Googles pcie-exynos-gs101-rc-cal.c (Kanal 1: num_lanes = 1, Kanal 0: 2).
+++ * KUnit: pcie-gs101-seq-test.c. Phase C.1, Kanal 0 ab Telefonie M.1.
++  *
++  * Lokal für das Pixel 6, nicht für upstream.
++  */
++@@ -14,10 +14,10 @@
++ #include <linux/types.h>
++ 
++ enum gs101_pcie_rg {
++-	GS101_PCIE_RG_ELBI,	/* „elbi“ 0x14520000 */
++-	GS101_PCIE_RG_PHY,	/* „phy“  0x14550000 */
++-	GS101_PCIE_RG_PCS,	/* „pcs“  0x14540000 */
++-	GS101_PCIE_RG_IA,	/* „ia“   0x14500000, nur mit L1ss (I/A-Sequenzer) */
+++	GS101_PCIE_RG_ELBI,	/* „elbi“ 0x14520000 (Kanal 0: 0x11920000) */
+++	GS101_PCIE_RG_PHY,	/* „phy“  0x14550000 (0x11950000) */
+++	GS101_PCIE_RG_PCS,	/* „pcs“  0x14540000 (0x11940000) */
+++	GS101_PCIE_RG_IA,	/* „ia“   0x14500000 (0x11900000), nur mit L1ss (I/A-Sequenzer) */
++ 	GS101_PCIE_RG_COUNT,
++ };
++ 
++@@ -30,6 +30,10 @@ enum gs101_pcie_rg {
++ #define GS101_PCIE_ELBI_PHYS	0x14520000
++ #define GS101_PCIE_PHY_PHYS	0x14550000
++ #define GS101_PCIE_IA_PHYS	0x14500000
+++/* dieselben Basen von Kanal 0 (Modem) */
+++#define GS101_PCIE0_ELBI_PHYS	0x11920000
+++#define GS101_PCIE0_PHY_PHYS	0x11950000
+++#define GS101_PCIE0_IA_PHYS	0x11900000
++ 
++ enum gs101_pcie_kind {
++ 	GS101_PCIE_OP_WRITE,	/* reg = val */
++@@ -61,7 +65,9 @@ struct gs101_pcie_seq {
++ extern const struct gs101_pcie_seq gs101_pcie_phy_config;	/* CAL pcie_phy_config */
++ extern const struct gs101_pcie_seq gs101_pcie_phy_pwrdn;	/* CAL phy_all_pwrdn */
++ extern const struct gs101_pcie_seq gs101_pcie_phy_pwrdn_clear;	/* CAL phy_all_pwrdn_clear */
+++extern const struct gs101_pcie_seq gs101_pcie_phy_config_2l;	/* dasselbe, num_lanes = 2 (Kanal 0) */
++ extern const struct gs101_pcie_seq gs101_pcie_ia;		/* exynos_pcie_rc_use_ia */
+++extern const struct gs101_pcie_seq gs101_pcie_ia_ch0;		/* dasselbe mit den Basen von Kanal 0 */
++ 
++ /* Vor dem PHY-Aufbau (Review C.1): LTSSM aus, alle ELBI-IRQ-Freigaben 0 */
++ extern const struct gs101_pcie_seq gs101_pcie_core_pre;
++@@ -115,7 +121,9 @@ enum gs101_pcie_next gs101_pcie_next_step(u32 ltssm, u32 speed, u32 max_speed,
++  * Semantik wie Samsungs exynos_pcie_rc_poweron/poweroff: Aus/An lässt das
++  * PCI-Gerät bestehen; nur ein Endgerät ohne Treiber (nach rmmod) wird entfernt.
++  */
+++#define GS101_PCIE_MODEM_CH		0	/* cpif: DT „pci_ch_num“ */
++ #define GS101_PCIE_WLAN_CH		1	/* bcmdhd: DT „ch-num“ */
+++#define GS101_PCIE_KANAELE		2
++ 
++ #define GS101_PCIE_RES_AN		0x1U	/* Strom an, Link aufbauen */
++ #define GS101_PCIE_RES_SCAN		0x2U	/* Bus 1 neu scannen */
++@@ -155,11 +163,21 @@ enum gs101_pcie_l1ss_tun gs101_pcie_l1ss_step(u32 *maske, bool enable, u32 id, b
++ /*
++  * Konfigurationsregister von Root-Port (RC, über DBI) und Endgerät (EP):
++  * reg = (reg & ~clr) | set; mit @voll ohne vorheriges Lesen reg = set. Alle
++- * Zugriffe 32 Bit breit an Androids festen Offsets.
+++ * Zugriffe 32 Bit breit an Androids festen Offsets. Beim Modem sucht Android
+++ * die Capabilities des Endgeräts (exynos_pcie_rc_set_l1ss): dort zählt @off
+++ * ab der Capability @basis.
++  */
+++enum gs101_pcie_cfg_basis {
+++	GS101_PCIE_CFG_FEST,		/* @off ist die Adresse */
+++	GS101_PCIE_CFG_EP_EXP,		/* ab der PCIe-Capability des EP */
+++	GS101_PCIE_CFG_EP_L1SS,		/* ab der L1SS-Capability des EP */
+++	GS101_PCIE_CFG_BASEN,
+++};
+++
++ struct gs101_pcie_cfg_op {
++ 	u8 ep;			/* 0 = RC, 1 = EP */
++ 	u8 voll;
+++	u8 basis;		/* enum gs101_pcie_cfg_basis */
++ 	u16 off;
++ 	u32 clr;
++ 	u32 set;
++@@ -177,10 +195,16 @@ struct gs101_pcie_cfg_io {
++ 
++ extern const struct gs101_pcie_cfg_seq gs101_pcie_l1ss_ein;	/* set_l1ss, enable */
++ extern const struct gs101_pcie_cfg_seq gs101_pcie_l1ss_aus;	/* set_l1ss, disable */
+++extern const struct gs101_pcie_cfg_seq gs101_pcie_l1ss_modem_ein;	/* EP_SAMSUNG_MODEM */
+++extern const struct gs101_pcie_cfg_seq gs101_pcie_l1ss_modem_aus;
++ 
++-/* Ohne @mit_ep (Endgerät fehlt) werden die EP-Schritte übersprungen; erster Fehler bricht ab */
+++/*
+++ * Ohne @mit_ep (Endgerät fehlt) werden die EP-Schritte übersprungen; erster
+++ * Fehler bricht ab. @basen: Lage der Capabilities je enum gs101_pcie_cfg_basis
+++ * (NULL, wenn die Folge nur feste Adressen hat; 0 = fehlt → -ENXIO).
+++ */
++ int gs101_pcie_cfg_run(const struct gs101_pcie_cfg_seq *seq, const struct gs101_pcie_cfg_io *io,
++-		       void *ctx, bool mit_ep);
+++		       void *ctx, bool mit_ep, const u32 *basen);
++ 
++ /* Androids feste Lage der Capabilities (pcie-exynos-rc.h), vor dem Schreiben geprüft */
++ #define GS101_PCIE_RC_EXP_CAP		0x70	/* PCIE_CAP_OFFSET */
++diff --git a/drivers/pci/controller/dwc/pcie-gs101.h b/drivers/pci/controller/dwc/pcie-gs101.h
++index 7116d5706..049f87892 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101.h
+++++ b/drivers/pci/controller/dwc/pcie-gs101.h
++@@ -1,7 +1,8 @@
++ /* SPDX-License-Identifier: GPL-2.0-only */
++ /*
++- * gs101-PCIe, Kanal 1 (WLAN): gemeinsame Struktur von pcie-gs101-drv.c und
++- * der bcmdhd-Kompatibilitätsschicht pcie-gs101-exynos.c (Phase C.2).
+++ * gs101-PCIe, Kanal 0 (Modem) und 1 (WLAN): gemeinsame Struktur von
+++ * pcie-gs101-drv.c und der Kompatibilitätsschicht pcie-gs101-exynos.c für
+++ * Googles bcmdhd (Phase C.2) und cpif (Telefonie M.1).
++  *
++  * Lokal für das Pixel 6, nicht für upstream.
++  */
++@@ -30,20 +31,44 @@ enum gs101_pcie_state {
++ 	GS101_PCIE_AN,
++ };
++ 
+++/*
+++ * Unterschiede der beiden Kanäle, wie Android sie in der Gerätebeschreibung
+++ * (Board-DT) und über ep_device_type/ch_num im Treiber führt.
+++ */
+++struct gs101_pcie_kanal {
+++	int ch;
+++	const char *debugfs;
+++	resource_size_t phys[GS101_PCIE_RG_COUNT];	/* Basen im I/A-Ablauf */
+++	const struct gs101_pcie_seq *phy_config;
+++	const struct gs101_pcie_seq *ia;
+++	const struct gs101_pcie_cfg_seq *l1ss_ein;
+++	const struct gs101_pcie_cfg_seq *l1ss_aus;
+++	unsigned int perst_ms;		/* Wartezeit nach PERST# frei */
+++	bool phy_isol;			/* use-phy-isol-en: PHY bei Link aus isolieren */
+++	/*
+++	 * Modem: kein Link beim Probe (das Modem lädt erst seinen Starter über
+++	 * SPI), MSI statt INTx, cache-kohärent, Geschwindigkeit je Aufbau.
+++	 */
+++	bool modem;
+++};
+++
++ struct gs101_pcie {
++ 	struct dw_pcie pci;
+++	const struct gs101_pcie_kanal *k;
++ 	struct device *dev;
++ 	void __iomem *base[GS101_PCIE_RG_COUNT];	/* ELBI, PHY, PCS; I/A nur wenn im DT */
++-	void __iomem *cmu;
+++	void __iomem *cmu;		/* nur WLAN */
++ 	struct regmap *pmu;
++ 	u32 pmu_off;
+++	struct regmap *sysreg;		/* nur Modem: Shareability (IOCC) */
+++	u32 sysreg_off;
++ 	struct clk_bulk_data *clks;
++ 	int num_clks;			/* ohne die I/A-Takte */
++ 	struct clk_bulk_data *ia_clks;	/* DT: am Ende der Liste, Namen „ia…“; nur mit L1ss an */
++ 	int num_ia_clks;
++ 	struct regulator *vdd18;
++ 	struct regulator *vdd085;
++-	struct regulator *vpcie;			/* WL_REG_ON (regulator-fixed) */
+++	struct regulator *vpcie;			/* WL_REG_ON (regulator-fixed), nur WLAN */
++ 	struct gpio_desc *perst;
++ 	int irq;
++ 	bool irq_requested;
++@@ -61,7 +86,7 @@ struct gs101_pcie {
++ 	/*
++ 	 * ASPM L1 / L1-Substates wie Android (Schalter pcie_gs101.l1ss, Plan
++ 	 * docs/wlan/2026-11-24-pcie-l1ss-portierungsplan.md); alles unter
++-	 * gs101_pcie_pm_lock bzw. im Probe.
+++	 * der Kanalsperre (pcie-gs101-exynos.c) bzw. im Probe.
++ 	 */
++ 	bool ia_ok;			/* Bereich „ia“, I/A-Takt und Basen wie erwartet */
++ 	bool l1ss_link;			/* dieser Link wurde für L1ss aufgebaut (I/A, LNKCAP, 0xB44) */
++@@ -81,6 +106,14 @@ struct gs101_pcie {
++ 	u32 last_ltssm;
++ 	u32 last_speed;
++ 	bool pll, cdr, oc;
+++	unsigned int msis;		/* MSI-Interrupts (Modem) */
+++
+++	/*
+++	 * Modem: Störung erkannt (Android sudden_linkdown/cpl_timeout_recovery).
+++	 * Gesetzt vom IRQ oder von cpif, gelöscht beim nächsten Link-Aufbau.
+++	 */
+++	bool linkdown;
+++	bool cto;
++ 
++ 	/* C.2: Kompatibilitätsschicht (pcie-gs101-exynos.c) */
++ 	struct pci_saved_state *rp_state;	/* Root-Port-Konfiguration während „aus“ */
++@@ -102,6 +135,8 @@ struct gs101_pcie {
++ #define ELBI_STATE_HISTORY_CHECK	0xc00
++ 
++ /* pcie-gs101-drv.c */
+++void gs101_pcie_abschuetteln(struct gs101_pcie *p);	/* PERST# an, LTSSM aus (Störung) */
+++void gs101_pcie_melden(struct gs101_pcie *p);		/* Zustand ins Protokoll */
++ int gs101_pcie_bring_up(struct gs101_pcie *p);
++ void gs101_pcie_link_off(struct gs101_pcie *p);		/* Link aus, Chip bleibt versorgt */
++ int gs101_pcie_chip_power(struct gs101_pcie *p, bool on);	/* WL_REG_ON */
++@@ -111,6 +146,7 @@ int gs101_pcie_compat_init(struct gs101_pcie *p);	/* Probe, vor dw_pcie_host_ini
++ void gs101_pcie_compat_attach(struct gs101_pcie *p);	/* Probe, nach dw_pcie_host_init() */
++ void gs101_pcie_compat_detach(struct gs101_pcie *p);	/* Remove, vor dw_pcie_host_deinit() */
++ void gs101_pcie_compat_release(struct gs101_pcie *p);	/* Remove, nach dw_pcie_host_deinit() */
+++void gs101_pcie_rp_sichern(struct gs101_pcie *p);	/* Root-Port-Konfiguration vor „aus“ */
++ void gs101_pcie_event_raise(struct gs101_pcie *p, u32 event);	/* aus dem IRQ */
++ bool gs101_pcie_l1ss_schalter(void);			/* Modulparameter l1ss */
++ 
++diff --git a/include/linux/exynos-pci-ctrl.h b/include/linux/exynos-pci-ctrl.h
++index 5103c5584..52ee3fd35 100644
++--- a/include/linux/exynos-pci-ctrl.h
+++++ b/include/linux/exynos-pci-ctrl.h
++@@ -34,6 +34,19 @@ extern int exynos_pcie_deregister_event(struct exynos_pcie_register_event *reg);
++ /* Pixel 6 (C.2): WL_REG_ON für bcmdhds dhd_wlan_power (gehört pcie-gs101) */
++ extern int gs101_pcie_wlan_power(int ch_num, int on);
++ extern int gs101_pcie_link_an(int ch_num);
+++/* Pixel 6 (Telefonie M.1): für Googles Modemtreiber cpif, nur Kanal 0 */
+++extern int exynos_pcie_poweron(int ch_num, int spd);
+++extern void exynos_pcie_poweroff(int ch_num);
+++extern int exynos_pcie_rc_chk_link_status(int ch_num);
+++extern bool exynos_pcie_rc_get_sudden_linkdown_state(int ch_num);
+++extern void exynos_pcie_rc_set_sudden_linkdown_state(int ch_num, bool recovery);
+++extern bool exynos_pcie_rc_get_cpl_timeout_state(int ch_num);
+++extern void exynos_pcie_rc_set_cpl_timeout_state(int ch_num, bool recovery);
+++extern void exynos_pcie_rc_force_linkdown_work(int ch_num);
+++extern void exynos_pcie_set_perst_gpio(int ch_num, bool on);
+++extern void exynos_pcie_set_ready_cto_recovery(int ch_num);
+++extern int exynos_pcie_set_msi_ctrl_addr(int ch_num, u64 msi_ctrl_addr);
+++extern void exynos_pcie_rc_register_dump(int ch_num);
++ #endif
++ 
++ #endif
+diff --git a/device/testing/linux-postmarketos-gs101/0196-dts-oriole-modem.patch b/device/testing/linux-postmarketos-gs101/0196-dts-oriole-modem.patch
+new file mode 100644
+index 0000000000..ef0f7e8842
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0196-dts-oriole-modem.patch
+@@ -0,0 +1,793 @@
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-modem.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-modem.dtsi
++new file mode 100644
++index 000000000..794f8c03a
++--- /dev/null
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-modem.dtsi
++@@ -0,0 +1,635 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * Pixel 6 (oriole): Modem Exynos 5123 an PCIe-Kanal 0 (Telefonie M.1).
+++ *
+++ * Die Knoten „cpif“ und „cp_shmem“ sind wörtlich Androids Board-DT (Stock-
+++ * dtbo, Fragment „modemif“) für Googles Modemtreiber cpif: Lage der Ringpuffer
+++ * im gemeinsamen Speicher, Bits der Statuswörter und die Kanäle. Ohne „s2mpu“
+++ * (Stufe-2-Schutz, bei uns ohne Treiber). Ohne geladenen cpif rührt sie
+++ * niemand an, das Modem bleibt aus.
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++
+++/ {
+++	reserved-memory {
+++		/* Adressen wie Android: das Modem bekommt sie als feste Fenster */
+++		cp_rmem_1: cp-rmem-1@e8000000 {
+++			reg = <0x0 0xe8000000 0x1c00000>;	/* Empfang (PKTPROC) */
+++			rmem_index = <2>;
+++		};
+++
+++		cp_rmem_2: cp-rmem-2@ee000000 {
+++			reg = <0x0 0xee000000 0x400000>;	/* Senden (PKTPROC_UL) */
+++			rmem_index = <3>;
+++		};
+++
+++		cp_rmem: cp-rmem@f0000000 {
+++			reg = <0x0 0xf0000000 0x800000>;	/* IPC */
+++			rmem_index = <0>;
+++		};
+++
+++		cp_msi_rmem: cp-msi-rmem@f6200000 {
+++			reg = <0x0 0xf6200000 0x1000>;		/* Zieladresse der MSI */
+++			rmem_index = <1>;
+++		};
+++	};
+++
+++	cpif {
+++		compatible = "samsung,exynos-cp";
+++		status = "okay";
+++		pci_ch_num = <0x00>;
+++		pci_db_addr = <0x40060000>;
+++		cpboot_spi_bus_num = <0x09>;
+++		mif,name = "s5123";
+++		mif,cp_num = <0x00>;
+++		mif,modem_type = <0x01>;
+++		mif,protocol = <0x01>;
+++		mif,ipc_version = <0x32>;
+++		mif,link_type = <0x01>;
+++		mif,link_name = "PCIE";
+++		mif,link_attrs = <0xfc8>;
+++		mif,interrupt_types = <0x01>;
+++		mif,capability_check = <0x01>;
+++		mif,int_ap2cp_msg = <0x00>;
+++		mif,int_ap2cp_wakeup = <0x01>;
+++		mif,int_ap2cp_status = <0x02>;
+++		mif,int_ap2cp_active = <0x03>;
+++		mif,int_ap2cp_lcd_status = <0x04>;
+++		mif,int_ap2cp_pcie_link_ack = <0x0e>;
+++		mif,int_ap2cp_uart_noti = <0x0f>;
+++		mif,irq_cp2ap_msg = <0x00>;
+++		mif,irq_cp2ap_status = <0x02>;
+++		mif,irq_cp2ap_active = <0x03>;
+++		mif,irq_cp2ap_wakelock = <0x08>;
+++		mif,irq_cp2ap_ratmode = <0x09>;
+++		legacy_fmt_head_tail_offset = <0x08>;
+++		legacy_fmt_buffer_offset = <0x1000>;
+++		legacy_fmt_txq_size = <0x1000>;
+++		legacy_fmt_rxq_size = <0x1000>;
+++		legacy_raw_head_tail_offset = <0x18>;
+++		legacy_raw_buffer_offset = <0x3000>;
+++		legacy_raw_txq_size = <0x1fd000>;
+++		legacy_raw_rxq_size = <0x200000>;
+++		legacy_raw_rx_buffer_cached = <0x00>;
+++		offset_srinfo_offset = <0x64>;
+++		offset_capability_offset = <0x70>;
+++		offset_boot_indicator = <0x90>;
+++		srinfo_offset = <0x300>;
+++		srinfo_size = <0x400>;
+++		capability_offset = <0xa0>;
+++		ap_capability_0 = <0x00>;
+++		ap_capability_1 = <0x00>;
+++		ap2cp_msg = <0x02 0x800>;
+++		cp2ap_msg = <0x02 0x804>;
+++		ap2cp_united_status = <0x02 0x808>;
+++		cp2ap_united_status = <0x02 0x80c>;
+++		ap2cp_kerneltime = <0x02 0x824>;
+++		ap2cp_handover_block_info = <0x02 0x82c>;
+++		sbi_lcd_status_mask = <0x01>;
+++		sbi_lcd_status_pos = <0x1b>;
+++		sbi_crash_type_mask = <0x0f>;
+++		sbi_crash_type_pos = <0x17>;
+++		sbi_uart_noti_mask = <0x01>;
+++		sbi_uart_noti_pos = <0x10>;
+++		sbi_ds_det_mask = <0x03>;
+++		sbi_ds_det_pos = <0x0e>;
+++		sbi_pda_active_mask = <0x01>;
+++		sbi_pda_active_pos = <0x05>;
+++		sbi_ap_status_mask = <0x0f>;
+++		sbi_ap_status_pos = <0x01>;
+++		sbi_cp_rat_mode_mask = <0x3f>;
+++		sbi_cp_rat_mode_pos = <0x1a>;
+++		sbi_cp2ap_wakelock_mask = <0x01>;
+++		sbi_cp2ap_wakelock_pos = <0x06>;
+++		sbi_lte_active_mask = <0x01>;
+++		sbi_lte_active_pos = <0x05>;
+++		sbi_cp_status_mask = <0x0f>;
+++		sbi_cp_status_pos = <0x01>;
+++		sbi_ap2cp_kerneltime_sec_mask = <0xfff>;
+++		sbi_ap2cp_kerneltime_sec_pos = <0x14>;
+++		sbi_ap2cp_kerneltime_usec_mask = <0xfffff>;
+++		sbi_ap2cp_kerneltime_usec_pos = <0x00>;
+++		pktproc_use_36bit_addr = <0x00>;
+++		pktproc_cp_base = <0x00 0x20000000>;
+++		pktproc_dl_support = <0x01>;
+++		pktproc_dl_version = <0x02>;
+++		pktproc_dl_info_rgn_offset = <0x00>;
+++		pktproc_dl_info_rgn_size = <0x1000>;
+++		pktproc_dl_desc_rgn_offset = <0x1000>;
+++		pktproc_dl_desc_rgn_size = <0xff000>;
+++		pktproc_dl_buff_rgn_offset = <0x100000>;
+++		pktproc_dl_buff_rgn_size = <0x1b00000>;
+++		pktproc_dl_info_rgn_cached = <0x01>;
+++		pktproc_dl_desc_rgn_cached = <0x01>;
+++		pktproc_dl_buff_rgn_cached = <0x01>;
+++		pktproc_dl_desc_mode = <0x01>;
+++		pktproc_dl_num_queue = <0x01>;
+++		pktproc_dl_use_exclusive_irq = <0x00>;
+++		pktproc_dl_use_hw_iocc = <0x01>;
+++		pktproc_dl_max_packet_size = <0x800>;
+++		pktproc_dl_use_dedicated_baaw = <0x00>;
+++		pktproc_ul_support = <0x01>;
+++		pktproc_ul_info_rgn_offset = <0x6000000>;
+++		pktproc_ul_info_rgn_size = <0x1000>;
+++		pktproc_ul_desc_rgn_offset = <0x6001000>;
+++		pktproc_ul_desc_rgn_size = <0x20000>;
+++		pktproc_ul_buff_rgn_offset = <0x6021000>;
+++		pktproc_ul_buff_rgn_size = <0x3df000>;
+++		pktproc_ul_padding_required = <0x01>;
+++		pktproc_ul_num_queue = <0x02>;
+++		pktproc_ul_max_packet_size = <0x800>;
+++		pktproc_ul_info_rgn_cached = <0x01>;
+++		pktproc_ul_desc_rgn_cached = <0x01>;
+++		pktproc_ul_buff_rgn_cached = <0x01>;
+++		pktproc_ul_use_hw_iocc = <0x01>;
+++		pinctrl-names = "default";
+++		pinctrl-0 = <&s5100_ap2cp_cp_pwr_on &s5100_ap2cp_cp_nreset_n
+++			     &s5100_cp2ap_cp_ps_hold &s5100_ap2cp_wakeup
+++			     &s5100_cp2ap_wakeup &s5100_ap2cp_dump_noti
+++			     &s5100_ap2cp_pda_active &s5100_cp2ap_phone_active>;
+++		gpio_ap2cp_wake_up = <&gph0 2 GPIO_ACTIVE_HIGH>;
+++		gpio_ap2cp_dump_noti = <&gph0 3 GPIO_ACTIVE_HIGH>;
+++		gpio_ap2cp_cp_pwr_on = <&gph1 0 GPIO_ACTIVE_HIGH>;
+++		gpio_ap2cp_pda_active = <&gph1 1 GPIO_ACTIVE_HIGH>;
+++		gpio_ap2cp_nreset_n = <&gph1 3 GPIO_ACTIVE_HIGH>;
+++		gpio_cp2ap_wake_up = <&gpa8 4 GPIO_ACTIVE_HIGH>;
+++		gpio_cp2ap_cp_ps_hold = <&gpa9 5 GPIO_ACTIVE_HIGH>;
+++		gpio_cp2ap_phone_active = <&gpa8 5 GPIO_ACTIVE_HIGH>;
+++
+++		cpif_tpmon {
+++			trigger_msec_min = <0x1f4>;
+++			trigger_msec_max = <0x5dc>;
+++			monitor_interval_msec = <0x3e8>;
+++			monitor_hold_msec = <0xbb8>;
+++			monitor_stop_mbps = <0x0f>;
+++			boost_hold_msec = <0x1770>;
+++
+++			tpmon_rps {
+++				boost_name = "RPS";
+++				target = <0x00>;
+++				extra_idx = <0x00>;
+++				level = <0x03 0x30 0xc0>;
+++
+++				boost0 {
+++					enable = <0x01>;
+++					measure = <0x00>;
+++					proto = <0x00>;
+++					boost_threshold = <0xfa 0x640>;
+++					unboost_threshold_mbps = <0x64 0x258>;
+++				};
+++			};
+++
+++			tpmon_gro_flush_time {
+++				boost_name = "GRO";
+++				target = <0x01>;
+++				extra_idx = <0x00>;
+++				level = <0x3d090 0x1e8480>;
+++
+++				boost0 {
+++					enable = <0x01>;
+++					measure = <0x00>;
+++					proto = <0x00>;
+++					boost_threshold = <0x64>;
+++					unboost_threshold_mbps = <0x32>;
+++				};
+++			};
+++
+++			tpmon_mif {
+++				boost_name = "MIF";
+++				target = <0x02>;
+++				extra_idx = <0x00>;
+++				level = <0x00 0xf78f0>;
+++
+++				boost0 {
+++					enable = <0x01>;
+++					measure = <0x00>;
+++					proto = <0x01>;
+++					boost_threshold = <0x44c>;
+++					unboost_threshold_mbps = <0x190>;
+++				};
+++			};
+++
+++			tpmon_cpu_cl0 {
+++				boost_name = "CL0";
+++				target = <0x09>;
+++				extra_idx = <0x00>;
+++				level = <0x00 0x104410 0x137090>;
+++
+++				boost0 {
+++					enable = <0x00>;
+++					measure = <0x00>;
+++					proto = <0x01>;
+++					boost_threshold = <0x64 0x12c>;
+++					unboost_threshold_mbps = <0x28 0x78>;
+++				};
+++			};
+++
+++			tpmon_cpu_cl1 {
+++				boost_name = "CL1";
+++				target = <0x0a>;
+++				extra_idx = <0x04>;
+++				level = <0x00 0x196018>;
+++
+++				boost0 {
+++					enable = <0x01>;
+++					measure = <0x00>;
+++					proto = <0x00>;
+++					boost_threshold = <0x7d0>;
+++					unboost_threshold_mbps = <0x320>;
+++				};
+++			};
+++
+++			tpmon_pcie_low_power {
+++				boost_name = "PCIE_LP";
+++				target = <0x03>;
+++				extra_idx = <0x00>;
+++				level = <0x01 0x00>;
+++
+++				boost0 {
+++					enable = <0x01>;
+++					measure = <0x00>;
+++					proto = <0x00>;
+++					boost_threshold = <0xbb8>;
+++					unboost_threshold_mbps = <0x4b0>;
+++				};
+++			};
+++
+++			tpmon_irq_affinity_0 {
+++				boost_name = "IRQ_0";
+++				target = <0x05>;
+++				extra_idx = <0x03>;
+++				level = <0x04 0x20>;
+++
+++				boost0 {
+++					enable = <0x00>;
+++					measure = <0x00>;
+++					proto = <0x00>;
+++					boost_threshold = <0x1f4>;
+++					unboost_threshold_mbps = <0xc8>;
+++				};
+++			};
+++
+++			tpmon_irq_dit {
+++				boost_name = "IRQ_DIT";
+++				target = <0x06>;
+++				extra_idx = <0x00>;
+++				level = <0x04 0x20>;
+++
+++				boost0 {
+++					enable = <0x01>;
+++					measure = <0x00>;
+++					proto = <0x00>;
+++					boost_threshold = <0xfa>;
+++					unboost_threshold_mbps = <0x64>;
+++				};
+++
+++				boost1 {
+++					enable = <0x01>;
+++					measure = <0x02>;
+++					proto = <0x00>;
+++					boost_threshold = <0x1770>;
+++					unboost_threshold_mbps = <0x7d0>;
+++				};
+++
+++				boost2 {
+++					enable = <0x01>;
+++					measure = <0x03>;
+++					proto = <0x00>;
+++					boost_threshold = <0x1b58>;
+++					unboost_threshold_mbps = <0x7d0>;
+++				};
+++			};
+++		};
+++
+++		iodevs {
+++
+++			io_device_0 {
+++				iod,name = "umts_ipc";
+++				iod,ch = <0xf5>;
+++				iod,format = <0x00>;
+++				iod,io_type = <0x01>;
+++				iod,link_type = <0x01>;
+++				iod,attrs = <0x2000>;
+++				iod,ch_count = <0x02>;
+++			};
+++
+++			io_device_1 {
+++				iod,name = "umts_rfs0";
+++				iod,ch = <0x29>;
+++				iod,format = <0x01>;
+++				iod,io_type = <0x01>;
+++				iod,link_type = <0x01>;
+++				iod,attrs = <0x00>;
+++			};
+++
+++			io_device_2 {
+++				iod,name = "umts_router";
+++				iod,ch = <0x15>;
+++				iod,format = <0x01>;
+++				iod,io_type = <0x01>;
+++				iod,link_type = <0x01>;
+++				iod,attrs = <0x00>;
+++			};
+++
+++			io_device_3 {
+++				iod,name = "umts_dm0";
+++				iod,ch = <0x51>;
+++				iod,format = <0x01>;
+++				iod,io_type = <0x01>;
+++				iod,link_type = <0x01>;
+++				iod,attrs = <0x4000>;
+++			};
+++
+++			io_device_4 {
+++				iod,name = "umts_loopback";
+++				iod,ch = <0x52>;
+++				iod,format = <0x01>;
+++				iod,io_type = <0x01>;
+++				iod,link_type = <0x01>;
+++				iod,attrs = <0x00>;
+++			};
+++
+++			io_device_5 {
+++				iod,name = "rmnet";
+++				iod,ch = <0xb5>;
+++				iod,format = <0x01>;
+++				iod,io_type = <0x02>;
+++				iod,link_type = <0x01>;
+++				iod,attrs = <0x2000>;
+++				iod,ch_count = <0x1e>;
+++			};
+++
+++			io_device_6 {
+++				iod,name = "dummy";
+++				iod,ch = <0xd3>;
+++				iod,format = <0x01>;
+++				iod,io_type = <0x02>;
+++				iod,link_type = <0x01>;
+++				iod,attrs = <0x00>;
+++			};
+++
+++			io_device_7 {
+++				iod,name = "multipdp";
+++				iod,ch = <0x00>;
+++				iod,format = <0x03>;
+++				iod,io_type = <0x03>;
+++				iod,link_type = <0x01>;
+++				iod,attrs = <0x00>;
+++			};
+++
+++			io_device_8 {
+++				iod,name = "umts_boot0";
+++				iod,ch = <0xf1>;
+++				iod,format = <0x04>;
+++				iod,io_type = <0x00>;
+++				iod,link_type = <0x01>;
+++				iod,attrs = <0x200>;
+++			};
+++
+++			io_device_9 {
+++				iod,name = "umts_rcs0";
+++				iod,ch = <0x5b>;
+++				iod,format = <0x00>;
+++				iod,io_type = <0x01>;
+++				iod,link_type = <0x01>;
+++				iod,attrs = <0x00>;
+++			};
+++
+++			io_device_10 {
+++				iod,name = "umts_rcs1";
+++				iod,ch = <0x5c>;
+++				iod,format = <0x01>;
+++				iod,io_type = <0x01>;
+++				iod,link_type = <0x01>;
+++				iod,attrs = <0x00>;
+++			};
+++
+++			io_device_11 {
+++				iod,name = "umts_wfc0";
+++				iod,ch = <0x5d>;
+++				iod,format = <0x00>;
+++				iod,io_type = <0x01>;
+++				iod,link_type = <0x01>;
+++				iod,attrs = <0x00>;
+++			};
+++
+++			io_device_12 {
+++				iod,name = "umts_wfc1";
+++				iod,ch = <0x5e>;
+++				iod,format = <0x01>;
+++				iod,io_type = <0x01>;
+++				iod,link_type = <0x01>;
+++				iod,attrs = <0x00>;
+++			};
+++
+++			io_device_13 {
+++				iod,name = "oem_ipc0";
+++				iod,ch = <0x81>;
+++				iod,format = <0x00>;
+++				iod,io_type = <0x01>;
+++				iod,link_type = <0x01>;
+++				iod,attrs = <0x00>;
+++			};
+++
+++			io_device_14 {
+++				iod,name = "oem_ipc1";
+++				iod,ch = <0x82>;
+++				iod,format = <0x00>;
+++				iod,io_type = <0x01>;
+++				iod,link_type = <0x01>;
+++				iod,attrs = <0x00>;
+++			};
+++
+++			io_device_15 {
+++				iod,name = "oem_ipc2";
+++				iod,ch = <0x83>;
+++				iod,format = <0x00>;
+++				iod,io_type = <0x01>;
+++				iod,link_type = <0x01>;
+++				iod,attrs = <0x00>;
+++			};
+++
+++			io_device_16 {
+++				iod,name = "oem_ipc3";
+++				iod,ch = <0x84>;
+++				iod,format = <0x00>;
+++				iod,io_type = <0x01>;
+++				iod,link_type = <0x01>;
+++				iod,attrs = <0x00>;
+++			};
+++
+++			io_device_17 {
+++				iod,name = "oem_ipc4";
+++				iod,ch = <0x85>;
+++				iod,format = <0x00>;
+++				iod,io_type = <0x01>;
+++				iod,link_type = <0x01>;
+++				iod,attrs = <0x00>;
+++			};
+++
+++			io_device_18 {
+++				iod,name = "oem_ipc5";
+++				iod,ch = <0x86>;
+++				iod,format = <0x00>;
+++				iod,io_type = <0x01>;
+++				iod,link_type = <0x01>;
+++				iod,attrs = <0x00>;
+++			};
+++
+++			io_device_19 {
+++				iod,name = "oem_ipc6";
+++				iod,ch = <0x87>;
+++				iod,format = <0x00>;
+++				iod,io_type = <0x01>;
+++				iod,link_type = <0x01>;
+++				iod,attrs = <0x00>;
+++			};
+++
+++			io_device_20 {
+++				iod,name = "oem_ipc7";
+++				iod,ch = <0x88>;
+++				iod,format = <0x00>;
+++				iod,io_type = <0x01>;
+++				iod,link_type = <0x01>;
+++				iod,attrs = <0x00>;
+++			};
+++		};
+++	};
+++
+++	cp_shmem {
+++		compatible = "samsung,exynos-cp-shmem";
+++		memory-region = <&cp_rmem>, <&cp_msi_rmem>,
+++				<&cp_rmem_1>, <&cp_rmem_2>;
+++		cp_num = <0x00>;
+++		use_mem_map_on_cp = <0x00>;
+++
+++		regions {
+++
+++			ipc {
+++				region,name = "IPC";
+++				region,index = <0x03>;
+++				region,rmem = <0x00>;
+++				region,offset = <0x00>;
+++				region,size = <0x400000>;
+++				region,cached = <0x01>;
+++			};
+++
+++			msi {
+++				region,name = "MSI";
+++				region,index = <0x0b>;
+++				region,rmem = <0x01>;
+++				region,offset = <0x00>;
+++				region,size = <0x1000>;
+++				region,cached = <0x00>;
+++			};
+++
+++			pktproc {
+++				region,name = "PKTPROC";
+++				region,index = <0x07>;
+++				region,rmem = <0x02>;
+++				region,offset = <0x00>;
+++				region,size = <0x1c00000>;
+++			};
+++
+++			pktproc_ul {
+++				region,name = "PKTPROC_UL";
+++				region,index = <0x08>;
+++				region,rmem = <0x03>;
+++				region,offset = <0x00>;
+++				region,size = <0x400000>;
+++			};
+++		};
+++	};
+++};
+++
+++&pcie_0 {
+++	vdd085-supply = <&vdd085_pcie0>;
+++	vdd18-supply = <&vdd18_pcie0>;
+++	status = "okay";
+++};
+++
+++/* Über SPI lädt der AP dem Modem den ersten Starter, alles Weitere geht über PCIe */
+++&usi9 {
+++	samsung,mode = <USI_MODE_SPI>;
+++	status = "okay";
+++};
+++
+++&spi_9 {
+++	pinctrl-0 = <&spi9_bus &spi9_cs_func>;
+++	status = "okay";
+++
+++	cpboot_spi@0 {
+++		compatible = "samsung,exynos-cp-spi";
+++		reg = <0>;
+++		spi-max-frequency = <2150000>;
+++
+++		controller-data {
+++			samsung,spi-feedback-delay = <0>;
+++		};
+++	};
+++};
+++
+++&spi9_cs_func {
+++	samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+++	samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
+++};
+++
+++&pinctrl_gpio_alive {
+++	s5100_cp2ap_cp_ps_hold: s5100-cp2ap-cp-ps-hold-pins {
+++		samsung,pins = "gpa9-5";
+++		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+++		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+++	};
+++};
+++
+++&pinctrl_far_alive {
+++	s5100_cp2ap_wakeup: s5100-cp2ap-wakeup-pins {
+++		samsung,pins = "gpa8-4";
+++		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+++		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+++	};
+++
+++	s5100_cp2ap_phone_active: s5100-cp2ap-phone-active-pins {
+++		samsung,pins = "gpa8-5";
+++		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
+++		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+++	};
+++};
+++
+++&pinctrl_hsi1 {
+++	s5100_ap2cp_cp_nreset_n: s5100-ap2cp-cp-nreset-n-pins {
+++		samsung,pins = "gph1-3";
+++		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+++		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+++		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
+++	};
+++
+++	s5100_ap2cp_cp_pwr_on: s5100-ap2cp-cp-pwr-on-pins {
+++		samsung,pins = "gph1-0";
+++		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+++		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+++		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
+++	};
+++
+++	s5100_ap2cp_pda_active: s5100-ap2cp-pda-active-pins {
+++		samsung,pins = "gph1-1";
+++		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+++		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+++		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
+++	};
+++
+++	s5100_ap2cp_wakeup: s5100-ap2cp-wakeup-pins {
+++		samsung,pins = "gph0-2";
+++		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+++		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+++		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
+++	};
+++
+++	s5100_ap2cp_dump_noti: s5100-ap2cp-dump-noti-pins {
+++		samsung,pins = "gph0-3";
+++		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
+++		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+++		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
+++	};
+++};
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
++index 787d17776..0b3c80e9b 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
++@@ -205,3 +205,4 @@ panel_s6e3fc3: panel@0 {
++ 
++ #include "gs101-oriole-audio.dtsi"
++ #include "gs101-oriole-camera.dtsi"
+++#include "gs101-oriole-modem.dtsi"
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++index 67fa08f8e..31adaddab 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++@@ -383,10 +383,13 @@ ldo15m {
++ 				regulator-always-on;
++ 			};
++ 
++-			ldo16m {
+++			vdd085_pcie0: ldo16m {
++ 				regulator-name = "vdd085_pcie0";
++ 				regulator-min-microvolt = <725000>;
++ 				regulator-max-microvolt = <1300000>;
+++				/* Lokal (Telefonie): wie Android, s. vdd085_pcie1 */
+++				regulator-always-on;
+++				google,opmode-suspend;
++ 			};
++ 
++ 			vdd085_pcie1: ldo17m {
++@@ -401,16 +404,18 @@ vdd085_pcie1: ldo17m {
++ 				 * nicht der Treiber. Sonst nimmt das Regler-
++ 				 * Aufräumen nach deep sie wenige ms vor dem
++ 				 * Link-Training weg (kein Link, 2026-11-24).
++-				 * PCIe0 (Modem, ungenutzt) bleibt abschaltbar.
++ 				 */
++ 				regulator-always-on;
++ 				google,opmode-suspend;
++ 			};
++ 
++-			ldo18m {
+++			vdd18_pcie0: ldo18m {
++ 				regulator-name = "vdd18_pcie0";
++ 				regulator-min-microvolt = <1600000>;
++ 				regulator-max-microvolt = <1950000>;
+++				/* Lokal (Telefonie): wie Android, s. vdd085_pcie1 */
+++				regulator-always-on;
+++				google,opmode-suspend;
++ 			};
++ 
++ 			vdd18_pcie1: ldo19m {
++@@ -425,7 +430,6 @@ vdd18_pcie1: ldo19m {
++ 				 * nicht der Treiber. Sonst nimmt das Regler-
++ 				 * Aufräumen nach deep sie wenige ms vor dem
++ 				 * Link-Training weg (kein Link, 2026-11-24).
++-				 * PCIe0 (Modem, ungenutzt) bleibt abschaltbar.
++ 				 */
++ 				regulator-always-on;
++ 				google,opmode-suspend;
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++index 33e160287..19d03fc93 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++@@ -2192,15 +2192,88 @@ usbdrd31_dwc3: usb@0 {
++ 			};
++ 		};
++ 
+++		cmu_hsi1: clock-controller@11800000 {
+++			compatible = "google,gs101-cmu-hsi1";
+++			reg = <0x11800000 0x10000>;
+++			#clock-cells = <1>;
+++			clocks = <&ext_24_5m>,
+++				 <&cmu_top CLK_DOUT_CMU_HSI1_BUS>,
+++				 <&cmu_top CLK_DOUT_CMU_HSI1_PCIE>;
+++			clock-names = "oscclk", "bus", "pcie";
+++			samsung,sysreg = <&sysreg_hsi1>;
+++		};
+++
+++		sysreg_hsi1: syscon@11820000 {
+++			compatible = "google,gs101-hsi1-sysreg", "syscon";
+++			reg = <0x11820000 0x10000>;
+++			clocks = <&cmu_hsi1 CLK_GOUT_HSI1_SYSREG_HSI1_PCLK>;
+++		};
+++
++ 		pinctrl_hsi1: pinctrl@11840000 {
++ 			compatible = "google,gs101-pinctrl";
++ 			reg = <0x11840000 0x00001000>;
++-			/* TODO: update once support for this CMU exists */
++-			clocks = <0>;
+++			clocks = <&cmu_hsi1 CLK_GOUT_HSI1_GPIO_HSI1_PCLK>;
++ 			clock-names = "pclk";
++ 			interrupts = <GIC_SPI 471 IRQ_TYPE_LEVEL_HIGH 0>;
++ 		};
++ 
+++		/*
+++		 * PCIe-Kanal 0 (HSI1, „GEN4_0“, Instanz 003): Modem (Telefonie
+++		 * M.1, lokal). Werte wie Androids gs101.dtsi (pcie_0) und das
+++		 * Board-DT; „cmu“ (OSCCLK-Gating) fasst Android nur an Kanal 1 an.
+++		 */
+++		pcie_0: pcie@11920000 {
+++			compatible = "google,gs101-pcie-modem";
+++			use-sicd = "true";
+++			reg = <0x11920000 0x2000>,
+++			      <0x11950000 0x2000>,
+++			      <0x11940000 0x1000>,
+++			      <0x11c00000 0x301000>,
+++			      <0x40ffe000 0x2000>,
+++			      <0x11900000 0x1000>;
+++			reg-names = "elbi", "phy", "pcs", "dbi", "config", "ia";
+++			ranges = <0x82000000 0 0x40000000 0x40000000 0 0xff0000>;
+++			bus-range = <0x00 0xff>;
+++			device_type = "pci";
+++			#address-cells = <3>;
+++			#size-cells = <2>;
+++			num-lanes = <2>;
+++			max-link-speed = <3>;
+++			dma-coherent;
+++			interrupts = <GIC_SPI 472 IRQ_TYPE_LEVEL_HIGH 0>;
+++			clocks = <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_003_PHY_REFCLK_IN>,
+++				 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_003_DBI_ACLK_UG>,
+++				 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_003_MSTR_ACLK_UG>,
+++				 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_003_SLV_ACLK_UG>,
+++				 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_GEN4_0_PCIE_003_I_DRIVER_APB_CLK>,
+++				 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_GEN4_0_PCS_PMA_PHY_UDBG_I_APB_PCLK>,
+++				 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_GEN4_0_PCS_PMA_PIPE_PAL_PCIE_I_APB_PCLK>,
+++				 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_GEN4_0_PCS_PMA_PCIEPHY210X2_QCH_I_APB_PCLK>,
+++				 <&cmu_hsi1 CLK_MOUT_HSI1_PCIE_USER>,
+++				 <&cmu_hsi1 CLK_GOUT_HSI1_UASC_PCIE_GEN4A_DBI_0_ACLK>,
+++				 <&cmu_hsi1 CLK_GOUT_HSI1_UASC_PCIE_GEN4A_DBI_0_PCLK>,
+++				 <&cmu_hsi1 CLK_GOUT_HSI1_UASC_PCIE_GEN4A_SLV_0_ACLK>,
+++				 <&cmu_hsi1 CLK_GOUT_HSI1_UASC_PCIE_GEN4A_SLV_0_PCLK>,
+++				 <&cmu_hsi1 CLK_GOUT_HSI1_QE_PCIE_GEN4A_HSI1_ACLK>,
+++				 <&cmu_hsi1 CLK_GOUT_HSI1_QE_PCIE_GEN4A_HSI1_PCLK>,
+++				 <&cmu_hsi1 CLK_GOUT_HSI1_SSMT_PCIE_IA_GEN4A_0_ACLK>,
+++				 <&cmu_hsi1 CLK_GOUT_HSI1_SSMT_PCIE_IA_GEN4A_0_PCLK>,
+++				 /* I/A-Sequenzer am Ende, wie bei Kanal 1 */
+++				 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_IA_GEN4A_0_I_CLK>,
+++				 <&cmu_hsi1 CLK_GOUT_HSI1_PCIE_IA_GEN4B_0_I_CLK>;
+++			clock-names = "phy_refclk", "dbi", "mstr", "slv", "apb",
+++				      "pcs_udbg", "pcs_pipe", "pcs_qch", "pcie_user",
+++				      "uasc_dbi_aclk", "uasc_dbi_pclk", "uasc_slv_aclk",
+++				      "uasc_slv_pclk", "qe_aclk", "qe_pclk", "ssmt_aclk",
+++				      "ssmt_pclk", "ia", "ia_b";
+++			samsung,pmu-syscon = <&pmu_system_controller 0x3ec0>;
+++			samsung,sysreg = <&sysreg_hsi1 0x704>;	/* Shareability (IOCC) */
+++			pinctrl-names = "default";
+++			pinctrl-0 = <&pcie0_clkreq &pcie0_perst>;
+++			reset-gpios = <&gph0 0 GPIO_ACTIVE_LOW>;
+++			status = "disabled";
+++		};
+++
++ 		cmu_hsi2: clock-controller@14400000 {
++ 			compatible = "google,gs101-cmu-hsi2";
++ 			reg = <0x14400000 0x10000>;
+diff --git a/device/testing/linux-postmarketos-gs101/0197-pcie-gs101-modem-klasse-aspm.patch b/device/testing/linux-postmarketos-gs101/0197-pcie-gs101-modem-klasse-aspm.patch
+new file mode 100644
+index 0000000000..f2161fe098
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0197-pcie-gs101-modem-klasse-aspm.patch
+@@ -0,0 +1,91 @@
++diff --git a/drivers/pci/controller/dwc/pcie-gs101-drv.c b/drivers/pci/controller/dwc/pcie-gs101-drv.c
++index bc6e7bc1f..87318d587 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101-drv.c
+++++ b/drivers/pci/controller/dwc/pcie-gs101-drv.c
++@@ -724,8 +724,20 @@ static const struct dw_pcie_host_ops gs101_pcie_modem_host_ops = {
++ 	.post_init = gs101_pcie_modem_post_init,
++ };
++ 
+++/*
+++ * Beim Probe kein Training, nur Androids exynos_pcie_setup_rc vor der
+++ * Aufzählung: Es blendet BAR0 und ROM des Root-Ports aus, die sonst den Anfang
+++ * des Speicherfensters belegten (dort liegt bei Android BAR0 des Modems).
+++ */
+++static int gs101_pcie_modem_start_link(struct dw_pcie *pci)
+++{
+++	gs101_pcie_rc_setup(to_gs101_pcie(pci));
+++	return 0;
+++}
+++
++ static const struct dw_pcie_ops gs101_pcie_modem_dw_ops = {
++ 	.link_up = gs101_pcie_link_up,
+++	.start_link = gs101_pcie_modem_start_link,
++ };
++ 
++ /*
++diff --git a/drivers/pci/controller/dwc/pcie-gs101-exynos.c b/drivers/pci/controller/dwc/pcie-gs101-exynos.c
++index 5ec9d70de..7d26aa3cf 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101-exynos.c
+++++ b/drivers/pci/controller/dwc/pcie-gs101-exynos.c
++@@ -403,8 +403,8 @@ static void gs101_pcie_l1ss_ruecknahme(struct gs101_pcie *p, struct pci_dev *ep)
++ 	if (!p->l1ss_an || READ_ONCE(p->state) != GS101_PCIE_AN)
++ 		return;
++ 	p->l1ss_ausg++;
++-	if (ep)
++-		gs101_pcie_l1ss_offsets(p, ep, basen);
+++	if (ep && gs101_pcie_l1ss_offsets(p, ep, basen))
+++		ep = NULL;	/* Endgerät antwortet nicht: wenigstens den Root-Port */
++ 	ret = gs101_pcie_cfg_run(p->k->l1ss_aus, &gs101_pcie_l1ss_io, &c, !!ep, basen);
++ 	if (ret)
++ 		dev_err(p->dev, "L1ss: Ausschaltfolge abgebrochen (%d)\n", ret);
++@@ -822,6 +822,30 @@ static const struct file_operations gs101_pcie_l1ss_fops = {
++ 	.write = gs101_pcie_l1ss_write,
++ };
++ 
+++/*
+++ * Das Modem meldet im Startlader die Klasse 0 („nicht definiert“); solchen
+++ * Geräten gibt der PCI-Kern keine Adressen (pdev_resources_assignable). Darum
+++ * der Scan in Einzelschritten, dazwischen bekommt es eine Klasse. Android baut
+++ * die Ressourcen stattdessen in cpif von Hand um.
+++ */
+++static void gs101_pcie_modem_scan(struct gs101_pcie *p)
+++{
+++	struct pci_bus *bus = p->pci.pp.bridge->bus;
+++	struct pci_dev *rp, *ep;
+++
+++	pci_lock_rescan_remove();
+++	pci_scan_child_bus(bus);
+++	rp = gs101_pcie_rp(p);
+++	ep = gs101_pcie_ep(rp);
+++	if (ep && ep->class >> 8 == PCI_CLASS_NOT_DEFINED)
+++		ep->class = PCI_CLASS_COMMUNICATION_OTHER << 8;
+++	pci_dev_put(ep);
+++	pci_dev_put(rp);
+++	pci_assign_unassigned_bus_resources(bus);
+++	pci_bus_add_devices(bus);
+++	pci_unlock_rescan_remove();
+++}
+++
++ /*
++  * Modem (Kanal 0): die Funktionen, die Googles cpif aus pcie-exynos-rc.c
++  * nutzt. Der Link ist nur oben, solange Daten fließen: cpif schaltet ihn mit
++@@ -867,7 +891,7 @@ int exynos_pcie_poweron(int ch_num, int spd)
++ 	}
++ 	/* ohne die Sperre: der Scan ruft den Probe von cpif auf, der uns wieder ruft */
++ 	if (scan)
++-		gs101_pcie_rescan(p);
+++		gs101_pcie_modem_scan(p);
++ 	return 0;
++ }
++ EXPORT_SYMBOL_GPL(exynos_pcie_poweron);
++@@ -885,8 +909,8 @@ void exynos_pcie_poweroff(int ch_num)
++ 		return;
++ 	rp = gs101_pcie_rp(p);
++ 	ep = gs101_pcie_ep(rp);
++-	if (exynos_pcie_rc_chk_link_status(ch_num))	/* toter Link: Endgerät nicht ansprechen */
++-		gs101_pcie_l1ss_ruecknahme(p, ep);
+++	/* toter Link (Modem abgestürzt): nur den Root-Port, sonst sicherte rp_sichern sein ASPM mit */
+++	gs101_pcie_l1ss_ruecknahme(p, exynos_pcie_rc_chk_link_status(ch_num) ? ep : NULL);
++ 	gs101_pcie_rp_sichern(p);
++ 	gs101_pcie_link_off(p);
++ 	p->pm_offs++;
+diff --git a/device/testing/linux-postmarketos-gs101/0198-dts-gs101-pcie0-fenster.patch b/device/testing/linux-postmarketos-gs101/0198-dts-gs101-pcie0-fenster.patch
+new file mode 100644
+index 0000000000..36e50325a2
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0198-dts-gs101-pcie0-fenster.patch
+@@ -0,0 +1,15 @@
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++index 19d03fc93..66dbaa726 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++@@ -1038,8 +1038,9 @@ soc: soc@0 {
++ 		compatible = "simple-bus";
++ 		#address-cells = <1>;
++ 		#size-cells = <1>;
++-		/* zweiter Eintrag: Config-/MEM-Fenster von PCIe-Kanal 1 (Phase C.1, lokal) */
+++		/* dahinter die Config-/MEM-Fenster von PCIe-Kanal 0 (Modem) und 1 (WLAN), lokal */
++ 		ranges = <0x0 0x0 0x0 0x40000000>,
+++			 <0x40000000 0x0 0x40000000 0x1000000>,
++ 			 <0x60000000 0x0 0x60000000 0x1000000>;
++ 
++ 		efuse@10000000 {
+diff --git a/device/testing/linux-postmarketos-gs101/0199-pinctrl-exynos-weckmeldung.patch b/device/testing/linux-postmarketos-gs101/0199-pinctrl-exynos-weckmeldung.patch
+new file mode 100644
+index 0000000000..935531fc40
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0199-pinctrl-exynos-weckmeldung.patch
+@@ -0,0 +1,13 @@
++diff --git a/drivers/pinctrl/samsung/pinctrl-exynos.c b/drivers/pinctrl/samsung/pinctrl-exynos.c
++index 84f7c1a07..a971f056b 100644
++--- a/drivers/pinctrl/samsung/pinctrl-exynos.c
+++++ b/drivers/pinctrl/samsung/pinctrl-exynos.c
++@@ -490,7 +490,7 @@ static int gs101_wkup_irq_set_wake(struct irq_data *irqd, unsigned int on)
++ 	else
++ 		eint_wake_mask_values[wakeup_reg] &= ~BIT_U32(shift);
++ 
++-	dev_info(d->dev, "wake %s for irq %d\n", str_enabled_disabled(on),
+++	dev_dbg(d->dev, "wake %s for irq %d\n", str_enabled_disabled(on),
++ 		 irqd->irq);
++ 
++ 	return 0;
+diff --git a/device/testing/linux-postmarketos-gs101/0200-dts-gs101-pci-domaenen.patch b/device/testing/linux-postmarketos-gs101/0200-dts-gs101-pci-domaenen.patch
+new file mode 100644
+index 0000000000..53f1b1db74
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0200-dts-gs101-pci-domaenen.patch
+@@ -0,0 +1,20 @@
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++index 66dbaa726..3f123cfcc 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++@@ -2225,6 +2225,7 @@ pinctrl_hsi1: pinctrl@11840000 {
++ 		 */
++ 		pcie_0: pcie@11920000 {
++ 			compatible = "google,gs101-pcie-modem";
+++			linux,pci-domain = <1>;		/* WLAN behält 0000 */
++ 			use-sicd = "true";
++ 			reg = <0x11920000 0x2000>,
++ 			      <0x11950000 0x2000>,
++@@ -2305,6 +2306,7 @@ pinctrl_hsi2: pinctrl@14440000 {
++ 		/* PCIe-Kanal 1 (HSI2, „GEN4_1“, Instanz 003): WLAN, Phase C.1 (lokal) */
++ 		pcie_1: pcie@14520000 {
++ 			compatible = "google,gs101-pcie";
+++			linux,pci-domain = <0>;
++ 			/* Lokal: wie Android gs101-common.dtsi (pcie_1, WLAN) – Link an sperrt SICD */
++ 			use-sicd = "true";
++ 			reg = <0x14520000 0x2000>,
+diff --git a/device/testing/linux-postmarketos-gs101/0201-pcie-gs101-modem-schienen.patch b/device/testing/linux-postmarketos-gs101/0201-pcie-gs101-modem-schienen.patch
+new file mode 100644
+index 0000000000..157e38f3bf
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0201-pcie-gs101-modem-schienen.patch
+@@ -0,0 +1,136 @@
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++index 31adaddab..04a5838c4 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++@@ -387,8 +387,12 @@ vdd085_pcie0: ldo16m {
++ 				regulator-name = "vdd085_pcie0";
++ 				regulator-min-microvolt = <725000>;
++ 				regulator-max-microvolt = <1300000>;
++-				/* Lokal (Telefonie): wie Android, s. vdd085_pcie1 */
++-				regulator-always-on;
+++				/*
+++				 * Lokal (Telefonie): Android hält die Schiene dauernd an,
+++				 * weil das Modem dort immer läuft. Hier hält sie der PCIe-
+++				 * Treiber, solange cpif das Modem eingeschaltet hat; sonst
+++				 * zöge der ungenutzte PHY im Tiefschlaf 2 mW.
+++				 */
++ 				google,opmode-suspend;
++ 			};
++ 
++@@ -413,8 +417,12 @@ vdd18_pcie0: ldo18m {
++ 				regulator-name = "vdd18_pcie0";
++ 				regulator-min-microvolt = <1600000>;
++ 				regulator-max-microvolt = <1950000>;
++-				/* Lokal (Telefonie): wie Android, s. vdd085_pcie1 */
++-				regulator-always-on;
+++				/*
+++				 * Lokal (Telefonie): Android hält die Schiene dauernd an,
+++				 * weil das Modem dort immer läuft. Hier hält sie der PCIe-
+++				 * Treiber, solange cpif das Modem eingeschaltet hat; sonst
+++				 * zöge der ungenutzte PHY im Tiefschlaf 2 mW.
+++				 */
++ 				google,opmode-suspend;
++ 			};
++ 
++diff --git a/drivers/pci/controller/dwc/pcie-gs101-drv.c b/drivers/pci/controller/dwc/pcie-gs101-drv.c
++index 87318d587..554697bd7 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101-drv.c
+++++ b/drivers/pci/controller/dwc/pcie-gs101-drv.c
++@@ -1065,6 +1065,8 @@ static int gs101_pcie_resume_noirq(struct device *dev)
++ 
++ 	if (READ_ONCE(p->state) == GS101_PCIE_AN || p->powered)
++ 		return 0;
+++	if (p->k->modem && !p->schienen)	/* Modem aus: PHY ohne Strom, nichts abzuschalten */
+++		return 0;
++ 	if (clk_bulk_prepare_enable(p->num_clks, p->clks)) {
++ 		dev_warn(dev, "resumed_phydown: Takte nicht an\n");
++ 		return 0;
++diff --git a/drivers/pci/controller/dwc/pcie-gs101-exynos.c b/drivers/pci/controller/dwc/pcie-gs101-exynos.c
++index 7d26aa3cf..08b25a45e 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101-exynos.c
+++++ b/drivers/pci/controller/dwc/pcie-gs101-exynos.c
++@@ -26,6 +26,7 @@
++ #include <linux/moduleparam.h>
++ #include <linux/pci.h>
++ #include <linux/pm_runtime.h>
+++#include <linux/regulator/consumer.h>
++ #include <linux/seq_file.h>
++ #include <linux/slab.h>
++ #include <linux/string.h>
++@@ -857,6 +858,40 @@ static struct gs101_pcie *gs101_pcie_modem_inst(int ch_num)
++ 	return ch_num == GS101_PCIE_MODEM_CH ? READ_ONCE(gs101_pcie_chs[ch_num].inst) : NULL;
++ }
++ 
+++/*
+++ * Für cpif: Modem wird ein- (@an) bzw. ausgeschaltet. Solange es läuft, bleiben
+++ * die PHY-Schienen wie bei Android auch ohne Link an (schneller Aufbau).
+++ */
+++int gs101_pcie_modem_schienen(int ch_num, bool an)
+++{
+++	struct gs101_pcie *p;
+++	int ret = 0;
+++
+++	if (ch_num != GS101_PCIE_MODEM_CH)
+++		return -EINVAL;
+++	guard(mutex)(&gs101_pcie_chs[ch_num].lock);
+++	p = gs101_pcie_chs[ch_num].inst;
+++	if (!p)
+++		return -ENODEV;
+++	if (an == p->schienen)
+++		return 0;
+++	if (an) {
+++		ret = regulator_enable(p->vdd18);
+++		if (!ret) {
+++			ret = regulator_enable(p->vdd085);
+++			if (ret)
+++				regulator_disable(p->vdd18);
+++		}
+++	} else {
+++		regulator_disable(p->vdd085);
+++		regulator_disable(p->vdd18);
+++	}
+++	if (!ret)
+++		p->schienen = an;
+++	return ret;
+++}
+++EXPORT_SYMBOL_GPL(gs101_pcie_modem_schienen);
+++
++ int exynos_pcie_poweron(int ch_num, int spd)
++ {
++ 	struct pci_dev *rp, *ep;
++@@ -1037,8 +1072,9 @@ static int gs101_pcie_link_show(struct seq_file *s, void *data)
++ 		return 0;
++ 	rp = gs101_pcie_rp(p);
++ 	ep = gs101_pcie_ep(rp);
++-	seq_printf(s, "Zustand    %s, An/Aus %u/%u\n",
++-		   READ_ONCE(p->state) == GS101_PCIE_AN ? "an" : "aus", p->pm_ons, p->pm_offs);
+++	seq_printf(s, "Zustand    %s, An/Aus %u/%u, Schienen %s\n",
+++		   READ_ONCE(p->state) == GS101_PCIE_AN ? "an" : "aus", p->pm_ons, p->pm_offs,
+++		   p->schienen ? "gehalten" : "nur mit Link");
++ 	if (ep)
++ 		seq_printf(s, "Endgerät   %04x:%04x, %s\n", ep->vendor, ep->device,
++ 			   ep->dev.driver ? ep->dev.driver->name : "ohne Treiber");
++diff --git a/drivers/pci/controller/dwc/pcie-gs101.h b/drivers/pci/controller/dwc/pcie-gs101.h
++index 049f87892..8f4434c74 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101.h
+++++ b/drivers/pci/controller/dwc/pcie-gs101.h
++@@ -114,6 +114,7 @@ struct gs101_pcie {
++ 	 */
++ 	bool linkdown;
++ 	bool cto;
+++	bool schienen;			/* PHY-Schienen für das laufende Modem gehalten */
++ 
++ 	/* C.2: Kompatibilitätsschicht (pcie-gs101-exynos.c) */
++ 	struct pci_saved_state *rp_state;	/* Root-Port-Konfiguration während „aus“ */
++diff --git a/include/linux/exynos-pci-ctrl.h b/include/linux/exynos-pci-ctrl.h
++index 52ee3fd35..39d97433c 100644
++--- a/include/linux/exynos-pci-ctrl.h
+++++ b/include/linux/exynos-pci-ctrl.h
++@@ -35,6 +35,7 @@ extern int exynos_pcie_deregister_event(struct exynos_pcie_register_event *reg);
++ extern int gs101_pcie_wlan_power(int ch_num, int on);
++ extern int gs101_pcie_link_an(int ch_num);
++ /* Pixel 6 (Telefonie M.1): für Googles Modemtreiber cpif, nur Kanal 0 */
+++extern int gs101_pcie_modem_schienen(int ch_num, bool an);
++ extern int exynos_pcie_poweron(int ch_num, int spd);
++ extern void exynos_pcie_poweroff(int ch_num);
++ extern int exynos_pcie_rc_chk_link_status(int ch_num);
+diff --git a/device/testing/linux-postmarketos-gs101/0202-regulator-s2mpg10-suspend-an.patch b/device/testing/linux-postmarketos-gs101/0202-regulator-s2mpg10-suspend-an.patch
+new file mode 100644
+index 0000000000..70239dd289
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0202-regulator-s2mpg10-suspend-an.patch
+@@ -0,0 +1,63 @@
++diff --git a/drivers/regulator/s2mps11.c b/drivers/regulator/s2mps11.c
++index 151e02477..f94ecadf5 100644
++--- a/drivers/regulator/s2mps11.c
+++++ b/drivers/regulator/s2mps11.c
++@@ -66,6 +66,7 @@ struct s2mpg10_regulator_desc {
++ 	unsigned int pctrlsel_mask;
++ 	/* Populated from DT. */
++ 	unsigned int pctrlsel_val;
+++	bool opmode_suspend;	/* lokal: google,opmode-suspend */
++ };
++ 
++ static int get_ramp_delay(int ramp_delay)
++@@ -469,6 +470,7 @@ static int s2mpg10_of_parse_cb(struct device_node *np,
++ 	if (of_property_read_bool(np, "google,opmode-suspend")) {
++ 		s2mpg10_desc->desc.enable_val = S2MPG10_PMIC_CTRL_ENABLE_EXT;
++ 		s2mpg10_desc->desc.enable_val <<= (ffs(desc->enable_mask) - 1);
+++		s2mpg10_desc->opmode_suspend = true;
++ 		return 0;
++ 	}
++ 
++@@ -796,12 +798,32 @@ static const struct regulator_ops s2mpg10_reg_buck_ops[] = {
++ 		s2mpg10_regulator_desc_buck_cm(_num, _vrange, _r_reg),	\
++ 	}
++ 
+++/*
+++ * Lokal (Telefonie): Schienen in der Betriebsart SUSPEND schaltet Linux mit 01
+++ * ein, der Bootloader (auch der BL2-Warmstart nach Suspend-to-RAM) dagegen mit
+++ * 11. Wie Androids s2m_is_enabled() gilt jeder Wert ungleich 0 als "an", sonst
+++ * hält das Aufräumen eine Schiene für aus, die Strom zieht (LDO16M/LDO18M bei
+++ * ausgeschaltetem Modem: 44 mW).
+++ */
+++static int s2mpg10_regulator_ldo_is_enabled(struct regulator_dev *rdev)
+++{
+++	const struct regulator_desc *desc = rdev->desc;
+++	unsigned int val;
+++	int ret;
+++
+++	if (!to_s2mpg10_regulator_desc(desc)->opmode_suspend)
+++		return regulator_is_enabled_regmap(rdev);
+++
+++	ret = regmap_read(rdev->regmap, desc->enable_reg, &val);
+++	return ret ?: !!(val & desc->enable_mask);
+++}
+++
++ /* ops for S2MPG1x LDO regulators without ramp control */
++ static const struct regulator_ops s2mpg10_reg_ldo_ops[] = {
++ 	[S2MPG10_REGULATOR_OPS_STD] = {
++ 		.list_voltage		= regulator_list_voltage_linear_range,
++ 		.map_voltage		= regulator_map_voltage_linear_range,
++-		.is_enabled		= regulator_is_enabled_regmap,
+++		.is_enabled		= s2mpg10_regulator_ldo_is_enabled,
++ 		.enable			= regulator_enable_regmap,
++ 		.disable		= regulator_disable_regmap,
++ 		.get_voltage_sel	= regulator_get_voltage_sel_regmap,
++@@ -823,7 +845,7 @@ static const struct regulator_ops s2mpg10_reg_ldo_ramp_ops[] = {
++ 	[S2MPG10_REGULATOR_OPS_STD] = {
++ 		.list_voltage		= regulator_list_voltage_linear_range,
++ 		.map_voltage		= regulator_map_voltage_linear_range,
++-		.is_enabled		= regulator_is_enabled_regmap,
+++		.is_enabled		= s2mpg10_regulator_ldo_is_enabled,
++ 		.enable			= regulator_enable_regmap,
++ 		.disable		= regulator_disable_regmap,
++ 		.get_voltage_sel	= regulator_get_voltage_sel_regmap,
+diff --git a/device/testing/linux-postmarketos-gs101/0203-pcie-gs101-modem-aufwachen.patch b/device/testing/linux-postmarketos-gs101/0203-pcie-gs101-modem-aufwachen.patch
+new file mode 100644
+index 0000000000..4c62f3db26
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0203-pcie-gs101-modem-aufwachen.patch
+@@ -0,0 +1,18 @@
++diff --git a/drivers/pci/controller/dwc/pcie-gs101-exynos.c b/drivers/pci/controller/dwc/pcie-gs101-exynos.c
++index 08b25a45e..cf32ff243 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101-exynos.c
+++++ b/drivers/pci/controller/dwc/pcie-gs101-exynos.c
++@@ -840,6 +840,13 @@ static void gs101_pcie_modem_scan(struct gs101_pcie *p)
++ 	ep = gs101_pcie_ep(rp);
++ 	if (ep && ep->class >> 8 == PCI_CLASS_NOT_DEFINED)
++ 		ep->class = PCI_CLASS_COMMUNICATION_OTHER << 8;
+++	/*
+++	 * Nach dem Systemschlaf ist der Link aus, bis cpif ihn aufbaut. Ohne
+++	 * diese 0 wartet der PCI-Kern beim Aufwachen 1 s auf ihn und erklärt
+++	 * das Modem dann endgültig für getrennt (alle Zugriffe liefern ~0).
+++	 */
+++	if (ep)
+++		ep->d3cold_delay = 0;
++ 	pci_dev_put(ep);
++ 	pci_dev_put(rp);
++ 	pci_assign_unassigned_bus_resources(bus);
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index c543fdbe6d..b36b11c33c 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=307
++pkgrel=313
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -229,8 +229,19 @@ source="
+ 	0191-panel-s6e3fc3-sonnenmodus.patch
+ 	0192-tcpci-maxim-bc12-ersatz-dcp.patch
+ 	0193-max77759-charger-zyklen-unbekannt.patch
++	0194-clk-gs101-cmu-hsi1.patch
++	0195-pcie-gs101-kanal-0-modem.patch
++	0196-dts-oriole-modem.patch
++	0197-pcie-gs101-modem-klasse-aspm.patch
++	0198-dts-gs101-pcie0-fenster.patch
++	0199-pinctrl-exynos-weckmeldung.patch
++	0200-dts-gs101-pci-domaenen.patch
++	0201-pcie-gs101-modem-schienen.patch
++	0202-regulator-s2mpg10-suspend-an.patch
++	0203-pcie-gs101-modem-aufwachen.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
++	cpif-oriole.tar.gz
+ "
+ builddir="$srcdir/linux-$_commit"
+ _bcmdhd_dir="$srcdir/bcm4389-$_bcmdhd_short"
+@@ -251,6 +262,10 @@ build() {
+ 	# BCMDHD_ROOT ausdrücklich: Kbuild leitet es sonst aus $(src) ab (7.x: nicht das Quellverzeichnis)
+ 	make -C "$builddir" ARCH="$_carch" LLVM=1 \
+ 		M="$_bcmdhd_dir" BCMDHD_ROOT="$_bcmdhd_dir" modules
++
++	# Googles Modemtreiber (Telefonie M.2), Quellen im Repo unter cpif/
++	make -C "$builddir" ARCH="$_carch" LLVM=1 \
++		M="$srcdir/cpif" CPIF_ROOT="$srcdir/cpif" modules
+ }
+ 
+ package() {
+@@ -270,6 +285,12 @@ package() {
+ 	make -C "$builddir" ARCH="$_carch" LLVM=1 \
+ 		M="$_bcmdhd_dir" BCMDHD_ROOT="$_bcmdhd_dir" \
+ 		INSTALL_MOD_PATH="$pkgdir"/usr INSTALL_MOD_STRIP=1 modules_install
++	make -C "$builddir" ARCH="$_carch" LLVM=1 \
++		M="$srcdir/cpif" CPIF_ROOT="$srcdir/cpif" \
++		INSTALL_MOD_PATH="$pkgdir"/usr INSTALL_MOD_STRIP=1 modules_install
++	# noch nicht von selbst laden: ohne die Modemdienste nutzlos (modprobe cpif lädt sie)
++	mkdir -p "$pkgdir"/usr/lib/modprobe.d
++	printf 'blacklist %s\n' cpif cpif_page shm_ipc boot_device_spi > "$pkgdir"/usr/lib/modprobe.d/oriole-modem.conf
+ 	rm -f "$pkgdir"/usr/lib/modules/*/build "$pkgdir"/usr/lib/modules/*/source
+ 
+ 	install -Dm644 "$builddir"/include/config/kernel.release \
+@@ -470,6 +491,17 @@ ad67c8040cf7a38731c28ec8cb3d1fe9eb2477c067332d9f06762f120c3cf298e6bddbfd45bf3567
+ c2f1198bc6b629e145ff6d863d7923d2bcd60fa293b7aad18ef51df531dc8441f67e08e5f14af877b1d02030cfedb6ccb5c50dd064e0da88faa3cbc57e9c15a1  0191-panel-s6e3fc3-sonnenmodus.patch
+ 8039667933a4e1c191524d6b4c8bf3e96fe27154f1107ac4d8505948f37c4a27ffd1495763e53f26a794eb87b5373714c191d0201965fa7fa6f58f1accccbbfe  0192-tcpci-maxim-bc12-ersatz-dcp.patch
+ 6b7ce868862a38769ac584f02bf2b1d2fdfe6453c75d7e670c7753759594935523d668c292e015248447e2a6fa73381a5ed306d8a54cd82baa91b8ec8ba609c5  0193-max77759-charger-zyklen-unbekannt.patch
++e5787178b04eadfeef5453ced9f4a01d0466c7dfe73fdd737d7f5da10755dd92d9a41e7acbea7237d22c3bf980dc600717f9d58b266f224a18b6c6c1310c52d3  0194-clk-gs101-cmu-hsi1.patch
++43204212bd19ab32f54c9ec66762511e241dc8b9e2b9f9c75ae48e5c08233d45c8b4f8f3717938ed489facd8bfeed5eae7f0af8937de8507a5e6088434de7eda  0195-pcie-gs101-kanal-0-modem.patch
++3c89635525a797933e14809e70ee99684fbd1944fc46656d46560b18565ce4a83b4c3f6463cb7d153d1446084a055c91a9e4fc7c99b93bbd0f72667a3d811aab  0196-dts-oriole-modem.patch
++9dfa22c8398983c4c0ff34db8fe4dae940eebb919f16db1516b7ff4825b29d9a9f6128408bf335e2be99390df99558d3a8510abfaefd2d0de6c0583a10e0932b  0197-pcie-gs101-modem-klasse-aspm.patch
++ed4775488ecc12eef9e96cb060afce59a14c97c0129e718fe1101f10ee38e6fe8e1eee46064e86a3114a2d9a9e0afd1d4d0d8a9b26b3c3af5c33069961376467  0198-dts-gs101-pcie0-fenster.patch
++7fab258203afa317d6848db2f0048a5288712339975c0561a9affcf7d112f6d4daf9ae01cb2b2cbc3b408b39ccb24c881c40412769bb9b3a4981dcddeef2ed6d  0199-pinctrl-exynos-weckmeldung.patch
++bdf6bc5ae7f65db638172df67b7724aa0158f71f8e01bd532b6930fb18dcb87ed44531fa707160569fc4465b95bb51b8e83e1f8cd1811fd92c531e012ccb6f5e  0200-dts-gs101-pci-domaenen.patch
++5c819c1f73b576db7fae0cee37852cf2b2650432a122a421cdc58d3f2d56ab96175974e6bd20576c657daf2197dd8f6284b8cadb2211216108239302d87fbd8b  0201-pcie-gs101-modem-schienen.patch
++a3a3521a29554f3a0937b338079d8be1e0df1180c962a8237e84a7d3bba2eb81385d6895bbabcb5c81959d8f529cbf4323ee814ec5a96b8077b98339c232fe85  0202-regulator-s2mpg10-suspend-an.patch
++b0f2e7171d2d8b14efcfebe3a70d74a493bc99c4ef38f77362042e59f03eacaf4461471bdc570c7f6d6784264cd7b460d28af9c31001311642dae707f352cf8a  0203-pcie-gs101-modem-aufwachen.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
++65c227ca79a5fe224211ee36dc6203cd78d2121d7ab478762edf8b35193331c220394ba84d3ce971ecccf28a290270356d57a2504ae9c2a9591ec7a9fdea2f5f  cpif-oriole.tar.gz
+ "
+-- 
+2.56.1
+

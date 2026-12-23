@@ -1,0 +1,2062 @@
+From bb80109ac21bca1d618debec764fd29c9fae2a5f Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: oriole-system 1.0.0 (eigenes Repo),
+ device-google-oriole r71 ohne System-Dienste
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../50-oriole-watchdog.conf                   |   7 -
+ .../71-oriole-haptik.rules                    |   7 -
+ .../90-google-oriole-suspend.conf             |  13 -
+ .../device-google-oriole/90-oriole-panic.conf |   6 -
+ .../90-oriole-resolved.conf                   |   4 -
+ .../90-oriole-wakeup.rules                    |   3 -
+ .../device-google-oriole/90-oriole-wlan.conf  |  12 -
+ device/testing/device-google-oriole/APKBUILD  | 142 +-----
+ .../testing/device-google-oriole/einschlafen  | 398 -----------------
+ .../oriole-einschlafen.service                |  14 -
+ .../device-google-oriole/oriole-haptik-kal    |  35 --
+ .../oriole-haptik-kal.service                 |   6 -
+ .../device-google-oriole/oriole-lademodus     | 215 ---------
+ .../oriole-lademodus-generator                |   9 -
+ .../device-google-oriole/oriole-laden.service |  10 -
+ .../device-google-oriole/oriole-laden.target  |   8 -
+ .../oriole-mark-boot-successful               |  59 ---
+ .../oriole-mark-boot-successful.service       |  14 -
+ .../device-google-oriole/oriole-s2idle.conf   |  24 -
+ .../device-google-oriole/oriole-s2idle.sleep  | 107 -----
+ .../device-google-oriole/oriole-sparsam.conf  |   6 -
+ .../device-google-oriole/oriole-testboot      |  41 --
+ .../oriole-testboot.service                   |  10 -
+ .../device-google-oriole/oriole-wlan-heilung  | 418 ------------------
+ .../oriole-wlan-heilung.service               |  25 --
+ .../testing/device-google-oriole/oriole-zeit  |  12 -
+ .../device-google-oriole/oriole-zeit.service  |   7 -
+ .../device-google-oriole/oriole-zeit.timer    |   7 -
+ .../device-google-oriole/tuned-oriole.conf    |   4 -
+ .../tuned-ppd-oriole.conf                     |   5 -
+ .../device-google-oriole/tuned-ppd.conf       |  13 -
+ .../testing/device-google-oriole/tuned-ruhig  |  15 -
+ .../device-google-oriole/wlan-schlafmodus     |  30 --
+ device/testing/oriole-system/APKBUILD         |  22 +
+ 34 files changed, 26 insertions(+), 1682 deletions(-)
+ delete mode 100644 device/testing/device-google-oriole/50-oriole-watchdog.conf
+ delete mode 100644 device/testing/device-google-oriole/71-oriole-haptik.rules
+ delete mode 100644 device/testing/device-google-oriole/90-google-oriole-suspend.conf
+ delete mode 100644 device/testing/device-google-oriole/90-oriole-panic.conf
+ delete mode 100644 device/testing/device-google-oriole/90-oriole-resolved.conf
+ delete mode 100644 device/testing/device-google-oriole/90-oriole-wakeup.rules
+ delete mode 100644 device/testing/device-google-oriole/90-oriole-wlan.conf
+ delete mode 100644 device/testing/device-google-oriole/einschlafen
+ delete mode 100644 device/testing/device-google-oriole/oriole-einschlafen.service
+ delete mode 100644 device/testing/device-google-oriole/oriole-haptik-kal
+ delete mode 100644 device/testing/device-google-oriole/oriole-haptik-kal.service
+ delete mode 100644 device/testing/device-google-oriole/oriole-lademodus
+ delete mode 100644 device/testing/device-google-oriole/oriole-lademodus-generator
+ delete mode 100644 device/testing/device-google-oriole/oriole-laden.service
+ delete mode 100644 device/testing/device-google-oriole/oriole-laden.target
+ delete mode 100644 device/testing/device-google-oriole/oriole-mark-boot-successful
+ delete mode 100644 device/testing/device-google-oriole/oriole-mark-boot-successful.service
+ delete mode 100644 device/testing/device-google-oriole/oriole-s2idle.conf
+ delete mode 100644 device/testing/device-google-oriole/oriole-s2idle.sleep
+ delete mode 100644 device/testing/device-google-oriole/oriole-sparsam.conf
+ delete mode 100644 device/testing/device-google-oriole/oriole-testboot
+ delete mode 100644 device/testing/device-google-oriole/oriole-testboot.service
+ delete mode 100755 device/testing/device-google-oriole/oriole-wlan-heilung
+ delete mode 100644 device/testing/device-google-oriole/oriole-wlan-heilung.service
+ delete mode 100644 device/testing/device-google-oriole/oriole-zeit
+ delete mode 100644 device/testing/device-google-oriole/oriole-zeit.service
+ delete mode 100644 device/testing/device-google-oriole/oriole-zeit.timer
+ delete mode 100644 device/testing/device-google-oriole/tuned-oriole.conf
+ delete mode 100644 device/testing/device-google-oriole/tuned-ppd-oriole.conf
+ delete mode 100644 device/testing/device-google-oriole/tuned-ppd.conf
+ delete mode 100644 device/testing/device-google-oriole/tuned-ruhig
+ delete mode 100644 device/testing/device-google-oriole/wlan-schlafmodus
+ create mode 100644 device/testing/oriole-system/APKBUILD
+
+diff --git a/device/testing/device-google-oriole/50-oriole-watchdog.conf b/device/testing/device-google-oriole/50-oriole-watchdog.conf
+deleted file mode 100644
+index 1793347dbf..0000000000
+--- a/device/testing/device-google-oriole/50-oriole-watchdog.conf
++++ /dev/null
+@@ -1,7 +0,0 @@
+-# Pixel 6: Hardware-Watchdog (gs101 watchdog_cl0). Bleibt das System stehen,
+-# setzt der SoC nach 60 s zurück und startet neu, statt bis zum Halten der
+-# Power-Taste zu hängen. Abschalten: diese Datei durch eine gleichnamige in
+-# /etc/systemd/system.conf.d mit RuntimeWatchdogSec=off überdecken.
+-[Manager]
+-RuntimeWatchdogSec=60
+-RebootWatchdogSec=3min
+diff --git a/device/testing/device-google-oriole/71-oriole-haptik.rules b/device/testing/device-google-oriole/71-oriole-haptik.rules
+deleted file mode 100644
+index 5ca10dff09..0000000000
+--- a/device/testing/device-google-oriole/71-oriole-haptik.rules
++++ /dev/null
+@@ -1,7 +0,0 @@
+-# Pixel 6 (E.1): Vibrationsmotor CS40L25A (cs40l2x, FF-Gerät „cs40l2x-haptics“) für feedbackd;
+-# vor 73-seat-late (uaccess), wie die Einträge in 72-feedbackd.rules
+-ACTION=="remove", GOTO="oriole_haptik_ende"
+-SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT}=="1", SUBSYSTEMS=="input", ATTRS{name}=="cs40l2x-haptics", TAG+="uaccess", ENV{FEEDBACKD_TYPE}="vibra"
+-# Werkskalibrierung, Stärke und globale Dämpfung 0 wie Androids HAL setzt oriole-haptik-kal, sobald der Motor da ist
+-ACTION=="add", SUBSYSTEM=="input", KERNEL=="input*", ATTR{name}=="cs40l2x-haptics", TAG+="systemd", ENV{SYSTEMD_WANTS}+="oriole-haptik-kal.service"
+-LABEL="oriole_haptik_ende"
+diff --git a/device/testing/device-google-oriole/90-google-oriole-suspend.conf b/device/testing/device-google-oriole/90-google-oriole-suspend.conf
+deleted file mode 100644
+index bb57ba360c..0000000000
+--- a/device/testing/device-google-oriole/90-google-oriole-suspend.conf
++++ /dev/null
+@@ -1,13 +0,0 @@
+-# Pixel 6: Suspend-to-RAM „deep“ (Androids SYS_SLEEP) als Vorgabe (r34, 2026-11-25; S.2.3:
+-# deep 15–17 mA gegen ~130 mA s2idle). Bis r33 nur s2idle (deep hing anfangs beim CPU-Hotplug).
+-# Notschalter: /etc/systemd/sleep.conf.d/99-s2idle.conf mit [Sleep] MemorySleepMode=s2idle
+-# (und Kernel-Zeile exynos_pmu.gs101_deep=0); ganz ohne Suspend: AllowSuspend=no.
+-# SuspendState=mem: scheitert ein Versuch (z. B. deep abgebrochen), nicht still auf
+-# s2idle („freeze“) ausweichen; oriole-einschlafen versucht es erneut.
+-[Sleep]
+-AllowSuspend=yes
+-SuspendState=mem
+-MemorySleepMode=deep
+-AllowHibernation=no
+-AllowHybridSleep=no
+-AllowSuspendThenHibernate=no
+diff --git a/device/testing/device-google-oriole/90-oriole-panic.conf b/device/testing/device-google-oriole/90-oriole-panic.conf
+deleted file mode 100644
+index 52ccc26408..0000000000
+--- a/device/testing/device-google-oriole/90-oriole-panic.conf
++++ /dev/null
+@@ -1,6 +0,0 @@
+-# Pixel 6: nach einer Kernel-Panik sofort neu starten, wie Androids Stock-Kernel
+-# (CONFIG_PANIC_TIMEOUT=-1; unser Kernel ist ab r288 ebenso gebaut). Alpines
+-# /usr/lib/sysctl.d/00-alpine.conf setzt kernel.panic = 120 und überschrieb das:
+-# das Handy stand nach einer Panik zwei Minuten. Abschalten: gleichnamige Datei
+-# in /etc/sysctl.d mit dem gewünschten Wert.
+-kernel.panic = -1
+diff --git a/device/testing/device-google-oriole/90-oriole-resolved.conf b/device/testing/device-google-oriole/90-oriole-resolved.conf
+deleted file mode 100644
+index 5350aa9967..0000000000
+--- a/device/testing/device-google-oriole/90-oriole-resolved.conf
++++ /dev/null
+@@ -1,4 +0,0 @@
+-# LLMNR gibt es unter Android nicht. systemd-resolved ruft damit nach jedem Aufwachen den eigenen Namen ins Netz, auch ins
+-# Mobilfunknetz, und hält das Handy dafür rund 3 s wach.
+-[Resolve]
+-LLMNR=no
+diff --git a/device/testing/device-google-oriole/90-oriole-wakeup.rules b/device/testing/device-google-oriole/90-oriole-wakeup.rules
+deleted file mode 100644
+index 96de8b1720..0000000000
+--- a/device/testing/device-google-oriole/90-oriole-wakeup.rules
++++ /dev/null
+@@ -1,3 +0,0 @@
+-# Pixel 6 (S.1): Touch (fts) weckt nicht aus s2idle (sonst Aufwachen in der Tasche);
+-# auch bei bind, sonst setzt fts_probe nach unbind/bind die Weckquelle wieder (Review S.1)
+-ACTION=="add|bind|change", SUBSYSTEM=="spi", DRIVER=="fts", ATTR{power/wakeup}="disabled"
+diff --git a/device/testing/device-google-oriole/90-oriole-wlan.conf b/device/testing/device-google-oriole/90-oriole-wlan.conf
+deleted file mode 100644
+index 7567dfddd6..0000000000
+--- a/device/testing/device-google-oriole/90-oriole-wlan.conf
++++ /dev/null
+@@ -1,12 +0,0 @@
+-# bcmdhd legt Zusatz-Schnittstellen an, die NetworkManager nicht verwalten soll
+-[keyfile]
+-unmanaged-devices=interface-name:p2p-dev-*;interface-name:aware_nmi*;interface-name:wlan1
+-
+-# S.1b: Wake-on-WLAN „any“ (0x2) für alle WLAN-Verbindungen – NetworkManager lässt ein
+-# Gerät mit WoWLAN beim Einschlafen verbunden; der Chip weckt über wl_host_wake (gpa7-0)
+-[connection]
+-wifi.wake-on-wlan=2
+-# Nach einem Ausfall des Access Points (2026-10-18 02:00: „ssid-not-found“) gab
+-# NetworkManager nach vier Versuchen auf und verband bis zum Morgen nicht neu –
+-# auf dem Handy unbegrenzt weiter versuchen
+-connection.autoconnect-retries=0
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 21e448867d..dde784a350 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=70
++pkgrel=71
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -19,6 +19,7 @@ depends="
+ 	klang-google-oriole
+ 	linux-postmarketos-gs101
+ 	oriole-sensors
++	oriole-system
+ 	pipewire-spa-bluez
+ 	python3
+ 	postmarketos-base
+@@ -35,26 +36,11 @@ source="
+ 	modules-initfs
+ 	phoc.ini
+ 	90_google-oriole.gschema.override
+-	90-google-oriole-suspend.conf
+-	90-oriole-wakeup.rules
+-	71-oriole-haptik.rules
+-	oriole-s2idle.sleep
+-	oriole-s2idle.conf
+-	wlan-schlafmodus
+-	einschlafen
+-	oriole-einschlafen.service
+-	oriole-mark-boot-successful
+-	oriole-mark-boot-successful.service
+-	90-oriole-wlan.conf
+ 	oriole-audio
+ 	oriole-audio.service
+ 	oriole-helligkeit-vorgabe
+ 	kwinrc
+ 	plasma-kwin_wayland-oriole.conf
+-	oriole-testboot
+-	oriole-testboot.service
+-	50-oriole-watchdog.conf
+-	90-oriole-panic.conf
+ 	google-oriole-aoc.conf
+ 	91-oriole-pulse.rules
+ 	90-oriole-48k.conf
+@@ -63,23 +49,6 @@ source="
+ 	72-oriole-zurueck.rules
+ 	zurueck-kwin-metadata.json
+ 	zurueck-kwin-main.js
+-	oriole-haptik-kal
+-	oriole-haptik-kal.service
+-	oriole-lademodus
+-	oriole-lademodus-generator
+-	oriole-laden.target
+-	oriole-laden.service
+-	oriole-zeit
+-	oriole-zeit.service
+-	oriole-zeit.timer
+-	90-oriole-resolved.conf
+-	tuned-ruhig
+-	tuned-oriole.conf
+-	tuned-ppd-oriole.conf
+-	tuned-ppd.conf
+-	oriole-sparsam.conf
+-	oriole-wlan-heilung
+-	oriole-wlan-heilung.service
+ "
+ 
+ build() {
+@@ -91,44 +60,9 @@ package() {
+ 	install -Dm644 "$srcdir"/phoc.ini "$pkgdir"/etc/phosh/phoc.ini
+ 	install -Dm644 "$srcdir"/90_google-oriole.gschema.override \
+ 		"$pkgdir"/usr/share/glib-2.0/schemas/90_google-oriole.gschema.override
+-	# Suspend (Phase S.1): nur s2idle, Touch weckt nicht
+-	install -Dm644 "$srcdir"/90-google-oriole-suspend.conf \
+-		"$pkgdir"/usr/lib/systemd/sleep.conf.d/90-google-oriole-suspend.conf
+-	install -Dm644 "$srcdir"/90-oriole-wakeup.rules \
+-		"$pkgdir"/usr/lib/udev/rules.d/90-oriole-wakeup.rules
+-	# Vibration (E.1): FF-Gerät des cs40l2x für feedbackd
+-	install -Dm644 "$srcdir"/71-oriole-haptik.rules \
+-		"$pkgdir"/usr/lib/udev/rules.d/71-oriole-haptik.rules
+-	install -Dm755 "$srcdir"/oriole-s2idle.sleep \
+-		"$pkgdir"/usr/lib/systemd/system-sleep/oriole-s2idle
+-	install -Dm644 "$srcdir"/oriole-s2idle.conf \
+-		"$pkgdir"/etc/oriole-s2idle.conf
+-	install -Dm755 "$srcdir"/wlan-schlafmodus \
+-		"$pkgdir"/usr/lib/oriole/wlan-schlafmodus
+-	# S.1c: bei ausgeschaltetem Display einschlafen (Akkubetrieb), fest aktiviert
+-	install -Dm755 "$srcdir"/einschlafen "$pkgdir"/usr/lib/oriole/einschlafen
+-	install -Dm644 "$srcdir"/oriole-einschlafen.service \
+-		"$pkgdir"/usr/lib/systemd/system/oriole-einschlafen.service
+-	# A/B-Slot nach dem Start als erfolgreich markieren (wie Android), fest aktiviert
+-	install -Dm755 "$srcdir"/oriole-mark-boot-successful \
+-		"$pkgdir"/usr/libexec/oriole-mark-boot-successful
+-	install -Dm644 "$srcdir"/oriole-mark-boot-successful.service \
+-		"$pkgdir"/usr/lib/systemd/system/oriole-mark-boot-successful.service
++	# Schlaf, WLAN-Neustart, Lademodus, Uhrzeit, Testboot, Boot-Merker, Haptik-Kalibrierung, tuned: eigenes Paket
++	# oriole-system (https://github.com/Rocho-EL-Locho/oriole-system)
+ 	mkdir -p "$pkgdir"/usr/lib/systemd/system/multi-user.target.wants
+-	ln -s ../oriole-mark-boot-successful.service \
+-		"$pkgdir"/usr/lib/systemd/system/multi-user.target.wants/oriole-mark-boot-successful.service
+-	ln -s ../oriole-einschlafen.service \
+-		"$pkgdir"/usr/lib/systemd/system/multi-user.target.wants/oriole-einschlafen.service
+-	# WLAN (Phase C.2): udev lädt bcmdhd über den PCI-Alias, sobald das Endgerät
+-	# erscheint – kein modules-load.d (lief vor dem PCIe-Controller, Init scheiterte)
+-	install -Dm644 "$srcdir"/90-oriole-wlan.conf \
+-		"$pkgdir"/usr/lib/NetworkManager/conf.d/90-oriole-wlan.conf
+-	# WLAN nach einem Absturz der Firmware oder dauerhaft scheiternden Verbindungen neu starten wie Android
+-	install -Dm755 "$srcdir"/oriole-wlan-heilung "$pkgdir"/usr/lib/oriole/oriole-wlan-heilung
+-	install -Dm644 "$srcdir"/oriole-wlan-heilung.service \
+-		"$pkgdir"/usr/lib/systemd/system/oriole-wlan-heilung.service
+-	ln -s ../oriole-wlan-heilung.service \
+-		"$pkgdir"/usr/lib/systemd/system/multi-user.target.wants/oriole-wlan-heilung.service
+ 	# Audio (Phase E.2): AoC-Firmware laden, Lautsprecher-DSP und Mixer setzen
+ 	install -Dm755 "$srcdir"/oriole-audio "$pkgdir"/usr/libexec/oriole-audio
+ 	install -Dm644 "$srcdir"/oriole-audio.service \
+@@ -142,16 +76,6 @@ package() {
+ 	install -Dm755 "$srcdir"/oriole-helligkeit-vorgabe "$pkgdir"/usr/lib/oriole/oriole-helligkeit-vorgabe
+ 	install -Dm644 "$srcdir"/plasma-kwin_wayland-oriole.conf \
+ 		"$pkgdir"/usr/lib/systemd/user/plasma-kwin_wayland.service.d/50-oriole.conf
+-	install -Dm755 "$srcdir"/oriole-testboot "$pkgdir"/usr/libexec/oriole-testboot
+-	install -Dm644 "$srcdir"/oriole-testboot.service \
+-		"$pkgdir"/usr/lib/systemd/system/oriole-testboot.service
+-	ln -s ../oriole-testboot.service \
+-		"$pkgdir"/usr/lib/systemd/system/multi-user.target.wants/oriole-testboot.service
+-	install -Dm644 "$srcdir"/50-oriole-watchdog.conf \
+-		"$pkgdir"/usr/lib/systemd/system.conf.d/50-oriole-watchdog.conf
+-	# Panik: sofortiger Neustart wie Android (Alpine-sysctl setzt sonst 120 s)
+-	install -Dm644 "$srcdir"/90-oriole-panic.conf \
+-		"$pkgdir"/usr/lib/sysctl.d/90-oriole-panic.conf
+ 	# Mikrofon (E.2b): PulseAudio-Profil der AoC-Karte (Lautsprecher PCM 0, Mikrofon PCM 8), 48 kHz
+ 	install -Dm644 "$srcdir"/google-oriole-aoc.conf \
+ 		"$pkgdir"/usr/share/pulseaudio/alsa-mixer/profile-sets/google-oriole-aoc.conf
+@@ -159,32 +83,6 @@ package() {
+ 		"$pkgdir"/usr/lib/udev/rules.d/91-oriole-pulse.rules
+ 	install -Dm644 "$srcdir"/90-oriole-48k.conf \
+ 		"$pkgdir"/etc/pulse/daemon.conf.d/90-oriole-48k.conf
+-	# Ausgeschaltet am Kabel (androidboot.mode=charger): nur Ladeanzeige wie Android
+-	install -Dm755 "$srcdir"/oriole-lademodus "$pkgdir"/usr/lib/oriole/oriole-lademodus
+-	install -Dm755 "$srcdir"/oriole-lademodus-generator \
+-		"$pkgdir"/usr/lib/systemd/system-generators/oriole-lademodus-generator
+-	install -Dm644 "$srcdir"/oriole-laden.target "$pkgdir"/usr/lib/systemd/system/oriole-laden.target
+-	install -Dm644 "$srcdir"/oriole-laden.service "$pkgdir"/usr/lib/systemd/system/oriole-laden.service
+-	# Uhrzeit nicht nach jedem Aufwachen abfragen
+-	install -Dm755 "$srcdir"/oriole-zeit "$pkgdir"/usr/lib/oriole/oriole-zeit
+-	install -Dm644 "$srcdir"/oriole-zeit.service "$pkgdir"/usr/lib/systemd/system/oriole-zeit.service
+-	install -Dm644 "$srcdir"/oriole-zeit.timer "$pkgdir"/usr/lib/systemd/system/oriole-zeit.timer
+-	install -Dm644 "$srcdir"/90-oriole-resolved.conf "$pkgdir"/usr/lib/systemd/resolved.conf.d/90-oriole.conf
+-	mkdir -p "$pkgdir"/usr/lib/systemd/system/timers.target.wants
+-	ln -s ../oriole-zeit.timer "$pkgdir"/usr/lib/systemd/system/timers.target.wants/oriole-zeit.timer
+-
+-	# Werkskalibrierung des Vibrationsmotors (bis r63 im Unterpaket -zurueck, gestartet von 71-oriole-haptik.rules)
+-	install -Dm755 "$srcdir"/oriole-haptik-kal "$pkgdir"/usr/libexec/oriole-haptik-kal
+-	install -Dm644 "$srcdir"/oriole-haptik-kal.service "$pkgdir"/usr/lib/systemd/system/oriole-haptik-kal.service
+-
+-	# tuned ohne Sekundentakt, Energiesparprofil mit 60 Hz; gvfs fragt sonst jede Sekunde nach einem iPhone
+-	install -Dm755 "$srcdir"/tuned-ruhig "$pkgdir"/usr/lib/oriole/tuned-ruhig
+-	install -Dm644 "$srcdir"/tuned-ppd.conf "$pkgdir"/usr/lib/oriole/tuned-ppd.conf
+-	install -Dm644 "$srcdir"/tuned-oriole.conf "$pkgdir"/usr/lib/systemd/system/tuned.service.d/50-oriole.conf
+-	install -Dm644 "$srcdir"/tuned-ppd-oriole.conf "$pkgdir"/usr/lib/systemd/system/tuned-ppd.service.d/50-oriole.conf
+-	install -Dm644 "$srcdir"/oriole-sparsam.conf "$pkgdir"/usr/lib/tuned/profiles/oriole-sparsam/tuned.conf
+-	mkdir -p "$pkgdir"/etc/systemd/user
+-	ln -s /dev/null "$pkgdir"/etc/systemd/user/gvfs-afc-volume-monitor.service
+ }
+ 
+ # Bedienung wie Android (Plasma Mobile): Zurück-Geste mit Pfeil und Haptik-Tick
+@@ -212,26 +110,11 @@ sha512sums="
+ a5171dc7a4221a5a63c02820bac1e372c557cee72db9f777099f67eb272595fad6019f876cb47dd1bf455eeb3a45a74f215f2e8c44a6e1bf7cf3d7d9f49d98ad  modules-initfs
+ db7e2191888ab264eafa962721d2926958d9fd70479858003f7e4934d530aaa59e3090057eff7d5148a4c4e483f11aa8122ac2f33ec4a20c8127718a5114d466  phoc.ini
+ 72b86434432b8107594d88ccb24fa22a53233ef81d25983f267f506c646f27d2ae6c0f7f52110395d8775da1e890ef1dcc6d75642e9b9b0b713a785f3b36eb27  90_google-oriole.gschema.override
+-f5d6570ddeb3c0e3879ec3d16bba30e1456e8a958c7f0cd7cb15e3d5dd53004466cc7667e52b812e0de7680300b865faebf88d2acffb7d4a694292019dcd5e83  90-google-oriole-suspend.conf
+-a131db05ae5d65f9cd68dcb4d809136a9af62fb5634dd936547f50ef324495aa8a5811652ef5775d221319a4b4d04665213b0fba38ae5e16d04f741b2b1874f1  90-oriole-wakeup.rules
+-016dc95cc8a782a7009d70faffe4ae15ad77ab0046eb54377e120538da219a489026f96288871d70d7b2cfd630438c09537bb904151984abe2e2773b4d2865ae  71-oriole-haptik.rules
+-dccd9facec5d583388f27585abd2aad37c480357a3f9bb76e09c6148591dbe0f9e15b6245b7f7c5bc443b7ad94381fa7703636b3d311baa9f4988843d6068a1c  oriole-s2idle.sleep
+-72896263a087cbdd940b552628ac21df87419261fec61be847bc08d78a063db74dbdf57a957446a5643e3c5a4c1047c0ed7ad9f4fa1fbb92a9f86eae20af222d  oriole-s2idle.conf
+-92ba55bcbc394f5a2de166849a791df26fb02c7f9fee49c7ae44be9e9b1a4155ff892674f71daf24a438e72478cd6725006b405c6861a50d8f24da24e9cc2d23  wlan-schlafmodus
+-9dac18828cbfe4ee6f9fbf203e632682c6a87bd5b3c58dd7e005cd42374d83999822ec13ba3c1cc5b49ea4728462a4c5571a5b817e94d4cc716f347251765418  einschlafen
+-8119d55475330c9c1685cca4d57b8cb89e1be2f3ab2a4a36f2fab9f48d2622d368f2d8c1fc0b3d897b95495989696fc27889eb5b7c7bcff3eddcb19afbe30c38  oriole-einschlafen.service
+-e0dd4bb2afa043d6695e19cc14dac3b7288675872284aa444ecce87e81c63098f98bc3468b811172e0a86cae70fe9535ce07ef98b2299e93f9a4d9fc5e0f73d7  oriole-mark-boot-successful
+-b202857bc330e79f45e80ec06f4c3779369e2bcb58061c8e2452a457a6179afffab2f1ff3107603c803ec9f1e90332260f3db03f0ddee2b69ce01a4a1092d90d  oriole-mark-boot-successful.service
+-6cd40a5ddb1c57f611fbd869e56bd6c245bbc29f136bf30c4b613fd2f4f56b1596c68acb98b9657b27e828eb776c366ba505104d0e27941fffeff3b8bd0a1b05  90-oriole-wlan.conf
+ 8332afa6a0d0db0aae1bd88e06769a6a61397ca73f90aa7534844f0382d909fb640bd0b1b23081931ec231397561e5b07a6e083b635170b203b78fc51382a38b  oriole-audio
+ 028f5beb43d11f769179c5dbe4b2b7e10ab244b10a670bda834087f249db0dbc8ec4548b65304c9744bf3239c554b86ffad9e775ab3e2bc3e202fb81546f0eb8  oriole-audio.service
+ 6d4356bfed3c1c795424b56ff0c83d8a1ef743935c7bd35dd82fec6a6b6f8b7c836335ae30886f925c310fc2df5c3311719d43a876dc3ad7618a85b309892753  oriole-helligkeit-vorgabe
+ 623f66f32d98df16ceeadd7a78ed29ff3ab0bbe4a78a6e05b66fb29c99bcb409a9f0fba15b661600b464e17f26b83fc34b0e8cded5d94ab7cba3cf1dbced0fca  kwinrc
+ 3f31f86fe2d470c5fee0410b3d2cfc469770b10981c244d0d03c954a46c1b87afab2d41d2f3f213464365310ffbb6f17a88ac79359f79daa3bc3e97d7933950e  plasma-kwin_wayland-oriole.conf
+-8d5da3716e6207c2afcb49b2daf253aadaa11340961a8869c2183698bcfbf288380217bee04f326a41b1835268aef6a327c78f7004480b4445f398f06013c187  oriole-testboot
+-3dd451b02fda3a334d17c2de589cfb6d39023a6e76262fb86e658e7c87a2a3ef6fe47205658d1275808f6eeb9f18b0099bdd816fc4997f5babf06db03d191bfd  oriole-testboot.service
+-e1abae18e72936dd49dbcf6f66c3aee27d88faf0d73d60303a04af716715f0b524c099f661e755977b0923054817dd9a29883556e9b1ee290eaf2a7b66844f45  50-oriole-watchdog.conf
+-22f74871874f56deb76e5631fdbccfc33ead62ddc2ef6e893f093b67985ac1b3d0c6a3e3a873c2802304dd0369dbd715a04cfe8acfa9cfd77ddcd4b19ff3e3e8  90-oriole-panic.conf
+ 3eed3b8c3ac40019ae6451d5c4254e924ce435a6d0d026ad6fb8fd27067b4341531868b23bcf0d885be3a43172f7d9a9e1b9be74d17ecbdd072224acb88ad5b7  google-oriole-aoc.conf
+ 4390792e05ef84cd0b1337bfc0533d2452a968774d2dc7f9065dc0c1450c0b94894eb974b396bbea43de3939b99a6fd0782fb1ff93330bb0ac6df1e2443d97b8  91-oriole-pulse.rules
+ cbeddd7a1c4ef01e8337645873dd800588232ad0a579db45ac7f8f30544f250f8fee5f4b451042acb2c21ef890e86ebccd8d9515a3e0693125e80a61a1e7699c  90-oriole-48k.conf
+@@ -240,21 +123,4 @@ cbeddd7a1c4ef01e8337645873dd800588232ad0a579db45ac7f8f30544f250f8fee5f4b451042ac
+ 14b6bb4f87c60cd32cd425a9de17e0fff261441175d7bf3b6e7df3d0d50c9c7c51d24db6a5008595711af1363fb67e1df8b43e828657476b2321208ce74ea5a7  72-oriole-zurueck.rules
+ 85b46377cb14645c92e930bde3fe30beda1e6682dc89fd55de2d6dc4696314ea9e867e8bf479f0950ed78d93e6512d29a4845d5928fee1b0ea9a84575145f89a  zurueck-kwin-metadata.json
+ 8ac31cdad54d8a3bf29ef29807f3d8a359d91b381a52d5cb2e7b42b75e1644fc83f86170ec89ee2599df0332fae31f7a4666decfaa77cfb0f9102d0203dc16f1  zurueck-kwin-main.js
+-d93b37c67d6f747ab61aa43163e9134cfe748ad9b34fd94f6086c20dc11232fce611c811dc1dd6f91cbaf2e907f133d96d3cd81db3583c9b55c553ce37025dc8  oriole-haptik-kal
+-6ec1d920eee7c3f3272e35057b0b547a0d2ea5dc697af85afdf30377ee362c5b19c2fbbe331cd98deefde8f6b1eb1cf64711e4ec1e2cc2e9caac5c2e29f5c37a  oriole-haptik-kal.service
+-8223b861fc11cfb296ba9f24c3ad01e74041b5f88f2ea7bfa16ee03536ea8daa40684daf3f9a62e30896507fb9f373e7d1b5efb45f28c1646ce638892e3109f7  oriole-lademodus
+-04a0312ea7137800719c504d615ff73a9449bc684284ff90913da00cae9a28874287961403b2f2e96b1e601a2fe9d128d55bd42a60e80d222f5b64cdf892bf95  oriole-lademodus-generator
+-0b508f02055ce3c9bb2aece9ff15ca1f213ffc646d0502691a1252518d8fbe5051669e385dbe19705455eb1845d5ed045765d8355b308df7cc6aa1e2ba6c50bd  oriole-laden.target
+-697ec0fcca687d07bc1500297f04b495016bb162d953aa1ad1d81681d59c9344cd40034d889c8a8aa14408022e7d6f9b26ed59ce2502abaca7a7dc21d6426c2d  oriole-laden.service
+-d2d6f6766004c2687629e16f4bfd38989482533e1f1e18841dca9ce1895392efde3e10355f8a78382f65441fb7568b74964eb4282d205f23744cf056fce56ad5  oriole-zeit
+-9a4b81325ae30866dc0d835949cfb9643a59ecaa7893cd98651ad293f931712a5b4f21162bacbee0ad2f63ef1ff5cfd0f87844b4be02076a98549b43fe181878  oriole-zeit.service
+-73d2d330d582661d679351b10e8ade2dd9dec3e6bcd19e56dbc6ec7b66a3fc88f875b094e865abc644d2d92b879e429fd5b151db1a18b799664008b991da474f  oriole-zeit.timer
+-a1bb9dc017bcac141c3d0ef0ed90df2bb6411c85786a6f5881f32f1b1c10633f2f84cfc4fb3e8d751487d16bf5fed09b636f4ce5fa0e7d75c36c9d4697ce0750  90-oriole-resolved.conf
+-314d27546016d566813f93755fc56a9922acb568d9b00ebd31d3131f269e2920cd477dcc45f28d6e3985bb3233ee2acc31031720c75573f9d0c433b46df41389  tuned-ruhig
+-abef3e850b66e38fc3bc9bc319472f11a783c9519e2af148e49a802fdc33a58e593fa7515682e754a5f82d47ea8d53dcfef9b6b098f96d3bd4c1888ddbf61ea9  tuned-oriole.conf
+-6357a4c342bf69fb9506aeb31f4c75f17b78bb06d1b61ab6d2e6c7443ee7fd53dc24a8a07aa42d800d7eb7689a1511d83d64f906e44777ceef47d00e64339a9b  tuned-ppd-oriole.conf
+-3735cd3b6db07754f176e01047be66626de7b8d595e0c223a9a0b64c80f26c2b55850ab94328cf75795251b34085cfac310cf6c7e770e6032acc9e9ba373530c  tuned-ppd.conf
+-8d32d3bda54ec7c3926d8376eb5411a0ace515582c25e69b21c9cc37a5471afa407a129b9e1de63a0784adb60afbd4879b6987b17cd1534126da4c28a8ce7652  oriole-sparsam.conf
+-83178e79846c4abababbcdc1f716a4af4c1e9fd2436036316e214cfe332ce97e5a9b4beb3b8259ae6b00021b8a30b9d72762562f5cfa83ed0797e897e9059bef  oriole-wlan-heilung
+-813c06fba0a1ea92c1214ab9109964cc5ab53b47399b12b660357b67d8cec8a3b95918ed6116cd6c05ff9c65f18cd69bf6f3fda4df6ec94f0fd9a08d026fe2c5  oriole-wlan-heilung.service
+ "
+diff --git a/device/testing/device-google-oriole/einschlafen b/device/testing/device-google-oriole/einschlafen
+deleted file mode 100644
+index d08daaabeb..0000000000
+--- a/device/testing/device-google-oriole/einschlafen
++++ /dev/null
+@@ -1,398 +0,0 @@
+-#!/usr/bin/python3
+-# oriole-einschlafen – Pixel 6 (S.1c): schlafen, sobald das Display aus ist (wie Android)
+-#
+-# gsd-power schläft erst nach 15 min Leerlauf ein; nach jedem Hintergrund-Wecken
+-# (WLAN, Wecker) blieb das Handy dann wieder ≥ 15 min wach. Dieser Dienst schickt
+-# das Handy im Akkubetrieb schlafen, wenn das Display
+-#   - nach dem Aufwachen aus bleibt (Hintergrund-Wecken): frühestens nach SCHLAF_NACH_WECKEN s,
+-#   - vom Nutzer/Leerlauf ausgeschaltet wurde:            frühestens nach SCHLAF_NACH_AUS s,
+-# außer ein Programm hält eine logind-Sperre („sleep“, block; z. B. offene SSH-Sitzung,
+-# Medienwiedergabe über gnome-session). Am Kabel nie (wie gsd-power; zum Testen
+-# SCHLAF_AM_KABEL=ja).
+-#
+-# S.2.3 (Gerät r38): Android schläft, sobald niemand mehr einen Wakelock hält – nach
+-# einem WLAN-Wecken hält bcmdhd 500 ms (OOB_WAKE_LOCK_TIMEOUT) bzw. 100 ms je Paket,
+-# länger nur, wer selbst einen Wakelock nimmt. Linux-Programme nehmen keine Wakelocks;
+-# Ersatz (bewusste Abweichung): nach der Mindestfrist schlafen, sobald im letzten Takt
+-# kein Kern über AKTIV_SCHWELLE % lief und über wlan0 oder Mobilfunk (rmnet*, ab
+-# Gerät r60) keine Pakete liefen, spätestens
+-# nach SPAETESTENS_NACH_WECKEN bzw. SPAETESTENS_NACH_AUS s (die bisherigen festen
+-# Fristen 20/60 s). Kernel-Weckquellen wertet der Schlafweg selbst aus (wakeup_count).
+-# Messung 2026-11-27: nach einem RTC-Wecken ist Userspace nach ~0,2 s fertig.
+-# Einstellungen in /etc/oriole-s2idle.conf (0 = aus), Notschalter:
+-#   systemctl mask --now oriole-einschlafen.service
+-#
+-# Schlafbilanz (Gerät r41, nur Protokoll, ähnlich Androids batterystats): die Zeile
+-# „aufgewacht“ nennt Dauer, mAh und mittleren Strom der Schlafphase (Coulomb-Zähler des
+-# Gauge, vom Schlaf-Hook bei pre/post gelesen); Auswertung über Zeiträume samt Wachzeit:
+-# scripts/schlafbilanz.sh im Projekt.
+-#
+-# USB-Geräte (Gerät r60): In der Rolle Host (Kopfhörer, Stick am USB-C-Anschluss) bleibt
+-# das Handy wach, wie unter Android mit der Wachsperre „dwc3-otg“.
+-#
+-# DHCP-Lease (Gerät r40) wie Androids DhcpClient.scheduleLeaseTimers: Wecker zum Erneuern
+-# bei 1/2, zum Rebind bei 7/8 und zum Ende der Lease (WakeupMessage = AlarmManager
+-# ELAPSED_REALTIME_WAKEUP). NetworkManager rechnet mit CLOCK_BOOTTIME, weckt aber nicht;
+-# im deep lief die Lease ab (3 h), nach dem Aufwachen begann DHCP neu, die Adresse konnte
+-# wechseln. Vor jedem Schlaf stellt der Dienst einen CLOCK_BOOTTIME_ALARM-Wecker auf den
+-# nächsten dieser Zeitpunkte; nach dem Wecken ist NMs Zeitgeber abgelaufen, NM erneuert,
+-# und die WLAN-Pakete halten das Handy so lange wach (Aktivitätsprüfung).
+-#
+-# Außerdem (S.2.3, Gerät r35) wie Androids ClientModeImpl.handleScreenStateChanged:
+-# WLAN-Suspend-Modus des Treibers (SETSUSPENDMODE: Paketfilter, DTIM-Sparen,
+-# ARP-Offload) folgt dem Display – an, solange das Display aus ist, auch zwischen
+-# zwei Schlafphasen und nach einem Hintergrund-Wecken; aus bei Display an. Wie
+-# Androids SUSPEND_DUE_TO_DHCP aus, solange wlan0 keine IPv4-Adresse hat
+-# (Verbindungsaufbau, DHCP). WLAN_IM_SCHLAF=aus schaltet das mit ab.
+-import fcntl
+-import glob
+-import json
+-import os
+-import socket
+-import struct
+-import subprocess
+-import time
+-
+-KONF = '/etc/oriole-s2idle.conf'
+-# Marken des Sleep-Hooks (/usr/lib/systemd/system-sleep/oriole-s2idle): „schläft“
+-# besteht von pre bis post, „aufgewacht“ wird bei post neu geschrieben
+-SCHLAEFT = '/run/oriole-schlaeft'
+-SCHLAFMODUS = '/usr/lib/oriole/wlan-schlafmodus'
+-# Gerät r41: Werte des Schlaf-Hooks bei pre und post („Zeit Zähler Kabel“ je Zeile-Hälfte)
+-BILANZ = '/run/oriole-schlafbilanz'
+-BILANZ_STROM_AB = 600	# s; kürzere Phasen nur mit mAh (1 mAh Auflösung)
+-SIOCGIFADDR = 0x8915
+-AUFGEWACHT = '/run/oriole-aufgewacht'
+-TAKT = 2
+-CLOCK_BOOTTIME_ALARM = 9	# linux/time.h; Wecker, der das System aus dem Schlaf holt
+-ANLAUF = 120		# s nach dem Start: nie (Phosh startet, Display-Zustand unklar)
+-# Gerät r39: nach einer angenommenen Schlafanforderung so lange keine neue, bis der
+-# Schlaf-Hook läuft oder aufgewacht wurde. logind wartet vorher auf Verzögerungssperren
+-# (bis InhibitDelayMaxSec, Vorgabe 5 s); mit den kurzen Fristen ab r38 kam sonst alle 2 s
+-# eine weitere Anforderung, die logind ablehnte („already in progress“). Kommt der Schlaf
+-# so lange nicht, gilt die Anforderung als verloren.
+-ANFORDERUNG_GILT = 30
+-
+-
+-def einstellungen():
+-	werte = {'SCHLAF_NACH_WECKEN': 2, 'SCHLAF_NACH_AUS': 5, 'SPAETESTENS_NACH_WECKEN': 20,
+-		 'SPAETESTENS_NACH_AUS': 60, 'AKTIV_SCHWELLE': 10, 'SCHLAF_AM_KABEL': 'nein',
+-		 'WLAN_IM_SCHLAF': 'an'}
+-	try:
+-		with open(KONF) as f:
+-			for zeile in f:
+-				schluessel, _, wert = zeile.partition('=')
+-				schluessel = schluessel.strip()
+-				wert = wert.split('#')[0].strip().strip('"')
+-				if schluessel not in werte:
+-					continue
+-				if isinstance(werte[schluessel], str):
+-					werte[schluessel] = wert
+-				else:
+-					try:
+-						werte[schluessel] = int(wert)
+-					except ValueError:
+-						pass
+-	except OSError:
+-		pass
+-	return werte
+-
+-
+-def display_aus():
+-	for karte in os.listdir('/sys/class/drm'):
+-		if karte.endswith('-DSI-1'):
+-			try:
+-				with open(f'/sys/class/drm/{karte}/dpms') as f:
+-					return f.read().strip() == 'Off'
+-			except OSError:
+-				return False
+-	return False
+-
+-
+-_stat_alt = {}
+-_pakete_alt = None
+-
+-
+-def aktivitaet():
+-	# seit dem letzten Aufruf: höchste Auslastung eines Kerns in % (E/A-Warten zählt als
+-	# beschäftigt) und Zahl der über WLAN und Mobilfunk gesendeten/empfangenen Pakete
+-	global _stat_alt, _pakete_alt
+-	neu = {}
+-	with open('/proc/stat') as f:
+-		for zeile in f:
+-			teile = zeile.split()
+-			if teile[0].startswith('cpu') and teile[0] != 'cpu':
+-				werte = [int(x) for x in teile[1:9]]	# user … steal
+-				neu[teile[0]] = (sum(werte), werte[3])	# gesamt, idle
+-	hoechste = 0
+-	for kern, (gesamt, ruhe) in neu.items():
+-		if kern in _stat_alt:
+-			dg, dr = gesamt - _stat_alt[kern][0], ruhe - _stat_alt[kern][1]
+-			if dg > 0:
+-				hoechste = max(hoechste, 100 * (dg - dr) // dg)
+-	_stat_alt = neu
+-	pakete = 0
+-	for netz in glob.glob('/sys/class/net/wlan0') + glob.glob('/sys/class/net/rmnet*'):
+-		for zaehler in ('rx_packets', 'tx_packets'):
+-			try:
+-				with open(f'{netz}/statistics/{zaehler}') as f:
+-					pakete += int(f.read())
+-			except (OSError, ValueError):
+-				pass
+-	neu_pakete = pakete - _pakete_alt if _pakete_alt is not None else 0
+-	_pakete_alt = pakete
+-	return hoechste, neu_pakete
+-
+-
+-def wlan_oben():
+-	# Schnittstelle administrativ oben (IFF_UP); unten nimmt bcmdhd keine Privatbefehle an
+-	try:
+-		with open('/sys/class/net/wlan0/flags') as f:
+-			return int(f.read().strip(), 16) & 0x1 != 0
+-	except (OSError, ValueError):
+-		return False
+-
+-
+-def wlan_verbunden():
+-	# oben und mit IPv4-Adresse (Android: Suspend-Modus erst nach DHCP)
+-	try:
+-		with open('/sys/class/net/wlan0/operstate') as f:
+-			if f.read().strip() != 'up':
+-				return False
+-		with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+-			fcntl.ioctl(s.fileno(), SIOCGIFADDR, struct.pack('256s', b'wlan0'))
+-		return True
+-	except OSError:
+-		return False
+-
+-
+-_naechster_versuch = 0.0
+-
+-
+-def wlan_schlafmodus(soll, ist):
+-	# liefert den neuen Stand (None = unbekannt); nach einem Fehler frühestens
+-	# nach 60 s erneut (kein Dauerversuch alle 2 s)
+-	global _naechster_versuch
+-	if soll == ist or time.monotonic() < _naechster_versuch:
+-		return ist
+-	r = subprocess.run(['python3', SCHLAFMODUS, str(soll)], capture_output=True, text=True)
+-	if r.returncode != 0:
+-		print(f'WLAN-Suspend-Modus {soll} fehlgeschlagen: {r.stderr.strip()[-200:]}', flush=True)
+-		_naechster_versuch = time.monotonic() + 60
+-		return None
+-	return soll
+-
+-
+-_dhcp_wecker = None
+-
+-
+-def dhcp_weckzeit():
+-	# Sekunden bis zum nächsten Lease-Zeitpunkt wie Androids DhcpClient (1/2, 7/8, Ende),
+-	# None ohne Lease oder wenn alle vorbei sind
+-	r = subprocess.run(['nmcli', '-t', '-f', 'DHCP4', 'device', 'show', 'wlan0'],
+-			   capture_output=True, text=True)
+-	werte = {}
+-	for zeile in r.stdout.splitlines():
+-		schluessel, _, wert = zeile.partition(':')[2].partition(' = ')
+-		werte[schluessel.strip()] = wert.strip()
+-	try:
+-		dauer, ende = int(werte['dhcp_lease_time']), int(werte['expiry'])
+-	except (KeyError, ValueError):
+-		return None
+-	jetzt = time.time()
+-	for zeitpunkt in (ende - dauer / 2, ende - dauer / 8, ende):
+-		if zeitpunkt > jetzt + 10:
+-			return zeitpunkt - jetzt
+-	return None
+-
+-
+-def dhcp_wecker_stellen():
+-	# vor jedem Schlaf neu: ohne WLAN-Verbindung aus; liefert die Sekunden (None = aus)
+-	global _dhcp_wecker
+-	sekunden = dhcp_weckzeit() if wlan_verbunden() else None
+-	try:
+-		if _dhcp_wecker is None:
+-			_dhcp_wecker = os.timerfd_create(CLOCK_BOOTTIME_ALARM, flags=os.TFD_CLOEXEC)
+-		os.timerfd_settime(_dhcp_wecker, initial=sekunden or 0)
+-	except OSError as fehler:
+-		print(f'DHCP-Wecker nicht gestellt: {fehler}', flush=True)
+-		return None
+-	return sekunden
+-
+-
+-def bus(*argumente):
+-	r = subprocess.run(['busctl', '--json=short', *argumente], capture_output=True, text=True)
+-	return json.loads(r.stdout)['data'] if r.returncode == 0 else None
+-
+-
+-def am_kabel():
+-	# wie UPower „OnBattery“: irgendeine Netz-/USB-Quelle online (ohne Lesbares: am Kabel)
+-	gefunden = False
+-	for quelle in os.listdir('/sys/class/power_supply'):
+-		try:
+-			with open(f'/sys/class/power_supply/{quelle}/type') as f:
+-				if f.read().strip() not in ('USB', 'Mains'):
+-					continue
+-			with open(f'/sys/class/power_supply/{quelle}/online') as f:
+-				if f.read().strip() == '1':
+-					return True
+-			gefunden = True
+-		except OSError:
+-			pass
+-	return not gefunden
+-
+-
+-def usb_host():
+-	for rolle in glob.glob('/sys/class/usb_role/*/role'):
+-		try:
+-			with open(rolle) as f:
+-				if f.read().strip() == 'host':
+-					return True
+-		except OSError:
+-			pass
+-	return False
+-
+-
+-def sperren():
+-	daten = bus('call', 'org.freedesktop.login1', '/org/freedesktop/login1',
+-		    'org.freedesktop.login1.Manager', 'ListInhibitors')
+-	if daten is None:
+-		return ['logind nicht erreichbar']
+-	return [f'{wer} ({warum})' for was, wer, warum, modus, _uid, _pid in daten[0]
+-		if modus == 'block' and 'sleep' in was.split(':')]
+-
+-
+-def schlaf_laeuft():
+-	# Zwischen pre- und post-Hook nichts entscheiden: nach dem Auftauen läuft der
+-	# Dienst kurz vor dem post-Hook (und vor dem Hochzählen von suspend_stats).
+-	# Eine liegengebliebene Marke (systemd-sleep abgestürzt) zählt nur, solange
+-	# systemd-suspend.service noch läuft.
+-	if not os.path.exists(SCHLAEFT):
+-		return False
+-	r = subprocess.run(['systemctl', 'show', '-p', 'ActiveState', '--value', 'systemd-suspend.service'],
+-			   capture_output=True, text=True)
+-	return r.stdout.strip() in ('activating', 'active', 'deactivating')	# Oneshot: „activating“
+-
+-
+-def wachmarke():
+-	try:
+-		return os.stat(AUFGEWACHT).st_mtime_ns
+-	except OSError:
+-		return 0
+-
+-
+-def schlafbilanz():
+-	# Gerät r41: Dauer, Verbrauch (Coulomb-Zähler des Gauge) und mittlerer Strom der
+-	# letzten Schlafphase, gemessen vom Schlaf-Hook zwischen pre und post. Am Ende die
+-	# Rohwerte (Zeit seit Start in s, Zählerstand in mAh) für scripts/schlafbilanz.sh,
+-	# das daraus auch die Wachzeiten dazwischen rechnet. Leer bei unvollständigen Werten.
+-	try:
+-		with open(BILANZ) as f:
+-			t0, q0, k0, t1, q1, k1 = f.read().split()
+-		t0, t1, q0, q1 = float(t0), float(t1), int(q0) // 1000, int(q1) // 1000
+-	except (OSError, ValueError):
+-		return ''
+-	dauer, mah = t1 - t0, q0 - q1
+-	text = f', {dauer / 3600:.2f} h' if dauer >= BILANZ_STROM_AB else f', {dauer:.0f} s'
+-	text += f', {mah} mAh'
+-	if k0 != '0' or k1 != '0':
+-		text += ', am Kabel'
+-	elif dauer >= BILANZ_STROM_AB:
+-		text += f', Ø {mah * 3600 / dauer:.1f} mA'
+-	text = text.replace('.', ',')
+-	return text + f' [Bilanz {t0:.0f} {q0} {k0} {t1:.0f} {q1} {k1}]'
+-
+-
+-def schlafversuche():
+-	# Nur fürs Protokoll: gelungene/gescheiterte Schlafversuche. (Auf gs101 läuft
+-	# CLOCK_MONOTONIC im s2idle weiter – kein Leerlaufzustand mit enter_s2idle,
+-	# also kein tick_freeze –, Aufwachen lässt sich nicht über die Uhren erkennen.)
+-	werte = []
+-	for zaehler in ('success', 'fail'):
+-		with open(f'/sys/power/suspend_stats/{zaehler}') as f:
+-			werte.append(int(f.read()))
+-	return tuple(werte)
+-
+-
+-def main():
+-	versuche = schlafversuche()
+-	marke = wachmarke()
+-	aus_seit = None		# monotone Zeit, seit der das Display aus ist
+-	frist = grenze = 0	# frühestens/spätestens (s nach aus_seit)
+-	gemeldet = None
+-	wlan_modus = None	# zuletzt gesetzter WLAN-Suspend-Modus (None = unbekannt)
+-	angefordert = None	# monotone Zeit der letzten angenommenen Schlafanforderung
+-	while True:
+-		time.sleep(TAKT)
+-		jetzt = time.monotonic()
+-		konf = einstellungen()
+-		kern, pakete = aktivitaet()	# jeden Takt: die Werte gelten für den letzten Takt
+-		if schlaf_laeuft():
+-			continue
+-		if wachmarke() != marke:
+-			marke = wachmarke()
+-			neu = schlafversuche()
+-			print(f'aufgewacht (Schlaf +{neu[0] - versuche[0]}, gescheitert +{neu[1] - versuche[1]}'
+-			      f'{schlafbilanz()})', flush=True)
+-			versuche = neu
+-			angefordert = None
+-			aus_seit, frist, grenze = jetzt, konf['SCHLAF_NACH_WECKEN'], konf['SPAETESTENS_NACH_WECKEN']
+-			# der Hook setzt vor dem Schlaf 1 (wlan0 oben); im Zweifel 1 annehmen,
+-			# dann setzt der nächste Takt ggf. auf 0 (Display an, keine Verbindung)
+-			wlan_modus = 1
+-		if konf['WLAN_IM_SCHLAF'] == 'aus':
+-			wlan_modus = None
+-		elif wlan_verbunden():
+-			wlan_modus = wlan_schlafmodus(1 if display_aus() else 0, wlan_modus)
+-		elif wlan_modus == 1:
+-			# Verbindung weg (neuer Aufbau mit DHCP): aus wie Androids SUSPEND_DUE_TO_DHCP.
+-			# Ist WLAN ganz aus (Schnittstelle unten), schickt Android nichts mehr; bcmdhd
+-			# lehnte den Befehl dann ab (EINVAL). Der Modus gilt als unbekannt und wird nach
+-			# dem nächsten Verbindungsaufbau neu gesetzt.
+-			if wlan_oben():
+-				print('WLAN ohne Verbindung: Suspend-Modus aus', flush=True)
+-				wlan_schlafmodus(0, 1)
+-			else:
+-				print('WLAN aus: Suspend-Modus wird beim nächsten Verbinden neu gesetzt', flush=True)
+-			wlan_modus = None
+-		if angefordert is not None:
+-			if jetzt - angefordert < ANFORDERUNG_GILT:
+-				continue
+-			print(f'Schlafanforderung nach {ANFORDERUNG_GILT} s ohne Wirkung, neuer Versuch', flush=True)
+-			angefordert = None
+-		if jetzt < ANLAUF or not display_aus():
+-			aus_seit = None
+-			continue
+-		if aus_seit is None:
+-			aus_seit, frist, grenze = jetzt, konf['SCHLAF_NACH_AUS'], konf['SPAETESTENS_NACH_AUS']
+-		if frist <= 0 or jetzt - aus_seit < frist or (konf['SCHLAF_AM_KABEL'] != 'ja' and am_kabel()):
+-			continue
+-		# Wakelock-Ersatz: noch Aktivität im letzten Takt → bis zur Obergrenze weiter wach
+-		if (konf['AKTIV_SCHWELLE'] > 0 and jetzt - aus_seit < grenze and
+-				(kern >= konf['AKTIV_SCHWELLE'] or pakete > 0)):
+-			continue
+-		hemmer = ['USB-Gerät angeschlossen'] if usb_host() else sperren()
+-		if hemmer:
+-			if hemmer != gemeldet:
+-				print('bleibe wach, gesperrt von: ' + ', '.join(hemmer), flush=True)
+-				gemeldet = hemmer
+-			continue
+-		gemeldet = None
+-		wecker = dhcp_wecker_stellen()
+-		print(f'schlafe ein (Display seit {jetzt - aus_seit:.0f} s aus, im letzten Takt Kern '
+-		      f'höchstens {kern} %, Pakete {pakete}'
+-		      + (f', DHCP-Wecker in {wecker / 60:.0f} min' if wecker else '') + ')', flush=True)
+-		r = subprocess.run(['systemctl', 'suspend'], capture_output=True, text=True)
+-		# Bis der Schlaf beginnt, vergehen einige Sekunden (Verzögerungssperren); bis dahin
+-		# keine neue Anforderung. Danach erkennt die Wachmarke das Aufwachen (auch nach
+-		# einem gescheiterten Versuch, z. B. wegen einer bcmdhd-Wecksperre) und es wird
+-		# erneut SCHLAF_NACH_WECKEN gewartet. Lehnt logind ab, gilt die Frist ebenso.
+-		if r.returncode == 0:
+-			angefordert = time.monotonic()
+-		else:
+-			print(f'systemctl suspend abgelehnt: {r.stderr.strip()[-200:]}', flush=True)
+-		aus_seit, frist, grenze = time.monotonic(), konf['SCHLAF_NACH_WECKEN'], konf['SPAETESTENS_NACH_WECKEN']
+-
+-
+-if __name__ == '__main__':
+-	main()
+diff --git a/device/testing/device-google-oriole/oriole-einschlafen.service b/device/testing/device-google-oriole/oriole-einschlafen.service
+deleted file mode 100644
+index ffaca7d693..0000000000
+--- a/device/testing/device-google-oriole/oriole-einschlafen.service
++++ /dev/null
+@@ -1,14 +0,0 @@
+-# Pixel 6 (S.1c): im Akkubetrieb schlafen, sobald das Display aus ist (Fristen in
+-# /etc/oriole-s2idle.conf). Notschalter: systemctl mask --now oriole-einschlafen.service
+-# Lokal für das Pixel 6, nicht für upstream.
+-[Unit]
+-Description=Pixel 6: bei ausgeschaltetem Display einschlafen
+-After=systemd-logind.service
+-
+-[Service]
+-ExecStart=/usr/bin/python3 /usr/lib/oriole/einschlafen
+-Restart=on-failure
+-RestartSec=10
+-
+-[Install]
+-WantedBy=multi-user.target
+diff --git a/device/testing/device-google-oriole/oriole-haptik-kal b/device/testing/device-google-oriole/oriole-haptik-kal
+deleted file mode 100644
+index 284494d749..0000000000
+--- a/device/testing/device-google-oriole/oriole-haptik-kal
++++ /dev/null
+@@ -1,35 +0,0 @@
+-#!/bin/sh
+-# Werkskalibrierung des Vibrationsmotors wie Androids Vibrations-HAL (Vibrator::Vibrator): f0, ReDC und Güte in den
+-# Chip, danach die geregelte Wiedergabe (CLAB) an. „v_long“ ist die Spannung bei voller Stärke, Androids globale
+-# Dämpfung bleibt 0. Quelle ist persist/haptics/cs40l25a.cal, einmalig nach /var/lib/oriole/haptik.cal kopiert –
+-# persist wird nur gelesen. Gestartet von udev, sobald der Motor da ist (71-oriole-haptik.rules).
+-set -u
+-Z=/var/lib/oriole/haptik.cal
+-if [ ! -s "$Z" ] && [ -e /dev/disk/by-partlabel/persist ]; then
+-	M=$(mktemp -d)
+-	if mount -o ro,noload /dev/disk/by-partlabel/persist "$M"; then
+-		mkdir -p /var/lib/oriole
+-		cp "$M"/haptics/cs40l25a.cal "$Z.neu" && chmod 644 "$Z.neu" && mv "$Z.neu" "$Z"
+-		umount "$M"
+-	fi
+-	rmdir "$M"
+-fi
+-C=/sys/class/leds/vibrator/device
+-[ -e "$C/f0_stored" ] || { echo "oriole-haptik-kal: kein Vibrationsmotor" >&2; exit 1; }
+-wert() { sed -n "s/^$1:[[:space:]]*//p" "$Z" 2>/dev/null | head -1; }
+-setze() { case $2 in ''|*[!0-9]*) return 1;; esac
+-	echo "$2" > "$C/$1" 2>/dev/null || { echo "oriole-haptik-kal: $1 = $2 abgelehnt" >&2; return 1; }; }
+-echo 0 > "$C/dig_scale"
+-if setze f0_stored "$(wert f0_measured)" && setze redc_stored "$(wert redc_measured)"; then
+-	# wie HwCal::getQ: gemessen, sonst aus dem Tabellenplatz, sonst 15,5 (Q16)
+-	q=$(wert q_measured); i=$(wert q_index)
+-	[ -n "$q" ] || q=$((${i:-9} * 98304 + 131072))
+-	setze q_stored "$q"
+-	echo 1 > "$C/clab_enable" && echo "oriole-haptik-kal: Werkskalibrierung übernommen"
+-else
+-	echo "oriole-haptik-kal: keine gültige Werkskalibrierung, Vorgaben bleiben"
+-fi
+-v=$(wert v_long); v=${v##* }
+-P=/sys/module/haptics_cs40l2x/parameters/ff_staerke_max	# ab Kernel r316
+-case $v in [1-9]|[1-9][0-9]|100) [ -e "$P" ] && echo "$v" > "$P";; esac
+-exit 0
+diff --git a/device/testing/device-google-oriole/oriole-haptik-kal.service b/device/testing/device-google-oriole/oriole-haptik-kal.service
+deleted file mode 100644
+index 9cb63131eb..0000000000
+--- a/device/testing/device-google-oriole/oriole-haptik-kal.service
++++ /dev/null
+@@ -1,6 +0,0 @@
+-[Unit]
+-Description=Pixel 6: Vibrationsmotor mit Werkskalibrierung wie Android
+-
+-[Service]
+-Type=oneshot
+-ExecStart=/usr/libexec/oriole-haptik-kal
+diff --git a/device/testing/device-google-oriole/oriole-lademodus b/device/testing/device-google-oriole/oriole-lademodus
+deleted file mode 100644
+index 9195b3e91a..0000000000
+--- a/device/testing/device-google-oriole/oriole-lademodus
++++ /dev/null
+@@ -1,215 +0,0 @@
+-#!/usr/bin/python3
+-# SPDX-License-Identifier: GPL-3.0-or-later
+-"""Ladeanzeige des ausgeschalteten Handys wie Androids „charger“ (healthd_mode_charger.cpp).
+-
+-Steckt beim Ausschalten oder danach ein Kabel, startet der Bootloader das Handy mit androidboot.mode=charger. Statt der
+-Oberfläche läuft dann nur oriole-laden.target mit diesem Programm:
+-  - Akkusymbol mit Ladestand, nach kurzer Zeit geht das Display aus, Einschalttaste kurz = Anzeige an/aus
+-  - Einschalttaste 2 s halten = Handy normal starten
+-  - Kabel ab = nach 10 s ausschalten
+-Kerne 1-3 und 5-7 sind dabei aus (init.gs101.rc, „on charger“).
+-
+-Abweichungen: Der normale Start läuft ohne Neustart weiter (graphical.target). Das Handy schläft nicht, es hängt ja am Kabel.
+-Aus: /etc/oriole-lademodus-aus anlegen. Probe ohne Ausschalten: touch /var/lib/oriole-lademodus-probe, Neustart.
+-Ansicht als Bild: oriole-lademodus bild <Datei.png> <Prozent> [laedt]"""
+-import fcntl
+-import glob
+-import math
+-import os
+-import select
+-import struct
+-import subprocess
+-import sys
+-import time
+-
+-import cairo
+-
+-AKKU = "/sys/class/power_supply/max170xx_battery/"
+-LADER = "/sys/class/power_supply/max77759-charger/online"
+-LICHT = "/sys/class/backlight/s6e3fc3/brightness"
+-FB = "/sys/class/graphics/fb0/"
+-KERNE = (1, 2, 3, 5, 6, 7)
+-EINSCHALTTASTE, EVIOCGRAB = 116, 0x40044590
+-KDSETMODE, KD_GRAPHICS = 0x4B3A, 1
+-ANZEIGE, HALTEN, KABEL_AB, KABEL_AB_ANZEIGE, HELL = 12, 2, 10, 3, 250
+-PROBE, ENDE = "/var/lib/oriole-lademodus-probe", "/run/oriole-lademodus-ende"
+-
+-
+-def lesen(p, vorgabe=""):
+-    try:
+-        with open(p) as f:
+-            return f.read().strip()
+-    except OSError:
+-        return vorgabe
+-
+-
+-def schreiben(p, w):
+-    try:
+-        with open(p, "w") as f:
+-            f.write(str(w))
+-    except OSError as e:
+-        print(p, e, flush=True)
+-
+-
+-def bild(b, h, prozent, laedt, text=""):
+-    s = cairo.ImageSurface(cairo.FORMAT_RGB24, b, h)
+-    c = cairo.Context(s)
+-    x, y, br, ho, r = b / 2 - 130, h / 2 - 330, 260, 460, 44
+-
+-    def kasten(x, y, br, ho, r):
+-        c.new_sub_path()
+-        for wx, wy, a in ((x + br - r, y + r, -90), (x + br - r, y + ho - r, 0), (x + r, y + ho - r, 90), (x + r, y + r, 180)):
+-            c.arc(wx, wy, r, math.radians(a), math.radians(a + 90))
+-        c.close_path()
+-    c.set_source_rgb(0.85, 0.85, 0.85)
+-    kasten(b / 2 - 50, y - 34, 100, 50, 14)
+-    c.fill()
+-    c.set_line_width(14)
+-    kasten(x, y, br, ho, r)
+-    c.stroke()
+-    if prozent is not None:
+-        kasten(x + 20, y + 20, br - 40, ho - 40, r - 18)
+-        c.save()
+-        c.clip()
+-        c.set_source_rgb(*((0.9, 0.25, 0.2) if prozent < 15 else (0.3, 0.75, 0.4)))
+-        voll = (ho - 40) * prozent / 100
+-        c.rectangle(x + 20, y + ho - 20 - voll, br - 40, voll)
+-        c.fill()
+-        c.restore()
+-    if laedt:
+-        c.set_source_rgb(1, 1, 1)
+-        for i, (dx, dy) in enumerate(((20, -110), (-60, 20), (-5, 20), (-20, 110), (60, -20), (5, -20))):
+-            (c.move_to if not i else c.line_to)(b / 2 + dx, y + ho / 2 + dy)
+-        c.close_path()
+-        c.fill()
+-    c.set_source_rgb(1, 1, 1)
+-    c.select_font_face("sans")
+-
+-    def zeile(t, gr, yy):
+-        c.set_font_size(gr)
+-        e = c.text_extents(t)
+-        c.move_to(b / 2 - e.width / 2 - e.x_bearing, yy)
+-        c.show_text(t)
+-    zeile("–" if prozent is None else "%d %%" % prozent, 110, y + ho + 190)
+-    if text:
+-        zeile(text, 46, y + ho + 290)
+-    s.flush()
+-    return s
+-
+-
+-class Anzeige:
+-    def __init__(self):
+-        for _ in range(60):     # der Anzeigetreiber ist ein Modul
+-            if os.path.exists("/dev/fb0") and os.path.exists(LICHT):
+-                break
+-            time.sleep(0.5)
+-        self.b, self.h = (int(x) for x in lesen(FB + "virtual_size", "1080,2400").split(","))
+-        self.zeile = int(lesen(FB + "stride", str(self.b * 4)))
+-        self.an, self.zuletzt = None, None
+-        # Die Textkonsole malt sonst beim Einschalten über das Bild und schiebt es beim Scrollen mit (Nutzer 2026-12-17).
+-        # Bleibt so bis zur Oberfläche, damit „Das Handy startet …“ stehen bleibt.
+-        try:
+-            fd = os.open("/dev/tty0", os.O_RDWR | os.O_NOCTTY)
+-            fcntl.ioctl(fd, KDSETMODE, KD_GRAPHICS)
+-            os.close(fd)
+-        except OSError as e:
+-            print("Textkonsole:", e, flush=True)
+-
+-    def zeigen(self, *was):
+-        if was != self.zuletzt or not self.an:
+-            s = bild(self.b, self.h, *was)
+-            d, n = bytes(s.get_data()), s.get_stride()
+-            with open("/dev/fb0", "wb", buffering=0) as f:
+-                f.write(d if n == self.zeile else b"".join(d[i * n:i * n + self.b * 4].ljust(self.zeile, b"\0") for i in range(self.h)))
+-            self.zuletzt = was
+-        if not self.an:
+-            schreiben(FB + "blank", 0)
+-            schreiben(LICHT, HELL)
+-            self.an = True
+-
+-    def aus(self):
+-        if self.an is not False:
+-            # Steht das Bild, ruht die Anzeige schon in der Hibernation, und „aus“ bliebe ohne Wirkung: erst kurz wecken
+-            schreiben(FB + "blank", 0)
+-            schreiben(FB + "blank", 4)
+-            self.an = False
+-
+-
+-def akku():
+-    try:
+-        p = int(lesen(AKKU + "capacity"))
+-    except ValueError:
+-        p = None
+-    return p, lesen(AKKU + "status") == "Charging"
+-
+-
+-def tasten():
+-    for _ in range(60):
+-        for p in glob.glob("/sys/class/input/event*"):
+-            if lesen(p + "/device/name") == "gpio-keys":
+-                fd = os.open("/dev/input/" + os.path.basename(p), os.O_RDONLY | os.O_NONBLOCK)
+-                fcntl.ioctl(fd, EVIOCGRAB, 1)       # sonst schaltet logind das Handy bei einem Tastendruck aus
+-                return fd
+-        time.sleep(0.5)
+-    return None
+-
+-
+-def kerne(an):
+-    for k in KERNE:
+-        schreiben("/sys/devices/system/cpu/cpu%d/online" % k, int(an))
+-
+-
+-def main():
+-    if os.path.exists(PROBE):
+-        os.unlink(PROBE)
+-    print("Lademodus: Anzeige statt Oberfläche", flush=True)
+-    anzeige, fd = Anzeige(), tasten()
+-    kerne(False)
+-    format_ = "llHHi"
+-    n = struct.calcsize(format_)
+-    bis, gedrueckt, ab = time.monotonic() + ANZEIGE, None, None
+-    while True:
+-        jetzt = time.monotonic()
+-        if lesen(LADER, "0") == "1":
+-            ab = None
+-        elif ab is None:
+-            ab, bis = jetzt, jetzt + KABEL_AB_ANZEIGE
+-        elif jetzt - ab >= KABEL_AB:
+-            print("Kabel ab, ausschalten", flush=True)
+-            anzeige.aus()
+-            subprocess.run(["systemctl", "poweroff"])
+-            return
+-        if gedrueckt is not None and jetzt - gedrueckt >= HALTEN:
+-            print("Einschalttaste gehalten, normal starten", flush=True)
+-            kerne(True)
+-            anzeige.zeigen(*akku(), "Das Handy startet …")
+-            schreiben(ENDE, "")
+-            subprocess.run(["systemctl", "isolate", "--no-block", "graphical.target"])
+-            return
+-        if jetzt < bis:
+-            anzeige.zeigen(*akku())
+-        else:
+-            anzeige.aus()
+-        warten = 1.0 if gedrueckt is None else max(0.05, HALTEN - (jetzt - gedrueckt))
+-        if fd is None:
+-            time.sleep(warten)
+-            continue
+-        if select.select([fd], [], [], warten)[0]:
+-            d = os.read(fd, n * 64)
+-            for i in range(0, len(d), n):
+-                _, _, art, taste, wert = struct.unpack_from(format_, d, i)
+-                if art == 1 and taste == EINSCHALTTASTE:
+-                    if wert == 1:
+-                        gedrueckt = time.monotonic()
+-                        war_an = bool(anzeige.an)
+-                        bis = gedrueckt + ANZEIGE
+-                    elif wert == 0 and gedrueckt is not None:
+-                        gedrueckt = None
+-                        bis = 0 if war_an else time.monotonic() + ANZEIGE
+-
+-
+-if __name__ == "__main__":
+-    if sys.argv[1:2] == ["bild"]:
+-        bild(1080, 2400, int(sys.argv[3]), len(sys.argv) > 4).write_to_png(sys.argv[2])
+-    else:
+-        main()
+diff --git a/device/testing/device-google-oriole/oriole-lademodus-generator b/device/testing/device-google-oriole/oriole-lademodus-generator
+deleted file mode 100644
+index 832b868a22..0000000000
+--- a/device/testing/device-google-oriole/oriole-lademodus-generator
++++ /dev/null
+@@ -1,9 +0,0 @@
+-#!/bin/sh
+-# systemd-Generator: Hat der Bootloader das Handy nur zum Laden gestartet (androidboot.mode=charger, ab Kernel r314 in
+-# /proc/bootconfig), wird oriole-laden.target statt der Oberfläche gestartet. $2 hat Vorrang vor /etc.
+-# Aus: /etc/oriole-lademodus-aus. Probe: /var/lib/oriole-lademodus-probe (einmalig).
+-[ -e /etc/oriole-lademodus-aus ] && exit 0
+-[ -e /run/oriole-lademodus-ende ] && exit 0
+-grep -qs '^androidboot\.mode = "charger"' /proc/bootconfig || [ -e /var/lib/oriole-lademodus-probe ] ||
+-	[ -e /run/oriole-lademodus ] || exit 0
+-ln -sf /usr/lib/systemd/system/oriole-laden.target "$2/default.target"
+diff --git a/device/testing/device-google-oriole/oriole-laden.service b/device/testing/device-google-oriole/oriole-laden.service
+deleted file mode 100644
+index 23bd5b17ba..0000000000
+--- a/device/testing/device-google-oriole/oriole-laden.service
++++ /dev/null
+@@ -1,10 +0,0 @@
+-[Unit]
+-Description=Pixel 6: Ladeanzeige
+-
+-[Service]
+-Type=exec
+-# hält die Entscheidung des Generators auch nach daemon-reload
+-ExecStartPre=/bin/touch /run/oriole-lademodus
+-ExecStart=/usr/lib/oriole/oriole-lademodus
+-Restart=on-failure
+-RestartSec=2
+diff --git a/device/testing/device-google-oriole/oriole-laden.target b/device/testing/device-google-oriole/oriole-laden.target
+deleted file mode 100644
+index 156d2ea7cf..0000000000
+--- a/device/testing/device-google-oriole/oriole-laden.target
++++ /dev/null
+@@ -1,8 +0,0 @@
+-[Unit]
+-Description=Pixel 6: ausgeschaltet am Kabel, nur Ladeanzeige
+-Requires=basic.target
+-After=basic.target
+-# SSH über USB und die Rettungsdienste wie beim normalen Start; den Start als gelungen melden (A/B-Merker)
+-Wants=oriole-laden.service systemd-user-sessions.service sshd.service unudhcpd@usb0.service oriole-mark-boot-successful.service oriole-testboot.service kaltstart-rettung.service
+-Conflicts=rescue.service rescue.target
+-AllowIsolate=yes
+diff --git a/device/testing/device-google-oriole/oriole-mark-boot-successful b/device/testing/device-google-oriole/oriole-mark-boot-successful
+deleted file mode 100644
+index c7dc04eec2..0000000000
+--- a/device/testing/device-google-oriole/oriole-mark-boot-successful
++++ /dev/null
+@@ -1,59 +0,0 @@
+-#!/bin/sh
+-# Markiert den aktiven A/B-Slot in der Pixel-6-Partition devinfo als erfolgreich
+-# gestartet – wie Android markBootSuccessful (AOSP device/google/gs-common,
+-# bootctrl/1.2/BootControl.cpp, DevInfo.h). Ohne diesen Merker bleibt der
+-# Bootloader nach wenigen normalen Neustarts aus einem frisch geflashten Slot
+-# in Fastboot stehen („enter-reason: BL1 requested“).
+-#
+-# devinfo_t (gepackt, 128 Byte): magic u32 „DEVI“ @0, ver_major u16 @4,
+-# ver_minor u16 @6, slots[2] je 4 Byte ab @48: retry_count, Flags
+-# (Bit 0 unbootable, 1 successful, 2 active, 3 fastboot_ok), unused[2].
+-# Optionales Argument: Pfad statt der Partition (Tests).
+-#
+-# Lokal für das Pixel 6, nicht für upstream.
+-set -u
+-D=${1:-/dev/disk/by-partlabel/devinfo}
+-
+-byte() { dd if="$D" bs=1 skip="$1" count=1 2>/dev/null | od -An -tu1 | tr -d ' \n'; }
+-msg() { echo "oriole-mark-boot-successful: $*"; }
+-
+-[ -r "$D" ] || { msg "$D nicht lesbar – nichts geändert"; exit 0; }
+-magic=$(dd if="$D" bs=4 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')
+-[ "$magic" = 44455649 ] || { msg "keine devinfo (Magic $magic) – nichts geändert"; exit 0; }
+-major=$(( $(byte 4) + 256 * $(byte 5) ))
+-minor=$(( $(byte 6) + 256 * $(byte 7) ))
+-if [ $(( major * 65536 + minor )) -lt $(( 3 * 65536 + 3 )) ]; then
+-	msg "devinfo-Version $major.$minor < 3.3 – nichts geändert"
+-	exit 0
+-fi
+-
+-active=""
+-n=0
+-for s in 0 1; do
+-	f=$(byte $((49 + 4 * s)))
+-	f=${f:-0}
+-	if [ $((f & 4)) -ne 0 ] && [ $((f & 1)) -eq 0 ]; then
+-		active=$s
+-		n=$((n + 1))
+-	fi
+-done
+-[ "$n" -eq 1 ] || { msg "$n aktive Slots – nichts geändert"; exit 0; }
+-
+-off=$((49 + 4 * active))
+-f=$(byte $off)
+-name=$(printf "\\$(printf %03o $((97 + active)))")
+-if [ $((f & 2)) -ne 0 ]; then
+-	msg "Slot $name schon erfolgreich (Flags $f)"
+-	exit 0
+-fi
+-new=$((f | 2))
+-if ! printf "\\$(printf %03o $new)" | dd of="$D" bs=1 seek=$off count=1 conv=notrunc,fsync 2>/dev/null; then
+-	msg "Schreiben fehlgeschlagen (Slot $name)"
+-	exit 1
+-fi
+-sync
+-if [ "$(byte $off)" != "$new" ]; then
+-	msg "Kontrolle fehlgeschlagen (Slot $name, Flags $(byte $off))"
+-	exit 1
+-fi
+-msg "Slot $name als erfolgreich markiert (Flags $f → $new)"
+diff --git a/device/testing/device-google-oriole/oriole-mark-boot-successful.service b/device/testing/device-google-oriole/oriole-mark-boot-successful.service
+deleted file mode 100644
+index efba9fe7c5..0000000000
+--- a/device/testing/device-google-oriole/oriole-mark-boot-successful.service
++++ /dev/null
+@@ -1,14 +0,0 @@
+-# Pixel 6: aktiven A/B-Slot nach vollständigem Start als erfolgreich markieren
+-# (wie Android markBootSuccessful). Notschalter: systemctl mask <diese Unit>.
+-# Lokal für das Pixel 6, nicht für upstream.
+-[Unit]
+-Description=Pixel 6: A/B-Slot als erfolgreich gestartet markieren (devinfo)
+-After=multi-user.target
+-ConditionPathExists=/dev/disk/by-partlabel/devinfo
+-
+-[Service]
+-Type=oneshot
+-ExecStart=/usr/libexec/oriole-mark-boot-successful
+-
+-[Install]
+-WantedBy=multi-user.target
+diff --git a/device/testing/device-google-oriole/oriole-s2idle.conf b/device/testing/device-google-oriole/oriole-s2idle.conf
+deleted file mode 100644
+index 7067003dbb..0000000000
+--- a/device/testing/device-google-oriole/oriole-s2idle.conf
++++ /dev/null
+@@ -1,24 +0,0 @@
+-# Pixel 6 (S.1b): WLAN im Schlaf (gelesen vom Hook /usr/lib/systemd/system-sleep/oriole-s2idle)
+-# an  = WLAN bleibt verbunden, eingehende Daten wecken das Handy (Standard)
+-# aus = WLAN vor dem Schlaf herunterfahren, danach wieder hoch (Verhalten S.1, Notschalter)
+-WLAN_IM_SCHLAF=an
+-
+-# Pixel 6 (S.1c): Dienst oriole-einschlafen – im Akkubetrieb schlafen, wenn das
+-# Display aus ist und keine logind-Sperre („sleep“, block) besteht. Sekunden, 0 = nie.
+-# Frühestens nach einem Hintergrund-Wecken (WLAN, Wecker), wenn das Display aus bleibt:
+-SCHLAF_NACH_WECKEN=2
+-# Frühestens nachdem das Display ausgeschaltet wurde (Power-Taste, Leerlauf):
+-SCHLAF_NACH_AUS=5
+-# S.2.3 (Gerät r38), Ersatz für Androids Wakelocks: nach der Frist erst schlafen, wenn im
+-# letzten 2-s-Takt kein Kern über AKTIV_SCHWELLE % lief und über wlan0 keine Pakete liefen
+-# (0 = Aktivität nicht beachten), spätestens aber nach diesen Sekunden:
+-AKTIV_SCHWELLE=10
+-SPAETESTENS_NACH_WECKEN=20
+-SPAETESTENS_NACH_AUS=60
+-# Nur für Tests: auch am Kabel einschlafen (ja/nein)
+-SCHLAF_AM_KABEL=nein
+-# S.2.2: CPU-Leerlauf C2 im Schlaf (an = C2, nötig für CPD/SICD; aus = nur WFI)
+-C2_IM_SCHLAF=an
+-# S.2.2: tieferer Leerlauf im Schlaf – 0 = nur C2, 1 = + Cluster 1/2 aus (CPD),
+-# 2 = + System Idle Clock Down (SICD); Notschalter: 0 oder C2_IM_SCHLAF=aus
+-TIEF_IM_SCHLAF=2
+diff --git a/device/testing/device-google-oriole/oriole-s2idle.sleep b/device/testing/device-google-oriole/oriole-s2idle.sleep
+deleted file mode 100644
+index 2bccfa8e9b..0000000000
+--- a/device/testing/device-google-oriole/oriole-s2idle.sleep
++++ /dev/null
+@@ -1,107 +0,0 @@
+-#!/bin/sh
+-# Pixel 6 (Phasen S.1/S.1b): s2idle sicher machen – läuft über systemd-sleep
+-# (systemctl suspend, Phosh-Leerlauf), nicht bei direktem rtcwake/echo.
+-# 1. CPU-Leerlauf C2 im s2idle: zufälliger Hänger beim Aufwachen → für die
+-#    Dauer des Schlafs nur WFI; danach die vorherigen Werte zurück.
+-#    C2_IM_SCHLAF=an in /etc/oriole-s2idle.conf lässt C2 an (Standard ab S.2.2).
+-#    TIEF_IM_SCHLAF (0/1/2, Standard 2) setzt exynos_pmu.gs101_tief: 1 = Cluster 1/2
+-#    aus (CPD), 2 = zusätzlich SICD (System Idle Clock Down); wirkt nur mit C2.
+-# 2. WLAN (S.1b, WLAN_IM_SCHLAF=an, Standard): bleibt verbunden, der Chip weckt
+-#    über wl_host_wake. Vor dem Schlaf bcmdhd-Schlafmodus (Paketfilter: nur Unicast
+-#    weckt; ARP-Offload; DTIM-Sparen). Nach dem Schlaf WoWLAN kurz aus, sonst trennt
+-#    NetworkManager „Wake-on-LAN-Geräte“ nach dem Aufwachen und verbindet neu; 3 s
+-#    später wieder an (NM prüft WoWLAN beim nächsten Einschlafen; Timer-Genauigkeit
+-#    100 ms, Standard wäre 1 min – dann trennte NM bei frühem Wiedereinschlafen).
+-#    Den Schlafmodus nach dem Aufwachen setzt oriole-einschlafen nach dem Display
+-#    (S.2.3, Gerät r35, wie Android: an, solange das Display aus ist); nur ohne
+-#    den Dienst schaltet der Hook ihn hier wieder aus.
+-#    WLAN_IM_SCHLAF=aus in /etc/oriole-s2idle.conf = Verhalten S.1: wlan0 vorher
+-#    herunterfahren, danach wieder hoch.
+-# 3. Marken für oriole-einschlafen (S.1c): /run/oriole-schlaeft von pre bis post,
+-#    /run/oriole-aufgewacht bei post neu (Dienst erkennt so das Aufwachen).
+-# 4. Schlafbilanz (Gerät r41): /run/oriole-schlafbilanz bekommt bei pre und post je
+-#    Zeit seit Start einschließlich Schlaf (/proc/uptime = CLOCK_BOOTTIME), den
+-#    Coulomb-Zähler des Gauge (charge_counter, µAh, 1 mAh Auflösung) und 0/1 für
+-#    „Kabel steckt“; oriole-einschlafen meldet daraus Dauer, mAh und mittleren Strom.
+-# $1 = pre|post, $2 = suspend|hibernate|…
+-WLAN_IM_SCHLAF=an
+-C2_IM_SCHLAF=an
+-TIEF_IM_SCHLAF=2
+-[ -r /etc/oriole-s2idle.conf ] && . /etc/oriole-s2idle.conf
+-merker=/run/oriole-s2idle-wlan
+-c2merker=/run/oriole-s2idle-c2
+-wowlan=/run/oriole-s2idle-wowlan
+-schlafmodus=/usr/lib/oriole/wlan-schlafmodus
+-
+-wlan_oben() {
+-	ip link show wlan0 2>/dev/null | grep -qE "<([^>]*,)?UP[,>]"
+-}
+-
+-bilanzdatei=/run/oriole-schlafbilanz
+-bilanz() {
+-	# „Zeit Zähler Kabel“; Kabel wie oriole-einschlafen (am_kabel): eine USB-/Netzquelle online
+-	k=0
+-	for q in /sys/class/power_supply/*; do
+-		case "$(cat "$q/type" 2>/dev/null)" in
+-		USB|Mains) [ "$(cat "$q/online" 2>/dev/null)" = 1 ] && k=1 ;;
+-		esac
+-	done
+-	printf '%s %s %s' "$(cut -d' ' -f1 /proc/uptime)" \
+-		"$(cat /sys/class/power_supply/max170xx_battery/charge_counter 2>/dev/null || echo -)" "$k"
+-}
+-
+-[ "$2" = suspend ] || exit 0
+-case "$1" in
+-pre)
+-	: > /run/oriole-schlaeft
+-	t=/sys/module/exynos_pmu/parameters/gs101_tief
+-	[ -w "$t" ] && echo "$TIEF_IM_SCHLAF" > "$t"
+-	: > "$c2merker"
+-	for d in /sys/devices/system/cpu/cpu*/cpuidle/state1/disable; do
+-		echo "$d $(cat "$d")" >> "$c2merker"
+-		[ "$C2_IM_SCHLAF" = an ] || echo 1 > "$d"
+-	done
+-	if [ "$WLAN_IM_SCHLAF" = aus ]; then
+-		wlan_oben && ip link set wlan0 down && touch "$merker"
+-	elif wlan_oben; then
+-		python3 "$schlafmodus" 1 >/dev/null 2>&1
+-	fi
+-	# Wie Androids libsuspend: erst einschlafen, wenn keine Weckquelle mehr aktiv
+-	# ist. Das Lesen von wakeup_count blockiert so lange. Sonst lehnt bcmdhd das
+-	# Einschlafen ab, solange wlan_rx_wake nach einem Paket noch gehalten wird
+-	# (dhdpcie_pci_suspend returns -1).
+-	# Danach denselben Wert zurückschreiben wie libsuspend: der Kern bricht das
+-	# Einschlafen dann ab, wenn bis zum Eintritt noch ein Weckereignis kommt
+-	# (Tastendruck beim Einschlafen geht nicht verloren). Scheitert das Schreiben,
+-	# kam schon eins dazwischen; abbrechen kann ein Hook nicht, der Kern prüft
+-	# dann nicht – wie bisher.
+-	if n=$(timeout 4 cat /sys/power/wakeup_count 2>/dev/null); then
+-		echo "$n" > /sys/power/wakeup_count 2>/dev/null
+-	fi
+-	bilanz > "$bilanzdatei"
+-	;;
+-post)
+-	if [ -s "$c2merker" ]; then
+-		while read -r d v; do
+-			echo "$v" > "$d"
+-		done < "$c2merker"
+-		rm -f "$c2merker"
+-	fi
+-	if [ -e "$merker" ]; then
+-		rm -f "$merker"
+-		ip link set wlan0 up
+-	elif [ "$WLAN_IM_SCHLAF" != aus ] && wlan_oben; then
+-		phy=$(cat /sys/class/net/wlan0/phy80211/name 2>/dev/null)
+-		if [ -n "$phy" ] && iw phy "$phy" wowlan show 2>/dev/null | grep -q "is enabled"; then
+-			iw phy "$phy" wowlan disable
+-			systemd-run --quiet --on-active=3 --timer-property=AccuracySec=100ms iw phy "$phy" wowlan enable any
+-		fi
+-		systemctl is-active --quiet oriole-einschlafen.service ||
+-			python3 "$schlafmodus" 0 >/dev/null 2>&1
+-	fi
+-	[ -s "$bilanzdatei" ] && printf ' %s\n' "$(bilanz)" >> "$bilanzdatei"
+-	touch /run/oriole-aufgewacht
+-	rm -f /run/oriole-schlaeft
+-	;;
+-esac
+-exit 0
+diff --git a/device/testing/device-google-oriole/oriole-sparsam.conf b/device/testing/device-google-oriole/oriole-sparsam.conf
+deleted file mode 100644
+index 1927c503a5..0000000000
+--- a/device/testing/device-google-oriole/oriole-sparsam.conf
++++ /dev/null
+@@ -1,6 +0,0 @@
+-[main]
+-summary=Pixel 6: Energiesparmodus, Bildschirm mit höchstens 60 Hz
+-include=powersave
+-
+-[sysfs]
+-/sys/module/gs101_drm/parameters/hoechstens_60hz=1
+diff --git a/device/testing/device-google-oriole/oriole-testboot b/device/testing/device-google-oriole/oriole-testboot
+deleted file mode 100644
+index fc6b6ed377..0000000000
+--- a/device/testing/device-google-oriole/oriole-testboot
++++ /dev/null
+@@ -1,41 +0,0 @@
+-#!/bin/sh
+-# Pixel 6: Selbstrettung für RAM-Tests neuer Kernel. Liegt beim Start die Marke
+-# /var/lib/oriole-testboot, wird sie gelöscht (einmalig, keine Schleife) und
+-# bis 150 s Boot-Zeit (Schlaf zählt mit) alle 2 s geprüft, ob das USB-Gadget
+-# vom Rechner eingerichtet wurde. War es das nie, Neustart – der startet den
+-# geflashten Kernel.
+-# Marke setzen (vor dem RAM-Boot): touch /var/lib/oriole-testboot && sync
+-# Rettung prüfen: echo probe > /var/lib/oriole-testboot && sync && reboot
+-# Marke, Pfade und Frist für Trockenproben überschreibbar; Vorgabe wie auf dem Handy.
+-M=${ORIOLE_TESTBOOT_MARKE:-/var/lib/oriole-testboot}
+-UDC=${ORIOLE_TESTBOOT_UDC:-/sys/class/udc}
+-UPTIME=${ORIOLE_TESTBOOT_UPTIME:-/proc/uptime}
+-FRIST=${ORIOLE_TESTBOOT_FRIST:-150}
+-[ -e "$M" ] || exit 0
+-PROBE=$(cat "$M" 2>/dev/null)
+-rm -f "$M"; sync
+-# Sofortiger Neustart ohne Herunterfahren: auf einem angeschlagenen Testkernel
+-# blieb „systemctl reboot“ hängen (2026-11-22), und der Watchdog-Treiber hält
+-# den Watchdog beim Herunterfahren an.
+-hart() { sync; echo b > /proc/sysrq-trigger; sleep 5; systemctl reboot --force --force; }
+-# Marke mit Inhalt „probe“: die Rettung selbst prüfen (Neustart nach 20 s)
+-[ "$PROBE" = probe ] && { sleep 20; echo "oriole-testboot: Probe – Neustart" >&2; hart; }
+-# Frist nach Boot-Zeit (CLOCK_BOOTTIME, erstes Feld von /proc/uptime) statt
+-# „sleep 150“: sleep zählt CLOCK_MONOTONIC und steht im Schlaf still. Ein Test,
+-# der kurz nach dem Start in deep schlief und danach USB absichtlich trennte,
+-# löste so 13 min nach dem Start die Rettung aus (2026-12-14). Deshalb alle 2 s
+-# prüfen: war das Gadget einmal eingerichtet, ist der Start gelungen – Ende.
+-# Rettung erst, wenn bis Startwert + Frist nie „configured“ zu sehen war.
+-# Notnagel: ist /proc/uptime nicht lesbar, zählen die Durchläufe (N, wache Zeit).
+-bootzeit() { t=; { read -r t _ < "$UPTIME"; } 2>/dev/null; echo "${t%%.*}"; }
+-ENDE=$(($(bootzeit) + FRIST)); N=0
+-while :; do
+-	for u in "$UDC"/*/state; do
+-		[ "$(cat "$u" 2>/dev/null)" = configured ] && { echo "oriole-testboot: USB eingerichtet"; exit 0; }
+-	done
+-	[ "$(bootzeit)" -ge "$ENDE" ] 2>/dev/null && break
+-	[ "$N" -ge "$FRIST" ] && break
+-	sleep 2; N=$((N + 2))
+-done
+-echo "oriole-testboot: kein eingerichtetes USB-Gadget – Neustart" >&2
+-hart
+diff --git a/device/testing/device-google-oriole/oriole-testboot.service b/device/testing/device-google-oriole/oriole-testboot.service
+deleted file mode 100644
+index 58f81e6800..0000000000
+--- a/device/testing/device-google-oriole/oriole-testboot.service
++++ /dev/null
+@@ -1,10 +0,0 @@
+-[Unit]
+-Description=Pixel 6: Selbstrettung bei RAM-Testboots (nur mit Marke /var/lib/oriole-testboot)
+-ConditionPathExists=/var/lib/oriole-testboot
+-
+-[Service]
+-Type=simple
+-ExecStart=/usr/libexec/oriole-testboot
+-
+-[Install]
+-WantedBy=multi-user.target
+diff --git a/device/testing/device-google-oriole/oriole-wlan-heilung b/device/testing/device-google-oriole/oriole-wlan-heilung
+deleted file mode 100755
+index c6898fd295..0000000000
+--- a/device/testing/device-google-oriole/oriole-wlan-heilung
++++ /dev/null
+@@ -1,418 +0,0 @@
+-#!/usr/bin/python3
+-# oriole-wlan-heilung – Pixel 6: WLAN nach einem Treiber- oder Verbindungsfehler neu starten, wie Android
+-#
+-# bcmdhd räumt nach einem Absturz der Firmware, einem Link-Abbruch oder einer Zeitüberschreitung nicht selbst auf.
+-# Es merkt sich nur, dass der Chip beim nächsten Einschalten stromlos gemacht werden muss, und meldet „HANG“
+-# (nl80211, Vendor-Ereignis 0x001018/33). Unter Android startet das Framework daraufhin WLAN neu, hier dieser Dienst.
+-#
+-# Vorlage (AOSP, packages/modules/Wifi und hardware/broadcom/wlan):
+-#   SetRestartHandler → SelfRecovery.onSubsystemRestart → ActiveModeWarden.recoveryRestartWifi:
+-#     WLAN aus, 2 s warten (config_wifi_framework_recovery_timeout_delay), WLAN an; ohne Obergrenze
+-#   Start misslingt: höchstens zwei weitere Versuche je Stunde (config_wifiMaxNativeFailureSelfRecoveryPerHour)
+-#   WifiLastResortWatchdog: Scheitern alle bekannten Netze in Reichweite je siebenmal und war eines davon schon
+-#     einmal verbunden, startet WLAN neu (vorher TRIGGER_SSR: Chip wirklich stromlos). Danach erst wieder nach einer
+-#     gelungenen Verbindung oder, frühestens nach 2 h, bei einem neuen Netz.
+-#
+-# „Aus“ und „an“ ist hier die Eigenschaft Managed in NetworkManager: baut wpa_supplicant und die Schnittstelle ab
+-# (dhd_stop) und wieder auf (dhd_open), ohne den WLAN-Schalter des Nutzers anzufassen.
+-#
+-# Proben am Gerät, WLAN ist danach einige Sekunden weg:
+-#   oriole-wlan-heilung probe	der Treiber hält den Bus für tot, die Firmware läuft weiter
+-#   oriole-wlan-heilung absturz	die Firmware stürzt wirklich ab
+-# Notschalter: systemctl disable --now oriole-wlan-heilung
+-import ctypes
+-import fcntl
+-import os
+-import socket
+-import struct
+-import sys
+-import time
+-
+-WLAN = 'wlan0'
+-MARKE = '/run/oriole-wlan-heilung'	# besteht, solange NetworkManager das WLAN abgegeben hat
+-
+-WARTEN = 2			# s zwischen aus und an
+-STARTVERSUCHE_JE_STUNDE = 2
+-FEHLERGRENZE = 7
+-SPERRE_NEUES_NETZ = 2 * 3600
+-FRIST_AN = 30			# dhd_open lädt die Firmware und wiederholt selbst bis zu fünfmal
+-
+-# NMDeviceState, NMDeviceStateReason
+-VORBEREITUNG, AKTIV, GESCHEITERT = 40, 100, 120
+-# Anmeldung (8–11) und Adresse (5, 15–17). Wie bei Android zählen nicht: falsches Passwort (7), Netz nicht gefunden (53)
+-ZAEHLT = {5, 8, 9, 10, 11, 15, 16, 17}
+-
+-
+-def melde(text):
+-	print(text, flush=True)
+-
+-
+-def boot_zeit():
+-	return time.clock_gettime(time.CLOCK_BOOTTIME)
+-
+-
+-# --- nl80211 -------------------------------------------------------------------------------------------------------
+-
+-NETLINK_GENERIC, SOL_NETLINK, NETLINK_ADD_MEMBERSHIP = 16, 270, 1
+-NLMSG_ERROR, NLM_F_REQUEST, NLM_F_ACK = 2, 1, 4
+-GENL_ID_CTRL, CTRL_CMD_GETFAMILY = 16, 3
+-CTRL_ATTR_FAMILY_ID, CTRL_ATTR_FAMILY_NAME, CTRL_ATTR_MCAST_GROUPS = 1, 2, 7
+-NL80211_CMD_VENDOR = 103
+-ATTR_IFINDEX, ATTR_VENDOR_ID, ATTR_VENDOR_SUBCMD, ATTR_VENDOR_DATA = 3, 195, 196, 197
+-OUI_BRCM, BRCM_VENDOR_EVENT_HANGED = 0x001018, 33
+-OUI_GOOGLE, WIFI_SUBCMD_TRIGGER_SSR = 0x001A11, 0x2160
+-
+-
+-def attribute(daten):
+-	"""Netlink-Attribute als {Typ: Inhalt}; ein abgeschnittenes Ende wird verworfen."""
+-	werte, i = {}, 0
+-	while i + 4 <= len(daten):
+-		laenge, typ = struct.unpack_from('=HH', daten, i)
+-		if laenge < 4 or i + laenge > len(daten):
+-			break
+-		werte[typ & 0x3fff] = daten[i + 4:i + laenge]
+-		i += (laenge + 3) & ~3
+-	return werte
+-
+-
+-def attribut(typ, inhalt):
+-	return struct.pack('=HH', len(inhalt) + 4, typ) + inhalt + b'\0' * (-len(inhalt) % 4)
+-
+-
+-def nachrichten(daten):
+-	"""(Typ, Inhalt) je Netlink-Nachricht"""
+-	i = 0
+-	while i + 16 <= len(daten):
+-		laenge, typ = struct.unpack_from('=IH', daten, i)
+-		if laenge < 16 or i + laenge > len(daten):
+-			break
+-		yield typ, daten[i + 16:i + laenge]
+-		i += (laenge + 3) & ~3
+-
+-
+-def ist_hang(inhalt):
+-	"""Meldet diese nl80211-Nachricht (ab genlmsghdr) den Absturz?"""
+-	if len(inhalt) < 4 or inhalt[0] != NL80211_CMD_VENDOR:
+-		return False
+-	a = attribute(inhalt[4:])
+-	return (a.get(ATTR_VENDOR_ID) == struct.pack('=I', OUI_BRCM) and
+-		a.get(ATTR_VENDOR_SUBCMD) == struct.pack('=I', BRCM_VENDOR_EVENT_HANGED))
+-
+-
+-class Nl80211:
+-	def __init__(self):
+-		self.s = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW | socket.SOCK_CLOEXEC, NETLINK_GENERIC)
+-		self.s.bind((0, 0))
+-		self.s.settimeout(5)
+-		a = attribute(self.frage(GENL_ID_CTRL, CTRL_CMD_GETFAMILY, attribut(CTRL_ATTR_FAMILY_NAME, b'nl80211\0'))[4:])
+-		self.familie = struct.unpack('=H', a[CTRL_ATTR_FAMILY_ID])[0]
+-		self.gruppen = {}
+-		for g in attribute(a[CTRL_ATTR_MCAST_GROUPS]).values():
+-			g = attribute(g)
+-			self.gruppen[g[1].rstrip(b'\0').decode()] = struct.unpack('=I', g[2])[0]
+-
+-	def frage(self, typ, befehl, daten, flags=0):
+-		inhalt = struct.pack('=BBH', befehl, 1, 0) + daten
+-		self.s.send(struct.pack('=IHHII', 16 + len(inhalt), typ, NLM_F_REQUEST | flags, 1, 0) + inhalt)
+-		for t, antwort in nachrichten(self.s.recv(65536)):
+-			if t != NLMSG_ERROR:
+-				return antwort
+-			fehler = -struct.unpack_from('=i', antwort)[0]
+-			if fehler:
+-				raise OSError(fehler, os.strerror(fehler))
+-		return b''
+-
+-	def lauschen(self):
+-		self.s.setsockopt(SOL_NETLINK, NETLINK_ADD_MEMBERSHIP, self.gruppen['vendor'])
+-		self.s.setblocking(False)
+-
+-	def hang_gelesen(self):
+-		"""Alles Anstehende lesen; True, wenn die Absturzmeldung dabei war"""
+-		gefunden = False
+-		while True:
+-			try:
+-				daten = self.s.recv(65536)
+-			except BlockingIOError:
+-				return gefunden
+-			except OSError as e:	# ENOBUFS: Meldungen verloren, der Rest kommt weiter
+-				melde(f'nl80211: {e}')
+-				return gefunden
+-			for typ, inhalt in nachrichten(daten):
+-				gefunden |= typ == self.familie and ist_hang(inhalt)
+-
+-
+-def chip_aus_vormerken():
+-	"""Wie die HAL (wifi_trigger_subsystem_restart): Beim nächsten Aus/An wird der Chip stromlos."""
+-	try:
+-		nl = Nl80211()
+-		nl.frage(nl.familie, NL80211_CMD_VENDOR,
+-			 attribut(ATTR_IFINDEX, struct.pack('=I', socket.if_nametoindex(WLAN))) +
+-			 attribut(ATTR_VENDOR_ID, struct.pack('=I', OUI_GOOGLE)) +
+-			 attribut(ATTR_VENDOR_SUBCMD, struct.pack('=I', WIFI_SUBCMD_TRIGGER_SSR)) +
+-			 attribut(ATTR_VENDOR_DATA, b''), NLM_F_ACK)
+-	except OSError as e:
+-		melde(f'TRIGGER_SSR: {e}')
+-
+-
+-# --- Schnittstelle -------------------------------------------------------------------------------------------------
+-
+-def oben():
+-	try:
+-		with open(f'/sys/class/net/{WLAN}/flags') as f:
+-			return bool(int(f.read(), 16) & 1)
+-	except (OSError, ValueError):
+-		return False
+-
+-
+-def herunterfahren():
+-	SIOCGIFFLAGS, SIOCSIFFLAGS = 0x8913, 0x8914
+-	with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+-		name = WLAN.encode()
+-		flags = struct.unpack_from('16sH', fcntl.ioctl(s, SIOCGIFFLAGS, struct.pack('16sH14x', name, 0)))[1]
+-		fcntl.ioctl(s, SIOCSIFFLAGS, struct.pack('16sH14x', name, flags & ~1))
+-
+-
+-# Googles Testbefehl mit HANG_REASON_BUS_DOWN (wirkt beim nächsten Paket) und HANG_REASON_DONGLE_TRAP
+-PROBEN = {'probe': b'MAKE_HANG 0x8004', 'absturz': b'MAKE_HANG 0x8002'}
+-
+-
+-def privatbefehl(befehl):
+-	"""Androids Privatbefehle an bcmdhd (wie wlan-schlafmodus)"""
+-	puffer = ctypes.create_string_buffer(befehl, 64)
+-	priv = ctypes.create_string_buffer(struct.pack('=Qii', ctypes.addressof(puffer), len(befehl) + 1, 64), 16)
+-	with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+-		fcntl.ioctl(s, 0x89F1, struct.pack('16sQ16x', WLAN.encode(), ctypes.addressof(priv)))
+-		s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, WLAN.encode())
+-		s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+-		s.sendto(b'', ('255.255.255.255', 9))
+-
+-
+-# --- Androids WifiLastResortWatchdog -------------------------------------------------------------------------------
+-
+-class Waechter:
+-	def __init__(self):
+-		self.fehler = {}	# Verbindungsprofil → gescheiterte Versuche seit der letzten Verbindung
+-		self.gesperrt_seit = None
+-		self.bekannt = set()
+-
+-	def verbunden(self):
+-		self.fehler.clear()
+-		self.gesperrt_seit = None
+-
+-	def netze(self, sichtbar, jetzt):
+-		"""Bekannte Netze in Reichweite; ein neues hebt die Sperre nach 2 h auf"""
+-		neu = set(sichtbar) - self.bekannt
+-		self.bekannt = set(sichtbar)
+-		if neu and self.gesperrt_seit is not None and jetzt - self.gesperrt_seit >= SPERRE_NEUES_NETZ:
+-			self.verbunden()
+-
+-	def gescheitert(self, netz, sichtbar, schon_verbunden, jetzt):
+-		"""True = jetzt neu starten. schon_verbunden(netz): war das Netz je verbunden?"""
+-		self.fehler[netz] = self.fehler.get(netz, 0) + 1
+-		self.netze(set(sichtbar) | {netz}, jetzt)
+-		if self.gesperrt_seit is not None:
+-			return False
+-		if any(self.fehler.get(n, 0) < FEHLERGRENZE for n in self.bekannt):
+-			return False
+-		if not any(schon_verbunden(n) for n in self.bekannt):
+-			return False
+-		self.gesperrt_seit = jetzt
+-		return True
+-
+-
+-class Startversuche:
+-	"""Misslungene Starts: höchstens zwei neue Versuche in einer Stunde"""
+-	def __init__(self):
+-		self.zeiten = []
+-
+-	def noch_einer(self, jetzt):
+-		self.zeiten = [t for t in self.zeiten if jetzt - t <= 3600]
+-		if len(self.zeiten) >= STARTVERSUCHE_JE_STUNDE:
+-			return False
+-		self.zeiten.append(jetzt)
+-		return True
+-
+-
+-# --- Dienst --------------------------------------------------------------------------------------------------------
+-
+-NM = 'org.freedesktop.NetworkManager'
+-NM_PFAD = '/org/freedesktop/NetworkManager'
+-
+-
+-class Dienst:
+-	def __init__(self, gio, glib, bus, nl):
+-		self.Gio, self.GLib, self.bus, self.nl = gio, glib, bus, nl
+-		self.waechter = Waechter()
+-		self.starts = Startversuche()
+-		self.netz = None	# Profil des laufenden Verbindungsversuchs
+-		self.ablauf = None	# laufender Neustart
+-		self.hang = False	# HANG während des Neustarts
+-		self.sperre = None	# Schlafsperre (Dateideskriptor)
+-
+-		signal = lambda name, rueckruf, arg0=None, schnittstelle=f'{NM}.Device': bus.signal_subscribe(
+-			NM, schnittstelle, name, None, arg0, gio.DBusSignalFlags.NONE, rueckruf)
+-		signal('StateChanged', self.zustand)
+-		signal('PropertiesChanged', self.eigenschaften, f'{NM}.Device', 'org.freedesktop.DBus.Properties')
+-		glib.io_add_watch(nl.s.fileno(), glib.PRIORITY_DEFAULT, glib.IOCondition.IN, self.netlink)
+-		if os.path.exists(MARKE):	# Dienst mitten im Neustart gestorben
+-			self.neustart('unterbrochener Neustart')
+-
+-	def aufruf(self, pfad, schnittstelle, methode, args=None, ziel=NM, frist=5000):
+-		return self.bus.call_sync(ziel, pfad, schnittstelle, methode, args, None,
+-					  self.Gio.DBusCallFlags.NONE, frist, None).unpack()
+-
+-	def lies(self, pfad, schnittstelle, name):
+-		return self.aufruf(pfad, 'org.freedesktop.DBus.Properties', 'Get',
+-				   self.GLib.Variant('(ss)', (schnittstelle, name)))[0]
+-
+-	def geraet(self):
+-		return self.aufruf(NM_PFAD, NM, 'GetDeviceByIpIface', self.GLib.Variant('(s)', (WLAN,)))[0]
+-
+-	def verwaltet(self, wert):
+-		# NetworkManager antwortet beim Einschalten erst, wenn dhd_open fertig ist
+-		self.aufruf(self.geraet(), 'org.freedesktop.DBus.Properties', 'Set',
+-			    self.GLib.Variant('(ssv)', (f'{NM}.Device', 'Managed', self.GLib.Variant('b', wert))),
+-			    frist=FRIST_AN * 1000)
+-
+-	def schon_verbunden(self, profil):
+-		try:
+-			return self.aufruf(profil, f'{NM}.Settings.Connection',
+-					   'GetSettings')[0]['connection'].get('timestamp', 0) > 0
+-		except self.GLib.Error:
+-			return False
+-
+-	# Ereignisse
+-
+-	def netlink(self, fd, bedingung):
+-		if self.nl.hang_gelesen():
+-			self.hang = True
+-			self.neustart('Treiber meldet HANG')
+-		return True
+-
+-	def zustand(self, bus, absender, pfad, schnittstelle, signal, args):
+-		neu, alt, grund = args.unpack()
+-		try:
+-			if pfad != self.geraet():
+-				return
+-			if neu == VORBEREITUNG:
+-				aktiv = self.lies(pfad, f'{NM}.Device', 'ActiveConnection')
+-				self.netz = self.lies(aktiv, f'{NM}.Connection.Active', 'Connection') if aktiv != '/' else None
+-			elif neu == AKTIV:
+-				self.waechter.verbunden()
+-			elif neu == GESCHEITERT and alt != AKTIV and grund in ZAEHLT and self.netz and not self.ablauf:
+-				sichtbar = self.lies(pfad, f'{NM}.Device', 'AvailableConnections')
+-				if self.waechter.gescheitert(self.netz, sichtbar, self.schon_verbunden, boot_zeit()):
+-					self.neustart(f'alle Netze in Reichweite scheitern (zuletzt Grund {grund})', stromlos=True)
+-		except self.GLib.Error as e:	# Gerät oder Profil inzwischen weg
+-			melde(f'NetworkManager: {e.message}')
+-
+-	def eigenschaften(self, bus, absender, pfad, schnittstelle, signal, args):
+-		if self.waechter.gesperrt_seit is None:
+-			return
+-		neu = args.unpack()[1].get('AvailableConnections')
+-		try:
+-			if neu is not None and pfad == self.geraet():
+-				self.waechter.netze(neu, boot_zeit())
+-		except self.GLib.Error:
+-			pass
+-
+-	# Neustart: ein Generator, der zwischen den Schritten Wartezeiten in Sekunden liefert
+-
+-	def neustart(self, grund, stromlos=False):
+-		if self.ablauf:
+-			return
+-		melde(f'WLAN neu starten: {grund}')
+-		self.ablauf = self.schritte(stromlos)
+-		self.weiter()
+-
+-	def weiter(self):
+-		try:
+-			self.GLib.timeout_add(int(next(self.ablauf) * 1000), self.weiter)
+-		except StopIteration:
+-			self.ablauf = None
+-		except (self.GLib.Error, OSError) as e:
+-			melde(f'Neustart abgebrochen: {e}')
+-			self.ablauf = None
+-		if not self.ablauf:
+-			self.schlafsperre(False)
+-		return False
+-
+-	def schritte(self, stromlos):
+-		# wie Androids shouldEnableSta: vom Nutzer abgeschaltetes oder abgegebenes WLAN bleibt aus
+-		if not self.lies(NM_PFAD, NM, 'WirelessEnabled'):
+-			melde('WLAN ist abgeschaltet, nichts zu tun')
+-			return
+-		if not os.path.exists(MARKE) and not self.lies(self.geraet(), f'{NM}.Device', 'Managed'):
+-			melde('NetworkManager verwaltet das WLAN nicht, nichts zu tun')
+-			return
+-		self.schlafsperre(True)
+-		while True:
+-			if stromlos:
+-				chip_aus_vormerken()
+-			open(MARKE, 'w').close()
+-			# Erst selbst herunterfahren: Beim Abgeben setzt NetworkManager die MAC-Adresse zurück und führe eine noch
+-			# laufende Schnittstelle dafür wieder hoch (2026-12-17 am Gerät gesehen).
+-			self.versuche(herunterfahren)
+-			self.versuche(lambda: self.verwaltet(False))
+-			yield 0.5
+-			if oben():
+-				self.versuche(herunterfahren)
+-			yield WARTEN
+-			self.hang = False
+-			try:
+-				self.verwaltet(True)
+-			except self.GLib.Error as e:
+-				melde(f'Einschalten: {e.message}')
+-			os.unlink(MARKE)
+-			beginn = time.monotonic()
+-			while not oben() and time.monotonic() - beginn < FRIST_AN:
+-				yield 0.2
+-			if oben() and not self.hang:
+-				melde('WLAN läuft wieder')
+-				return
+-			if not self.lies(NM_PFAD, NM, 'WirelessEnabled'):
+-				melde('WLAN inzwischen abgeschaltet')
+-				return
+-			if not self.starts.noch_einer(boot_zeit()):
+-				melde('WLAN startet nicht, aufgegeben (WLAN von Hand aus- und einschalten)')
+-				return
+-			melde('WLAN startet nicht, neuer Versuch')
+-			stromlos = True
+-
+-	def versuche(self, schritt):
+-		"""Nach einem Fehler geht es trotzdem weiter: Sonst bliebe das WLAN abgegeben"""
+-		try:
+-			schritt()
+-		except (self.GLib.Error, OSError) as e:
+-			melde(f'Ausschalten: {e}')
+-
+-	def schlafsperre(self, an):
+-		if self.sperre is not None:
+-			os.close(self.sperre)
+-			self.sperre = None
+-		if not an:
+-			return
+-		try:
+-			_, deskriptoren = self.bus.call_with_unix_fd_list_sync(
+-				'org.freedesktop.login1', '/org/freedesktop/login1', 'org.freedesktop.login1.Manager', 'Inhibit',
+-				self.GLib.Variant('(ssss)', ('sleep', 'oriole-wlan-heilung', 'WLAN startet neu', 'block')),
+-				None, self.Gio.DBusCallFlags.NONE, 5000, None, None)
+-			self.sperre = deskriptoren.get(0)
+-		except self.GLib.Error as e:	# logind schließt gerade einen Schlaf ab; der Neustart geht auch so
+-			melde(f'ohne Schlafsperre: {e.message}')
+-
+-
+-def main():
+-	if len(sys.argv) > 1:
+-		return privatbefehl(PROBEN[sys.argv[1]])
+-	from gi.repository import Gio, GLib
+-	nl = Nl80211()
+-	nl.lauschen()
+-	dienst = Dienst(Gio, GLib, Gio.bus_get_sync(Gio.BusType.SYSTEM, None), nl)
+-	melde('bereit')
+-	GLib.MainLoop().run()
+-	return dienst
+-
+-
+-if __name__ == '__main__':
+-	main()
+diff --git a/device/testing/device-google-oriole/oriole-wlan-heilung.service b/device/testing/device-google-oriole/oriole-wlan-heilung.service
+deleted file mode 100644
+index 4a5f9e4778..0000000000
+--- a/device/testing/device-google-oriole/oriole-wlan-heilung.service
++++ /dev/null
+@@ -1,25 +0,0 @@
+-[Unit]
+-Description=Pixel 6: WLAN nach einem Absturz neu starten
+-After=NetworkManager.service dbus.socket
+-
+-[Service]
+-ExecStart=/usr/lib/oriole/oriole-wlan-heilung
+-Restart=on-failure
+-RestartSec=10
+-
+-ProtectSystem=strict
+-ProtectHome=true
+-PrivateTmp=true
+-ProtectKernelModules=true
+-ProtectKernelTunables=true
+-ProtectControlGroups=true
+-# Marke /run/oriole-wlan-heilung
+-ReadWritePaths=/run
+-NoNewPrivileges=true
+-CapabilityBoundingSet=CAP_NET_ADMIN
+-RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET
+-RestrictRealtime=true
+-DevicePolicy=closed
+-
+-[Install]
+-WantedBy=multi-user.target
+diff --git a/device/testing/device-google-oriole/oriole-zeit b/device/testing/device-google-oriole/oriole-zeit
+deleted file mode 100644
+index f9add082fa..0000000000
+--- a/device/testing/device-google-oriole/oriole-zeit
++++ /dev/null
+@@ -1,12 +0,0 @@
+-#!/bin/sh
+-# Uhrzeit aus dem Netz nur beim Start und zweimal täglich, wie Androids NetworkTimeUpdateService (alle 18 h).
+-# systemd-timesyncd fragt sonst nach jedem Aufwachen: Mit Mobilfunk weckte die Folge davon (Abbau des Funkkanals nach 10 s)
+-# das Handy gleich wieder, alle 7 bis 10 s (2026-12-17). Deshalb läuft timesyncd nur, bis die Uhr einmal gestellt ist.
+-S=/run/systemd/timesync/synchronized; M=/run/oriole-zeit
+-touch $M; sleep 1
+-systemctl start systemd-timesyncd
+-i=0; while [ $i -lt 900 ]; do		# höchstens 30 min wach, sonst beim nächsten Mal
+-	[ $S -nt $M ] && { echo "Uhr gestellt"; break; }
+-	sleep 2; i=$((i + 1))
+-done
+-systemctl stop systemd-timesyncd
+diff --git a/device/testing/device-google-oriole/oriole-zeit.service b/device/testing/device-google-oriole/oriole-zeit.service
+deleted file mode 100644
+index ab3c926ede..0000000000
+--- a/device/testing/device-google-oriole/oriole-zeit.service
++++ /dev/null
+@@ -1,7 +0,0 @@
+-[Unit]
+-Description=Pixel 6: Uhrzeit aus dem Netz stellen, danach Ruhe
+-After=systemd-timesyncd.service
+-
+-[Service]
+-Type=exec
+-ExecStart=/usr/lib/oriole/oriole-zeit
+diff --git a/device/testing/device-google-oriole/oriole-zeit.timer b/device/testing/device-google-oriole/oriole-zeit.timer
+deleted file mode 100644
+index e9070783cb..0000000000
+--- a/device/testing/device-google-oriole/oriole-zeit.timer
++++ /dev/null
+@@ -1,7 +0,0 @@
+-[Unit]
+-Description=Pixel 6: Uhrzeit aus dem Netz nach dem Start und zweimal täglich
+-
+-[Timer]
+-OnBootSec=60
+-OnCalendar=*-*-* 05,17:00
+-AccuracySec=10min
+diff --git a/device/testing/device-google-oriole/tuned-oriole.conf b/device/testing/device-google-oriole/tuned-oriole.conf
+deleted file mode 100644
+index 959609fd0b..0000000000
+--- a/device/testing/device-google-oriole/tuned-oriole.conf
++++ /dev/null
+@@ -1,4 +0,0 @@
+-# Pixel 6: Hauptschleife ohne Sekundentakt (siehe tuned-ruhig)
+-[Service]
+-ExecStart=
+-ExecStart=/usr/lib/oriole/tuned-ruhig /usr/sbin/tuned -l -P
+diff --git a/device/testing/device-google-oriole/tuned-ppd-oriole.conf b/device/testing/device-google-oriole/tuned-ppd-oriole.conf
+deleted file mode 100644
+index 9892206312..0000000000
+--- a/device/testing/device-google-oriole/tuned-ppd-oriole.conf
++++ /dev/null
+@@ -1,5 +0,0 @@
+-# Pixel 6: Hauptschleife ohne Sekundentakt (siehe tuned-ruhig); eigene Zuordnung der Energieprofile
+-[Service]
+-ExecStart=
+-ExecStart=/usr/lib/oriole/tuned-ruhig /usr/sbin/tuned-ppd -l
+-BindReadOnlyPaths=/usr/lib/oriole/tuned-ppd.conf:/etc/tuned/ppd.conf
+diff --git a/device/testing/device-google-oriole/tuned-ppd.conf b/device/testing/device-google-oriole/tuned-ppd.conf
+deleted file mode 100644
+index 2e58ff177d..0000000000
+--- a/device/testing/device-google-oriole/tuned-ppd.conf
++++ /dev/null
+@@ -1,13 +0,0 @@
+-# Pixel 6: wie /etc/tuned/ppd.conf, nur das Energiesparprofil ist unser eigenes (60 Hz wie Androids Energiesparmodus)
+-[main]
+-default=balanced
+-battery_detection=true
+-sysfs_acpi_monitor=true
+-
+-[profiles]
+-power-saver=oriole-sparsam
+-balanced=balanced
+-performance=throughput-performance
+-
+-[battery]
+-balanced=balanced-battery
+diff --git a/device/testing/device-google-oriole/tuned-ruhig b/device/testing/device-google-oriole/tuned-ruhig
+deleted file mode 100644
+index 6ea11e6093..0000000000
+--- a/device/testing/device-google-oriole/tuned-ruhig
++++ /dev/null
+@@ -1,15 +0,0 @@
+-#!/usr/bin/python3 -Es
+-"""tuned-ruhig <programm> [argumente …]: tuned bzw. tuned-ppd starten, ohne dass ihre Hauptschleife jede Sekunde aufwacht.
+-
+-Beide warten nur auf ihr Ende und tun das in Schritten von einer Sekunde (für alte Python-Fassungen gedacht). Die Arbeit
+-machen eigene Threads, ein gesetztes Ende-Ereignis weckt sofort. Darum genügt hier eine Minute.
+-"""
+-import runpy
+-import sys
+-
+-from tuned.utils.commands import commands
+-
+-warten = commands.wait
+-commands.wait = lambda self, ereignis, sek: warten(self, ereignis, 60 if sek == 1 else sek)
+-sys.argv = sys.argv[1:]
+-runpy.run_path(sys.argv[0], run_name="__main__")
+diff --git a/device/testing/device-google-oriole/wlan-schlafmodus b/device/testing/device-google-oriole/wlan-schlafmodus
+deleted file mode 100644
+index 3b379e40c7..0000000000
+--- a/device/testing/device-google-oriole/wlan-schlafmodus
++++ /dev/null
+@@ -1,30 +0,0 @@
+-#!/usr/bin/env python3
+-# Pixel 6 (S.1b): bcmdhd-Schlafmodus über den Android-Privatbefehl SETSUSPENDMODE –
+-# wie Android bei Display aus: ARP-Offload, DTIM-Sparen, Multicast-/Paketfilter in der
+-# Firmware. Aufruf als root: wlan-schlafmodus.py 1|0 [schnittstelle]
+-import ctypes
+-import fcntl
+-import socket
+-import struct
+-import sys
+-
+-SIOCDEVPRIVATE_1 = 0x89F1	# bcmdhd: SIOCDEVPRIVATE + 1 = wl_android_priv_cmd
+-
+-
+-def main():
+-	wert = sys.argv[1] if len(sys.argv) > 1 else '1'
+-	schnittstelle = sys.argv[2] if len(sys.argv) > 2 else 'wlan0'
+-	befehl = f'SETSUSPENDMODE {wert}'.encode()
+-	gesamt = 512
+-	puffer = ctypes.create_string_buffer(befehl, gesamt)
+-	# struct android_wifi_priv_cmd { char *buf; int used_len; int total_len; }
+-	priv = ctypes.create_string_buffer(
+-		struct.pack('=Qii', ctypes.addressof(puffer), len(befehl) + 1, gesamt), 16)
+-	ifreq = struct.pack('16sQ16x', schnittstelle.encode(), ctypes.addressof(priv))
+-	with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+-		fcntl.ioctl(s.fileno(), SIOCDEVPRIVATE_1, ifreq)
+-	print(puffer.value.decode(errors='replace'))
+-
+-
+-if __name__ == '__main__':
+-	main()
+diff --git a/device/testing/oriole-system/APKBUILD b/device/testing/oriole-system/APKBUILD
+new file mode 100644
+index 0000000000..5c85e5f8ff
+--- /dev/null
++++ b/device/testing/oriole-system/APKBUILD
+@@ -0,0 +1,22 @@
++# System services of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-system
++pkgname=oriole-system
++pkgver=1.0.0
++pkgrel=0
++pkgdesc="Google Pixel 6: suspend like Android, Wi-Fi recovery, charging display, boot marker, haptics calibration"
++url="https://github.com/Rocho-EL-Locho/oriole-system"
++arch="aarch64"
++license="GPL-3.0-or-later"
++depends="python3 py3-cairo tuned iw e2fsprogs-extra"
++# took these files over from the device package (r70 and older)
++replaces="device-google-oriole"
++checkdepends="python3"
++source="$pkgname-$pkgver.tar.gz::https://github.com/Rocho-EL-Locho/oriole-system/archive/refs/tags/v$pkgver.tar.gz"
++options="!check"	# tests need dbus/systemd parts that the build chroot lacks; run "make check" in the repository
++
++package() {
++	make install DESTDIR="$pkgdir" PREFIX=/usr
++}
++
++sha512sums="
++9292730e401405a20dc3eebf453f7721991e262895ea0d78a35e7b72326aa225c487dad70ce823d7200753d79405126f1d9b79ab47aeac8f1edc6332e1885bf7  oriole-system-1.0.0.tar.gz
++"
+-- 
+2.56.1
+

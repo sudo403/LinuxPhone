@@ -1,0 +1,69 @@
+From 1c26482c9663a4a39167b79192a3affe34c92b04 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 19 Oct 2026 00:00:00 +0000
+Subject: [PATCH 098/262] =?UTF-8?q?local:=20device-google-oriole:=20udev-R?=
+ =?UTF-8?q?egel=20Vibration=20cs40l2x-haptics=20f=C3=BCr=20feedbackd=20(E.?=
+ =?UTF-8?q?1),=20pkgrel=2022?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ device/testing/device-google-oriole/71-oriole-haptik.rules | 5 +++++
+ device/testing/device-google-oriole/APKBUILD               | 7 ++++++-
+ 2 files changed, 11 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/device-google-oriole/71-oriole-haptik.rules
+
+diff --git a/device/testing/device-google-oriole/71-oriole-haptik.rules b/device/testing/device-google-oriole/71-oriole-haptik.rules
+new file mode 100644
+index 0000000000..9caf57c92f
+--- /dev/null
++++ b/device/testing/device-google-oriole/71-oriole-haptik.rules
+@@ -0,0 +1,5 @@
++# Pixel 6 (E.1): Vibrationsmotor CS40L25A (cs40l2x, FF-Gerät „cs40l2x-haptics“) für feedbackd;
++# vor 73-seat-late (uaccess), wie die Einträge in 72-feedbackd.rules
++ACTION=="remove", GOTO="oriole_haptik_ende"
++SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT}=="1", SUBSYSTEMS=="input", ATTRS{name}=="cs40l2x-haptics", TAG+="uaccess", ENV{FEEDBACKD_TYPE}="vibra"
++LABEL="oriole_haptik_ende"
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 57f6132395..eea4f7bd1b 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=21
++pkgrel=22
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -28,6 +28,7 @@ source="
+ 	90_google-oriole.gschema.override
+ 	90-google-oriole-suspend.conf
+ 	90-oriole-wakeup.rules
++	71-oriole-haptik.rules
+ 	oriole-s2idle.sleep
+ 	oriole-s2idle.conf
+ 	wlan-schlafmodus
+@@ -52,6 +53,9 @@ package() {
+ 		"$pkgdir"/usr/lib/systemd/sleep.conf.d/90-google-oriole-suspend.conf
+ 	install -Dm644 "$srcdir"/90-oriole-wakeup.rules \
+ 		"$pkgdir"/usr/lib/udev/rules.d/90-oriole-wakeup.rules
++	# Vibration (E.1): FF-Gerät des cs40l2x für feedbackd
++	install -Dm644 "$srcdir"/71-oriole-haptik.rules \
++		"$pkgdir"/usr/lib/udev/rules.d/71-oriole-haptik.rules
+ 	install -Dm755 "$srcdir"/oriole-s2idle.sleep \
+ 		"$pkgdir"/usr/lib/systemd/system-sleep/oriole-s2idle
+ 	install -Dm644 "$srcdir"/oriole-s2idle.conf \
+@@ -86,6 +90,7 @@ cdfa963f52c21dc4defbce6186b1a5444a825b546226596450d25325e64d84586603b0ac800567cf
+ 72b86434432b8107594d88ccb24fa22a53233ef81d25983f267f506c646f27d2ae6c0f7f52110395d8775da1e890ef1dcc6d75642e9b9b0b713a785f3b36eb27  90_google-oriole.gschema.override
+ a46641895f5a89f56cf603fcb8020fca5b9ddb0e404710bfe6bc33c18c6810d42eed6d41417b91c909211b68c418c06574a9e6dd30dd438eebd1db42535702de  90-google-oriole-suspend.conf
+ a131db05ae5d65f9cd68dcb4d809136a9af62fb5634dd936547f50ef324495aa8a5811652ef5775d221319a4b4d04665213b0fba38ae5e16d04f741b2b1874f1  90-oriole-wakeup.rules
++d5c97cab438cafbe183e745c7ab6ea472bef0d365a728ffb048dbca592d65970494bc628f5975cbff057f5a4ee58ab7b61cbe0d7ce9eb1c253b609767b576bb2  71-oriole-haptik.rules
+ cae279ffe5ffd675386c8ce8b40f4404bb2db475bbc95921b556d9b3d52d2abac995e9b4b37aee5e4faa3deb5022663bd6549faa899d4a926e044c9c28fa0586  oriole-s2idle.sleep
+ 9e6ff8278180579ebf0ad18b70434d5217b1dab41c7b67be40fcf0da8732619312945d3ed5aab47a91456bbe7f9ccde1cc95f7f8a41712b424e6abaa501a4132  oriole-s2idle.conf
+ 92ba55bcbc394f5a2de166849a791df26fb02c7f9fee49c7ae44be9e9b1a4155ff892674f71daf24a438e72478cd6725006b405c6861a50d8f24da24e9cc2d23  wlan-schlafmodus
+-- 
+2.56.1
+

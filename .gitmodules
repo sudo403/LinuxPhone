@@ -1,0 +1,60 @@
+[submodule "bcmdhd-gs101"]
+	path = bcmdhd-gs101
+	url = https://github.com/Rocho-EL-Locho/bcmdhd-gs101
+[submodule "cpif-gs101"]
+	path = cpif-gs101
+	url = https://github.com/Rocho-EL-Locho/cpif-gs101
+[submodule "libcamera-gs101"]
+	path = libcamera-gs101
+	url = https://github.com/Rocho-EL-Locho/libcamera-gs101
+[submodule "linux-gs101"]
+	path = linux-gs101
+	url = https://github.com/Rocho-EL-Locho/linux-gs101
+[submodule "oriole-android-parts"]
+	path = oriole-android-parts
+	url = https://github.com/Rocho-EL-Locho/oriole-android-parts
+[submodule "oriole-audio"]
+	path = oriole-audio
+	url = https://github.com/Rocho-EL-Locho/oriole-audio
+[submodule "oriole-camera"]
+	path = oriole-camera
+	url = https://github.com/Rocho-EL-Locho/oriole-camera
+[submodule "oriole-fde"]
+	path = oriole-fde
+	url = https://github.com/Rocho-EL-Locho/oriole-fde
+[submodule "oriole-fingerprint"]
+	path = oriole-fingerprint
+	url = https://github.com/Rocho-EL-Locho/oriole-fingerprint
+[submodule "oriole-gnss"]
+	path = oriole-gnss
+	url = https://github.com/Rocho-EL-Locho/oriole-gnss
+[submodule "oriole-modem"]
+	path = oriole-modem
+	url = https://github.com/Rocho-EL-Locho/oriole-modem
+[submodule "oriole-phosh"]
+	path = oriole-phosh
+	url = https://github.com/Rocho-EL-Locho/oriole-phosh
+[submodule "oriole-plasma"]
+	path = oriole-plasma
+	url = https://github.com/Rocho-EL-Locho/oriole-plasma
+[submodule "oriole-sensors"]
+	path = oriole-sensors
+	url = https://github.com/Rocho-EL-Locho/oriole-sensors
+[submodule "oriole-system"]
+	path = oriole-system
+	url = https://github.com/Rocho-EL-Locho/oriole-system
+[submodule "plasma-mobile-back-gesture"]
+	path = plasma-mobile-back-gesture
+	url = https://github.com/Rocho-EL-Locho/plasma-mobile-back-gesture
+[submodule "pmaports-oriole"]
+	path = pmaports-oriole
+	url = https://github.com/Rocho-EL-Locho/pmaports-oriole
+[submodule "pmaports"]
+	path = pmaports
+	url = https://gitlab.nura.eco/nura/pmaports.git
+[submodule "pmbootstrap"]
+	path = pmbootstrap
+	url = https://gitlab.nura.eco/nura/pmbootstrap.git
+[submodule "port"]
+	path = port
+	url = https://github.com/Rocho-EL-Locho/pixel6-nura-postmarketos-unofficial

@@ -1,0 +1,825 @@
+From c6932ae747c23be2e244bbe5d973b710326363c1 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 13 Oct 2026 00:00:00 +0000
+Subject: [PATCH 029/262] local: linux-postmarketos-gs101: DSI-Host + Panel
+ S6E3FC3 (Helligkeit, Aus/An), pkgrel 14
+
+---
+ .../0006-drm-gs101-display.patch              | 219 ++++++++-
+ .../0007-drm-panel-samsung-s6e3fc3.patch      | 445 ++++++++++++++++++
+ .../0008-dts-gs101-display.patch              |  12 +-
+ .../testing/linux-postmarketos-gs101/APKBUILD |  10 +-
+ .../config-postmarketos-gs101.aarch64         |   1 +
+ 5 files changed, 676 insertions(+), 11 deletions(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0007-drm-panel-samsung-s6e3fc3.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch b/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
+index f693592fd9..3d5487147f 100644
+--- a/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
++++ b/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
+@@ -399,34 +399,57 @@ index 000000000..53370dfe2
+ +MODULE_LICENSE("GPL");
+ diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
+ new file mode 100644
+-index 000000000..adeac9ea2
++index 000000000..8645add9e
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_dsim.c
+-@@ -0,0 +1,95 @@
++@@ -0,0 +1,304 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+-+ * DSIM0 – MIPI-DSI-Controller des gs101. Hier: Register abbilden und den
+-+ * Bootloader-Zustand prüfen. CMU_DISP hat keinen Mainline-Treiber; die
+-+ * Takte bleiben, wie der Bootloader sie gesetzt hat.
+++ * DSIM0 – MIPI-DSI-Controller des gs101, DSI-Host für das Panel.
+++ * Befehle gehen wie bei Android im HS-Modus über die SFR-FIFOs
+++ * (DSIM_PAYLOAD/DSIM_PKTHDR); der DSIM verschachtelt sie selbst mit den
+++ * Bildübertragungen. CMU_DISP hat keinen Mainline-Treiber; die Takte und
+++ * die PLL bleiben, wie der Bootloader sie gesetzt hat (eigene Init in 5b).
+ + *
+ + * Lokal für das Pixel 6, nicht für upstream.
+ + */
+ +#include <linux/debugfs.h>
+ +#include <linux/io.h>
+++#include <linux/iopoll.h>
+ +#include <linux/module.h>
+++#include <linux/mutex.h>
+ +#include <linux/of.h>
+ +#include <linux/platform_device.h>
+ +#include <linux/seq_file.h>
+ +
+++#include <drm/drm_mipi_dsi.h>
+++#include <drm/drm_panel.h>
+++#include <video/mipi_display.h>
+++
+ +#include "gs101_drm.h"
+ +#include "gs101_hw.h"
+ +#include "gs101_regs.h"
+ +
+++#define GS101_DSIM_FIFO_TIMEOUT_US	20000
+++#define GS101_DSIM_RX_TIMEOUT_US	100000
+++
+++static bool lp_cmds;
+++module_param(lp_cmds, bool, 0644);
+++MODULE_PARM_DESC(lp_cmds, "DSI-Befehle im LP- statt HS-Modus senden (Notschalter, Spec 4.3)");
+++
+ +struct gs101_dsim {
+ +	struct device *dev;
+ +	void __iomem *regs;
+++	struct mutex cmd_lock;		/* SFR-FIFOs, ESCMODE */
+++	struct mipi_dsi_host host;
+++	struct drm_panel *panel;
+ +};
+ +
+++static inline struct gs101_dsim *host_to_dsim(struct mipi_dsi_host *host)
+++{
+++	return container_of(host, struct gs101_dsim, host);
+++}
+++
+ +static int gs101_dsim_show(struct seq_file *s, void *data)
+ +{
+ +	struct gs101_dsim *dsim = dev_get_drvdata(s->private);
+@@ -449,9 +472,185 @@ index 000000000..adeac9ea2
+ +	for (i = 0; i < ARRAY_SIZE(regs); i++)
+ +		seq_printf(s, "%s 0x%08x\n", regs[i].name,
+ +			   readl(dsim->regs + regs[i].reg));
+++	seq_printf(s, "Panel        %s\n", dsim->panel ? "angemeldet" : "-");
+++	return 0;
+++}
+++
+++static void gs101_dsim_dump(struct gs101_dsim *dsim, const char *what)
+++{
+++	dev_err_ratelimited(dsim->dev,
+++		"%s: INTSRC 0x%08x FIFOCTRL 0x%08x LINK_STATUS0-3 0x%08x 0x%08x 0x%08x 0x%08x\n",
+++		what, readl(dsim->regs + DSIM_INTSRC),
+++		readl(dsim->regs + DSIM_FIFOCTRL),
+++		readl(dsim->regs + DSIM_LINK_STATUS0),
+++		readl(dsim->regs + DSIM_LINK_STATUS1),
+++		readl(dsim->regs + DSIM_LINK_STATUS2),
+++		readl(dsim->regs + DSIM_LINK_STATUS3));
+++}
+++
+++/* Wartet, bis in FIFOCTRL alle Bits aus @mask gesetzt (@set) bzw. gelöscht sind */
+++static int gs101_dsim_wait_fifo(struct gs101_dsim *dsim, u32 mask, bool set)
+++{
+++	u32 v;
+++
+++	return readl_poll_timeout(dsim->regs + DSIM_FIFOCTRL, v,
+++				  set ? (v & mask) == mask : !(v & mask),
+++				  10, GS101_DSIM_FIFO_TIMEOUT_US);
+++}
+++
+++/* Ein Paket über die SFR-FIFOs senden und warten, bis es den Link verlassen hat */
+++static int gs101_dsim_send(struct gs101_dsim *dsim,
+++			   const struct mipi_dsi_packet *pkt, bool bta)
+++{
+++	size_t off;
+++	int ret;
+++
+++	writel(INTSRC_SFR_PH_FIFO_EMPTY | INTSRC_SFR_PL_FIFO_EMPTY,
+++	       dsim->regs + DSIM_INTSRC);
+++
+++	for (off = 0; off < pkt->payload_length; off += 4) {
+++		ret = gs101_dsim_wait_fifo(dsim, FIFOCTRL_FULL_PL_SFR, false);
+++		if (ret)
+++			goto err;
+++		writel(gs101_dsi_payload_word(pkt->payload, pkt->payload_length, off),
+++		       dsim->regs + DSIM_PAYLOAD);
+++	}
+++
+++	ret = gs101_dsim_wait_fifo(dsim, FIFOCTRL_FULL_PH_SFR, false);
+++	if (ret)
+++		goto err;
+++	writel(gs101_dsi_hdr_word(pkt->header, bta), dsim->regs + DSIM_PKTHDR);
+++
+++	ret = gs101_dsim_wait_fifo(dsim, FIFOCTRL_EMPTY_PH_SFR |
+++				   FIFOCTRL_EMPTY_PL_SFR, true);
+++	if (ret)
+++		goto err;
+ +	return 0;
+++
+++err:
+++	gs101_dsim_dump(dsim, "DSI-Senden hängt");
+++	return ret;
+ +}
+ +
+++static ssize_t gs101_dsim_read(struct gs101_dsim *dsim,
+++			       const struct mipi_dsi_msg *msg,
+++			       const struct mipi_dsi_packet *pkt)
+++{
+++	u8 max_size[2] = { msg->rx_len & 0xff, msg->rx_len >> 8 };
+++	struct mipi_dsi_msg max_msg = {
+++		.channel = msg->channel,
+++		.type = MIPI_DSI_SET_MAXIMUM_RETURN_PACKET_SIZE,
+++		.tx_len = sizeof(max_size),
+++		.tx_buf = max_size,
+++	};
+++	struct mipi_dsi_packet max_pkt;
+++	size_t long_len, got = 0;
+++	u8 *buf = msg->rx_buf;
+++	unsigned int i;
+++	int ret;
+++	u32 v;
+++
+++	ret = mipi_dsi_create_packet(&max_pkt, &max_msg);
+++	if (ret)
+++		return ret;
+++
+++	writel(INTSRC_RX_DATA_DONE, dsim->regs + DSIM_INTSRC);
+++	ret = gs101_dsim_send(dsim, &max_pkt, false);
+++	if (ret)
+++		return ret;
+++	ret = gs101_dsim_send(dsim, pkt, true);
+++	if (ret)
+++		return ret;
+++
+++	ret = readl_poll_timeout(dsim->regs + DSIM_INTSRC, v,
+++				 v & INTSRC_RX_DATA_DONE, 50,
+++				 GS101_DSIM_RX_TIMEOUT_US);
+++	if (ret) {
+++		gs101_dsim_dump(dsim, "keine DSI-Antwort");
+++		return ret;
+++	}
+++
+++	ret = gs101_dsi_rx_header(readl(dsim->regs + DSIM_RXFIFO), buf,
+++				  msg->rx_len, &long_len);
+++	if (ret > 0)
+++		got = ret;
+++	while (ret >= 0 && got < long_len) {
+++		size_t n = min_t(size_t, 4, long_len - got);
+++
+++		gs101_dsi_rx_unpack(readl(dsim->regs + DSIM_RXFIFO), buf + got, n);
+++		got += n;
+++	}
+++
+++	/* Rest verwerfen (Prüfsumme, EoT, Polsterung) */
+++	for (i = 0; i < 64 && !(readl(dsim->regs + DSIM_FIFOCTRL) & FIFOCTRL_EMPTY_RX); i++)
+++		readl(dsim->regs + DSIM_RXFIFO);
+++
+++	if (ret < 0) {
+++		dev_warn_ratelimited(dsim->dev, "DSI-Lesen 0x%02x fehlgeschlagen: %d\n",
+++				     msg->tx_len ? ((const u8 *)msg->tx_buf)[0] : 0, ret);
+++		return ret;
+++	}
+++	return got;
+++}
+++
+++static ssize_t gs101_dsim_transfer(struct mipi_dsi_host *host,
+++				   const struct mipi_dsi_msg *msg)
+++{
+++	struct gs101_dsim *dsim = host_to_dsim(host);
+++	bool lp = lp_cmds || (msg->flags & MIPI_DSI_MSG_USE_LPM);
+++	struct mipi_dsi_packet pkt;
+++	ssize_t ret;
+++
+++	ret = mipi_dsi_create_packet(&pkt, msg);
+++	if (ret)
+++		return ret;
+++
+++	mutex_lock(&dsim->cmd_lock);
+++	if (lp)
+++		writel(readl(dsim->regs + DSIM_ESCMODE) | ESCMODE_CMD_LPDT,
+++		       dsim->regs + DSIM_ESCMODE);
+++
+++	if (msg->rx_len)
+++		ret = gs101_dsim_read(dsim, msg, &pkt);
+++	else
+++		ret = gs101_dsim_send(dsim, &pkt, false) ?: msg->tx_len;
+++
+++	if (lp)
+++		writel(readl(dsim->regs + DSIM_ESCMODE) & ~ESCMODE_CMD_LPDT,
+++		       dsim->regs + DSIM_ESCMODE);
+++	mutex_unlock(&dsim->cmd_lock);
+++	return ret;
+++}
+++
+++static int gs101_dsim_attach(struct mipi_dsi_host *host,
+++			     struct mipi_dsi_device *device)
+++{
+++	struct gs101_dsim *dsim = host_to_dsim(host);
+++	struct drm_panel *panel;
+++
+++	panel = of_drm_find_panel(device->dev.of_node);
+++	if (IS_ERR(panel))
+++		return dev_err_probe(dsim->dev, PTR_ERR(panel),
+++				     "Panel nicht gefunden\n");
+++	dsim->panel = panel;
+++	dev_info(dsim->dev, "Panel %s angemeldet (%u Lanes)\n",
+++		 dev_name(&device->dev), device->lanes);
+++	return 0;
+++}
+++
+++static int gs101_dsim_detach(struct mipi_dsi_host *host,
+++			     struct mipi_dsi_device *device)
+++{
+++	host_to_dsim(host)->panel = NULL;
+++	return 0;
+++}
+++
+++static const struct mipi_dsi_host_ops gs101_dsim_host_ops = {
+++	.attach = gs101_dsim_attach,
+++	.detach = gs101_dsim_detach,
+++	.transfer = gs101_dsim_transfer,
+++};
+++
+ +static int gs101_dsim_probe(struct platform_device *pdev)
+ +{
+ +	struct device *dev = &pdev->dev;
+@@ -465,6 +664,9 @@ index 000000000..adeac9ea2
+ +		return -ENOMEM;
+ +	dsim->dev = dev;
+ +	platform_set_drvdata(pdev, dsim);
+++	ret = devm_mutex_init(dev, &dsim->cmd_lock);
+++	if (ret)
+++		return ret;
+ +
+ +	dsim->regs = devm_platform_ioremap_resource_byname(pdev, "dsi");
+ +	if (IS_ERR(dsim->regs))
+@@ -481,6 +683,13 @@ index 000000000..adeac9ea2
+ +		 readl(dsim->regs + DSIM_VERSION));
+ +	debugfs_create_devm_seqfile(dev, "dsim", gs101_debugfs_root,
+ +				    gs101_dsim_show);
+++
+++	/* legt das Panel (DT-Kind panel@0) als DSI-Gerät an */
+++	dsim->host.dev = dev;
+++	dsim->host.ops = &gs101_dsim_host_ops;
+++	ret = mipi_dsi_host_register(&dsim->host);
+++	if (ret)
+++		return dev_err_probe(dev, ret, "DSI-Host nicht angemeldet\n");
+ +	return 0;
+ +}
+ +
+diff --git a/device/testing/linux-postmarketos-gs101/0007-drm-panel-samsung-s6e3fc3.patch b/device/testing/linux-postmarketos-gs101/0007-drm-panel-samsung-s6e3fc3.patch
+new file mode 100644
+index 0000000000..a038e48cab
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0007-drm-panel-samsung-s6e3fc3.patch
+@@ -0,0 +1,445 @@
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Subject: [PATCH] drm/panel: Samsung S6E3FC3 (Pixel 6) (lokal)
++
++Lokal für das Pixel 6, nicht für upstream.
++
++diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
++index cbdf7b8f7..bd523ca0a 100644
++--- a/drivers/gpu/drm/panel/Kconfig
+++++ b/drivers/gpu/drm/panel/Kconfig
++@@ -1008,6 +1008,16 @@ config DRM_PANEL_SAMSUNG_S6E3FC2X01
++ 
++ 	    Samsung AMS641RW (found in the OnePlus 6T smartphone)
++ 
+++config DRM_PANEL_SAMSUNG_S6E3FC3
+++	tristate "Samsung S6E3FC3 DSI command-mode panel (Pixel 6)"
+++	depends on GPIOLIB
+++	depends on OF
+++	depends on DRM_MIPI_DSI
+++	depends on BACKLIGHT_CLASS_DEVICE
+++	help
+++	  AMOLED-Panel des Google Pixel 6 (oriole), DSI Command-Mode mit DSC.
+++	  Lokal für das Pixel 6, nicht für upstream.
+++
++ config DRM_PANEL_SAMSUNG_S6E3HA2
++ 	tristate "Samsung S6E3HA2 DSI video mode panel"
++ 	depends on OF
++diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
++index 3b523cf37..324daae32 100644
++--- a/drivers/gpu/drm/panel/Makefile
+++++ b/drivers/gpu/drm/panel/Makefile
++@@ -97,6 +97,7 @@ obj-$(CONFIG_DRM_PANEL_SAMSUNG_S6D27A1) += panel-samsung-s6d27a1.o
++ obj-$(CONFIG_DRM_PANEL_SAMSUNG_S6D7AA0) += panel-samsung-s6d7aa0.o
++ obj-$(CONFIG_DRM_PANEL_SAMSUNG_S6E3FA7) += panel-samsung-s6e3fa7.o
++ obj-$(CONFIG_DRM_PANEL_SAMSUNG_S6E3FC2X01) += panel-samsung-s6e3fc2x01.o
+++obj-$(CONFIG_DRM_PANEL_SAMSUNG_S6E3FC3) += panel-samsung-s6e3fc3.o
++ obj-$(CONFIG_DRM_PANEL_SAMSUNG_S6E3HA2) += panel-samsung-s6e3ha2.o
++ obj-$(CONFIG_DRM_PANEL_SAMSUNG_S6E3HA8) += panel-samsung-s6e3ha8.o
++ obj-$(CONFIG_DRM_PANEL_SAMSUNG_S6E63J0X03) += panel-samsung-s6e63j0x03.o
++diff --git a/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c b/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c
++new file mode 100644
++index 000000000..b302c3c25
++--- /dev/null
+++++ b/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c
++@@ -0,0 +1,401 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * Samsung S6E3FC3 (AMOLED, MIPI DSI Command-Mode mit DSC) im Pixel 6.
+++ * Befehlsfolgen nach Android kernel/google-modules/display
+++ * (panel/panel-samsung-s6e3fc3.c, panel/panel-samsung-drv.c), ohne
+++ * Prototyp-/EVT-Befehle und ohne LHBM (Spec 4.3).
+++ *
+++ * Übernahme: Der Bootloader hat das Panel eingeschaltet. Der Treiber hält
+++ * VCI/VDDI ab dem Probe und überspringt beim ersten Einschalten die
+++ * Einschaltfolge (Spec 4.4).
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++#include <linux/backlight.h>
+++#include <linux/debugfs.h>
+++#include <linux/delay.h>
+++#include <linux/gpio/consumer.h>
+++#include <linux/module.h>
+++#include <linux/mutex.h>
+++#include <linux/of.h>
+++#include <linux/regulator/consumer.h>
+++
+++#include <drm/display/drm_dsc.h>
+++#include <drm/drm_mipi_dsi.h>
+++#include <drm/drm_modes.h>
+++#include <drm/drm_panel.h>
+++#include <drm/drm_probe_helper.h>
+++#include <video/mipi_display.h>
+++
+++#define S6E3FC3_BL_MAX		2047	/* Normalbereich; HBM (bis 4095) gesperrt */
+++#define S6E3FC3_BL_MIN		4
+++#define S6E3FC3_BL_DEFAULT	1023
+++
+++struct s6e3fc3 {
+++	struct drm_panel panel;
+++	struct mipi_dsi_device *dsi;
+++	struct regulator *vci;
+++	struct regulator *vddi;
+++	struct gpio_desc *reset;
+++	struct backlight_device *bl;
+++	struct dentry *debugfs;
+++	struct mutex lock;	/* powered, on, adopted und DSI-Folgen */
+++	bool powered;		/* Referenzen auf VCI/VDDI gehalten */
+++	bool on;		/* initialisiert: Befehle erlaubt */
+++	bool adopted;		/* vom Bootloader eingeschaltet übernommen */
+++};
+++
+++static const struct drm_display_mode s6e3fc3_mode = {
+++	.clock = 168498,
+++	.hdisplay = 1080,
+++	.hsync_start = 1080 + 32,
+++	.hsync_end = 1080 + 32 + 12,
+++	.htotal = 1080 + 32 + 12 + 26,
+++	.vdisplay = 2400,
+++	.vsync_start = 2400 + 12,
+++	.vsync_end = 2400 + 12 + 4,
+++	.vtotal = 2400 + 12 + 4 + 26,
+++	.width_mm = 67,
+++	.height_mm = 148,
+++	.type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED,
+++};
+++
+++/*
+++ * PPS_SETTING aus dem Android-Treiber, unverändert (Rest 0). Muss zu den
+++ * DSC-Registern passen, die der Bootloader im DECON gesetzt hat (Dump:
+++ * DECON_SUB 0x20–0x74).
+++ */
+++static const union {
+++	u8 raw[128];
+++	struct drm_dsc_picture_parameter_set pps;
+++} s6e3fc3_pps = { .raw = {
+++	0x11, 0x00, 0x00, 0x89, 0x30, 0x80, 0x09, 0x60,
+++	0x04, 0x38, 0x00, 0x30, 0x02, 0x1C, 0x02, 0x1C,
+++	0x02, 0x00, 0x02, 0x0E, 0x00, 0x20, 0x04, 0xA6,
+++	0x00, 0x07, 0x00, 0x0C, 0x02, 0x0B, 0x02, 0x1F,
+++	0x18, 0x00, 0x10, 0xF0, 0x03, 0x0C, 0x20, 0x00,
+++	0x06, 0x0B, 0x0B, 0x33, 0x0E, 0x1C, 0x2A, 0x38,
+++	0x46, 0x54, 0x62, 0x69, 0x70, 0x77, 0x79, 0x7B,
+++	0x7D, 0x7E, 0x01, 0x02, 0x01, 0x00, 0x09, 0x40,
+++	0x09, 0xBE, 0x19, 0xFC, 0x19, 0xFA, 0x19, 0xF8,
+++	0x1A, 0x38, 0x1A, 0x78, 0x1A, 0xB6, 0x2A, 0xF6,
+++	0x2B, 0x34, 0x2B, 0x74, 0x3B, 0x74, 0x6B, 0xF4,
+++} };
+++static_assert(sizeof(struct drm_dsc_picture_parameter_set) == 128);
+++
+++static inline struct s6e3fc3 *to_s6e3fc3(struct drm_panel *panel)
+++{
+++	return container_of(panel, struct s6e3fc3, panel);
+++}
+++
+++/* gespeicherter Nutzerwert (auch wenn das Backlight gerade „aus“ ist) */
+++static u16 s6e3fc3_user_level(struct s6e3fc3 *ctx)
+++{
+++	return clamp(ctx->bl->props.brightness, S6E3FC3_BL_MIN, S6E3FC3_BL_MAX);
+++}
+++
+++/* wie exynos_panel_reset(): high 5 ms, low 5 ms, high 10 ms (reset-gpios aktiv low) */
+++static void s6e3fc3_reset(struct s6e3fc3 *ctx)
+++{
+++	gpiod_set_value_cansleep(ctx->reset, 0);
+++	usleep_range(5000, 6000);
+++	gpiod_set_value_cansleep(ctx->reset, 1);
+++	usleep_range(5000, 6000);
+++	gpiod_set_value_cansleep(ctx->reset, 0);
+++	usleep_range(10000, 11000);
+++}
+++
+++/* Panel-ID und Power-Mode ins Log (Diagnose, Spec 4.3) */
+++static void s6e3fc3_log_state(struct s6e3fc3 *ctx, const char *when)
+++{
+++	u8 id[3] = { };
+++	u8 mode = 0;
+++	ssize_t r1;
+++	int r2;
+++
+++	r1 = mipi_dsi_dcs_read(ctx->dsi, MIPI_DCS_GET_DISPLAY_ID, id, sizeof(id));
+++	r2 = mipi_dsi_dcs_get_power_mode(ctx->dsi, &mode);
+++	dev_info(&ctx->dsi->dev, "%s: ID %02x %02x %02x (%zd), Power-Mode 0x%02x (%d)\n",
+++		 when, id[0], id[1], id[2], r1, mode, r2);
+++}
+++
+++/* Einschaltfolge nach s6e3fc3_init_cmds + s6e3fc3_enable (Android) */
+++static int s6e3fc3_init(struct s6e3fc3 *ctx)
+++{
+++	struct mipi_dsi_multi_context dsi = { .dsi = ctx->dsi };
+++	u16 level = s6e3fc3_user_level(ctx);
+++
+++	mipi_dsi_dcs_exit_sleep_mode_multi(&dsi);
+++	mipi_dsi_msleep(&dsi, 120);
+++	mipi_dsi_dcs_set_tear_on_multi(&dsi, MIPI_DSI_DCS_TEAR_MODE_VBLANK);
+++	mipi_dsi_dcs_write_seq_multi(&dsi, MIPI_DCS_SET_COLUMN_ADDRESS,
+++				     0x00, 0x00, 0x04, 0x37);
+++	mipi_dsi_dcs_write_seq_multi(&dsi, MIPI_DCS_SET_PAGE_ADDRESS,
+++				     0x00, 0x00, 0x09, 0x5f);
+++	/* FQ CON (Testschlüssel F0) */
+++	mipi_dsi_dcs_write_seq_multi(&dsi, 0xf0, 0x5a, 0x5a);
+++	mipi_dsi_dcs_write_seq_multi(&dsi, 0xb0, 0x27, 0xf2);
+++	mipi_dsi_dcs_write_seq_multi(&dsi, 0xf2, 0x00);
+++	mipi_dsi_dcs_write_seq_multi(&dsi, 0xf7, 0x0f);
+++	mipi_dsi_dcs_write_seq_multi(&dsi, 0xf0, 0xa5, 0xa5);
+++	/* 60 Hz (s6e3fc3_change_frequency) */
+++	mipi_dsi_dcs_write_seq_multi(&dsi, 0xf0, 0x5a, 0x5a);
+++	mipi_dsi_dcs_write_seq_multi(&dsi, 0x60, 0x00);
+++	mipi_dsi_dcs_write_seq_multi(&dsi, 0xf7, 0x0f);
+++	mipi_dsi_dcs_write_seq_multi(&dsi, 0xf0, 0xa5, 0xa5);
+++	/* DSC */
+++	mipi_dsi_compression_mode_multi(&dsi, true);
+++	mipi_dsi_picture_parameter_set_multi(&dsi, &s6e3fc3_pps.pps);
+++	mipi_dsi_dcs_write_seq_multi(&dsi, 0xc2, 0x14);	/* PPS_MIC_OFF */
+++	mipi_dsi_dcs_write_seq_multi(&dsi, 0x9d, 0x01);	/* PPS_DSC_EN */
+++	/* Helligkeit (BCTRL), dann Bild an */
+++	mipi_dsi_dcs_write_seq_multi(&dsi, MIPI_DCS_WRITE_CONTROL_DISPLAY, 0x20);
+++	mipi_dsi_dcs_write_var_seq_multi(&dsi, MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
+++					 level >> 8, level & 0xff);
+++	mipi_dsi_dcs_set_display_on_multi(&dsi);
+++	return dsi.accum_err;
+++}
+++
+++static int s6e3fc3_prepare(struct drm_panel *panel)
+++{
+++	struct s6e3fc3 *ctx = to_s6e3fc3(panel);
+++	int ret;
+++
+++	guard(mutex)(&ctx->lock);
+++	if (ctx->powered)
+++		return 0;
+++	ret = regulator_enable(ctx->vddi);
+++	if (ret)
+++		return ret;
+++	ret = regulator_enable(ctx->vci);
+++	if (ret) {
+++		regulator_disable(ctx->vddi);
+++		return ret;
+++	}
+++	ctx->powered = true;
+++	usleep_range(10000, 11000);
+++	s6e3fc3_reset(ctx);
+++	return 0;
+++}
+++
+++static int s6e3fc3_enable(struct drm_panel *panel)
+++{
+++	struct s6e3fc3 *ctx = to_s6e3fc3(panel);
+++	int ret;
+++
+++	mutex_lock(&ctx->lock);
+++	if (ctx->adopted) {
+++		struct mipi_dsi_multi_context dsi = { .dsi = ctx->dsi };
+++		u16 level = s6e3fc3_user_level(ctx);
+++
+++		/* Panel läuft schon (Bootloader): nur die Helligkeitssteuerung übernehmen */
+++		mipi_dsi_dcs_write_seq_multi(&dsi, MIPI_DCS_WRITE_CONTROL_DISPLAY, 0x20);
+++		mipi_dsi_dcs_write_var_seq_multi(&dsi, MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
+++						 level >> 8, level & 0xff);
+++		ret = dsi.accum_err;
+++		ctx->adopted = false;
+++	} else {
+++		ret = s6e3fc3_init(ctx);
+++	}
+++	ctx->on = !ret;
+++	mutex_unlock(&ctx->lock);
+++
+++	if (ret)
+++		dev_err(&ctx->dsi->dev, "Einschalten fehlgeschlagen: %d\n", ret);
+++	s6e3fc3_log_state(ctx, "an");
+++	return ret;
+++}
+++
+++static int s6e3fc3_disable(struct drm_panel *panel)
+++{
+++	struct s6e3fc3 *ctx = to_s6e3fc3(panel);
+++	struct mipi_dsi_multi_context dsi = { .dsi = ctx->dsi };
+++
+++	mutex_lock(&ctx->lock);
+++	if (!ctx->on) {
+++		mutex_unlock(&ctx->lock);
+++		return 0;
+++	}
+++	ctx->on = false;
+++	mipi_dsi_dcs_set_display_off_multi(&dsi);
+++	mipi_dsi_dcs_enter_sleep_mode_multi(&dsi);
+++	mutex_unlock(&ctx->lock);
+++
+++	/* Sleep-In braucht 120 ms, bevor die Versorgung fallen darf – auch nach Fehlern */
+++	msleep(120);
+++	if (dsi.accum_err)
+++		dev_err(&ctx->dsi->dev,
+++			"Ausschalten per DSI fehlgeschlagen: %d (Versorgung wird trotzdem abgeschaltet)\n",
+++			dsi.accum_err);
+++	s6e3fc3_log_state(ctx, "aus");
+++	return 0;
+++}
+++
+++static int s6e3fc3_unprepare(struct drm_panel *panel)
+++{
+++	struct s6e3fc3 *ctx = to_s6e3fc3(panel);
+++
+++	guard(mutex)(&ctx->lock);
+++	if (!ctx->powered)
+++		return 0;
+++	gpiod_set_value_cansleep(ctx->reset, 1);
+++	regulator_disable(ctx->vci);
+++	regulator_disable(ctx->vddi);
+++	ctx->powered = false;
+++	ctx->adopted = false;
+++	return 0;
+++}
+++
+++static int s6e3fc3_get_modes(struct drm_panel *panel,
+++			     struct drm_connector *connector)
+++{
+++	return drm_connector_helper_get_modes_fixed(connector, &s6e3fc3_mode);
+++}
+++
+++static const struct drm_panel_funcs s6e3fc3_panel_funcs = {
+++	.prepare = s6e3fc3_prepare,
+++	.enable = s6e3fc3_enable,
+++	.disable = s6e3fc3_disable,
+++	.unprepare = s6e3fc3_unprepare,
+++	.get_modes = s6e3fc3_get_modes,
+++};
+++
+++static int s6e3fc3_bl_update_status(struct backlight_device *bl)
+++{
+++	struct s6e3fc3 *ctx = bl_get_data(bl);
+++	int level = backlight_get_brightness(bl);
+++
+++	if (level > 0 && level < S6E3FC3_BL_MIN)
+++		level = S6E3FC3_BL_MIN;
+++	guard(mutex)(&ctx->lock);
+++	if (!ctx->on)
+++		return 0;	/* gemerkt, wird beim Einschalten gesetzt */
+++	return mipi_dsi_dcs_set_display_brightness_large(ctx->dsi, level);
+++}
+++
+++static const struct backlight_ops s6e3fc3_bl_ops = {
+++	.update_status = s6e3fc3_bl_update_status,
+++};
+++
+++/* Testschalter für Aufgabe 4 (ohne DRM-Gerät): 0 = aus, 1 = an */
+++static int s6e3fc3_debug_power_set(void *data, u64 val)
+++{
+++	struct s6e3fc3 *ctx = data;
+++	int ret;
+++
+++	if (!val) {
+++		s6e3fc3_disable(&ctx->panel);
+++		return s6e3fc3_unprepare(&ctx->panel);
+++	}
+++	ret = s6e3fc3_prepare(&ctx->panel);
+++	return ret ?: s6e3fc3_enable(&ctx->panel);
+++}
+++DEFINE_DEBUGFS_ATTRIBUTE(s6e3fc3_debug_power_fops, NULL,
+++			 s6e3fc3_debug_power_set, "%llu\n");
+++
+++static int s6e3fc3_probe(struct mipi_dsi_device *dsi)
+++{
+++	const struct backlight_properties props = {
+++		.type = BACKLIGHT_RAW,
+++		.max_brightness = S6E3FC3_BL_MAX,
+++		.brightness = S6E3FC3_BL_DEFAULT,
+++	};
+++	struct device *dev = &dsi->dev;
+++	struct s6e3fc3 *ctx;
+++	int ret;
+++
+++	ctx = devm_drm_panel_alloc(dev, struct s6e3fc3, panel,
+++				   &s6e3fc3_panel_funcs, DRM_MODE_CONNECTOR_DSI);
+++	if (IS_ERR(ctx))
+++		return PTR_ERR(ctx);
+++	ctx->dsi = dsi;
+++	mipi_dsi_set_drvdata(dsi, ctx);
+++	ret = devm_mutex_init(dev, &ctx->lock);
+++	if (ret)
+++		return ret;
+++
+++	ctx->vci = devm_regulator_get(dev, "vci");
+++	if (IS_ERR(ctx->vci))
+++		return dev_err_probe(dev, PTR_ERR(ctx->vci), "vci fehlt\n");
+++	ctx->vddi = devm_regulator_get(dev, "vddi");
+++	if (IS_ERR(ctx->vddi))
+++		return dev_err_probe(dev, PTR_ERR(ctx->vddi), "vddi fehlt\n");
+++
+++	/*
+++	 * Übernahme: Referenzen jetzt nehmen – bevor gs101-drm simpledrm
+++	 * verdrängt, das als letzter Nutzer sonst VCI abschalten würde.
+++	 */
+++	ret = regulator_enable(ctx->vddi);
+++	if (ret)
+++		return ret;
+++	ret = regulator_enable(ctx->vci);
+++	if (ret)
+++		goto err_vddi;
+++	/* logisch 0 = nicht im Reset = Pin high, wie vom Bootloader gesetzt */
+++	ctx->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
+++	if (IS_ERR(ctx->reset)) {
+++		ret = dev_err_probe(dev, PTR_ERR(ctx->reset), "reset-gpios fehlt\n");
+++		goto err_vci;
+++	}
+++	ctx->powered = true;
+++	ctx->on = true;
+++	ctx->adopted = true;
+++
+++	ctx->bl = devm_backlight_device_register(dev, "s6e3fc3", dev, ctx,
+++						 &s6e3fc3_bl_ops, &props);
+++	if (IS_ERR(ctx->bl)) {
+++		ret = dev_err_probe(dev, PTR_ERR(ctx->bl), "Backlight\n");
+++		goto err_vci;
+++	}
+++	ctx->panel.backlight = ctx->bl;
+++	ctx->panel.prepare_prev_first = true;
+++
+++	dsi->lanes = 4;
+++	dsi->format = MIPI_DSI_FMT_RGB888;
+++	dsi->mode_flags = MIPI_DSI_CLOCK_NON_CONTINUOUS;
+++
+++	drm_panel_add(&ctx->panel);
+++	ret = mipi_dsi_attach(dsi);
+++	if (ret) {
+++		drm_panel_remove(&ctx->panel);
+++		dev_err_probe(dev, ret, "Anmelden am DSI-Host fehlgeschlagen\n");
+++		goto err_vci;
+++	}
+++
+++	ctx->debugfs = debugfs_create_dir("panel-s6e3fc3", NULL);
+++	debugfs_create_file_unsafe("power", 0200, ctx->debugfs, ctx,
+++				   &s6e3fc3_debug_power_fops);
+++	s6e3fc3_log_state(ctx, "Übernahme");
+++	return 0;
+++
+++err_vci:
+++	regulator_disable(ctx->vci);
+++err_vddi:
+++	regulator_disable(ctx->vddi);
+++	return ret;
+++}
+++
+++static const struct of_device_id s6e3fc3_of_match[] = {
+++	{ .compatible = "samsung,s6e3fc3" },
+++	{ }
+++};
+++MODULE_DEVICE_TABLE(of, s6e3fc3_of_match);
+++
+++static struct mipi_dsi_driver s6e3fc3_driver = {
+++	.probe = s6e3fc3_probe,
+++	.driver = {
+++		.name = "panel-samsung-s6e3fc3",
+++		.of_match_table = s6e3fc3_of_match,
+++		.suppress_bind_attrs = true,
+++	},
+++};
+++
+++static int __init s6e3fc3_driver_init(void)
+++{
+++	return mipi_dsi_driver_register(&s6e3fc3_driver);
+++}
+++/* Kein module_exit: Entladen ließe das Panel ohne Treiber zurück (Spec 4.5). */
+++module_init(s6e3fc3_driver_init);
+++
+++MODULE_DESCRIPTION("Samsung S6E3FC3 (Pixel 6)");
+++MODULE_LICENSE("GPL");
+diff --git a/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch b/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
+index 217bd1703b..f01314cd45 100644
+--- a/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
++++ b/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
+@@ -4,10 +4,10 @@ Subject: [PATCH] arm64: dts: gs101: Anzeigekette und Panel (lokal)
+ Lokal für das Pixel 6, nicht für upstream.
+ 
+ diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
+-index 6df720304..1df8e93fa 100644
++index 6df720304..d88553c43 100644
+ --- a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
+ +++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
+-@@ -73,3 +73,15 @@ &spitouch {
++@@ -73,3 +73,23 @@ &spitouch {
+  	fts,x-max = <1080>;
+  	fts,y-max = <2400>;
+  };
+@@ -22,6 +22,14 @@ index 6df720304..1df8e93fa 100644
+ +
+ +&dsim0 {
+ +	status = "okay";
+++
+++	panel@0 {
+++		compatible = "samsung,s6e3fc3";
+++		reg = <0>;
+++		reset-gpios = <&gpp24 1 GPIO_ACTIVE_LOW>;
+++		vci-supply = <&s2mpg10_ldo22m>;
+++		vddi-supply = <&s2mpg11_bucka>;
+++	};
+ +};
+ diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+ index 1ea03e2a6..fa64cb549 100644
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 793f2ad65f..16e7e74af1 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=13
++pkgrel=14
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -39,6 +39,7 @@ source="
+ 	0004-panfrost-devfreq-gs101.patch
+ 	0005-max17042-kapazitaet-oriole.patch
+ 	0006-drm-gs101-display.patch
++	0007-drm-panel-samsung-s6e3fc3.patch
+ 	0008-dts-gs101-display.patch
+ "
+ builddir="$srcdir/linux-$_commit"
+@@ -77,12 +78,13 @@ package() {
+ 
+ sha512sums="
+ 10dde8872a1d917254bd713ac3aba7fd288cb4d6ae0c2475b7eb33a055826e67dbe9939e0c38822118d6a62a1761e2b40fcf13a83afd25bde1a58ffd3c772320  linux-postmarketos-gs101-e8f42849a581ea8e915ad0f10c25951e696dc6b5.tar.gz
+-fdd5987c172a3de3267dd2a8a53d998662d138bed9b5b4358512a775a7fdca58a94099661d60e5188df875ea8232f75e0d0f4e6be901e5b7061e80fd05ab3bce  config-postmarketos-gs101.aarch64
++3ff2a16c84f4be5e8c00fd1f61d7ff7076e8dac9de690dae435d11bae58bd8a5d7aa643d3477c93683506dc9a2e524221c1be23a377708c8d012d2dcb81c22b1  config-postmarketos-gs101.aarch64
+ 638480308b5bd515a216218b6d034ad4fc834a645e8ca0c834cde6364315a0c0dd594092e71b13b799d4cfd754d9ff4ae80fce548d7d48e1a9108140f4b6298d  0001-drm-panfrost-add-Mali-G78.patch
+ 6b5aad02af7f041d992708f2d87f1b77f0bd36302f9f2bafc3ab9140ab8905fc1454f932d521a25decf3c15ef3912712a25a4af8f6ca56b967fb46e85668a9d8  0002-drm-sysfb-cache-sync.patch
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+ 1cd119ecb7ac5591076e34467be3db3551662e377c6c204be5d43d51864449dfb753f2416372668f04d12ecd303525a1dfdbd9eae8c742ae169cfe1e65b684fd  0004-panfrost-devfreq-gs101.patch
+ ae06db8a08157986870ec96dcbb72c4f60c96fd2dfbaf2b9ff8c9f4b0dcce2728773e0182b514a4ce95830afc282cdeed561192e71467ed567bebb1ed8ff46cc  0005-max17042-kapazitaet-oriole.patch
+-90f932ffa1840375a51b429fa4c0c43a0036709e865bdeeac872e2651596b8b80acc0f9c68cb10b7e005fb1a92afd17987aaac6397e400f400e65000fa0d09bd  0006-drm-gs101-display.patch
+-9c4f3de39184acd1dde7bba114410ecea9609a126917349a440e8cc1eac23c44f64d1fdb33179e6dbca5b742f63786a1cb0faf150b3033c9b5278eef9c66ac91  0008-dts-gs101-display.patch
++7b09b7d766dd5da0b7a10fa4aba115b0b2d1fa9b82fd2ce9963388c8a7a0a3466a03ecfcad949232538974fbf40cdaf6c4f2b06087cb63bcfa3bd983d94b003a  0006-drm-gs101-display.patch
++5be273437d35073e1c85331abdcd9f5f3d1814c4f4634a2e5ab46ca47a2f1e06b44f31d787b1fea371f72fe597fc718f3f0e4f851f318a8e49220d02023c4dba  0007-drm-panel-samsung-s6e3fc3.patch
++bbb7f87f1f66f7da7666463253abdf5439f12b21fedbb28078b8ec3a307091cbd1891c493cc91af22ae80d04878bef60dd9f2697dd8fb21d223a809106d77b47  0008-dts-gs101-display.patch
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64 b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+index 2d03cc2bf9..456f5cd667 100644
+--- a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
++++ b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+@@ -8004,3 +8004,4 @@ CONFIG_MEMTEST=y
+ CONFIG_IO_URING_ZCRX=y
+ CONFIG_IO_URING_BPF=y
+ CONFIG_DRM_GS101=m
++CONFIG_DRM_PANEL_SAMSUNG_S6E3FC3=m
+-- 
+2.56.1
+

@@ -1,0 +1,120 @@
+The modem stays connected across system suspend as on Android: [device] keep-on-suspend=yes (Pixel 6, 2026-12-17).
+While a device stays up across suspend (keep-on-suspend or Wake-on-WLAN), the global state stays as it is instead of
+ASLEEP, like Android: otherwise every resume looks like a new network to applications (Pixel 6, 2026-12-20).
+
+diff --git a/src/core/nm-config.c b/src/core/nm-config.c
+index 85e36ac..8b1943d 100644
+--- a/src/core/nm-config.c
++++ b/src/core/nm-config.c
+@@ -896,6 +896,7 @@ static const ConfigGroup config_groups[] = {
+                              NM_CONFIG_KEYFILE_KEY_DEVICE_MANAGED,
+                              NM_CONFIG_KEYFILE_KEY_DEVICE_SRIOV_NUM_VFS,
+                              NM_CONFIG_KEYFILE_KEY_DEVICE_KEEP_CONFIGURATION,
++                             NM_CONFIG_KEYFILE_KEY_DEVICE_KEEP_ON_SUSPEND,
+                              NM_CONFIG_KEYFILE_KEY_DEVICE_ALLOWED_CONNECTIONS,
+                              NM_CONFIG_KEYFILE_KEY_DEVICE_WIFI_BACKEND,
+                              NM_CONFIG_KEYFILE_KEY_DEVICE_WIFI_SCAN_RAND_MAC_ADDRESS,
+diff --git a/src/core/nm-manager.c b/src/core/nm-manager.c
+index 7099cb8..18a092c 100644
+--- a/src/core/nm-manager.c
++++ b/src/core/nm-manager.c
+@@ -2075,6 +2075,31 @@ nm_manager_get_metered(NMManager *self)
+     return NM_MANAGER_GET_PRIVATE(self)->metered;
+ }
+ 
++static gboolean device_is_wake_on_lan(NMPlatform *platform, NMDevice *device);
++static gboolean device_keep_on_suspend(NMDevice *device);
++
++/* During a system suspend, a device that stays up (keep-on-suspend, or Wi-Fi with
++ * Wake-on-WLAN) keeps the network as it is: report the real state instead of ASLEEP,
++ * like Android, whose connectivity does not change across suspend. Otherwise every
++ * resume looks like a new network to applications (KDE Connect announces itself
++ * again, its peers reconnect and wake the phone up again). */
++static gboolean
++sleep_keeps_network(NMManager *self)
++{
++    NMManagerPrivate *priv = NM_MANAGER_GET_PRIVATE(self);
++    NMDevice         *device;
++
++    if (!priv->sleeping || !priv->net_enabled)
++        return FALSE;
++    c_list_for_each_entry (device, &priv->devices_lst_head, devices_lst) {
++        if (nm_device_get_state(device) != NM_DEVICE_STATE_ACTIVATED)
++            continue;
++        if (device_keep_on_suspend(device) || device_is_wake_on_lan(priv->platform, device))
++            return TRUE;
++    }
++    return FALSE;
++}
++
+ static void
+ nm_manager_update_state(NMManager *self)
+ {
+@@ -2086,7 +2111,7 @@ nm_manager_update_state(NMManager *self)
+ 
+     priv = NM_MANAGER_GET_PRIVATE(self);
+ 
+-    if (manager_is_disabled(self)) {
++    if (manager_is_disabled(self) && !sleep_keeps_network(self)) {
+         new_state = NM_STATE_DISABLED;
+         detail    = priv->sleeping ? " (ASLEEP)" : " (NETWORKING OFF)";
+     } else {
+@@ -2290,6 +2315,22 @@ device_is_wake_on_lan(NMPlatform *platform, NMDevice *device)
+     return nm_platform_link_get_wake_on_lan(platform, ifindex);
+ }
+ 
++/* [device] keep-on-suspend=yes: an activated device stays up across a system
++ * suspend and is not reactivated on resume. Meant for phones, where the modem
++ * keeps its data bearer and wakes the system for incoming packets. If the bearer
++ * is lost meanwhile, ModemManager reports that as usual. */
++static gboolean
++device_keep_on_suspend(NMDevice *device)
++{
++    return nm_device_get_state(device) == NM_DEVICE_STATE_ACTIVATED
++           && nm_config_data_get_device_config_boolean_by_device(
++               NM_CONFIG_GET_DATA,
++               NM_CONFIG_KEYFILE_KEY_DEVICE_KEEP_ON_SUSPEND,
++               device,
++               FALSE,
++               FALSE);
++}
++
+ static void
+ remove_device(NMManager *self, NMDevice *device, gboolean quitting)
+ {
+@@ -7348,6 +7389,13 @@ do_sleep_wake(NMManager *self, gboolean sleeping_changed)
+                 if (suspending)
+                     continue;
+             }
++            if (suspending && device_keep_on_suspend(device)) {
++                _LOGD(LOGD_SUSPEND,
++                      "sleep: device %s has keep-on-suspend, skipping",
++                      nm_device_get_ip_iface(device));
++                continue;
++            }
++
+             /* Wake-on-LAN devices will be taken down post-suspend rather than pre- */
+             if (suspending && device_is_wake_on_lan(priv->platform, device)) {
+                 _LOGD(LOGD_SUSPEND,
+@@ -7373,7 +7421,8 @@ do_sleep_wake(NMManager *self, gboolean sleeping_changed)
+                 /* Belatedly take down Wake-on-LAN devices; ideally we wouldn't have to do this
+                  * but for now it's the only way to make sure we re-check their connectivity.
+                  */
+-                if (device_is_wake_on_lan(priv->platform, device))
++                if (!device_keep_on_suspend(device)
++                    && device_is_wake_on_lan(priv->platform, device))
+                     nm_device_set_unmanaged_by_flags(device,
+                                                      NM_UNMANAGED_MANAGER_DISABLED,
+                                                      NM_UNMAN_FLAG_OP_SET_UNMANAGED,
+diff --git a/src/libnm-base/nm-config-base.h b/src/libnm-base/nm-config-base.h
+index 07e3fe3..3945a38 100644
+--- a/src/libnm-base/nm-config-base.h
++++ b/src/libnm-base/nm-config-base.h
+@@ -68,6 +68,7 @@
+ #define NM_CONFIG_KEYFILE_KEY_DEVICE_CHECK_CONNECTIVITY         "check-connectivity"
+ #define NM_CONFIG_KEYFILE_KEY_DEVICE_SRIOV_NUM_VFS              "sriov-num-vfs"
+ #define NM_CONFIG_KEYFILE_KEY_DEVICE_KEEP_CONFIGURATION         "keep-configuration"
++#define NM_CONFIG_KEYFILE_KEY_DEVICE_KEEP_ON_SUSPEND            "keep-on-suspend"
+ #define NM_CONFIG_KEYFILE_KEY_DEVICE_ALLOWED_CONNECTIONS        "allowed-connections"
+ #define NM_CONFIG_KEYFILE_KEY_DEVICE_WIFI_BACKEND               "wifi.backend"
+ #define NM_CONFIG_KEYFILE_KEY_DEVICE_WIFI_SCAN_RAND_MAC_ADDRESS "wifi.scan-rand-mac-address"

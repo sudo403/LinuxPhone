@@ -1,0 +1,1319 @@
+From f24174e3f54f4c05019b842e4a9bec4146a550f2 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: finger-google-oriole r0: Fingerabdrucksensor mit der
+ Schnittstelle von fprintd
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/finger-google-oriole/APKBUILD  |  57 ++
+ .../android-finger-root.tar.gz                | Bin 0 -> 18384000 bytes
+ device/testing/finger-google-oriole/dummy.pol | Bin 0 -> 34461 bytes
+ .../testing/finger-google-oriole/fp-speicher  |  29 ++
+ .../testing/finger-google-oriole/fp-umgebung  |  72 +++
+ .../finger-google-oriole/fprintd.service      |  23 +
+ .../testing/finger-google-oriole/freigabe.py  | 112 ++++
+ device/testing/finger-google-oriole/logdw.py  |  30 ++
+ .../finger-google-oriole/oriole-finger        | 490 ++++++++++++++++++
+ .../oriole-finger-speicher.service            |  26 +
+ .../oriole-finger-trusty.service              |  16 +
+ .../testing/finger-google-oriole/speicher.py  | 367 +++++++++++++
+ 12 files changed, 1222 insertions(+)
+ create mode 100644 device/testing/finger-google-oriole/APKBUILD
+ create mode 100644 device/testing/finger-google-oriole/android-finger-root.tar.gz
+ create mode 100644 device/testing/finger-google-oriole/dummy.pol
+ create mode 100755 device/testing/finger-google-oriole/fp-speicher
+ create mode 100755 device/testing/finger-google-oriole/fp-umgebung
+ create mode 100644 device/testing/finger-google-oriole/fprintd.service
+ create mode 100644 device/testing/finger-google-oriole/freigabe.py
+ create mode 100644 device/testing/finger-google-oriole/logdw.py
+ create mode 100755 device/testing/finger-google-oriole/oriole-finger
+ create mode 100644 device/testing/finger-google-oriole/oriole-finger-speicher.service
+ create mode 100644 device/testing/finger-google-oriole/oriole-finger-trusty.service
+ create mode 100755 device/testing/finger-google-oriole/speicher.py
+
+diff --git a/device/testing/finger-google-oriole/APKBUILD b/device/testing/finger-google-oriole/APKBUILD
+new file mode 100644
+index 0000000000..19a4494dea
+--- /dev/null
++++ b/device/testing/finger-google-oriole/APKBUILD
+@@ -0,0 +1,57 @@
++# Lokal und privat: Fingerabdrucksensor des Pixel 6 (Goodix G6). Androids Fingerabdruckdienst und das Trusty-Programm
++# aus dem Stock-Image 17 CP3A.261005.002.A1 in einer abgeschotteten Umgebung, dazu ein eigener Dienst mit der
++# Schnittstelle von fprintd. Nicht veröffentlichen. Quelle: tools/fingerabdruck/ und scripts/export-finger.sh.
++pkgname=finger-google-oriole
++pkgver=1
++pkgrel=0
++pkgdesc="Fingerabdrucksensor des Pixel 6 (privat)"
++url="https://developers.google.com/android/images"
++arch="aarch64"
++license="proprietary"
++# fprintd bleibt installiert (D-Bus-Regeln, polkit, Befehle), sein Dienst wird ersetzt
++depends="python3 py3-gobject3 py3-evdev fprintd fprintd-pam setpriv"
++options="!check !strip !archcheck !tracedeps pmb:cross-native"
++source="
++	android-finger-root.tar.gz
++	dummy.pol
++	oriole-finger
++	freigabe.py
++	speicher.py
++	logdw.py
++	fp-umgebung
++	fp-speicher
++	oriole-finger-speicher.service
++	oriole-finger-trusty.service
++	fprintd.service
++"
++
++package() {
++	local l="$pkgdir"/usr/lib/oriole/finger s="$pkgdir"/usr/lib/systemd/system
++	mkdir -p "$l" "$s"/multi-user.target.wants
++	tar -xzf "$srcdir"/android-finger-root.tar.gz -C "$l" --no-same-owner
++	for f in oriole-finger freigabe.py speicher.py logdw.py fp-umgebung fp-speicher; do
++		install -Dm755 "$srcdir"/$f "$l"/$f
++	done
++	install -Dm644 "$srcdir"/dummy.pol "$l"/dummy.pol
++	for u in oriole-finger-speicher.service oriole-finger-trusty.service; do
++		install -Dm644 "$srcdir"/$u "$s"/$u
++		ln -s ../$u "$s"/multi-user.target.wants/$u
++	done
++	# /etc hat Vorrang vor der Datei aus fprintd
++	install -Dm644 "$srcdir"/fprintd.service "$pkgdir"/etc/systemd/system/fprintd.service
++	ln -s /etc/systemd/system/fprintd.service "$s"/multi-user.target.wants/fprintd.service
++}
++
++sha512sums="
++bb875103060c2c629b835ef4620e710c8c42ded26ac4e3404aaa2abc6810f31c9e04b0b5a15fb7913d80ee70b4ba57c9d63f6f0cb0217b3d2d8b544ca62f4f56  android-finger-root.tar.gz
++345b3b245337cd610d5113ca79038d68a87f5d1a04115f968cca675313b1ff2021748918218c178159b16e523328a2b40abbe3d03cf8fd28c264e4ec7dbd0edb  dummy.pol
++b5d93e160c01207a2878703f06a77f0b2c9cb0a53d0781689f6ae2dd6ef18c7af0cc9083fdab3d88b2e1c2652bfadd9221807561a2780e38295bc178d4415a01  oriole-finger
++22284c5f84ee48583687d02a3310b32cfa4153b40d84d9f8f5991a02ade0b59f48ac92f3b11282fcc8060d85395db8ec9147c3990d82a243ddb965f1837893bd  freigabe.py
++94d96eacdf13fbd28861d73060d24db45ed25b02be88932c560429a6741cc1730d9bcd6eb9b9fce78d14d7566e5441a0c0ea09f9d8f625d656e8ee955041e2d2  speicher.py
++53c6890115233e10c4f6dc0420b90fcc69758735978a1008e28ff266ee49db353e7713101c84efdce2eb8c8291bb070476781c2f2388fca20606544b4a353bd9  logdw.py
++5c41bc737e39f6f083178a60bda817fccb49a5647528724ce3d8807565364bfab3a932609d95e0ce3394bca9140189071ffd309b54022e8255e6499af9fb0abc  fp-umgebung
++6cee347887bfe26e298ffa0d0dddac484674fc43858fd203c3ac1ac26cd3c8076d2e6e5738f62e7dbb18dde96d6560f86d8502504c543c3f3f5b2afa28f74449  fp-speicher
++cb8a3430005545daeafee4351f78f6e5a4b70af1f54bbf15270eeacefc54715678e382817121c2f9e138516d29481fa68d1fc25347ebbe5c4450a560087aea61  oriole-finger-speicher.service
++c4bcf77c603bc0d25064de66cbd5d053eac1c585369ce2307b1762007c89534053fa143ac080485e149e3d6f4c0caf60d51a48e12ef3e1772b70538f77b53280  oriole-finger-trusty.service
++b02a36b8dee5b8faaafb80284016304572b700db375221c5b952cd124b101ae0effe3560482661acc5afc69acf19b4020a0f732e6be5271183ceab02c0fdf2e2  fprintd.service
++"
+diff --git a/device/testing/finger-google-oriole/fp-speicher b/device/testing/finger-google-oriole/fp-speicher
+new file mode 100755
+index 0000000000..e0a1acd183
+--- /dev/null
++++ b/device/testing/finger-google-oriole/fp-speicher
+@@ -0,0 +1,29 @@
++#!/bin/sh
++# fp-speicher – Trustys Speicher im echten Betrieb bedienen (als root, eigener Mount-Namensraum).
++#
++# Benutzt das ORIGINAL persist/ss: Trusty schützt die Datei mit einem Zähler im RPMB, eine Kopie wäre nach dem
++# ersten Schreiben wertlos und das Original veraltet. persist ist nur für diesen Dienst eingehängt.
++set -e
++D=${FP_DATEN:-/var/lib/oriole-finger}; P=$(dirname "$(readlink -f "$0")"); T=/dev/disk/by-partlabel
++umask 077
++[ "$1" = innen ] || exec unshare -m "$0" innen
++mount --make-rprivate /
++mkdir -p $D/ss/persist /run/fp-persist
++mount -t ext4 -o rw,nosuid,nodev,noexec,noatime $T/persist /run/fp-persist
++[ -f /run/fp-persist/ss/0 ] || { echo "persist/ss/0 fehlt, Abbruch"; exit 1; }
++mount --bind /run/fp-persist/ss $D/ss/persist
++umount /run/fp-persist
++# Kalibrierung: Kopie ohne die Markierung „schon übertragen“, weil Trustys Speicher seit dem Entsperren leer war.
++# Das Original bleibt unberührt; den Vermerk setzt der Androiddienst in der Kopie.
++[ -s $D/mfg_data.img ] || python3 -I - $T/mfg_data $D/mfg_data.img <<'X'
++import os, sys
++d = bytearray(open(sys.argv[1], "rb").read())
++assert d[:8] == bytes.fromhex("11ca11ca01000000"), "unbekanntes Format von mfg_data"
++d[8] = d[9] = 0
++with open(sys.argv[2] + ".neu", "wb") as f:
++	f.write(d)
++	f.flush()
++	os.fsync(f.fileno())
++os.rename(sys.argv[2] + ".neu", sys.argv[2])
++X
++exec python3 -I $P/speicher.py dienst --daten $D/ss --echt
+diff --git a/device/testing/finger-google-oriole/fp-umgebung b/device/testing/finger-google-oriole/fp-umgebung
+new file mode 100755
+index 0000000000..fc5f834108
+--- /dev/null
++++ b/device/testing/finger-google-oriole/fp-umgebung
+@@ -0,0 +1,72 @@
++#!/bin/sh
++# fp-umgebung – Androids Programme für den Fingerabdruck abgeschottet starten.
++#
++#   fp-umgebung start <befehl…>   ein Programm, z. B. /vendor/bin/trusty_apploader /vendor/firmware/g6.app
++#   fp-umgebung laden             das Fingerabdruckprogramm in Trusty laden (einmal je Start)
++#   fp-umgebung dienst            Dienstverwalter, Goodix-Dienst und fp-bruecke (Befehle auf stdin, s. fp-bruecke.c)
++#
++# Eigenes /dev ohne Blockgeräte (mfg_data nur als Kopie), keine Rechte zum Einhängen, für
++# Rohzugriffe oder neue Geräteknoten. Das Netz bleibt sichtbar: Der Treiber meldet Interrupts über Netlink.
++# Protokolle der Androidprogramme gehen auf stderr. $FP_LHBM: Datei des Treibers für den hellen Fleck.
++D=${FP_DATEN:-/var/lib/oriole-finger}; P=$(dirname "$(readlink -f "$0")"); [ -d $P/root ] || P=$D; R=$P/root
++[ -n "$FP_LHBM" ] || for f in /sys/bus/mipi-dsi/devices/*/lhbm; do [ ! -e "$f" ] || FP_LHBM=$(readlink -f "$f"); done
++set -e
++umask 077
++
++c() {
++	exec setpriv --bounding-set=-sys_admin,-sys_rawio,-mknod,-sys_module,-sys_boot,-sys_ptrace,-sys_time,-net_admin,-net_raw,-mac_admin,-mac_override \
++		--inh-caps=-all chroot $R /vendor/bin/toybox_vendor env -i PATH=/vendor/bin:/system/bin LD_PRELOAD=/vendor/lib64/libfpprop.so \
++		${FP_LHBM:+FP_LHBM=$FP_LHBM} "$@"
++}
++
++innen() {
++	mount --make-rprivate /
++	mount -t tmpfs -o mode=755 dev $R/dev
++	for g in null zero full random urandom trusty-ipc-dev0 binder goodix_fp; do [ -c /dev/$g ] && cp -a /dev/$g $R/dev/; done
++	mkdir -p $R/dev/socket $R/dev/block/by-name $R/dev/dma_heap
++	cp -a /dev/dma_heap/system $R/dev/dma_heap/
++	# Kopie der Kalibrierpartition (fp-speicher legt sie an); der Dienst merkt sich darin „übertragen“
++	: > $R/dev/block/by-name/mfg_data; mount --bind $D/mfg_data.img $R/dev/block/by-name/mfg_data
++	mkdir -p $D/daten; mount --bind $D/daten $R/data
++	mkdir -p $R/data/props $R/data/vendor/fingerprint $R/data/vendor/tombstones/fingerprint
++	while read -r k w; do printf %s "$w" > "$R/data/props/$k"; done <<'X'
++persist.vendor.udfps.lhbm_controlled_in_hal_supported true
++persist.vendor.udfps.als_feed_forward_supported true
++persist.fingerprint.ghbm true
++ro.vendor.build.version.sdk 37
++servicemanager.installed true
++servicemanager.ready true
++X
++	mount -t proc proc $R/proc
++	mount --rbind /sys $R/sys; mount -o remount,ro,bind $R/sys
++	[ -z "$FP_LHBM" ] || mount --bind $FP_LHBM $R$FP_LHBM
++	python3 -I $P/logdw.py $R/dev/socket/logdw >&2 &
++	i=0; while [ ! -S $R/dev/socket/logdw ] && [ $i -lt 40 ]; do sleep 0.1; i=$((i + 1)); done
++}
++
++dienst() {
++	(c /system/bin/servicemanager) >&2 & A=$!
++	sleep 0.5
++	(c /vendor/bin/hw/android.hardware.biometrics.fingerprint-service.goodix) >&2 & B=$!
++	(c /vendor/bin/fp-bruecke) && RC=0 || RC=$?
++	kill $B $A 2>/dev/null || true; sleep 0.3
++	return $RC
++}
++
++# Der Dienstverwalter fragt SELinux; ohne geladene Richtlinie lehnt der Kernel dort alles ab (wie bei gnss-oriole)
++selinux() {
++	mountpoint -q /sys/fs/selinux || mount -t selinuxfs selinuxfs /sys/fs/selinux
++	[ "$(cat /sys/fs/selinux/deny_unknown)" = 0 ] || cat $P/dummy.pol > /sys/fs/selinux/load
++}
++
++case $1 in
++start) shift; exec unshare -m -i -p -f --kill-child "$0" innen "$@" ;;
++dienst) selinux; exec unshare -m -i -p -f --kill-child "$0" dienst-innen ;;
++innen) shift; innen; (c "$@") && RC=0 || RC=$?; echo "Ende: $1 rc=$RC" >&2; sleep 0.3; exit $RC ;;
++dienst-innen) innen; dienst ;;
++laden)
++	m=$("$0" start /vendor/bin/trusty_apploader /vendor/firmware/g6.app 2>&1) && exit 0
++	case $m in *"application already exists"*) exit 0 ;; esac
++	echo "$m" >&2; exit 1 ;;
++*) sed -n 2,11p "$0"; exit 2 ;;
++esac
+diff --git a/device/testing/finger-google-oriole/fprintd.service b/device/testing/finger-google-oriole/fprintd.service
+new file mode 100644
+index 0000000000..d14a26d9a3
+--- /dev/null
++++ b/device/testing/finger-google-oriole/fprintd.service
+@@ -0,0 +1,23 @@
++# Ersetzt fprintd durch den Dienst für den Sensor des Pixel 6 (gleiche D-Bus-Schnittstelle)
++[Unit]
++Description=Pixel 6: Fingerabdruck (Schnittstelle von fprintd)
++Documentation=file:///usr/lib/oriole/finger/oriole-finger
++Requires=oriole-finger-trusty.service
++After=oriole-finger-trusty.service multi-user.target
++
++[Service]
++Type=dbus
++BusName=net.reactivated.Fprint
++Environment=FP_DATEN=/var/lib/oriole-finger STUFE=5
++ExecStart=/usr/lib/oriole/finger/oriole-finger
++Restart=on-failure
++RestartSec=5
++TimeoutStopSec=10
++KillMode=mixed
++ProtectHome=true
++ProtectKernelModules=true
++# SETUID/SETPCAP: setpriv in fp-umgebung; SYS_CHROOT; der Rest zum Einhängen
++CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_CHROOT CAP_SETPCAP CAP_DAC_OVERRIDE CAP_SYS_NICE CAP_MKNOD CAP_FOWNER CAP_CHOWN CAP_MAC_ADMIN CAP_KILL
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/device/testing/finger-google-oriole/freigabe.py b/device/testing/finger-google-oriole/freigabe.py
+new file mode 100644
+index 0000000000..9646714a1e
+--- /dev/null
++++ b/device/testing/finger-google-oriole/freigabe.py
+@@ -0,0 +1,112 @@
++#!/usr/bin/python3 -I
++"""freigabe.py – Trustys Gatekeeper: bestätigt ein Geheimnis und stellt dafür eine Freigabe aus.
++
++Der Fingerabdruckdienst lernt nur mit einer solchen Freigabe (hw_auth_token_t, von Trusty signiert) Finger an.
++Bei Android ist das Geheimnis die PIN des Nutzers. Hier ist es ein Zufallswert, der nur root gehört: Wer Finger
++anlernen darf, entscheidet Linux (polkit/fprintd), nicht der Gatekeeper.
++
++  freigabe.py start                       gemeinsamen Schlüssel aushandeln (einmal je Start, bei Android keystore2)
++  freigabe.py einrichten DATEI            neues Geheimnis anlegen und beim Gatekeeper eintragen
++  freigabe.py freigabe DATEI SCHLUESSEL   Freigabe für den Wert aus generateChallenge (hexadezimal ausgeben)
++
++Protokoll: AOSP system/core/trusty/{gatekeeper,keymaster}, system/gatekeeper, system/keymaster.
++"""
++import ctypes, json, os, struct, sys
++
++TIPC = "/dev/trusty-ipc-dev0"
++GATEKEEPER, KEYMASTER = b"com.android.trusty.gatekeeper", b"com.android.trusty.keymaster"
++TIPC_IOC_CONNECT = 0x40087280
++EINTRAGEN, PRUEFEN = 0, 1
++FEHLER = {1: "ungültig", 2: "warten", 3: "unbekannt", 4: "Speicher", 5: "nicht umgesetzt"}
++
++
++class Fehler(Exception):
++	pass
++
++
++def puffer(b):
++	return struct.pack("<I", len(b)) + b
++
++
++def senden(port, nachricht):
++	fd = os.open(TIPC, os.O_RDWR)
++	try:
++		libc = ctypes.CDLL(None, use_errno=True)
++		if libc.ioctl(fd, ctypes.c_ulong(TIPC_IOC_CONNECT), ctypes.create_string_buffer(port)) < 0:
++			raise Fehler(f"{port.decode()} nicht erreichbar: {os.strerror(ctypes.get_errno())}")
++		os.write(fd, nachricht)
++		return os.read(fd, 8192)
++	finally:
++		os.close(fd)
++
++
++def anfrage(befehl, nutzer, inhalt):
++	a = senden(GATEKEEPER, struct.pack("<III", befehl << 1, 0, nutzer) + inhalt)
++	cmd, fehler, _n = struct.unpack("<III", a[:12])
++	if cmd != befehl << 1 | 1:
++		raise Fehler(f"unerwartete Antwort {cmd:#x}")
++	if fehler:
++		frist = struct.unpack("<I", a[12:16])[0] if fehler == 2 and len(a) >= 16 else 0
++		raise Fehler(f"Gatekeeper: {FEHLER.get(fehler, fehler)}" + (f", {frist} ms" if frist else ""))
++	n = struct.unpack("<I", a[12:16])[0]
++	return a[16:16 + n]
++
++
++def keymaster(befehl, inhalt=b""):
++	a = senden(KEYMASTER, struct.pack("<I", befehl << 2) + inhalt)
++	cmd, fehler = struct.unpack("<Ii", a[:8])
++	if cmd != befehl << 2 | 3:		# Antwort, letzter Teil
++		raise Fehler(f"Keymaster: unerwartete Antwort {cmd:#x}")
++	if fehler:
++		raise Fehler(f"Keymaster: Befehl {befehl} meldet {fehler}")
++	return a[8:]
++
++
++def start():
++	"""ISharedSecret wie keystore2, mit Trusty als einzigem Teilnehmer (ohne Titan M2)"""
++	keymaster(18, struct.pack("<II", 170000, 202610))	# CONFIGURE: Stand der Stock-Firmware, gilt bis zum Neustart
++	teil = keymaster(19)			# GET_HMAC_SHARING_PARAMETERS: Startwert, Zufallszahl
++	return keymaster(20, struct.pack("<I", 1) + teil)	# COMPUTE_SHARED_HMAC
++
++
++# eigene Nutzernummer: Android benutzt 0
++def einrichten(datei, nutzer=20306):
++	geheim = os.urandom(32)
++	griff = anfrage(EINTRAGEN, nutzer, puffer(geheim) + puffer(b"") + puffer(b""))
++	if not griff:
++		raise Fehler("kein Griff erhalten")
++	neu = datei + ".neu"
++	with open(os.open(neu, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
++		json.dump({"nutzer": nutzer, "geheim": geheim.hex(), "griff": griff.hex()}, f)
++		f.flush()
++		os.fsync(f.fileno())
++	os.rename(neu, datei)
++	return griff
++
++
++def freigabe(datei, schluessel):
++	with open(datei) as f:
++		d = json.load(f)
++	t = anfrage(PRUEFEN, d["nutzer"], struct.pack("<Q", schluessel & (1 << 64) - 1) +
++		    puffer(bytes.fromhex(d["griff"])) + puffer(bytes.fromhex(d["geheim"])))
++	if len(t) != 69:
++		raise Fehler(f"Freigabe hat {len(t)} statt 69 Byte")
++	if not any(t[37:]):
++		raise Fehler("Freigabe ist nicht signiert (Keymaster antwortet nicht)")
++	return t.hex()
++
++
++if __name__ == "__main__":
++	try:
++		if sys.argv[1:] == ["start"]:
++			start()
++			print("gemeinsamer Schlüssel steht")
++		elif sys.argv[1:2] == ["einrichten"] and len(sys.argv) == 3:
++			g = einrichten(sys.argv[2])
++			print(f"eingetragen, Griff {len(g)} Byte, Flags {struct.unpack('<Q', g[9:17])[0]}")
++		elif sys.argv[1:2] == ["freigabe"] and len(sys.argv) == 4:
++			print(freigabe(sys.argv[2], int(sys.argv[3], 0)))
++		else:
++			sys.exit(__doc__)
++	except Fehler as e:
++		sys.exit(str(e))
+diff --git a/device/testing/finger-google-oriole/logdw.py b/device/testing/finger-google-oriole/logdw.py
+new file mode 100644
+index 0000000000..48de9e9860
+--- /dev/null
++++ b/device/testing/finger-google-oriole/logdw.py
+@@ -0,0 +1,30 @@
++#!/usr/bin/python3 -I
++"""logdw.py <Socket>: Meldungen der Androidprogramme (liblog, Socket logdw) als Text ausgeben.
++
++Wie tools/modem/logdw.py, aber nur Textmeldungen: Der Dienstverwalter schickt zu jeder Anfrage einen
++binären Sicherheitseintrag, der hier nur stört. STUFE (Umgebung, 2=V … 6=E) blendet Unwichtiges aus.
++"""
++import os, socket, struct, sys, time
++
++TEXT = (0, 1, 3, 4)		# main, radio, system, crash
++stufe = int(os.environ.get("STUFE", "2"))
++pfad = sys.argv[1]
++try:
++	os.unlink(pfad)
++except FileNotFoundError:
++	pass
++s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
++s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
++s.bind(pfad)
++os.chmod(pfad, 0o666)
++while True:
++	d = s.recv(65536)
++	if len(d) < 13 or d[0] not in TEXT or d[11] < stufe:
++		continue
++	_, tid, sek, ns = struct.unpack_from("<BHII", d)
++	teile = d[12:].split(b"\0")
++	if teile[0] == b"linker":
++		continue
++	text = teile[1].decode("utf-8", "replace").rstrip() if len(teile) > 1 else ""
++	print("%s.%03d %s %s: %s" % (time.strftime("%H:%M:%S", time.localtime(sek)), ns // 1000000,
++	      "??VDIWEF"[d[11]] if d[11] < 8 else "?", teile[0].decode("utf-8", "replace"), text), flush=True)
+diff --git a/device/testing/finger-google-oriole/oriole-finger b/device/testing/finger-google-oriole/oriole-finger
+new file mode 100755
+index 0000000000..3034d17314
+--- /dev/null
++++ b/device/testing/finger-google-oriole/oriole-finger
+@@ -0,0 +1,490 @@
++#!/usr/bin/python3 -I
++"""oriole-finger – Fingerabdrucksensor des Pixel 6 unter der Schnittstelle von fprintd.
++
++Nach außen: net.reactivated.Fprint (Sperrbildschirm, PAM, fprintd-enroll …).
++Nach innen: Androids Fingerabdruckdienst über fp-bruecke, die Freigabe zum Anlernen vom Gatekeeper in
++Trusty (freigabe.py) und der Touchscreen: Er meldet, ob ein Finger über dem Sensor liegt (bei Android macht
++das der UdfpsController). Den hellen Fleck schaltet der Androiddienst selbst.
++
++Bilder und Muster bleiben in Trusty. Hier stehen nur Nummern, Namen und Nutzer (finger.json).
++"""
++import importlib.util, json, math, os, pwd, signal, subprocess, sys
++
++import evdev
++import gi
++gi.require_version("Gio", "2.0")
++from gi.repository import Gio, GLib  # noqa: E402
++
++ORT = os.path.dirname(os.path.realpath(__file__))
++DATEN = os.environ.get("FP_DATEN", "/var/lib/oriole-finger")
++FINGER, GEHEIM = DATEN + "/finger.json", DATEN + "/geheim.json"
++NAME, WURZEL, GERAET = "net.reactivated.Fprint", "/net/reactivated/Fprint/Manager", "/net/reactivated/Fprint/Device/0"
++FEHLER = "net.reactivated.Fprint.Error."
++RECHT = "net.reactivated.fprint.device."
++# wie /usr/share/dbus-1/interfaces/net.reactivated.Fprint.*.xml; deren Entitäten kann GLib nicht lesen
++XML = """<node>
++<interface name="net.reactivated.Fprint.Manager">
++ <method name="GetDevices"><arg type="ao" direction="out"/></method>
++ <method name="GetDefaultDevice"><arg type="o" direction="out"/></method>
++</interface>
++<interface name="net.reactivated.Fprint.Device">
++ <method name="ListEnrolledFingers"><arg type="s" direction="in"/><arg type="as" direction="out"/></method>
++ <method name="DeleteEnrolledFingers"><arg type="s" direction="in"/></method>
++ <method name="DeleteEnrolledFingers2"/>
++ <method name="DeleteEnrolledFinger"><arg type="s" direction="in"/></method>
++ <method name="Claim"><arg type="s" direction="in"/></method>
++ <method name="Release"/>
++ <method name="VerifyStart"><arg type="s" direction="in"/></method>
++ <method name="VerifyStop"/>
++ <method name="EnrollStart"><arg type="s" direction="in"/></method>
++ <method name="EnrollStop"/>
++ <signal name="VerifyFingerSelected"><arg type="s"/></signal>
++ <signal name="VerifyStatus"><arg type="s"/><arg type="b"/></signal>
++ <signal name="EnrollStatus"><arg type="s"/><arg type="b"/></signal>
++ <property name="name" type="s" access="read"/>
++ <property name="num-enroll-stages" type="i" access="read"/>
++ <property name="scan-type" type="s" access="read"/>
++ <property name="finger-present" type="b" access="read"/>
++ <property name="finger-needed" type="b" access="read"/>
++</interface></node>"""
++NAMEN = [f"{s}-{f}" for s in ("left", "right") for f in ("thumb", "index-finger", "middle-finger", "ring-finger", "little-finger")]
++MITTE, RADIUS = (540, 1769), 113	# getSensorProps
++STUFEN = 20				# Vorgabe, bis der Sensor die echte Zahl nennt
++SCHLECHT = {2: "enroll-finger-not-centered", 3: "enroll-retry-scan", 4: "enroll-retry-scan", 5: "enroll-swipe-too-short",
++	    6: "enroll-swipe-too-short", 9: "enroll-retry-scan", 10: "enroll-retry-scan", 11: "enroll-remove-and-retry",
++	    13: "enroll-swipe-too-short"}
++
++s = importlib.util.spec_from_file_location("freigabe", ORT + "/freigabe.py")
++freigabe = importlib.util.module_from_spec(s)
++s.loader.exec_module(freigabe)
++
++
++def log(*a):
++	print(*a, file=sys.stderr, flush=True)
++
++
++class Fehler(Exception):
++	def __init__(self, art, text):
++		super().__init__(text)
++		self.art = art
++
++
++class Bruecke:
++	"""fp-bruecke als Unterprozess; Ereignisse gehen an hoerer(art, [werte])"""
++
++	def __init__(self, hoerer, weg):
++		self.hoerer, self.weg, self.bereit, self.wartend, self.rest = hoerer, weg, False, [], b""
++		self.p = subprocess.Popen([ORT + "/fp-umgebung", "dienst"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
++		os.set_blocking(self.p.stdout.fileno(), False)
++		GLib.io_add_watch(self.p.stdout.fileno(), GLib.PRIORITY_HIGH, GLib.IOCondition.IN | GLib.IOCondition.HUP, self.lesen)
++
++	def sende(self, *teile):
++		z = " ".join(str(t) for t in teile)
++		if not self.bereit and teile[0] != "sitzung":
++			self.wartend.append(z)
++			return
++		self.p.stdin.write(z.encode() + b"\n")
++		self.p.stdin.flush()
++
++	def lesen(self, _fd, bed):
++		d = None
++		try:
++			d = self.p.stdout.read()
++		except BlockingIOError:
++			return True
++		if not d:
++			if bed & GLib.IOCondition.HUP or d == b"":
++				log("Brücke beendet:", self.p.wait())
++				self.weg()
++				return False
++			return True
++		*zeilen, self.rest = (self.rest + d).split(b"\n")
++		for z in zeilen:
++			self.zeile(z.decode("utf-8", "replace"))
++		return True
++
++	def zeile(self, z):
++		w = z.split()
++		if not w:
++			return
++		if w[0] not in ("ok",) and w[:2] != ["ereignis", "schluessel"]:
++			log(z)
++		if z == "bereit":
++			self.sende("sitzung", 0)
++		elif z == "ok sitzung":
++			self.bereit = True
++			for b in self.wartend:
++				self.sende(b)
++			self.wartend = []
++		elif w[0] == "ereignis":
++			self.hoerer(w[1], w[2:])
++		elif w[0] == "misslungen":
++			self.hoerer("misslungen", w[1:2])
++
++
++class Beruehrung:
++	"""Finger über dem Sensor, direkt vom Touchscreen; nur offen, solange gelesen wird"""
++
++	def __init__(self, unten, oben):
++		self.unten, self.oben, self.g, self.quelle = unten, oben, None, 0
++
++	def an(self):
++		if self.g:
++			return
++		for p in evdev.list_devices():
++			g = evdev.InputDevice(p)
++			if g.name == "fts":
++				break
++			g.close()
++		else:
++			raise Fehler("Internal", "kein Touchscreen")
++		self.g, self.platz, self.finger, self.drauf = g, 0, {}, None
++		self.quelle = GLib.io_add_watch(g.fd, GLib.PRIORITY_HIGH, GLib.IOCondition.IN, self.lesen)
++
++	def aus(self):
++		if not self.g:
++			return
++		GLib.source_remove(self.quelle)
++		self.g.close()
++		self.g = None
++		if self.drauf is not None:
++			self.drauf = None
++			self.oben()
++
++	def lesen(self, *_a):
++		e = evdev.ecodes
++		for x in self.g.read():
++			if x.type == e.EV_SYN and x.code == e.SYN_REPORT:
++				self.bild()
++				if not self.g:
++					return False
++			elif x.type != e.EV_ABS:
++				continue
++			elif x.code == e.ABS_MT_SLOT:
++				self.platz = x.value
++			elif x.code == e.ABS_MT_TRACKING_ID and x.value < 0:
++				self.finger.pop(self.platz, None)
++			else:
++				self.finger.setdefault(self.platz, {})[x.code] = x.value
++		return True
++
++	def bild(self):
++		e = evdev.ecodes
++		if self.drauf is not None and self.drauf not in self.finger:
++			self.drauf = None
++			self.oben()
++		if self.drauf is None:
++			for n, f in self.finger.items():
++				x, y = f.get(e.ABS_MT_POSITION_X), f.get(e.ABS_MT_POSITION_Y)
++				if x is None or y is None or math.hypot(x - MITTE[0], y - MITTE[1]) > RADIUS:
++					continue
++				self.drauf = n
++				self.unten(x, y, f.get(e.ABS_MT_TOUCH_MINOR, 0), f.get(e.ABS_MT_TOUCH_MAJOR, 0))
++				break
++
++
++class Dienst:
++	def __init__(self, schleife):
++		self.schleife, self.auftrag, self.naechster = schleife, None, None
++		self.nutzer = self.besitzer = self.wache = None
++		self.stufen, self.name_neu, self.fehlgriffe = STUFEN, None, 0
++		self.finger = json.load(open(FINGER)) if os.path.exists(FINGER) else {}
++		self.beruehrung = Beruehrung(self.unten, self.oben)
++		self.v = None
++		self.bruecke = Bruecke(self.ereignis, schleife.quit)
++		self.bruecke.sende("auflisten")
++
++	# ---- Finger
++	def speichern(self):
++		with open(os.open(FINGER + ".neu", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
++			json.dump(self.finger, f)
++			f.flush()
++			os.fsync(f.fileno())
++		os.rename(FINGER + ".neu", FINGER)
++
++	def von(self, nutzer):
++		return {i: f["finger"] for i, f in self.finger.items() if f["nutzer"] == nutzer}
++
++	# ---- Touch
++	def unten(self, x, y, klein, gross):
++		if self.auftrag in ("pruefen", "anlernen"):
++			self.bruecke.sende("unten", x, y, klein, gross)
++			self.bruecke.sende("hell")	# Android: UdfpsController meldet onUiReady, erst das schaltet den Fleck ein
++			self.eigenschaft("finger-present", True)
++
++	def oben(self):
++		self.bruecke.sende("oben")
++		self.eigenschaft("finger-present", False)
++
++	# ---- Aufträge an den Androiddienst: immer nur einer
++	def starte(self, art):
++		if self.auftrag:			# der alte wird gerade abgebrochen
++			self.naechster = art
++			return
++		self.auftrag = art
++		if art == "pruefen":
++			self.bruecke.sende("pruefen", 0)
++		elif art == "anlernen":
++			self.bruecke.sende("schluessel")
++		self.beruehrung.an()
++		self.eigenschaft("finger-needed", True)
++
++	def stopp(self):
++		self.naechster = None
++		self.beruehrung.aus()
++		self.eigenschaft("finger-needed", False)
++		if self.auftrag in ("pruefen", "anlernen"):
++			self.auftrag = "abbruch"
++			self.bruecke.sende("abbrechen")
++			GLib.timeout_add_seconds(3, self.abbruch_frist)
++
++	def abbruch_frist(self):
++		if self.auftrag == "abbruch":
++			self.fertig()
++		return False
++
++	def fertig(self):
++		self.auftrag = None
++		self.beruehrung.aus()
++		self.eigenschaft("finger-needed", False)
++		n, self.naechster = self.naechster, None
++		if n:
++			self.starte(n)
++
++	def ereignis(self, art, w):
++		if art == "schluessel" and self.auftrag == "anlernen":
++			try:
++				if not os.path.exists(GEHEIM):
++					freigabe.einrichten(GEHEIM)
++				self.bruecke.sende("anlernen", freigabe.freigabe(GEHEIM, int(w[0])))
++			except (freigabe.Fehler, OSError) as e:
++				log("Freigabe:", e)
++				self.melde("EnrollStatus", "enroll-unknown-error", True)
++				self.fertig()
++		elif art == "angelernt":
++			nr, rest = int(w[0]), int(w[1])
++			if rest + 1 > self.stufen or self.stufen == STUFEN:
++				self.stufen = rest + 1
++				self.eigenschaft("num-enroll-stages", self.stufen)
++			if rest:
++				self.melde("EnrollStatus", "enroll-stage-passed", False)
++				return
++			self.finger[str(nr)] = {"nutzer": self.nutzer, "finger": self.name_neu}
++			self.speichern()
++			self.melde("EnrollStatus", "enroll-completed", True)
++			self.fertig()
++		elif art == "erkannt":
++			self.fehlgriffe = 0
++			f = self.finger.get(w[0], {})
++			self.melde("VerifyStatus", "verify-match" if f.get("nutzer") == self.nutzer else "verify-no-match", True)
++			self.fertig()
++		elif art == "fremd":
++			# der Androiddienst sucht weiter; fprintd erwartet nach jedem Ergebnis einen neuen Start
++			self.melde("VerifyStatus", "verify-no-match", True)
++		elif art.startswith("gesperrt") and art != "gesperrt-aufgehoben":
++			self.melde("VerifyStatus", "verify-no-match", True)
++			self.fertig()
++		elif art == "aufnahme" and self.auftrag == "anlernen" and int(w[0]) in SCHLECHT:
++			self.melde("EnrollStatus", SCHLECHT[int(w[0])], False)
++		elif art == "aufnahme" and self.auftrag == "pruefen" and int(w[0]) in SCHLECHT:
++			self.melde("VerifyStatus", "verify-retry-scan", False)
++		elif art in ("fehler", "misslungen"):
++			if self.auftrag == "anlernen":
++				voll = art == "fehler" and w[0] == "4"
++				self.melde("EnrollStatus", "enroll-data-full" if voll else "enroll-failed", True)
++			elif self.auftrag == "pruefen":
++				self.melde("VerifyStatus", "verify-unknown-error", True)
++			if self.auftrag:
++				self.fertig()
++		elif art == "liste":
++			# was Trusty nicht mehr kennt, gibt es nicht; Unbekanntes dort bleibt ungenutzt
++			weg = set(self.finger) - set(w)
++			if weg:
++				log("nicht mehr in Trusty:", sorted(weg))
++				for i in weg:
++					del self.finger[i]
++				self.speichern()
++
++	def entsperrt(self):
++		"""Nach zu vielen Fehlversuchen gilt wie bei Android erst wieder die PIN; sie wurde gerade eingegeben."""
++		if os.path.exists(GEHEIM):
++			self.bruecke.sende("entsperren", freigabe.freigabe(GEHEIM, 0))
++
++	# ---- D-Bus
++	def melde(self, signal_, ergebnis, ende):
++		log(signal_, ergebnis, ende)
++		if self.v and self.besitzer:
++			self.v.emit_signal(self.besitzer, GERAET, NAME + ".Device", signal_, GLib.Variant("(sb)", (ergebnis, ende)))
++
++	def eigenschaft(self, name, wert):
++		self.werte = getattr(self, "werte", {"finger-present": False, "finger-needed": False})
++		if name != "num-enroll-stages":
++			if self.werte[name] == wert:
++				return
++			self.werte[name] = wert
++		if self.v:
++			self.v.emit_signal(None, GERAET, "org.freedesktop.DBus.Properties", "PropertiesChanged", GLib.Variant(
++				"(sa{sv}as)", (NAME + ".Device", {name: GLib.Variant("i" if name == "num-enroll-stages" else "b", wert)}, [])))
++
++	def lesen(self, _v, _s, _p, _i, name):
++		return {"name": lambda: GLib.Variant("s", "Goodix G6 (Pixel 6)"),
++			"num-enroll-stages": lambda: GLib.Variant("i", self.stufen),
++			"scan-type": lambda: GLib.Variant("s", "press")}.get(
++			name, lambda: GLib.Variant("b", getattr(self, "werte", {}).get(name, False)))()
++
++	def anmelden(self, v, _n):
++		self.v = v
++		for pfad, info in zip((WURZEL, GERAET), Gio.DBusNodeInfo.new_for_xml(XML).interfaces):
++			v.register_object(pfad, info, self.aufruf, self.lesen, None)
++		v.signal_subscribe("org.freedesktop.login1", "org.freedesktop.DBus.Properties", "PropertiesChanged", None,
++				   "org.freedesktop.login1.Session", Gio.DBusSignalFlags.NONE, self.sitzung_geaendert)
++
++	def sitzung_geaendert(self, _v, _s, _p, _i, _n, w):
++		if w.unpack()[1].get("LockedHint") is False:
++			self.entsperrt()
++
++	def erlaubt(self, v, sender, rechte, weiter, fehler):
++		"""polkit fragen; rechte nacheinander, alle müssen gelten"""
++		if not rechte:
++			weiter()
++			return
++
++		def antwort(q, r):
++			try:
++				ja = q.call_finish(r).unpack()[0][0]
++			except GLib.Error as e:
++				ja = False
++				log("polkit:", e.message)
++			if ja:
++				self.erlaubt(v, sender, rechte[1:], weiter, fehler)
++			else:
++				fehler(Fehler("PermissionDenied", "nicht erlaubt: " + rechte[0]))
++		v.call("org.freedesktop.PolicyKit1", "/org/freedesktop/PolicyKit1/Authority", "org.freedesktop.PolicyKit1.Authority",
++		       "CheckAuthorization", GLib.Variant("((sa{sv})sa{ss}us)", (("system-bus-name", {"name": GLib.Variant("s", sender)}),
++									       RECHT + rechte[0], {}, 1, "")),
++		       None, Gio.DBusCallFlags.NONE, 120000, None, antwort)
++
++	def aufruf(self, v, sender, _pfad, iface, methode, args, auftrag):
++		def fehler(e):
++			if not isinstance(e, Fehler):
++				log(methode, repr(e))
++			auftrag.return_dbus_error(FEHLER + getattr(e, "art", "Internal"), str(e))
++
++		def los():
++			try:
++				r = getattr(self, "m_" + methode)(sender, *args.unpack())
++				auftrag.return_value(r)
++			except Exception as e:  # noqa: BLE001
++				fehler(e)
++		rechte = []
++		try:
++			if methode in ("ListEnrolledFingers", "DeleteEnrolledFingers", "Claim"):
++				uid = v.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixUser",
++						  GLib.Variant("(s)", (sender,)), None, Gio.DBusCallFlags.NONE, 3000, None).unpack()[0]
++				ich, name = pwd.getpwuid(uid).pw_name, args.unpack()[0]
++				if name and name != ich:
++					pwd.getpwnam(name)
++					rechte = ["setusername"]
++				args = GLib.Variant("(s)", (name or ich,))
++			elif iface.endswith(".Device") and methode != "Release" and sender != self.besitzer:
++				raise Fehler("ClaimDevice", "erst Claim aufrufen")
++		except KeyError:
++			fehler(Fehler("NoEnrolledPrints", "unbekannter Nutzer"))
++			return
++		except (Fehler, GLib.Error) as e:
++			fehler(e)
++			return
++		rechte += {"EnrollStart": ["enroll"], "DeleteEnrolledFingers": ["enroll"], "DeleteEnrolledFingers2": ["enroll"],
++			   "DeleteEnrolledFinger": ["enroll"], "VerifyStart": ["verify"], "ListEnrolledFingers": ["verify"],
++			   "Claim": ["verify"]}.get(methode, [])
++		self.erlaubt(v, sender, rechte, los, fehler)
++
++	def m_GetDevices(self, _s):
++		return GLib.Variant("(ao)", ([GERAET],))
++
++	def m_GetDefaultDevice(self, _s):
++		return GLib.Variant("(o)", (GERAET,))
++
++	def m_ListEnrolledFingers(self, _s, nutzer):
++		f = sorted(self.von(nutzer).values())
++		if not f:
++			raise Fehler("NoEnrolledPrints", "kein Finger angelernt")
++		return GLib.Variant("(as)", (f,))
++
++	def loesche(self, nummern):
++		if not nummern:
++			raise Fehler("NoEnrolledPrints", "kein Finger angelernt")
++		self.bruecke.sende("entfernen", *nummern)
++		for i in nummern:
++			del self.finger[i]
++		self.speichern()
++
++	def m_DeleteEnrolledFingers(self, _s, nutzer):
++		self.loesche(list(self.von(nutzer)))
++
++	def m_DeleteEnrolledFingers2(self, _s):
++		self.loesche(list(self.von(self.nutzer)))
++
++	def m_DeleteEnrolledFinger(self, _s, name):
++		self.loesche([i for i, f in self.von(self.nutzer).items() if f == name])
++
++	def m_Claim(self, sender, nutzer):
++		if self.besitzer:
++			raise Fehler("AlreadyInUse", "belegt")
++		self.besitzer, self.nutzer = sender, nutzer
++		self.wache = Gio.bus_watch_name_on_connection(self.v, sender, Gio.BusNameWatcherFlags.NONE, None,
++							     lambda *_a: self.freigeben())
++
++	def freigeben(self):
++		if self.wache:
++			Gio.bus_unwatch_name(self.wache)
++		self.wache = self.besitzer = self.nutzer = None
++		self.stopp()
++
++	def m_Release(self, sender):
++		if sender != self.besitzer:
++			raise Fehler("ClaimDevice", "nicht belegt")
++		self.freigeben()
++
++	def m_VerifyStart(self, _s, name):
++		f = self.von(self.nutzer)
++		if not f:
++			raise Fehler("NoEnrolledPrints", "kein Finger angelernt")
++		if self.auftrag in ("pruefen", "anlernen"):
++			raise Fehler("AlreadyInUse", "läuft schon")
++		self.starte("pruefen")
++		GLib.idle_add(lambda: self.v.emit_signal(self.besitzer, GERAET, NAME + ".Device", "VerifyFingerSelected", GLib.Variant(
++			"(s)", (name if name in f.values() else "any",))) and False)
++
++	def m_VerifyStop(self, _s):
++		self.stopp()
++
++	def m_EnrollStart(self, _s, name):
++		if name not in NAMEN:
++			raise Fehler("InvalidFingername", "unbekannter Finger")
++		if self.auftrag in ("pruefen", "anlernen"):
++			raise Fehler("AlreadyInUse", "läuft schon")
++		if name in self.von(self.nutzer).values():
++			self.loesche([i for i, f in self.von(self.nutzer).items() if f == name])
++		self.name_neu, self.stufen = name, STUFEN
++		self.starte("anlernen")
++
++	def m_EnrollStop(self, _s):
++		self.stopp()
++
++
++def main():
++	schleife = GLib.MainLoop()
++	d = Dienst(schleife)
++	Gio.bus_own_name(Gio.BusType.SYSTEM, NAME, Gio.BusNameOwnerFlags.REPLACE, d.anmelden, None, lambda *_a: schleife.quit())
++	for n in (signal.SIGTERM, signal.SIGINT):
++		GLib.unix_signal_add(GLib.PRIORITY_HIGH, n, schleife.quit)
++	schleife.run()
++	d.bruecke.p.stdin.close()
++	try:
++		d.bruecke.p.wait(5)
++	except subprocess.TimeoutExpired:
++		d.bruecke.p.kill()
++
++
++main()
+diff --git a/device/testing/finger-google-oriole/oriole-finger-speicher.service b/device/testing/finger-google-oriole/oriole-finger-speicher.service
+new file mode 100644
+index 0000000000..30041e6e5a
+--- /dev/null
++++ b/device/testing/finger-google-oriole/oriole-finger-speicher.service
+@@ -0,0 +1,26 @@
++[Unit]
++Description=Pixel 6: Trustys Speicher (persist/ss und RPMB) für den Fingerabdruck
++Documentation=file:///usr/lib/oriole/finger/fp-speicher
++# multi-user.target wie bei den Diensten dahinter, sonst Ordnungsschleife
++After=multi-user.target
++ConditionPathExists=/dev/goodix_fp
++
++[Service]
++Type=notify
++NotifyAccess=all
++Environment=FP_DATEN=/var/lib/oriole-finger
++ExecStart=/usr/lib/oriole/finger/fp-speicher
++StateDirectory=oriole-finger
++StateDirectoryMode=0700
++TimeoutStartSec=30
++Restart=on-failure
++RestartSec=10
++ProtectHome=true
++ProtectKernelModules=true
++NoNewPrivileges=true
++RestrictAddressFamilies=AF_UNIX
++# einhängen, SECURITY PROTOCOL an das RPMB, Dateien anderer Nutzer auf persist
++CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_RAWIO CAP_DAC_OVERRIDE CAP_FOWNER
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/device/testing/finger-google-oriole/oriole-finger-trusty.service b/device/testing/finger-google-oriole/oriole-finger-trusty.service
+new file mode 100644
+index 0000000000..d5c0a4889c
+--- /dev/null
++++ b/device/testing/finger-google-oriole/oriole-finger-trusty.service
+@@ -0,0 +1,16 @@
++[Unit]
++Description=Pixel 6: Fingerabdruckprogramm in Trusty laden
++BindsTo=oriole-finger-speicher.service
++After=oriole-finger-speicher.service multi-user.target
++
++[Service]
++Type=oneshot
++RemainAfterExit=yes
++Environment=FP_DATEN=/var/lib/oriole-finger STUFE=5
++# gemeinsamer Schlüssel zuerst: das Programm holt ihn sich beim Start
++ExecStart=/usr/lib/oriole/finger/freigabe.py start
++ExecStart=/usr/lib/oriole/finger/fp-umgebung laden
++TimeoutStartSec=60
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/device/testing/finger-google-oriole/speicher.py b/device/testing/finger-google-oriole/speicher.py
+new file mode 100755
+index 0000000000..0b502c0178
+--- /dev/null
++++ b/device/testing/finger-google-oriole/speicher.py
+@@ -0,0 +1,367 @@
++#!/usr/bin/python3 -I
++"""speicher.py – Trustys Speicher bedienen (eigener Ersatz für Androids storageproxyd).
++
++  speicher.py rpmb                      Zählerstand und Größe des RPMB lesen (verändert nichts)
++  speicher.py rpmb-abzug DATEI          RPMB lesen und als Datei sichern (verändert nichts)
++  speicher.py dienst --daten ORDNER [--echt]   Anfragen aus Trusty beantworten
++
++Ohne --echt ist der Dienst im Trockenlauf: RPMB-Schreibbefehle und das Setzen des RPMB-Schlüssels werden
++abgelehnt, Dateien werden nur im Speicher verändert. Trusty schützt seine Dateien mit einem Zähler im RPMB,
++der sich nicht zurückdrehen lässt; deshalb nie --echt mit einer Kopie von persist/ss benutzen.
++
++Protokoll: AOSP trusty/lib/interface/storage, system/core/trusty/storage/proxy.
++"""
++import argparse, ctypes, fcntl, os, struct, sys, time
++
++BSG = "/dev/bsg/0:0:0:49476"			# W-LUN 0xc144 = RPMB (Android: /dev/sg1)
++TIPC = "/dev/trusty-ipc-dev0"
++PORT = b"com.android.trusty.storage.proxy"
++TIPC_IOC_CONNECT = 0x40087280			# _IOW('r', 0x80, char *)
++SG_IO = 0x2285
++KOPF = struct.Struct("<IIIIiI")			# cmd, op_id, flags, size, result, reserviert
++DELETE, OPEN, CLOSE, READ, WRITE, GET_SIZE, SET_SIZE, RPMB, _, _, _, MAX_SIZE = (n << 1 for n in range(1, 13))
++OK, GENERIC, NOT_VALID, UNIMPL, ACCESS, NOT_FOUND, EXIST = range(7)
++NAMEN = {DELETE: "löschen", OPEN: "öffnen", CLOSE: "schließen", READ: "lesen", WRITE: "schreiben",
++	 GET_SIZE: "größe", SET_SIZE: "größe setzen", RPMB: "rpmb", MAX_SIZE: "maximalgröße"}
++R_KEY, R_ZAEHLER, R_WRITE, R_READ, R_ERGEBNIS = range(1, 6)
++R_LESEND = (R_ZAEHLER, R_READ, R_ERGEBNIS)	# nur diese Anfragen lassen das RPMB unverändert
++
++
++def log(*a):
++	print(time.strftime("%H:%M:%S"), *a, flush=True)
++
++
++def melde_bereit():
++	"""systemd (Type=notify)"""
++	ziel = os.environ.get("NOTIFY_SOCKET")
++	if ziel:
++		import socket
++		with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as k:
++			k.sendto(b"READY=1", "\0" + ziel[1:] if ziel[0] == "@" else ziel)
++
++
++def wach(datei):
++	try:
++		with open("/sys/power/" + datei, "w") as f:
++			f.write("fp_rpmb")
++	except OSError:
++		pass
++
++
++class SgIoV4(ctypes.Structure):
++	_fields_ = [(n, ctypes.c_int32 if n == "guard" else ctypes.c_uint32) for n in ("guard", "protocol", "subprotocol", "request_len")] + [
++		("request", ctypes.c_uint64), ("request_tag", ctypes.c_uint64),
++		("request_attr", ctypes.c_uint32), ("request_priority", ctypes.c_uint32),
++		("request_extra", ctypes.c_uint32), ("max_response_len", ctypes.c_uint32),
++		("response", ctypes.c_uint64),
++		("dout_iovec_count", ctypes.c_uint32), ("dout_xfer_len", ctypes.c_uint32),
++		("din_iovec_count", ctypes.c_uint32), ("din_xfer_len", ctypes.c_uint32),
++		("dout_xferp", ctypes.c_uint64), ("din_xferp", ctypes.c_uint64),
++		("timeout", ctypes.c_uint32), ("flags", ctypes.c_uint32), ("usr_ptr", ctypes.c_uint64),
++		("spare_in", ctypes.c_uint32), ("driver_status", ctypes.c_uint32),
++		("transport_status", ctypes.c_uint32), ("device_status", ctypes.c_uint32),
++		("retry_delay", ctypes.c_uint32), ("info", ctypes.c_uint32), ("duration", ctypes.c_uint32),
++		("response_len", ctypes.c_uint32), ("din_resid", ctypes.c_int32), ("dout_resid", ctypes.c_int32),
++		("generated_tag", ctypes.c_uint64), ("spare_out", ctypes.c_uint32), ("padding", ctypes.c_uint32)]
++
++
++assert ctypes.sizeof(SgIoV4) == 160
++
++
++class Rpmb:
++	def __init__(self):
++		self.fd = os.open(BSG, os.O_RDWR)
++
++	def _befehl(self, raus=None, rein=0):
++		n = len(raus) if raus else rein
++		cdb = ctypes.create_string_buffer(struct.pack(">BBHHIBB", 0xB5 if raus else 0xA2, 0xEC, 1, 0, n, 0, 0), 12)
++		puffer = ctypes.create_string_buffer(raus, n) if raus else ctypes.create_string_buffer(n)
++		sinn = ctypes.create_string_buffer(64)
++		h = SgIoV4(guard=ord("Q"), request_len=12, request=ctypes.addressof(cdb), max_response_len=64,
++			   response=ctypes.addressof(sinn), timeout=20000)
++		if raus:
++			h.dout_xfer_len, h.dout_xferp = n, ctypes.addressof(puffer)
++		else:
++			h.din_xfer_len, h.din_xferp = n, ctypes.addressof(puffer)
++		fcntl.ioctl(self.fd, SG_IO, h)
++		return h, puffer.raw, sinn.raw
++
++	def sende(self, sicher, normal, lesen):
++		"""Wie send_ufs_rpmb_req: gesicherter Schreibteil, Anfrage, Antwort. Rückgabe: Antwortrahmen oder None."""
++		for teil, versuche in ((sicher, 2), (normal, 1 if sicher else 4)):
++			if not teil:
++				continue
++			for _ in range(versuche):
++				h, _p, sinn = self._befehl(raus=teil)
++				if not (h.driver_status | h.transport_status | h.device_status):
++					break
++				log(f"rpmb: Befehl endet mit {h.device_status:#x}/{h.transport_status:#x}/{h.driver_status:#x} {sinn[:18].hex()}")
++				if (sinn[0] & 0x7f) >= 0x72:
++					s = sinn[1] & 15, sinn[2]
++				else:
++					s = sinn[2] & 15, sinn[12]
++				if s != (6, 0x29):	# nur nach „UNIT ATTENTION, Reset“ wiederholen
++					return None
++			else:
++				return None
++		if not lesen:
++			return b""
++		h, daten, sinn = self._befehl(rein=lesen)
++		if h.driver_status | h.transport_status | h.device_status:
++			log(f"rpmb: Lesen endet mit {h.device_status:#x} {sinn[:18].hex()}")
++			return None
++		return daten
++
++	@staticmethod
++	def rahmen(art, adresse=0, anzahl=0):
++		return bytes(484) + os.urandom(16) + struct.pack(">IHHHH", 0, adresse, anzahl, 0, art)
++
++	def zaehler(self):
++		r = self.sende(b"", self.rahmen(R_ZAEHLER), 512)
++		z, _a, _n, erg, art = struct.unpack(">IHHHH", r[500:512])
++		return z, erg, art
++
++	def lies(self, adresse, anzahl=1):
++		r = self.sende(b"", self.rahmen(R_READ, adresse, anzahl), 512 * anzahl)
++		if r is None:
++			return None, None
++		erg = [struct.unpack(">H", r[i * 512 + 508:i * 512 + 510])[0] for i in range(anzahl)]
++		return b"".join(r[i * 512 + 228:i * 512 + 484] for i in range(anzahl)), erg[0]
++
++
++def rpmb_groesse(r):
++	tief, hoch = 0, 65536
++	while tief < hoch:
++		m = (tief + hoch) // 2
++		_d, erg = r.lies(m)
++		if erg == 0:
++			tief = m + 1
++		else:
++			hoch = m
++	return tief
++
++
++class Datei:
++	"""Datei, deren Änderungen im Trockenlauf nur im Speicher liegen."""
++
++	def __init__(self, pfad, echt, anlegen):
++		self.pfad, self.echt, self.neu = pfad, echt, {}
++		self.fd = None
++		if echt:
++			neu = anlegen and not os.path.exists(pfad)
++			self.fd = os.open(pfad, os.O_RDWR | (os.O_CREAT if anlegen else 0), 0o600)
++			if neu:
++				v = os.open(os.path.dirname(pfad), os.O_RDONLY)
++				os.fsync(v)
++				os.close(v)
++		elif os.path.exists(pfad):
++			self.fd = os.open(pfad, os.O_RDONLY)
++		elif not anlegen:
++			raise FileNotFoundError(2, "fehlt", pfad)
++		self.laenge = os.fstat(self.fd).st_size if self.fd is not None else 0
++		self.puffer = None if echt else bytearray(os.pread(self.fd, self.laenge, 0) if self.fd is not None else b"")
++
++	def lies(self, pos, n):
++		if not self.echt:
++			return bytes(self.puffer[pos:pos + n])
++		return os.pread(self.fd, n, pos)
++
++	def schreibe(self, pos, daten):
++		if not self.echt:
++			if len(self.puffer) < pos + len(daten):
++				self.puffer.extend(bytes(pos + len(daten) - len(self.puffer)))
++			self.puffer[pos:pos + len(daten)] = daten
++			return
++		while daten:
++			n = os.pwrite(self.fd, daten, pos)
++			pos, daten = pos + n, daten[n:]
++
++	def groesse(self, n=None):
++		if n is None:
++			return len(self.puffer) if not self.echt else os.fstat(self.fd).st_size
++		if self.echt:
++			os.ftruncate(self.fd, n)
++		elif n <= len(self.puffer):
++			del self.puffer[n:]
++		else:
++			self.puffer.extend(bytes(n - len(self.puffer)))
++
++	def sichern(self):
++		if self.echt:
++			os.fsync(self.fd)
++
++
++class Dienst:
++	def __init__(self, daten, echt, rpmb=None):
++		self.daten, self.echt, self.dateien, self.naechste, self.offen = daten, echt, {}, 1, {}
++		self.rpmb = rpmb or Rpmb()
++		self.gesamt, self.lesezeilen = {}, bool(os.environ.get("LESEN"))
++
++	def zaehle(self, was):
++		self.gesamt[was] = self.gesamt.get(was, 0) + 1
++		return self.gesamt[was]
++
++	def name(self, roh):
++		n = roh.rstrip(b"\0").decode("ascii")
++		if n.startswith("/") or ".." in n.split("/") or not n:
++			raise PermissionError(13, "unzulässiger Name", n)
++		return n
++
++	def bearbeite(self, cmd, flags, p):
++		if cmd == 0x1E:		# Googles Erweiterung: Trusty ist bereit; storageproxyd antwortet ohne Inhalt mit „in Ordnung“
++			melde_bereit()
++			return OK, b""
++		if cmd not in NAMEN:	# auch 0x1a (checkpointing_get_state), das storageproxyd ohne vold ebenso ablehnt
++			log(f"unbekannter Befehl {cmd:#x}, Flags {flags:#x}, {p[:32].hex()}")
++			return UNIMPL, b""
++		if flags & 2:		# PRE_COMMIT: alles Bisherige muss auf der Platte sein, auch und gerade vor dem RPMB
++			for d in self.dateien.values():
++				d.sichern()
++		if cmd == RPMB:
++			return self.rpmb_anfrage(p)
++		if cmd == OPEN:
++			art, n = struct.unpack("<I", p[:4])[0], self.name(p[4:])
++			pfad = os.path.join(self.daten, n)
++			if art & 2 and os.path.exists(pfad):
++				raise FileExistsError(17, "gibt es schon", n)
++			d = self.dateien.get(n)
++			if d is None:
++				d = self.dateien[n] = Datei(pfad, self.echt, art & 1)
++			if art & 4:
++				d.groesse(0)
++			h = self.naechste
++			self.naechste += 1
++			self.offen[h] = d
++			log(f"öffnen {n!r} Art {art} → {h}, {d.groesse()} Byte")
++			return OK, struct.pack("<I", h)
++		if cmd == DELETE:
++			n = self.name(p[4:])
++			log(f"löschen {n!r}" + ("" if self.echt else " (nur gemerkt)"))
++			self.dateien.pop(n, None)
++			if self.echt:
++				os.unlink(os.path.join(self.daten, n))
++			return OK, b""
++		if cmd == READ:
++			h, n, pos = struct.unpack("<IIQ", p)
++			if n > 4096:
++				return NOT_VALID, b""
++			self.zaehle(f"lesen {self.offen[h].pfad}")
++			if self.lesezeilen:
++				log(f"lesen {self.offen[h].pfad} ab {pos}, {n} Byte")
++			return OK, self.offen[h].lies(pos, n)
++		if cmd == WRITE:
++			pos, h, _r = struct.unpack("<QII", p[:16])
++			d = self.offen[h]
++			if self.zaehle(f"schreiben {d.pfad}") <= 5 or not self.echt:
++				log(f"schreiben {d.pfad} ab {pos}, {len(p) - 16} Byte" + ("" if self.echt else " (nur im Speicher)"))
++			d.schreibe(pos, p[16:])
++			if flags & 4:
++				for x in self.dateien.values():
++					x.sichern()
++			return OK, b""
++		h = struct.unpack("<I", p[8:12] if cmd == SET_SIZE else p[:4])[0]
++		d = self.offen[h]
++		if cmd == CLOSE:
++			d.sichern()
++			del self.offen[h]
++			return OK, b""
++		if cmd == GET_SIZE:
++			return OK, struct.pack("<Q", d.groesse())
++		if cmd == SET_SIZE:
++			d.groesse(struct.unpack("<Q", p[:8])[0])
++			return OK, b""
++		if cmd == MAX_SIZE:		# Vorgabe von storageproxyd ohne -m
++			return OK, struct.pack("<Q", 0x10000000000)
++		return UNIMPL, b""
++
++	def rpmb_anfrage(self, p):
++		sicher, normal, lesen, _r = struct.unpack("<IIII", p[:16])
++		p = p[16:]
++		if len(p) != sicher + normal or (sicher | normal | lesen) % 512 or lesen > 4096:
++			return NOT_VALID, b""
++		arten = [struct.unpack(">HH", p[i + 504:i + 506] + p[i + 510:i + 512]) for i in range(0, len(p), 512)]
++		schreibend = sicher or any(a not in R_LESEND for _adr, a in arten)
++		if schreibend:
++			was = "SCHLÜSSEL SETZEN" if any(a == R_KEY for _x, a in arten) else "schreiben"
++			log(f"rpmb {was}: Block {arten[0][0]}, {sicher // 512} Rahmen" + ("" if self.echt else " → abgelehnt"))
++			if not self.echt or was != "schreiben":	# den Schlüssel setzt dieser Dienst nie
++				return GENERIC, b""
++		elif self.zaehle("rpmb lesen") <= 40:
++			log("rpmb lesen:", arten)
++		# wie Android nicht zwischen Befehl und Antwort einschlafen
++		wach("wake_lock")
++		try:
++			r = self.rpmb.sende(p[:sicher], p[sicher:], lesen)
++		finally:
++			wach("wake_unlock")
++		return (GENERIC, b"") if r is None else (OK, r)
++
++	def lauf(self):
++		fd = os.open(TIPC, os.O_RDWR)
++		name = ctypes.create_string_buffer(PORT)
++		# der Zeiger wird als Argument gebraucht, nicht als Puffer
++		libc = ctypes.CDLL(None, use_errno=True)
++		if libc.ioctl(fd, ctypes.c_ulong(TIPC_IOC_CONNECT), name) < 0:
++			e = ctypes.get_errno()
++			raise OSError(e, os.strerror(e))
++		log("verbunden mit", PORT.decode(), "ECHT" if self.echt else "Trockenlauf")
++		while True:
++			m = os.read(fd, 8192)
++			if len(m) < KOPF.size:
++				log("Verbindung beendet")
++				return
++			cmd, op, flags, groesse, _e, _r = KOPF.unpack(m[:KOPF.size])
++			if groesse != len(m):
++				log(f"Länge passt nicht: {groesse} statt {len(m)}")
++				return
++			try:
++				erg, antwort = self.bearbeite(cmd, flags, m[KOPF.size:])
++			except FileNotFoundError:
++				erg, antwort = NOT_FOUND, b""
++			except FileExistsError:
++				erg, antwort = EXIST, b""
++			except PermissionError as e:
++				erg, antwort = ACCESS, b""
++				log(f"{NAMEN.get(cmd, cmd)}: {e}")
++			except (OSError, KeyError, struct.error, UnicodeDecodeError) as e:
++				erg, antwort = GENERIC, b""
++				log(f"{NAMEN.get(cmd, cmd)}: {e!r}")
++			if erg:
++				log(f"{NAMEN.get(cmd, hex(cmd))} → Fehler {erg}")
++			os.write(fd, KOPF.pack(cmd | 1, op, flags, KOPF.size + len(antwort), erg, 0) + antwort)
++
++
++def main():
++	a = argparse.ArgumentParser()
++	s = a.add_subparsers(dest="was", required=True)
++	s.add_parser("rpmb")
++	s.add_parser("rpmb-abzug").add_argument("datei")
++	d = s.add_parser("dienst")
++	d.add_argument("--daten", required=True)
++	d.add_argument("--echt", action="store_true")
++	o = a.parse_args()
++	if o.was == "rpmb":
++		r = Rpmb()
++		z, erg, art = r.zaehler()
++		print(f"Zähler {z}, Ergebnis {erg:#x}, Antwort {art:#x}, {rpmb_groesse(r)} Blöcke zu 256 Byte")
++	elif o.was == "rpmb-abzug":
++		r = Rpmb()
++		n, z = rpmb_groesse(r), r.zaehler()[0]
++		with open(os.open(o.datei, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
++			for i in range(0, n, 8):
++				k = min(8, n - i)
++				daten, erg = r.lies(i, k)
++				if erg != 0:
++					sys.exit(f"Block {i}: Ergebnis {erg}")
++				f.write(daten)
++		print(f"{n} Blöcke, Zähler {z}")
++	else:
++		x = Dienst(o.daten, o.echt)
++		try:
++			x.lauf()
++		finally:
++			log("Summe:", x.gesamt)
++
++
++if __name__ == "__main__":
++	main()
+-- 
+2.56.1
+

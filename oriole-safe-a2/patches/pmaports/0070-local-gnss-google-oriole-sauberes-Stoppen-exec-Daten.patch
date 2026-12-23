@@ -1,0 +1,156 @@
+From beb8fa19a323e8e696235326311e106440a7383a Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 15 Oct 2026 00:00:00 +0000
+Subject: [PATCH 070/262] local: gnss-google-oriole: sauberes Stoppen (exec),
+ Daten 0700, LTO per HTTPS, Pause bei Startfehlern, pkgrel 2
+
+---
+ device/testing/gnss-google-oriole/APKBUILD    | 14 +++++-----
+ .../gnss-google-oriole/gnss-oriole-kette      |  4 ++-
+ .../gnss-google-oriole/gnss-oriole-lto        | 26 ++++++++++++++-----
+ .../gnss-google-oriole/gnss-oriole-start      |  8 ++++--
+ .../gnss-google-oriole/gnss-oriole.tmpfiles   |  2 +-
+ .../gnss-google-oriole/logdw_empfaenger.py    |  3 ++-
+ 6 files changed, 38 insertions(+), 19 deletions(-)
+
+diff --git a/device/testing/gnss-google-oriole/APKBUILD b/device/testing/gnss-google-oriole/APKBUILD
+index b5c8a0a778..d988a27b9e 100644
+--- a/device/testing/gnss-google-oriole/APKBUILD
++++ b/device/testing/gnss-google-oriole/APKBUILD
+@@ -4,12 +4,12 @@
+ # Quelle der Dateien: tools/gnss-oriole/ und scripts/export-gnss.sh im Pixel6-Repo.
+ pkgname=gnss-google-oriole
+ pkgver=1
+-pkgrel=1
++pkgrel=2
+ pkgdesc="GPS des Pixel 6 (Broadcom-Kette, bei Bedarf, privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+ license="proprietary"
+-depends="python3 geoclue"
++depends="python3 geoclue ca-certificates"
+ options="!check !strip !archcheck !tracedeps pmb:cross-native"
+ source="
+ 	android-gnss-root.tar.gz
+@@ -47,14 +47,14 @@ package() {
+ sha512sums="
+ 7ed209c07c62c72de56dfd92be31da072c4b243dd0ebca8a16136636de1e6e0b30d297dfaf5ae40c1128db577f662f01ddb709396c436b450e67a8d343e42514  android-gnss-root.tar.gz
+ 345b3b245337cd610d5113ca79038d68a87f5d1a04115f968cca675313b1ff2021748918218c178159b16e523328a2b40abbe3d03cf8fd28c264e4ec7dbd0edb  dummy.pol
+-c5b6804f8c50b6d1d126529c78fe5d935b87bab084339c27d69b68a5fd0b60f1f83bf3ca4ec48888611d4b8730ae31ca30096bb130bff1a83825f9c619d086ee  logdw_empfaenger.py
+-029a266764445274bbea5337b706dc54e019b16ebed30174ff618cb8abd353031ffb82710c767c6a5b0f56b15720829a9cd7c6447dec346420600b4a218fff18  gnss-oriole-start
+-4040d9d5741f3814b352974cb52fa7b852ed02b0fe8de65604dc711368cc4a9a7b2577a09667070bcc3b31bfe8e6c37806c2fe756b637288d36183c119805be9  gnss-oriole-kette
+-ead5be8ca8382f8a66558858d21c48dd6d6f0f4982c32f251f17e666d5fbb8e5229d05a537111d06e9c411a78545df80b54c51a661824cd42fa89f713a5a2868  gnss-oriole-lto
++beab64f8acd36679cf6207452715ad20dc486bdb9de217f74d870461b8b40dfc4e9f86926650d8afb4ed9cda70c710ec737d1095f092b274d0668c2206e4c925  logdw_empfaenger.py
++870119769effbb4dbac8bc96ec111422f5fa80c03f0a3e783fee5d051be539fd559cb0803e2d59e0bf9bbadb04e522495c5e355a397f6cf9d67fe96d4e8dee76  gnss-oriole-start
++43f719c7e98c1d28c46bf0fe9d2162cd2a0967f75d9411ab66fe8bd538c5170dfe91d05326565220d54aec06c0e07633bfc116312220fdd380fda380531f683e  gnss-oriole-kette
++f79e3d2cd9a0567c62c1a95c6e128f441e712bfed6a3071f9d9f3f73b38e68f8bc6ed29c1b5a9b80f163e0d956d278bdb43eafb895cd2a62d2a55f92c2ca3c3e  gnss-oriole-lto
+ 7d8ecaabbc03fdb9c097d8d3801e72ba8571ff9df3356b0af8180d5da197f5075320fb8832831933afd6005b69e1961a7a92f60abbad4747c784f6673c3749e0  gnss-oriole.socket
+ 3fd73f5579f1721aff7fdf224e53c3abfc3dad3902de40049a80b900713b4f1b51d1c191fdda8c9c314866690baf958965071505bacb8037f0469b3df2e0226d  gnss-oriole.service
+ ec4918aea9b5b0c818be3f28adfc0a87353cd334a1a74c56545535400ecc274e5a3d8d56e6ebe62eb8f4e6db1877ffcf36bf0658cf4cedbefd9d54d881d050e9  gnss-oriole-lto.service
+ 78dfd94cc154395aae565018b63498f0ee85b3edb42ac74cb08f0b576f2b5eb0d539fbf55397099b9bcd27b06239f279de097e379a072af96a994be0f576a9d0  gnss-oriole-lto.timer
+ 712bd2ebdc7cd91b91b15f4649cc669b9999d34f7a391941fed54a6012711ffaecec2fa3061d2b3463f7d7d80c6bf87b6520de7fea695add3a6226a3ed31f069  90-oriole-gnss.conf
+-6ddcea88d1430e634d0ab00d647f65c1019d6d54b4fa5701d3db9e0284384892006ee4964f8360b6be22700b707bedd530a9108788cf96bf359d163afdce5e94  gnss-oriole.tmpfiles
++97865309d92cd19eca64dfdbeba9c78afc1b6d602fe1fe2b1dc1a8e4426d9d47effe4a6b7b3ff0fcf9ec6fa03e4934563a5106159cc2bc634efa853125ffc7b2  gnss-oriole.tmpfiles
+ "
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole-kette b/device/testing/gnss-google-oriole/gnss-oriole-kette
+index 8979e7051b..8688404b57 100755
+--- a/device/testing/gnss-google-oriole/gnss-oriole-kette
++++ b/device/testing/gnss-google-oriole/gnss-oriole-kette
+@@ -9,7 +9,9 @@ R=$1 D=$2 B=$3 XML=$4 POS=$5
+ mount --bind /dev "$R/dev" && mount -t proc proc "$R/proc" && mount --bind /sys "$R/sys" &&
+ 	mount -t selinuxfs selinuxfs "$R/sys/fs/selinux" && mount --bind "$D" "$R/data/vendor/gps" || exit 9
+ 
+-c() { chroot "$R" "$@"; }
++# exec: mit & wird c zur Subshell, die SIGINT ignoriert – erst exec macht $! zur PID
++# des Programms selbst (sonst erreicht SIGINT gnss-bridge nie, kein stop/cleanup)
++c() { exec chroot "$R" "$@"; }
+ PIDS=
+ BRIDGE=
+ 
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole-lto b/device/testing/gnss-google-oriole/gnss-oriole-lto
+index 7c93ea083d..4c04c382fe 100755
+--- a/device/testing/gnss-google-oriole/gnss-oriole-lto
++++ b/device/testing/gnss-google-oriole/gnss-oriole-lto
+@@ -1,14 +1,26 @@
+ #!/bin/sh
+ # gnss-oriole-lto – lädt die Broadcom-LTO-Datei (Bahnvorhersage, 4 Tage gültig).
+-D=/var/lib/gnss-oriole
+-URL=http://gllto2.glpals.com/4day/v5/latest/lto2.dat
+-rm -f $D/lto2.dat.neu
+-wget -q -T 60 -O $D/lto2.dat.neu "$URL" || { rm -f $D/lto2.dat.neu; echo "gnss-oriole-lto: Download fehlgeschlagen" >&2; exit 1; }
+-GR=$(stat -c %s $D/lto2.dat.neu)
++# Nur über HTTPS mit Zertifikatsprüfung (python3/ssl, ca-certificates): die Datei
++# geht an den root-gpsd (proprietärer Parser); busybox-wget prüft keine Zertifikate.
++D=${GNSS_ORIOLE_DATEN:-/var/lib/gnss-oriole}
++URL=https://gllto2.glpals.com/4day/v5/latest/lto2.dat
++rm -f "$D/lto2.dat.neu"
++python3 - "$URL" "$D/lto2.dat.neu" <<'PY' || { rm -f "$D/lto2.dat.neu"; echo "gnss-oriole-lto: Download fehlgeschlagen" >&2; exit 1; }
++import shutil, ssl, sys, urllib.request
++# Der Server lehnt den Python-Standard-User-Agent ab (403)
++anfrage = urllib.request.Request(sys.argv[1], headers={'User-Agent': 'gnss-oriole-lto/1'})
++try:
++    with urllib.request.urlopen(anfrage, context=ssl.create_default_context(), timeout=60) as r, \
++            open(sys.argv[2], 'wb') as f:
++        shutil.copyfileobj(r, f)
++except Exception as fehler:
++    sys.exit('gnss-oriole-lto: %s' % fehler)
++PY
++GR=$(stat -c %s "$D/lto2.dat.neu")
+ if [ "$GR" -le 50000 ]; then
+-	rm -f $D/lto2.dat.neu
++	rm -f "$D/lto2.dat.neu"
+ 	echo "gnss-oriole-lto: Datei zu klein ($GR Byte)" >&2
+ 	exit 1
+ fi
+-mv $D/lto2.dat.neu $D/lto2.dat
++mv "$D/lto2.dat.neu" "$D/lto2.dat"
+ echo "gnss-oriole-lto: lto2.dat aktualisiert ($GR Byte)"
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole-start b/device/testing/gnss-google-oriole/gnss-oriole-start
+index 0068593683..7ed70ac174 100755
+--- a/device/testing/gnss-google-oriole/gnss-oriole-start
++++ b/device/testing/gnss-google-oriole/gnss-oriole-start
+@@ -10,8 +10,11 @@ XML=/vendor/etc/gnss/gps.xml
+ ERSATZ_POSITION=
+ [ -r /etc/gnss-oriole.conf ] && . /etc/gnss-oriole.conf
+ 
+-mountpoint -q /sys/fs/selinux || mount -t selinuxfs selinuxfs /sys/fs/selinux || exit 1
+-[ "$(cat /sys/fs/selinux/deny_unknown)" = 0 ] || cat $L/dummy.pol > /sys/fs/selinux/load || exit 1
++# Schnelle Fehler: kurz warten, sonst startet die wartende GeoClue-Verbindung den Dienst
++# sofort neu, und nach 5 Starts in 10 s legt systemd den Socket bis zum Neustart still
++fehler() { echo "gnss-oriole: $1" >&2; sleep 5; exit 1; }
++mountpoint -q /sys/fs/selinux || mount -t selinuxfs selinuxfs /sys/fs/selinux || fehler "selinuxfs nicht eingehängt"
++[ "$(cat /sys/fs/selinux/deny_unknown)" = 0 ] || cat $L/dummy.pol > /sys/fs/selinux/load || fehler "SELinux-Richtlinie nicht geladen"
+ 
+ POS=
+ if [ -r $D/letzte-position ] && read BR LA < $D/letzte-position && [ -n "$LA" ]; then
+@@ -61,5 +64,6 @@ RC=$?
+ echo "gnss-oriole: Kette beendet mit $RC" >&2
+ kill -TERM $EMPF 2>/dev/null
+ wait $EMPF
++sleep 5
+ [ $RC = 0 ] && exit 1
+ exit $RC
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole.tmpfiles b/device/testing/gnss-google-oriole/gnss-oriole.tmpfiles
+index c39ac91e7d..02837b1b77 100644
+--- a/device/testing/gnss-google-oriole/gnss-oriole.tmpfiles
++++ b/device/testing/gnss-google-oriole/gnss-oriole.tmpfiles
+@@ -1 +1 @@
+-d /var/lib/gnss-oriole 0755 root root -
++d /var/lib/gnss-oriole 0700 root root -
+diff --git a/device/testing/gnss-google-oriole/logdw_empfaenger.py b/device/testing/gnss-google-oriole/logdw_empfaenger.py
+index 9b46276aed..d150ef8749 100755
+--- a/device/testing/gnss-google-oriole/logdw_empfaenger.py
++++ b/device/testing/gnss-google-oriole/logdw_empfaenger.py
+@@ -75,7 +75,8 @@ class PositionsSpeicher:
+             return False
+         tmp = self.pfad + '.neu'
+         try:
+-            with open(tmp, 'w') as f:
++            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
++            with os.fdopen(fd, 'w') as f:
+                 f.write('%.6f %.6f\n' % pos)
+             os.replace(tmp, self.pfad)
+         except OSError as fehler:
+-- 
+2.56.1
+

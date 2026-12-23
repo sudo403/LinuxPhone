@@ -1,0 +1,33 @@
+--- a/APKBUILD
++++ b/APKBUILD
+@@ -1,5 +1,9 @@
+ # The group tag is just to easily find this APKBUILD by some scripts for automation
+ # group=kde-plasma
++# Fork of Alpine community/powerdevil (local change for the Pixel 6, not for upstream):
++# patch 0001 keeps the display off when a suspend was aborted (no wakeup source counted), like Android.
++# The OpenMP values only matter for our cross build (pmbootstrap): CMake's OpenMP test fails there, and
++# Kirigami's CMake config needs OpenMP.
+ pkgname=powerdevil
+ pkgver=6.8.4
+ pkgdesc="Manages the power consumption settings of a Plasma Shell"
+@@ -54,13 +58,18 @@
+ 	$pkgname-lang
+ 	"
+ _repo_url="https://invent.kde.org/plasma/powerdevil.git"
+-source="https://download.kde.org/$_rel/plasma/$pkgver/powerdevil-$pkgver.tar.xz"
++source="https://download.kde.org/$_rel/plasma/$pkgver/powerdevil-$pkgver.tar.xz
++	0001-dpms-keep-the-display-off-when-a-suspend-was-aborted.patch
++	"
+ 
+ build() {
+ 	cmake -B build -G Ninja \
+ 		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
+ 		-DCMAKE_INSTALL_PREFIX=/usr \
+-		-DCMAKE_INSTALL_LIBDIR=lib
++		-DCMAKE_INSTALL_LIBDIR=lib \
++		-DOpenMP_C_FLAGS=-fopenmp -DOpenMP_CXX_FLAGS=-fopenmp \
++		-DOpenMP_C_LIB_NAMES=gomp -DOpenMP_CXX_LIB_NAMES=gomp \
++		-DOpenMP_gomp_LIBRARY=/usr/lib/libgomp.so
+ 	cmake --build build
+ }
+ 

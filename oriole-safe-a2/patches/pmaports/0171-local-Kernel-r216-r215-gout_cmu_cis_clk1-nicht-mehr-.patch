@@ -1,0 +1,84 @@
+From 4464ffc9524d16d697358da22fc51ba8de9a2fbc Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 13 Nov 2026 00:00:00 +0000
+Subject: [PATCH 171/262] =?UTF-8?q?local:=20Kernel=20r216=20(=3D=20r215=20?=
+ =?UTF-8?q?+=20gout=5Fcmu=5Fcis=5Fclk1=20nicht=20mehr=20kritisch)=20?=
+ =?UTF-8?q?=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...09-clk-gs101-cis-clk1-nicht-kritisch.patch | 28 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 ++-
+ 2 files changed, 31 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0109-clk-gs101-cis-clk1-nicht-kritisch.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0109-clk-gs101-cis-clk1-nicht-kritisch.patch b/device/testing/linux-postmarketos-gs101/0109-clk-gs101-cis-clk1-nicht-kritisch.patch
+new file mode 100644
+index 0000000000..c880fe8c0b
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0109-clk-gs101-cis-clk1-nicht-kritisch.patch
+@@ -0,0 +1,28 @@
++From 0b5b3dcc70779fc6402c5461a12304e12889ad58 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Fri, 13 Nov 2026 11:57:22 +0100
++Subject: [PATCH] clk: samsung: gs101: gout_cmu_cis_clk1 nicht mehr
++ CLK_IS_CRITICAL (Rest des K.1-Behelfs) (lokal)
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/clk/samsung/clk-gs101.c | 2 +-
++ 1 file changed, 1 insertion(+), 1 deletion(-)
++
++diff --git a/drivers/clk/samsung/clk-gs101.c b/drivers/clk/samsung/clk-gs101.c
++index 6c1a46117..372f00615 100644
++--- a/drivers/clk/samsung/clk-gs101.c
+++++ b/drivers/clk/samsung/clk-gs101.c
++@@ -1295,7 +1295,7 @@ static const struct samsung_gate_clock top_gate_clks[] __initconst = {
++ 	GATE(CLK_GOUT_CMU_CIS_CLK0, "gout_cmu_cis_clk0", "mout_cmu_cis_clk0",
++ 	     CLK_CON_GAT_GATE_CLKCMU_CIS_CLK0, 21, 0, 0),
++ 	GATE(CLK_GOUT_CMU_CIS_CLK1, "gout_cmu_cis_clk1", "mout_cmu_cis_clk1",
++-	     CLK_CON_GAT_GATE_CLKCMU_CIS_CLK1, 21, CLK_IS_CRITICAL, 0),
+++	     CLK_CON_GAT_GATE_CLKCMU_CIS_CLK1, 21, 0, 0),
++ 	GATE(CLK_GOUT_CMU_CIS_CLK2, "gout_cmu_cis_clk2", "mout_cmu_cis_clk2",
++ 	     CLK_CON_GAT_GATE_CLKCMU_CIS_CLK2, 21, 0, 0),
++ 	GATE(CLK_GOUT_CMU_CIS_CLK3, "gout_cmu_cis_clk3", "mout_cmu_cis_clk3",
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 9fb6fdf736..de67faf99e 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=215
++pkgrel=216
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -144,6 +144,7 @@ source="
+ 	0106-thermal-gs101-tmu-interrupt.patch
+ 	0107-clk-gs101-cis-clk1-behelf-weg.patch
+ 	0108-dts-gs101-thermal-isp-tpu.patch
++	0109-clk-gs101-cis-clk1-nicht-kritisch.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -300,6 +301,7 @@ cc758f1f957c29e8633ca9665c3041bdb7b91bcf9bc8ad4fd2e17798f134c68db52c72c91de36f81
+ 357059f8bff9d77ad594327b0d9982e579f17cbd19003e1a35662e62bc3baa1602c763536e5f41ea387aaee89727a0796fded3de21610bd65f37f89cf8161cb5  0106-thermal-gs101-tmu-interrupt.patch
+ c2e59714008f863f9b49b2d70488f1d27cebba345c96b66c61a04bea20a16fc506096e05f43f21746587e231ca3ec06ec82f96c5db0138f60a25ec5732085fa4  0107-clk-gs101-cis-clk1-behelf-weg.patch
+ c58215ab2e2caea5fd887e8c6f9275c659c7c3532cb3d68f46f835f660f09e314c501ddca49a3e1ef1073b2bfae3d056676d705b890a6114a449715a91ef60ee  0108-dts-gs101-thermal-isp-tpu.patch
++1fd841707d95ca4a0b09cd8980d138645139784156d660fddcd15a03c47d62278577489eed5fa1598c78fa3419f539686ce97c709ec72b3aeb1f442d6d4f0a68  0109-clk-gs101-cis-clk1-nicht-kritisch.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

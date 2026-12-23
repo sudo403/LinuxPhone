@@ -1,0 +1,82 @@
+#!/bin/sh
+# Runs only in a networkless aarch64 build VM, chrooted to its new ext4 target.
+set -eux
+test -f /etc/oriole-lab-build
+export SYSTEMD_OFFLINE=1
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin
+test -x /usr/lib/systemd/systemd
+test -x /usr/libexec/phosh
+test -x /usr/bin/phoc
+test -s /etc/phrog/greetd-config.toml
+if [ ! -L /bin ] || [ ! -L /usr/sbin ]; then
+    merge-usr --bins --dryrun
+    merge-usr --bins
+fi
+test "$(readlink -f /sbin/init)" = /usr/lib/systemd/systemd
+echo google-oriole >/etc/hostname
+echo LANG=C.UTF-8 >/etc/locale.conf
+: >/etc/machine-id
+: >/etc/apk/repositories
+mkdir -p /etc/systemd/system /etc/systemd/user /etc/systemd/logind.conf.d /etc/systemd/system.conf.d /etc/modprobe.d /etc/udev/rules.d /etc/systemd/network /etc/NetworkManager/conf.d
+for u in suspend.target sleep.target hybrid-sleep.target hibernate.target suspend-then-hibernate.target sshd.service sshd.socket sshd-keygen.service ModemManager.service fwupd.service fwupd-refresh.service fwupd-refresh.timer systemd-boot-update.service systemd-boot-check-no-failures.service systemd-bless-boot.service systemd-sysupdate.service systemd-sysupdate.timer systemd-sysupdate-reboot.service systemd-sysupdate-reboot.timer systemd-repart.service systemd-hibernate-resume.service systemd-pstore.service systemd-rfkill.service systemd-rfkill.socket udisks2.service unudhcpd@usb0.service usb-gadget.target usb-moded.service usb-signaller.service postmarketos-usb-moded.service postmarketos-zram-swap.service systemd-random-seed.service; do
+    ln -sfn /dev/null "/etc/systemd/system/$u"
+done
+for u in udiskie.service cellbroadcastd.service; do ln -sfn /dev/null "/etc/systemd/user/$u"; done
+cat >/etc/systemd/system.conf.d/60-oriole.conf <<'CFG'
+[Manager]
+RuntimeWatchdogSec=0
+RebootWatchdogSec=0
+KExecWatchdogSec=0
+CFG
+cat >/etc/systemd/logind.conf.d/60-oriole.conf <<'CFG'
+[Login]
+HandleSuspendKey=ignore
+HandleHibernateKey=ignore
+IdleAction=ignore
+CFG
+cat >/etc/modprobe.d/60-oriole.conf <<'CFG'
+blacklist cpif
+blacklist cpif_page
+blacklist shm_ipc
+blacklist boot_device_spi
+blacklist bcm47765
+blacklist bbd_pps_gpio
+blacklist s5kgn1
+blacklist imx386
+blacklist imx355
+blacklist gs101_csis
+blacklist at24
+blacklist gsa_aoc
+blacklist aoc_driver
+blacklist trusty
+CFG
+cat >/etc/udev/rules.d/61-oriole-lab.rules <<'CFG'
+SUBSYSTEM=="block", ENV{UDISKS_IGNORE}="1"
+SUBSYSTEM=="block", KERNEL=="sd*", ENV{SYSTEMD_READY}="0"
+CFG
+cat >/etc/NetworkManager/conf.d/80-oriole-lab.conf <<'CFG'
+[connectivity]
+enabled=false
+[device]
+wifi.scan-rand-mac-address=yes
+CFG
+ln -sfn /usr/lib/systemd/system/graphical.target /etc/systemd/system/default.target
+test "$(readlink -f /etc/systemd/system/display-manager.service)" = /usr/lib/systemd/system/greetd.service
+if ! id lab >/dev/null 2>&1; then adduser -D -u 10000 -s /bin/ash lab; fi
+for g in netdev plugdev feedbackd; do
+    getent group "$g" >/dev/null || addgroup -S "$g"
+    id -nG lab | tr ' ' '\n' | grep -qx "$g" || addgroup lab "$g"
+done
+passwd -l root
+chpasswd -e </run/lab-password
+id lab
+glib-compile-schemas /usr/share/glib-2.0/schemas
+apk info -e systemd phosh phoc postmarketos-ui-phosh postmarketos-base-systemd
+for p in /usr/lib/systemd/systemd /usr/bin/phoc /usr/libexec/phosh /usr/bin/greetd; do
+    echo "ELF $p"
+    ldd "$p" >/run/ldd.log 2>&1 || { tail /run/ldd.log; exit 1; }
+    ! grep -E 'not found|Error (loading|relocating)' /run/ldd.log || exit 1
+done
+systemctl --root=/ get-default
+test -z "$(find /etc/ssh -name 'ssh_host_*_key' -print)"
+echo GUEST_CONFIG_OK

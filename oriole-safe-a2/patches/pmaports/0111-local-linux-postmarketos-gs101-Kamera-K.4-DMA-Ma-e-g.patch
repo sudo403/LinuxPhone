@@ -1,0 +1,333 @@
+From 997f14c2fc52c01d3153e1893faacf2ecc88e48e Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 20 Oct 2026 00:00:00 +0000
+Subject: [PATCH 111/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20Ka?=
+ =?UTF-8?q?mera=20K.4=20=E2=80=93=20DMA-Ma=C3=9Fe=20gegen=20Puffer=20und?=
+ =?UTF-8?q?=20Sensor=20pr=C3=BCfen=20(Patch=200067),=20pkgrel=20142?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Sicherheits-Review: Schutzzone für alle Puffer, Format-Prüfung vor dem
+Scharfschalten (auch nach dem Suspend), set_fmt im Videobetrieb gesperrt.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0067-gs101-csis-dma-masse-pruefen.patch   | 274 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 277 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0067-gs101-csis-dma-masse-pruefen.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0067-gs101-csis-dma-masse-pruefen.patch b/device/testing/linux-postmarketos-gs101/0067-gs101-csis-dma-masse-pruefen.patch
+new file mode 100644
+index 0000000000..801c7ed68f
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0067-gs101-csis-dma-masse-pruefen.patch
+@@ -0,0 +1,274 @@
++From 6178f5aa7a5c0dc7c3eac9be9470796ea8e3daec Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 14:44:44 +0200
++Subject: [PATCH] =?UTF-8?q?media:=20gs101-csis:=20DMA-Ma=C3=9Fe=20gegen=20?=
++ =?UTF-8?q?Puffer=20und=20Sensor=20pr=C3=BCfen=20(Kamera=20K.4)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Sicherheits-Review: Die WDMA schreibt ohne Hardware-Grenze bis FRAME_END
++(SysMMU im Durchlass). Bisher prüfte buf_prepare nur sizeimage – DMABUF-
++und CREATE_BUFS-Puffer ohne Schutzzone gingen durch –, und zwischen
++link_validate und dem Scharfschalten (bzw. beim Wiederanlauf nach dem
++Suspend) konnte ein anderes Format in die DMA gelangen als das, gegen das
++die Puffer bemessen sind.
++
++- Jeder Puffer braucht sizeimage + 64 Schutzzeilen (gs101_csis_buf_size),
++  in queue_setup und buf_prepare für alle Speicherarten.
++- stream_on (Videoweg) prüft die Maße gegen das Videoformat
++  (gs101_csis_video_fmt_check) und das aktive Sensorformat
++  (gs101_csis_mbus_same), sonst -EPIPE; scheitert der Wiederanlauf nach
++  dem Suspend, meldet vb2 den Fehler.
++- set_fmt (ACTIVE) am CSIS-Subdev ist während des Videobetriebs gesperrt.
++
++KUnit 24/24 (3 neue Fälle).
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../samsung/gs101-csis/gs101_csis_hw.c        | 29 ++++++++
++ .../samsung/gs101-csis/gs101_csis_hw.h        | 12 ++++
++ .../samsung/gs101-csis/gs101_csis_hw_test.c   | 66 +++++++++++++++++++
++ .../samsung/gs101-csis/gs101_csis_stream.c    | 21 +++++-
++ .../samsung/gs101-csis/gs101_csis_video.c     | 14 ++--
++ 5 files changed, 135 insertions(+), 7 deletions(-)
++
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
++index c2070070c..30b31feff 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
++@@ -237,6 +237,35 @@ struct gs101_csis_ring_step gs101_csis_ring_fs(struct gs101_csis_ring *r, void *
++ 	return s;
++ }
++ 
+++/* Mindestgröße jedes Videopuffers: Bild plus Schutzzone */
+++u32 gs101_csis_buf_size(const struct v4l2_pix_format *pix)
+++{
+++	return pix->sizeimage + GS101_CSIS_GUARD_LINES * pix->bytesperline;
+++}
+++
+++/*
+++ * Passt das Busformat, mit dem die DMA programmiert wird, zum Videoformat,
+++ * gegen das die Puffer bemessen sind? 0 oder -EPIPE.
+++ */
+++int gs101_csis_video_fmt_check(const struct v4l2_mbus_framefmt *mf,
+++			       const struct v4l2_pix_format *pix)
+++{
+++	u32 pixfmt, stride = gs101_csis_dma_stride(mf->width);
+++
+++	if (gs101_csis_fmt_info(mf->code, &pixfmt) || pixfmt != pix->pixelformat ||
+++	    mf->width != pix->width || mf->height != pix->height ||
+++	    stride != pix->bytesperline || (u64)stride * mf->height > pix->sizeimage)
+++		return -EPIPE;
+++	return 0;
+++}
+++
+++/* Gleiche Bildmaße und gleicher Bus-Code (Sensor gegen gespeichertes Format) */
+++bool gs101_csis_mbus_same(const struct v4l2_mbus_framefmt *a,
+++			  const struct v4l2_mbus_framefmt *b)
+++{
+++	return a->width == b->width && a->height == b->height && a->code == b->code;
+++}
+++
++ struct gs101_csis_wr_list {
++ 	struct gs101_csis_wr *out;
++ 	int max, n;
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++index cadaeb5bc..6bcec959f 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++@@ -10,6 +10,7 @@
++ 
++ #include <linux/media-bus-format.h>
++ #include <linux/types.h>
+++#include <linux/v4l2-mediabus.h>
++ #include <linux/videodev2.h>
++ 
++ #include "gs101_csis_regs.h"
++@@ -65,6 +66,17 @@ struct gs101_csis_ring_step {
++ 
++ struct gs101_csis_ring_step gs101_csis_ring_fs(struct gs101_csis_ring *r, void *free);
++ 
+++/*
+++ * Die WDMA hat keine Zeilengrenze (SysMMU im Durchlass): Puffer tragen eine
+++ * Schutzzone hinter dem Bild, die DMA-Maße müssen zum Videoformat passen.
+++ */
+++#define GS101_CSIS_GUARD_LINES	64
+++u32 gs101_csis_buf_size(const struct v4l2_pix_format *pix);
+++int gs101_csis_video_fmt_check(const struct v4l2_mbus_framefmt *mf,
+++			       const struct v4l2_pix_format *pix);
+++bool gs101_csis_mbus_same(const struct v4l2_mbus_framefmt *a,
+++			  const struct v4l2_mbus_framefmt *b);
+++
++ #define GS101_CSIS_MIN_SIZE	64
++ #define GS101_CSIS_MAX_SIZE	8192
++ int gs101_csis_dcphy_seq(struct gs101_csis_wr *out, int max, unsigned int lanes,
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
++index 04e213659..5423bfcb7 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
++@@ -312,7 +312,73 @@ static void ring_gibt_nie_dma_ziel_ab(struct kunit *test)
++ 	KUNIT_EXPECT_GT(test, abgaben, 150U);
++ }
++ 
+++/*
+++ * Sicherheits-Review K.4: Die WDMA hat keine Hardware-Grenze (SysMMU im
+++ * Durchlass). Jeder Puffer braucht die Schutzzone, und die DMA-Maße müssen
+++ * zum Videoformat passen, gegen das die Puffer bemessen sind.
+++ */
+++static void buf_size_mit_schutzzone(struct kunit *test)
+++{
+++	struct v4l2_pix_format pix = { .bytesperline = 2432, .sizeimage = 2432 * 1096 };
+++
+++	KUNIT_EXPECT_EQ(test, gs101_csis_buf_size(&pix), 2432U * (1096 + GS101_CSIS_GUARD_LINES));
+++	KUNIT_EXPECT_EQ(test, GS101_CSIS_GUARD_LINES, 64);
+++}
+++
+++static void video_fmt_passt(struct kunit *test)
+++{
+++	struct v4l2_pix_format pix = {
+++		.width = 1936, .height = 1096, .pixelformat = V4L2_PIX_FMT_SRGGB10P,
+++		.bytesperline = 2432, .sizeimage = 2432 * 1096,
+++	};
+++	struct v4l2_mbus_framefmt mf = {
+++		.width = 1936, .height = 1096, .code = MEDIA_BUS_FMT_SRGGB10_1X10,
+++	};
+++
+++	KUNIT_EXPECT_EQ(test, gs101_csis_video_fmt_check(&mf, &pix), 0);
+++	mf.height = 1097;				/* eine Zeile zu viel */
+++	KUNIT_EXPECT_EQ(test, gs101_csis_video_fmt_check(&mf, &pix), -EPIPE);
+++	mf.height = 1095;
+++	KUNIT_EXPECT_EQ(test, gs101_csis_video_fmt_check(&mf, &pix), -EPIPE);
+++	mf.height = 1096;
+++	mf.width = 3280;
+++	KUNIT_EXPECT_EQ(test, gs101_csis_video_fmt_check(&mf, &pix), -EPIPE);
+++	mf.width = 1936;
+++	mf.code = MEDIA_BUS_FMT_SBGGR10_1X10;
+++	KUNIT_EXPECT_EQ(test, gs101_csis_video_fmt_check(&mf, &pix), -EPIPE);
+++	mf.code = MEDIA_BUS_FMT_SRGGB8_1X8;		/* nicht unterstützt */
+++	KUNIT_EXPECT_EQ(test, gs101_csis_video_fmt_check(&mf, &pix), -EPIPE);
+++	mf.code = MEDIA_BUS_FMT_SRGGB10_1X10;
+++	pix.sizeimage--;				/* Videoformat zu klein */
+++	KUNIT_EXPECT_EQ(test, gs101_csis_video_fmt_check(&mf, &pix), -EPIPE);
+++	pix.sizeimage++;
+++	pix.bytesperline = 2448;			/* DMA-Zeilenabstand weicht ab */
+++	KUNIT_EXPECT_EQ(test, gs101_csis_video_fmt_check(&mf, &pix), -EPIPE);
+++}
+++
+++static void mbus_gleich(struct kunit *test)
+++{
+++	struct v4l2_mbus_framefmt a = {
+++		.width = 1936, .height = 1096, .code = MEDIA_BUS_FMT_SRGGB10_1X10,
+++	};
+++	struct v4l2_mbus_framefmt b = a;
+++
+++	b.field = V4L2_FIELD_NONE;			/* Nebenfelder zählen nicht */
+++	KUNIT_EXPECT_TRUE(test, gs101_csis_mbus_same(&a, &b));
+++	b.height = 2464;
+++	KUNIT_EXPECT_FALSE(test, gs101_csis_mbus_same(&a, &b));
+++	b = a;
+++	b.width = 3280;
+++	KUNIT_EXPECT_FALSE(test, gs101_csis_mbus_same(&a, &b));
+++	b = a;
+++	b.code = MEDIA_BUS_FMT_SGRBG10_1X10;
+++	KUNIT_EXPECT_FALSE(test, gs101_csis_mbus_same(&a, &b));
+++}
+++
++ static struct kunit_case gs101_csis_hw_cases[] = {
+++	KUNIT_CASE(buf_size_mit_schutzzone),
+++	KUNIT_CASE(video_fmt_passt),
+++	KUNIT_CASE(mbus_gleich),
++ 	KUNIT_CASE(ring_start_behaelt_ersten),
++ 	KUNIT_CASE(ring_zweites_fs_verwirft_startbild),
++ 	KUNIT_CASE(ring_gibt_vorigen_ab),
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++index 67aefd31e..26863dc09 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++@@ -375,6 +375,23 @@ static int gs101_csis_stream_on(struct gs101_csis *c, const struct v4l2_mbus_fra
++ 	if (!src)
++ 		return -ENOLINK;
++ 	if (mf) {
+++		/*
+++		 * Die WDMA schreibt ohne Grenze, bis FRAME_END: Die Maße müssen
+++		 * zu den Puffern passen, und der Sensor muss genau dieses Format
+++		 * liefern (auch nach dem Suspend, Sicherheits-Review K.4).
+++		 */
+++		if (gs101_csis_video_fmt_check(mf, &c->vfmt))
+++			return -EPIPE;
+++		fmt.pad = src->index;
+++		ret = v4l2_subdev_call_state_active(c->sensor, pad, get_fmt, &fmt);
+++		if (ret)
+++			return ret;
+++		if (!gs101_csis_mbus_same(&fmt.format, mf)) {
+++			dev_err(c->dev, "Sensor liefert %ux%u/0x%x statt %ux%u/0x%x\n",
+++				fmt.format.width, fmt.format.height, fmt.format.code,
+++				mf->width, mf->height, mf->code);
+++			return -EPIPE;
+++		}
++ 		fmt.format = *mf;
++ 	} else {
++ 		ret = v4l2_subdev_call_state_active(c->sensor, pad, get_fmt, &fmt);
++@@ -615,7 +632,9 @@ int gs101_csis_stream_video(struct gs101_csis *c, const struct v4l2_mbus_framefm
++ void gs101_csis_video_resume(struct gs101_csis *c)
++ {
++ 	mutex_lock(&c->lock);
++-	if (c->video_on && !c->streaming && gs101_csis_stream_on(c, &c->video_mfmt))
+++	if (c->video_on && !c->streaming && gs101_csis_stream_on(c, &c->video_mfmt)) {
++ 		dev_err(c->dev, "Videostrom nach dem Aufwachen nicht wieder gestartet\n");
+++		vb2_queue_error(&c->queue);		/* DQBUF meldet -EIO */
+++	}
++ 	mutex_unlock(&c->lock);
++ }
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_video.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_video.c
++index 2aafb6d09..1e34ba111 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_video.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_video.c
++@@ -61,7 +61,9 @@ static int gs101_csis_set_fmt(struct v4l2_subdev *sd, struct v4l2_subdev_state *
++ 	/* Die Quelle folgt der Senke */
++ 	if (fmt->pad == GS101_CSIS_PAD_SOURCE)
++ 		return v4l2_subdev_get_fmt(sd, state, fmt);
++-	if (fmt->which == V4L2_SUBDEV_FORMAT_ACTIVE && READ_ONCE(c->streaming))
+++	/* stream_on prüft die Maße noch einmal gegen Puffer und Sensor */
+++	if (fmt->which == V4L2_SUBDEV_FORMAT_ACTIVE &&
+++	    (READ_ONCE(c->streaming) || READ_ONCE(c->video_on)))
++ 		return -EBUSY;
++ 
++ 	gs101_csis_fmt_adjust(&f->code, &f->width, &f->height);
++@@ -128,7 +130,6 @@ void gs101_csis_subdev_cleanup(struct gs101_csis *c)
++ /* ------------------------------------------------------------------ */
++ /* Videoknoten                                                         */
++ 
++-#define GS101_CSIS_GUARD_LINES	64
++ 
++ static struct gs101_csis_buffer *to_csis_buf(struct vb2_buffer *vb)
++ {
++@@ -168,11 +169,11 @@ static int gs101_csis_queue_setup(struct vb2_queue *q, unsigned int *nbuffers,
++ 	if (q->memory == VB2_MEMORY_MMAP)
++ 		q->non_coherent_mem = 1;
++ 
+++	/* Schutzzone: kleine Überläufe bleiben im eigenen Puffer (Review K.3 I1) */
++ 	if (*nplanes)
++-		return *nplanes != 1 || sizes[0] < c->vfmt.sizeimage ? -EINVAL : 0;
+++		return *nplanes != 1 || sizes[0] < gs101_csis_buf_size(&c->vfmt) ? -EINVAL : 0;
++ 	*nplanes = 1;
++-	/* Schutzzone: kleine Überläufe bleiben im eigenen Puffer (Review K.3 I1) */
++-	sizes[0] = c->vfmt.sizeimage + GS101_CSIS_GUARD_LINES * c->vfmt.bytesperline;
+++	sizes[0] = gs101_csis_buf_size(&c->vfmt);
++ 	return 0;
++ }
++ 
++@@ -180,7 +181,8 @@ static int gs101_csis_buf_prepare(struct vb2_buffer *vb)
++ {
++ 	struct gs101_csis *c = vb2_get_drv_priv(vb->vb2_queue);
++ 
++-	if (vb2_plane_size(vb, 0) < c->vfmt.sizeimage)
+++	/* Auch DMABUF/CREATE_BUFS nur mit Schutzzone (Sicherheits-Review K.4) */
+++	if (vb2_plane_size(vb, 0) < gs101_csis_buf_size(&c->vfmt))
++ 		return -EINVAL;
++ 	/* Die WDMA adressiert 32 Bit (SysMMU im Durchlass) */
++ 	if (upper_32_bits(vb2_dma_contig_plane_dma_addr(vb, 0)))
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 2ef42a55b9..72a50d811c 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=141
++pkgrel=142
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -102,6 +102,7 @@ source="
+ 	0064-gs101-csis-ring-fs.patch
+ 	0065-dts-oriole-kamera-rotation-270.patch
+ 	0066-gs101-csis-gecachte-puffer.patch
++	0067-gs101-csis-dma-masse-pruefen.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -216,6 +217,7 @@ fb9ee83e2d8005d244c8e546da3723a9921cc934f6d4cd2cf8b70099ceaec0850aebcf4b528295de
+ f22164908f903fe8ebaa77c631548cffc8a7a85911588801364057d6fc01daa976e52229d91fe835ca149c89261a29af8d1cb63b499e18ec0b84ad6746d00721  0064-gs101-csis-ring-fs.patch
+ f94a3da8f14e45be41cf26b27c525e68905dfa7bc2f9b6a8c46f110c2fb149ab2d608941e0c1230ce63cf79766502add20c226e2be51ffc8f744c080c1491d5e  0065-dts-oriole-kamera-rotation-270.patch
+ 450da44964e9cf2eb9530f33ef3b2993fdd7c64e7211c0fbd8060e4873009087eb5a9ef7a6f1180c78b1be6ea33964b99c37a399bb1e904bfee3a31344c406d7  0066-gs101-csis-gecachte-puffer.patch
++fc92b949e237b4fcfb5c3733d67ad759ff82c9aa714559645041644bf8d3dbb1cbdd60a2873a3bf30706a13407ac6586ff5414463b3f170c33a33a7ebb9b1ac3  0067-gs101-csis-dma-masse-pruefen.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

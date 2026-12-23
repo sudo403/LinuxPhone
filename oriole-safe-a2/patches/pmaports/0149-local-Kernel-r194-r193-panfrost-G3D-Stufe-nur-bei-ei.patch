@@ -1,0 +1,169 @@
+From 8b3973228ac81c1c9d220509f8034e07901d445e Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 12 Nov 2026 00:00:00 +0000
+Subject: [PATCH 149/262] =?UTF-8?q?local:=20Kernel=20r194=20(=3D=20r193=20?=
+ =?UTF-8?q?+=20panfrost:=20G3D-Stufe=20nur=20bei=20eingeschalteter=20GPU?=
+ =?UTF-8?q?=20wechseln)=20=E2=80=93=20nur=20RAM-Test,=20nicht=20flashen?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0098-panfrost-gs101-stufe-nur-an.patch    | 113 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 116 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0098-panfrost-gs101-stufe-nur-an.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0098-panfrost-gs101-stufe-nur-an.patch b/device/testing/linux-postmarketos-gs101/0098-panfrost-gs101-stufe-nur-an.patch
+new file mode 100644
+index 0000000000..184bd66b59
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0098-panfrost-gs101-stufe-nur-an.patch
+@@ -0,0 +1,113 @@
++From eb3a60f9e31cfd334d0f701653250fdd8c54870d Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 12 Nov 2026 19:23:15 +0100
++Subject: [PATCH] drm/panfrost: gs101: G3D-Stufe nur bei eingeschalteter GPU
++ wechseln (S.2.3, lokal)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Seit G3D (top) mit der GPU ausgeht, trifft ein Stufenwechsel der ACPM-
++Firmware bei ruhender GPU die PLL einer stromlosen CMU_G3D – das Gerät
++setzt zurück (nachgestellt mit dvfsrate id=5 bei g3d off-0). devfreq ruft
++target auch bei ruhendem Gerät (QoS, Kühlung, sysfs). Wie Androids
++GPU-Treiber die Stufe dann nur merken und beim Einschalten nachholen.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/gpu/drm/panfrost/panfrost_devfreq.c | 41 ++++++++++++++++++---
++ drivers/gpu/drm/panfrost/panfrost_devfreq.h |  2 +
++ 2 files changed, 38 insertions(+), 5 deletions(-)
++
++diff --git a/drivers/gpu/drm/panfrost/panfrost_devfreq.c b/drivers/gpu/drm/panfrost/panfrost_devfreq.c
++index a1235df41..c53822aa0 100644
++--- a/drivers/gpu/drm/panfrost/panfrost_devfreq.c
+++++ b/drivers/gpu/drm/panfrost/panfrost_devfreq.c
++@@ -8,6 +8,7 @@
++ #include <linux/of.h>
++ #include <linux/platform_device.h>
++ #include <linux/pm_opp.h>
+++#include <linux/pm_runtime.h>
++ #include <linux/soc/samsung/gs101-mif.h>
++ 
++ #include <drm/drm_print.h>
++@@ -80,6 +81,19 @@ static void panfrost_devfreq_gs101_follow(struct panfrost_devfreq *pfdevfreq,
++ 		clk_get_rate(pfdevfreq->gs101_mif_clk) / 1000000);
++ }
++ 
+++static int panfrost_devfreq_apply(struct panfrost_device *pfdev,
+++				  struct device *dev, unsigned long freq)
+++{
+++	int err = dev_pm_opp_set_rate(dev, freq);
+++
+++	if (!err) {
+++		pfdev->pfdevfreq.current_frequency = freq;
+++		panfrost_devfreq_gs101_follow(&pfdev->pfdevfreq, dev, freq);
+++	}
+++
+++	return err;
+++}
+++
++ static int panfrost_devfreq_target(struct device *dev, unsigned long *freq,
++ 				   u32 flags)
++ {
++@@ -92,13 +106,23 @@ static int panfrost_devfreq_target(struct device *dev, unsigned long *freq,
++ 		return PTR_ERR(opp);
++ 	dev_pm_opp_put(opp);
++ 
++-	err = dev_pm_opp_set_rate(dev, *freq);
++-	if (!err) {
++-		pfdev->pfdevfreq.current_frequency = *freq;
++-		panfrost_devfreq_gs101_follow(&pfdev->pfdevfreq, dev, *freq);
+++	/*
+++	 * Lokal (Pixel 6): Ruht die GPU, ist die Domäne G3D samt CMU_G3D aus.
+++	 * Ein Stufenwechsel der Firmware fasst dann die PLL einer stromlosen
+++	 * CMU an (Reset). Wie Android die Stufe nur bei eingeschalteter GPU
+++	 * setzen und sonst beim nächsten Einschalten nachholen.
+++	 */
+++	if (pfdev->pfdevfreq.gs101_l2_clk) {
+++		if (pm_runtime_get_if_active(dev) <= 0) {
+++			pfdev->pfdevfreq.gs101_offen = *freq;
+++			return 0;
+++		}
+++		err = panfrost_devfreq_apply(pfdev, dev, *freq);
+++		pm_runtime_put(dev);
+++		return err;
++ 	}
++ 
++-	return err;
+++	return panfrost_devfreq_apply(pfdev, dev, *freq);
++ }
++ 
++ static void panfrost_devfreq_reset(struct panfrost_devfreq *pfdevfreq)
++@@ -309,6 +333,13 @@ void panfrost_devfreq_resume(struct panfrost_device *pfdev)
++ 
++ 	panfrost_devfreq_reset(pfdevfreq);
++ 
+++	/* Lokal (Pixel 6): im Ruhezustand aufgeschobene Stufe nachholen */
+++	if (pfdevfreq->gs101_offen) {
+++		panfrost_devfreq_apply(pfdev, pfdev->base.dev,
+++				       pfdevfreq->gs101_offen);
+++		pfdevfreq->gs101_offen = 0;
+++	}
+++
++ 	devfreq_resume_device(pfdevfreq->devfreq);
++ }
++ 
++diff --git a/drivers/gpu/drm/panfrost/panfrost_devfreq.h b/drivers/gpu/drm/panfrost/panfrost_devfreq.h
++index 603dfa3ae..3b0c9b536 100644
++--- a/drivers/gpu/drm/panfrost/panfrost_devfreq.h
+++++ b/drivers/gpu/drm/panfrost/panfrost_devfreq.h
++@@ -25,6 +25,8 @@ struct panfrost_devfreq {
++ 	/* Lokal (Pixel 6, gs101): mitgezogene Takte, sonst NULL */
++ 	struct clk *gs101_l2_clk;
++ 	struct clk *gs101_mif_clk;
+++	/* im Ruhezustand der GPU aufgeschobene Stufe (Hz), 0 = keine */
+++	unsigned long gs101_offen;
++ 
++ 	ktime_t busy_time;
++ 	ktime_t idle_time;
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index b4ca91fc6a..59e19467a0 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=193
++pkgrel=194
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -133,6 +133,7 @@ source="
+ 	0095-soc-samsung-gs101-mif-int.patch
+ 	0096-media-gs101-csis-cam-dvfs.patch
+ 	0097-pmdomain-gs101-g3d-domaene.patch
++	0098-panfrost-gs101-stufe-nur-an.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -278,6 +279,7 @@ e4f757490ae308b18491515199cec217daf3c598ae707701f5e37e6aa0dcd19302879323334ef942
+ bccd52c96fec708448f2739b286730279c96f753a8c39076f2cc4afb2c9dfc1e7ecbb4cbb2f7ea7b45222dee90ac7d99e910513bf3142ff4ad07bf460ebc56ba  0095-soc-samsung-gs101-mif-int.patch
+ c53836ed86b36c9f1a026496935593fdb958d788ae231e7cf82cd7baf0b23d30fdb76784d6be3ef8700e768ac4b443cb5a24b3e219d2cec66fe87b7045d3277e  0096-media-gs101-csis-cam-dvfs.patch
+ a83fb00a072b1838aec322e6acdff7839ee5918a010f37e182ff290aab8cea009542af8da0c53f9c4461fcbd55c79b1c9babb4275be4399201be12d90fd5b6f9  0097-pmdomain-gs101-g3d-domaene.patch
++234a00460acd4008e635de54242ed8965c041d0a0445b368f829f12e5216239eb70f92ea7ec3bb16e149c13ee2de6c0065d56970d506c621843d9a0a7fe6eefd  0098-panfrost-gs101-stufe-nur-an.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

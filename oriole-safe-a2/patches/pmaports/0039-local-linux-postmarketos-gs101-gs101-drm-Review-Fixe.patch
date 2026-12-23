@@ -1,0 +1,640 @@
+From 856867dffb27b46a4e4b3610972327f7864af35d Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 13 Oct 2026 00:00:00 +0000
+Subject: [PATCH 039/262] local: linux-postmarketos-gs101: gs101-drm
+ Review-Fixes 5c, pkgrel 25
+
+---
+ .../0006-drm-gs101-display.patch              | 280 ++++++++++++++----
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 225 insertions(+), 59 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch b/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
+index 517b9a1cff..cded315b31 100644
+--- a/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
++++ b/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
+@@ -80,10 +80,10 @@ index 000000000..3886ba068
+ +obj-$(CONFIG_DRM_GS101) += gs101-drm.o
+ diff --git a/drivers/gpu/drm/gs101/gs101_decon.c b/drivers/gpu/drm/gs101/gs101_decon.c
+ new file mode 100644
+-index 000000000..037dc10fb
++index 000000000..7a9216a6b
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_decon.c
+-@@ -0,0 +1,610 @@
++@@ -0,0 +1,646 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * DECON0 – Display-Controller des gs101, in DRM die CRTC.
+@@ -160,7 +160,12 @@ index 000000000..037dc10fb
+ +	unsigned int frame_starts;
+ +	unsigned int frame_dones;
+ +	unsigned int timeouts;
+-+	/* Phase 5c: Zustand und Abläufe; geändert nur im Commit (Modeset-Sperren) */
+++	unsigned int extra_irqs;	/* INT_PEND_EXTRA ≠ 0 (Review 5c: Dauerfeuer erkennen) */
+++	u32 last_extra;
+++	/*
+++	 * Phase 5c: Zustand und Abläufe; geändert nur im Commit-Ablauf, den
+++	 * DRM je CRTC der Reihe nach abarbeitet (Commit-Abhängigkeiten)
+++	 */
+ +	struct gs101_seq_ctx seq;
+ +	enum gs101_decon_state state;
+ +	unsigned int inits;
+@@ -217,6 +222,8 @@ index 000000000..037dc10fb
+ +	seq_printf(s, "frame_starts   %u\n", decon->frame_starts);
+ +	seq_printf(s, "frame_dones    %u\n", decon->frame_dones);
+ +	seq_printf(s, "timeouts       %u\n", decon->timeouts);
+++	seq_printf(s, "EXTRA-IRQs     %u (zuletzt 0x%08x)\n", READ_ONCE(decon->extra_irqs),
+++		   READ_ONCE(decon->last_extra));
+ +	seq_printf(s, "frame_active   %d\n", READ_ONCE(decon->frame_active));
+ +	return 0;
+ +}
+@@ -339,9 +346,12 @@ index 000000000..037dc10fb
+ +		cancel_delayed_work(&decon->watchdog);
+ +		gs101_decon_finish(decon);
+ +	}
+-+	if (extra)
+++	if (extra) {
+++		WRITE_ONCE(decon->extra_irqs, decon->extra_irqs + 1);
+++		WRITE_ONCE(decon->last_extra, extra);
+ +		dev_warn_ratelimited(decon->dev, "DECON-Fehler INT_PEND_EXTRA 0x%08x\n",
+ +				     extra);
+++	}
+ +	return IRQ_HANDLED;
+ +}
+ +
+@@ -389,18 +399,30 @@ index 000000000..037dc10fb
+ +/*
+ + * CRTC an: vor Panel-prepare und DSIM-Init. Übernommen bzw. nicht
+ + * gestoppt → nur IRQs an (wie 5b); sonst eigene Init nach decon_reg_init.
+-+ * Gestartet wird erst im Commit, wenn die Ebene steht (Spec 5c 4.4).
+++ * Nach einem gescheiterten Stopp erst erneut stoppen: zurückgesetzt wird
+++ * nur ein stehender DECON (CAL, Review 5c). Gestartet wird erst im
+++ * Commit, wenn die Ebene steht (Spec 5c 4.4).
+ + */
+ +static void gs101_decon_atomic_enable(struct drm_crtc *crtc,
+ +				      struct drm_atomic_commit *state)
+ +{
+ +	struct gs101_decon *decon = to_decon(crtc);
+++	enum gs101_decon_enable_act act = gs101_decon_enable_act(decon->state);
+ +	int ret = 0;
+ +
+ +	gs101_decon_set_trigger(decon, false);
+-+	if (decon->state == GS101_DECON_OFF_NORESET || decon->state == GS101_DECON_ERROR)
+++	if (act == GS101_DECON_ACT_STOP_RESET_INIT) {
+++		decon->inst_stops++;
+++		ret = gs101_decon_run(decon, &decon->inst_seq, "DECON-Stopp sofort");
+++		if (ret) {
+++			/* steht noch nicht: kein Reset, keine Init, kein Start (bleibt aus-ohne-reset) */
+++			gs101_decon_log(decon, "Einschalten ohne Init", ret);
+++			return;
+++		}
+++	}
+++	if (act == GS101_DECON_ACT_STOP_RESET_INIT || act == GS101_DECON_ACT_RESET_INIT)
+ +		ret = gs101_decon_reset(decon);
+-+	if (decon->state != GS101_DECON_ADOPTED && decon->state != GS101_DECON_ON) {
+++	if (act != GS101_DECON_ACT_KEEP) {
+ +		if (!ret)
+ +			ret = gs101_decon_run(decon, &decon->init_seq, "DECON-Init");
+ +		decon->inits++;
+@@ -410,14 +432,16 @@ index 000000000..037dc10fb
+ +		if (decon->inits == 1 || ret)
+ +			gs101_decon_log(decon, "eigene Init", ret);
+ +	}
+-+	gs101_decon_run(decon, &decon->irq_seq, "DECON-IRQ");
+++	/* im Zustand fehler keine IRQs: es wird ohnehin nicht gestartet */
+++	if (decon->state == GS101_DECON_ADOPTED || decon->state == GS101_DECON_ON)
+++		gs101_decon_run(decon, &decon->irq_seq, "DECON-IRQ");
+ +}
+ +
+ +/*
+ + * CRTC aus: nach DSIM-Stopp und Panel-unprepare. Stoppen wie
+ + * decon_reg_stop (per-frame, sonst sofort), dann DECON + DSC zurücksetzen,
+-+ * zuletzt die Ebene (DPP-Reset, gs101_dpp.c) – dann liest der DECON
+-+ * nicht mehr (Spec 5c 4.3).
+++ * zuletzt die Ebene (DPP-Reset, gs101_dpp.c) – aber nur, wenn der DECON
+++ * steht: sonst liest der DMA womöglich noch (Spec 5c 4.3, Review 5c).
+ + */
+ +static void gs101_decon_atomic_disable(struct drm_crtc *crtc,
+ +				       struct drm_atomic_commit *state)
+@@ -425,10 +449,14 @@ index 000000000..037dc10fb
+ +	struct drm_crtc_state *old = drm_atomic_get_old_crtc_state(state, crtc);
+ +	struct gs101_decon *decon = to_decon(crtc);
+ +	int pf, inst = 0, rst = -ECANCELED;
+++	unsigned int i;
+ +
+ +	gs101_decon_set_trigger(decon, false);
+ +	writel(readl(decon->main + DECON_INT_EN) & ~INT_EN_MASTER,
+ +	       decon->main + DECON_INT_EN);
+++	/* ein schon angenommener Bildstart darf frame_active nicht danach setzen */
+++	for (i = 0; i < ARRAY_SIZE(decon->irqs); i++)
+++		synchronize_irq(decon->irqs[i]);
+ +	cancel_delayed_work_sync(&decon->watchdog);
+ +	gs101_decon_finish(decon);
+ +	/* das letzte Bild ist fertig oder verworfen; nichts läuft mehr (Ledger 5a) */
+@@ -450,7 +478,8 @@ index 000000000..037dc10fb
+ +	if (decon->stops == 1 || decon->state != GS101_DECON_OFF)
+ +		gs101_decon_log(decon, "Stopp", pf ?: inst ?: rst);
+ +
+-+	drm_atomic_helper_disable_planes_on_crtc(old, false);
+++	if (gs101_decon_may_reset_dpp(decon->state))
+++		drm_atomic_helper_disable_planes_on_crtc(old, false);
+ +}
+ +
+ +/*
+@@ -481,6 +510,7 @@ index 000000000..037dc10fb
+ +{
+ +	struct gs101_decon *decon = to_decon(crtc);
+ +	struct drm_device *drm = crtc->dev;
+++	bool ready;
+ +
+ +	spin_lock_irq(&drm->event_lock);
+ +	if (crtc->state->event) {
+@@ -490,9 +520,15 @@ index 000000000..037dc10fb
+ +	}
+ +	spin_unlock_irq(&drm->event_lock);
+ +
+-+	/* nach einem Reset steht RDMA_BASEADDR_Y8 auf 0: ohne Ebene nicht starten */
+-+	if (!gs101_dpp_ready(crtc->primary)) {
+-+		dev_warn_ratelimited(decon->dev, "Ebene nicht eingerichtet: kein Bild\n");
+++	/*
+++	 * Nach einem Reset steht RDMA_BASEADDR_Y8 auf 0, ein halb
+++	 * eingerichteter DECON überträgt Unbekanntes: dann nicht starten
+++	 */
+++	ready = gs101_dpp_ready(crtc->primary);
+++	if (!gs101_decon_may_start(decon->state, ready)) {
+++		dev_warn_ratelimited(decon->dev, "kein Start (DECON %s, Ebene %s): kein Bild\n",
+++				     gs101_decon_state_name[decon->state],
+++				     ready ? "bereit" : "nicht eingerichtet");
+ +		gs101_decon_finish(decon);
+ +		return;
+ +	}
+@@ -622,7 +658,7 @@ index 000000000..037dc10fb
+ +	if (IS_ERR(decon->wincon))
+ +		return PTR_ERR(decon->wincon);
+ +
+-+	decon->seq.dev = dev;
+++	gs101_seq_ctx_init(&decon->seq, dev);
+ +	decon->seq.base[GS101_RG_DECON] = decon->main;
+ +	decon->seq.base[GS101_RG_WIN] = decon->win;
+ +	decon->seq.base[GS101_RG_SUB] = decon->sub;
+@@ -1044,10 +1080,10 @@ index 000000000..ddfa55e72
+ +#endif
+ diff --git a/drivers/gpu/drm/gs101/gs101_decon_seq_test.c b/drivers/gpu/drm/gs101/gs101_decon_seq_test.c
+ new file mode 100644
+-index 000000000..012e119d7
++index 000000000..02e720e79
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_decon_seq_test.c
+-@@ -0,0 +1,603 @@
++@@ -0,0 +1,638 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * KUnit-Tests der DECON/DPP-Abläufe (gs101_decon_seq.c). Das Modell startet
+@@ -1100,6 +1136,7 @@ index 000000000..012e119d7
+ +	{ GS101_RG_DECON, 0x0064, 0x00000000 },	/* INT_EN_EXTRA */
+ +	{ GS101_RG_DECON, 0x0200, 0x00000000 },	/* DATA_PATH_CON_0 */
+ +	{ GS101_RG_DECON, 0x0210, 0x00000000 },	/* SRAM_EN_OF_PRI_0 */
+++	{ GS101_RG_DECON, 0x0214, 0x00000000 },	/* SRAM_EN_OF_PRI_1 (gemessen 0 → 0; Spec 3.1 „SRAM_EN_*“) */
+ +	{ GS101_RG_DECON, 0x0218, 0x00000000 },	/* SRAM_EN_OF_SEC_0 */
+ +	{ GS101_RG_DECON, 0x0220, 0x00000000 },	/* BLD_BG_IMG_SIZE_PRI */
+ +	{ GS101_RG_DECON, 0x0290, 0x00000000 },	/* OF_SIZE_0 */
+@@ -1516,6 +1553,39 @@ index 000000000..012e119d7
+ +			(GLOBAL_CON_DECON_EN | GLOBAL_CON_DECON_EN_F), 0U);
+ +}
+ +
+++/*
+++ * Review 5c: Stopp gescheitert (RUN_STATUS hing) → kein Reset, auch nicht
+++ * des DPP. Beim nächsten An steht der DECON wieder: Der Treiber stoppt
+++ * erneut, setzt zurück und initialisiert; der DPP behält seine Register.
+++ */
+++static void gs101_test_decon_noreset_on(struct kunit *test)
+++{
+++	struct gs101_dmodel *m = model_new(test, false);
+++	struct gs101_seq_op *pf, *inst;
+++	int npf = build(test, stop_perframe, &pf);
+++	int ninst = build(test, stop_instant, &inst);
+++	enum gs101_decon_state st;
+++
+++	m->run_stuck = true;
+++	KUNIT_EXPECT_EQ(test, model_run(test, m, pf, npf), 1);
+++	KUNIT_EXPECT_EQ(test, model_run(test, m, inst, ninst), 1);
+++	st = gs101_decon_stop_state(-ETIMEDOUT, -ETIMEDOUT, -ECANCELED);
+++	KUNIT_ASSERT_EQ(test, st, GS101_DECON_OFF_NORESET);
+++	KUNIT_EXPECT_FALSE(test, gs101_decon_may_reset_dpp(st));
+++	/* DPP unberührt: Bildadresse und Format stehen noch */
+++	KUNIT_EXPECT_EQ(test, *reg(m, GS101_RG_DMA, RDMA_BASEADDR_Y8), 0xFAC00000U);
+++
+++	m->run_stuck = false;
+++	KUNIT_ASSERT_EQ(test, gs101_decon_enable_act(st), GS101_DECON_ACT_STOP_RESET_INIT);
+++	KUNIT_EXPECT_EQ(test, model_run(test, m, inst, ninst), 0);
+++	run_fn(test, m, gs101_decon_reset_seq);
+++	run_fn(test, m, gs101_decon_init_seq);
+++	run_fn(test, m, gs101_decon_irq_seq);
+++	run_commit(test, m, &gs101_boot_frame);	/* DPP ohne Init: nicht zurückgesetzt */
+++	run_fn(test, m, gs101_decon_start_seq);
+++	expect_dump(test, m);
+++}
+++
+ +/* erster Schritt mit Bereich/Art/Offset, dessen Maske @mask abdeckt und dort @val setzt */
+ +static int find_op(const struct gs101_seq_op *ops, int n, u8 rg, u8 kind,
+ +		   u16 off, u32 mask, u32 val)
+@@ -1639,6 +1709,7 @@ index 000000000..012e119d7
+ +	KUNIT_CASE(gs101_test_decon_cycle),
+ +	KUNIT_CASE(gs101_test_decon_poison),
+ +	KUNIT_CASE(gs101_test_decon_stop_stuck),
+++	KUNIT_CASE(gs101_test_decon_noreset_on),
+ +	KUNIT_CASE(gs101_test_decon_order),
+ +	KUNIT_CASE(gs101_test_decon_regions),
+ +	KUNIT_CASE(gs101_test_dpp_commit),
+@@ -1653,10 +1724,10 @@ index 000000000..012e119d7
+ +kunit_test_suite(gs101_decon_seq_suite);
+ diff --git a/drivers/gpu/drm/gs101/gs101_dpp.c b/drivers/gpu/drm/gs101/gs101_dpp.c
+ new file mode 100644
+-index 000000000..b13215211
++index 000000000..c5860e054
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_dpp.c
+-@@ -0,0 +1,363 @@
++@@ -0,0 +1,368 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * DPP L0 (DPU_DMA + DPP) des gs101, in DRM die Primärebene. Je Commit
+@@ -1715,7 +1786,7 @@ index 000000000..b13215211
+ +	struct clk_bulk_data *clks;
+ +	struct drm_plane plane;
+ +	u32 format_override;	/* debugfs; > 0x3f = aus (Formattest, Aufgabe 5) */
+-+	/* Phase 5c: geändert nur im Commit (Modeset-Sperren) */
+++	/* Phase 5c: geändert nur im Commit-Ablauf (DRM arbeitet ihn je CRTC der Reihe nach ab) */
+ +	struct gs101_seq_ctx seq;
+ +	enum gs101_dpp_state state;
+ +	unsigned int inits;
+@@ -1853,15 +1924,6 @@ index 000000000..b13215211
+ +	if (WARN_ON_ONCE(upper_32_bits(addr)))
+ +		return;
+ +
+-+	/* nach einem Reset zuerst dpp_reg_init (Spec 5c 4.4) */
+-+	if (dpp->state == GS101_DPP_OFF) {
+-+		if (gs101_seq_run(&dpp->seq, dpp->init_seq.ops, dpp->init_seq.n,
+-+				  "DPP-Init", false))
+-+			return;
+-+		dpp->inits++;
+-+		WRITE_ONCE(dpp->state, GS101_DPP_ON);
+-+	}
+-+
+ +	f = (struct gs101_dpp_frame) {
+ +		.addr = lower_32_bits(addr),
+ +		/* Pufferbreite samt Polsterung (kein Stride-Register), sichtbarer Bereich */
+@@ -1876,7 +1938,21 @@ index 000000000..b13215211
+ +	n = gs101_dpp_commit_seq(&f, ops, ARRAY_SIZE(ops));
+ +	if (WARN_ON_ONCE(n < 0))
+ +		return;
+-+	gs101_seq_run(&dpp->seq, ops, n, "DPP-Commit", false);
+++
+++	/*
+++	 * Nach einem Reset zuerst dpp_reg_init (Spec 5c 4.4). „an“ erst, wenn
+++	 * auch die Bildadresse steht: Sonst startete der DECON mit
+++	 * BASEADDR 0 (Review 5c).
+++	 */
+++	if (dpp->state == GS101_DPP_OFF) {
+++		if (gs101_seq_run(&dpp->seq, dpp->init_seq.ops, dpp->init_seq.n,
+++				  "DPP-Init", false))
+++			return;
+++		dpp->inits++;
+++	}
+++	if (!gs101_seq_run(&dpp->seq, ops, n, "DPP-Commit", false) &&
+++	    dpp->state == GS101_DPP_OFF)
+++		WRITE_ONCE(dpp->state, GS101_DPP_ON);
+ +}
+ +
+ +/*
+@@ -1966,7 +2042,7 @@ index 000000000..b13215211
+ +	if (IS_ERR(dpp->dpp))
+ +		return PTR_ERR(dpp->dpp);
+ +
+-+	dpp->seq.dev = dev;
+++	gs101_seq_ctx_init(&dpp->seq, dev);
+ +	dpp->seq.base[GS101_RG_DMA] = dpp->dma;
+ +	dpp->seq.base[GS101_RG_DPP] = dpp->dpp;
+ +	ret = gs101_seq_fill(&dpp->init_seq,
+@@ -2357,10 +2433,10 @@ index 000000000..558545beb
+ +MODULE_LICENSE("GPL");
+ diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
+ new file mode 100644
+-index 000000000..63c9ce72c
++index 000000000..cfee81b6e
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_dsim.c
+-@@ -0,0 +1,792 @@
++@@ -0,0 +1,797 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * DSIM0 – MIPI-DSI-Controller des gs101, DSI-Host für das Panel.
+@@ -2947,10 +3023,15 @@ index 000000000..63c9ce72c
+ +	guard(mutex)(&dsim->cmd_lock);
+ +	if (dsim->state == GS101_DSIM_OFF)
+ +		return;
+-+	ret = gs101_dsim_run(dsim, dsim->stop_ops, dsim->n_stop, "Stopp", true);
+ +	dsim->stops++;
+-+	gs101_dsim_log_stop(dsim, ret);
+-+	dsim->phy_isolated = !gs101_dsim_phy_power(dsim, false);
+++	if (dsim->phy_isolated) {
+++		/* Einschalten der PHY scheiterte (fehler): die isolierte D-PHY nicht anfassen (Review 5c) */
+++		dev_warn(dsim->dev, "Stopp: D-PHY isoliert, Ablauf übersprungen\n");
+++	} else {
+++		ret = gs101_dsim_run(dsim, dsim->stop_ops, dsim->n_stop, "Stopp", true);
+++		gs101_dsim_log_stop(dsim, ret);
+++		dsim->phy_isolated = !gs101_dsim_phy_power(dsim, false);
+++	}
+ +	gs101_dsim_te_pins(dsim, false);
+ +	/* auch nach einem Fehler: die nächste Init beginnt mit Software-Reset */
+ +	dsim->state = GS101_DSIM_OFF;
+@@ -3076,7 +3157,7 @@ index 000000000..63c9ce72c
+ +	if (IS_ERR(dsim->sysreg))
+ +		return dev_err_probe(dev, PTR_ERR(dsim->sysreg), "SYSREG_DISP\n");
+ +
+-+	dsim->seq.dev = dev;
+++	gs101_seq_ctx_init(&dsim->seq, dev);
+ +	dsim->seq.base[GS101_RG_DSIM] = dsim->regs;
+ +	dsim->seq.base[GS101_RG_DPHY] = dsim->dphy;
+ +	dsim->seq.base[GS101_RG_BIAS] = dsim->bias;
+@@ -3938,10 +4019,10 @@ index 000000000..d16045640
+ +kunit_test_suite(gs101_dsim_seq_suite);
+ diff --git a/drivers/gpu/drm/gs101/gs101_hw.c b/drivers/gpu/drm/gs101/gs101_hw.c
+ new file mode 100644
+-index 000000000..c815a3c1a
++index 000000000..ada40d5be
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_hw.c
+-@@ -0,0 +1,219 @@
++@@ -0,0 +1,255 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * Hardware-unabhängige Helfer des gs101-Anzeigetreibers (siehe gs101_hw.h).
+@@ -3999,6 +4080,42 @@ index 000000000..c815a3c1a
+ +	return reset ? GS101_DECON_ERROR : GS101_DECON_OFF;
+ +}
+ +
+++/*
+++ * Start im Commit nur mit eingerichtetem DECON und fertiger Ebene: Nach
+++ * einem Reset steht RDMA_BASEADDR_Y8 auf 0, ein halb eingerichteter
+++ * DECON (fehler, aus-ohne-reset) würde Unbekanntes übertragen (Review 5c).
+++ */
+++bool gs101_decon_may_start(enum gs101_decon_state s, bool dpp_ready)
+++{
+++	return (s == GS101_DECON_ADOPTED || s == GS101_DECON_ON) && dpp_ready;
+++}
+++
+++/*
+++ * Den DPP (IDMA) erst zurücksetzen, wenn der DECON steht: Nach einem
+++ * gescheiterten Stopp liest der DMA womöglich noch (Spec 5c 4.3, Review 5c).
+++ */
+++bool gs101_decon_may_reset_dpp(enum gs101_decon_state s)
+++{
+++	return s != GS101_DECON_OFF_NORESET;
+++}
+++
+++/* CRTC an: was vor dem ersten Commit nötig ist (Spec 5c 4.4, Review 5c) */
+++enum gs101_decon_enable_act gs101_decon_enable_act(enum gs101_decon_state s)
+++{
+++	switch (s) {
+++	case GS101_DECON_ADOPTED:
+++	case GS101_DECON_ON:
+++		return GS101_DECON_ACT_KEEP;
+++	case GS101_DECON_OFF:
+++		return GS101_DECON_ACT_INIT;
+++	case GS101_DECON_OFF_NORESET:
+++		return GS101_DECON_ACT_STOP_RESET_INIT;
+++	case GS101_DECON_ERROR:
+++	default:
+++		return GS101_DECON_ACT_RESET_INIT;
+++	}
+++}
+++
+ +/* Shadow-Update für DECON (global + Kompression) und das Bootloader-Fenster */
+ +u32 gs101_shd_up_req(void)
+ +{
+@@ -4163,10 +4280,10 @@ index 000000000..c815a3c1a
+ +}
+ diff --git a/drivers/gpu/drm/gs101/gs101_hw.h b/drivers/gpu/drm/gs101/gs101_hw.h
+ new file mode 100644
+-index 000000000..0bcd14645
++index 000000000..cab42b07b
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_hw.h
+-@@ -0,0 +1,71 @@
++@@ -0,0 +1,82 @@
+ +/* SPDX-License-Identifier: GPL-2.0-only */
+ +/*
+ + * Hardware-unabhängige Helfer des gs101-Anzeigetreibers: Registerwerte
+@@ -4221,8 +4338,19 @@ index 000000000..0bcd14645
+ +	GS101_DECON_ERROR,		/* Init oder Reset gescheitert */
+ +};
+ +
+++/* Was der CRTC beim Einschalten tun muss (Review 5c) */
+++enum gs101_decon_enable_act {
+++	GS101_DECON_ACT_KEEP,		/* läuft schon (übernommen/an): nur IRQs */
+++	GS101_DECON_ACT_INIT,		/* zurückgesetzt: eigene Init */
+++	GS101_DECON_ACT_RESET_INIT,	/* fehler: erst zurücksetzen */
+++	GS101_DECON_ACT_STOP_RESET_INIT,	/* aus-ohne-reset: erst erneut stoppen */
+++};
+++
+ +enum gs101_wd_action gs101_watchdog_action(bool frame_active, unsigned int retries);
+ +enum gs101_decon_state gs101_decon_stop_state(int perframe, int instant, int reset);
+++bool gs101_decon_may_start(enum gs101_decon_state s, bool dpp_ready);
+++bool gs101_decon_may_reset_dpp(enum gs101_decon_state s);
+++enum gs101_decon_enable_act gs101_decon_enable_act(enum gs101_decon_state s);
+ +u32 gs101_rdma_size(u32 width, u32 height);
+ +u32 gs101_trig_con(u32 cur, bool unmask);
+ +u32 gs101_shd_up_req(void);
+@@ -4240,10 +4368,10 @@ index 000000000..0bcd14645
+ +#endif
+ diff --git a/drivers/gpu/drm/gs101/gs101_hw_test.c b/drivers/gpu/drm/gs101/gs101_hw_test.c
+ new file mode 100644
+-index 000000000..4c169733c
++index 000000000..ad2cf9ac1
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_hw_test.c
+-@@ -0,0 +1,250 @@
++@@ -0,0 +1,275 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * KUnit-Tests der hardware-unabhängigen Helfer (gs101_hw.c).
+@@ -4331,6 +4459,30 @@ index 000000000..4c169733c
+ +	KUNIT_EXPECT_EQ(test, gs101_decon_stop_state(0, 0, -ETIMEDOUT), GS101_DECON_ERROR);
+ +}
+ +
+++/* Review 5c: Start, DPP-Reset und Einschalten hängen am DECON-Zustand */
+++static void gs101_test_decon_decisions(struct kunit *test)
+++{
+++	/* Start nur eingerichtet und mit fertiger Ebene */
+++	KUNIT_EXPECT_TRUE(test, gs101_decon_may_start(GS101_DECON_ADOPTED, true));
+++	KUNIT_EXPECT_TRUE(test, gs101_decon_may_start(GS101_DECON_ON, true));
+++	KUNIT_EXPECT_FALSE(test, gs101_decon_may_start(GS101_DECON_ON, false));
+++	KUNIT_EXPECT_FALSE(test, gs101_decon_may_start(GS101_DECON_ERROR, true));
+++	KUNIT_EXPECT_FALSE(test, gs101_decon_may_start(GS101_DECON_OFF_NORESET, true));
+++	KUNIT_EXPECT_FALSE(test, gs101_decon_may_start(GS101_DECON_OFF, true));
+++	/* DPP-Reset nur, wenn der DECON steht: nicht nach gescheitertem Stopp */
+++	KUNIT_EXPECT_TRUE(test, gs101_decon_may_reset_dpp(GS101_DECON_OFF));
+++	KUNIT_EXPECT_TRUE(test, gs101_decon_may_reset_dpp(GS101_DECON_ERROR));
+++	KUNIT_EXPECT_FALSE(test, gs101_decon_may_reset_dpp(GS101_DECON_OFF_NORESET));
+++	/* Einschalten: übernommen/an nichts, aus Init, fehler Reset + Init,
+++	 * aus-ohne-reset erst erneut stoppen (CAL: Reset nur nach Stopp) */
+++	KUNIT_EXPECT_EQ(test, gs101_decon_enable_act(GS101_DECON_ADOPTED), GS101_DECON_ACT_KEEP);
+++	KUNIT_EXPECT_EQ(test, gs101_decon_enable_act(GS101_DECON_ON), GS101_DECON_ACT_KEEP);
+++	KUNIT_EXPECT_EQ(test, gs101_decon_enable_act(GS101_DECON_OFF), GS101_DECON_ACT_INIT);
+++	KUNIT_EXPECT_EQ(test, gs101_decon_enable_act(GS101_DECON_ERROR), GS101_DECON_ACT_RESET_INIT);
+++	KUNIT_EXPECT_EQ(test, gs101_decon_enable_act(GS101_DECON_OFF_NORESET),
+++			GS101_DECON_ACT_STOP_RESET_INIT);
+++}
+++
+ +static void gs101_test_layout(struct kunit *test)
+ +{
+ +	struct gs101_layout l = gs101_full;
+@@ -4480,6 +4632,7 @@ index 000000000..4c169733c
+ +	KUNIT_CASE(gs101_test_dpp_addr),
+ +	KUNIT_CASE(gs101_test_watchdog),
+ +	KUNIT_CASE(gs101_test_decon_stop_state),
+++	KUNIT_CASE(gs101_test_decon_decisions),
+ +	KUNIT_CASE(gs101_test_decon_boot),
+ +	KUNIT_CASE(gs101_test_dpp_boot),
+ +	KUNIT_CASE(gs101_test_dsim_boot),
+@@ -4771,10 +4924,10 @@ index 000000000..9ff3ee631
+ +#endif
+ diff --git a/drivers/gpu/drm/gs101/gs101_seq.c b/drivers/gpu/drm/gs101/gs101_seq.c
+ new file mode 100644
+-index 000000000..c5e06f1b6
++index 000000000..9aaa80cd2
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_seq.c
+-@@ -0,0 +1,79 @@
++@@ -0,0 +1,80 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * Ausführer für Registerabläufe (gs101_seq.h). Herausgelöst aus
+@@ -4796,10 +4949,10 @@ index 000000000..c5e06f1b6
+ + * CAL dsim_reg_stop): Hängt der Link, scheitert schon das Warten auf
+ + * STOPSTATE – PLL und Lanes müssen trotzdem aus (Review 5b). Ein Schritt
+ + * auf einen fehlenden Bereich oder mit unbekannter Art ist ein
+-+ * Programmierfehler und bricht immer ab. Meldungen sind ratelimitiert:
+-+ * Der DECON-Start läuft bei jedem Commit.
+++ * Programmierfehler und bricht immer ab. Meldungen sind je Kontext
+++ * ratelimitiert: Der DECON-Start läuft bei jedem Commit.
+ + */
+-+int gs101_seq_run(const struct gs101_seq_ctx *ctx, const struct gs101_seq_op *ops,
+++int gs101_seq_run(struct gs101_seq_ctx *ctx, const struct gs101_seq_op *ops,
+ +		  int n, const char *what, bool best_effort)
+ +{
+ +	const struct gs101_seq_op *op;
+@@ -4844,9 +4997,10 @@ index 000000000..c5e06f1b6
+ +		}
+ +		if (!err)
+ +			continue;
+-+		dev_err_ratelimited(ctx->dev,
+-+			"%s: Schritt %d (Bereich %u +0x%04x Maske 0x%08x Wert 0x%08x) fehlgeschlagen: %d\n",
+-+			what, i, op->region, op->off, op->mask, op->val, err);
+++		if (__ratelimit(&ctx->rs))
+++			dev_err(ctx->dev,
+++				"%s: Schritt %d (Bereich %u +0x%04x Maske 0x%08x Wert 0x%08x) fehlgeschlagen: %d\n",
+++				what, i, op->region, op->off, op->mask, op->val, err);
+ +		if (!ret)
+ +			ret = err;
+ +		if (!best_effort || err == -EINVAL)
+@@ -4856,10 +5010,10 @@ index 000000000..c5e06f1b6
+ +}
+ diff --git a/drivers/gpu/drm/gs101/gs101_seq.h b/drivers/gpu/drm/gs101/gs101_seq.h
+ new file mode 100644
+-index 000000000..d1de2261c
++index 000000000..4d7d4df29
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_seq.h
+-@@ -0,0 +1,124 @@
++@@ -0,0 +1,136 @@
+ +/* SPDX-License-Identifier: GPL-2.0-only */
+ +/*
+ + * Registerabläufe als Daten (Phase 5b, in 5c verallgemeinert): Schritt-
+@@ -4874,6 +5028,7 @@ index 000000000..d1de2261c
+ +#define __GS101_SEQ_H__
+ +
+ +#include <linux/errno.h>
+++#include <linux/ratelimit.h>
+ +#include <linux/types.h>
+ +
+ +struct device;
+@@ -4912,20 +5067,31 @@ index 000000000..d1de2261c
+ +#define GS101_SEQ_FRAME_US	25000	/* CAL decon_reg_stop: ein Bild bei 60 Hz + 50 % */
+ +#define GS101_SEQ_MAX_OPS	160
+ +
+-+/* Ziel eines Ablaufs: abgebildete Bereiche (NULL = fehlt) und SYSREG */
+++/*
+++ * Ziel eines Ablaufs: abgebildete Bereiche (NULL = fehlt) und SYSREG.
+++ * Eigenes Meldungs-Limit je Block: Scheitert der DECON-Start bei jedem
+++ * Commit, verschluckt das sonst die DSIM-Meldungen (Review 5c).
+++ */
+ +struct gs101_seq_ctx {
+ +	struct device *dev;
+ +	void __iomem *base[GS101_RG_COUNT];
+ +	struct regmap *sysreg;		/* optional; ohne entfallen SYSREG-Schritte */
+++	struct ratelimit_state rs;
+ +};
+ +
+++static inline void gs101_seq_ctx_init(struct gs101_seq_ctx *ctx, struct device *dev)
+++{
+++	ctx->dev = dev;
+++	ratelimit_state_init(&ctx->rs, DEFAULT_RATELIMIT_INTERVAL, DEFAULT_RATELIMIT_BURST);
+++}
+++
+ +/* ein beim Probe gebauter Ablauf; n = Anzahl Schritte */
+ +struct gs101_seq_buf {
+ +	struct gs101_seq_op ops[GS101_SEQ_MAX_OPS];
+ +	int n;
+ +};
+ +
+-+int gs101_seq_run(const struct gs101_seq_ctx *ctx, const struct gs101_seq_op *ops,
+++int gs101_seq_run(struct gs101_seq_ctx *ctx, const struct gs101_seq_op *ops,
+ +		  int n, const char *what, bool best_effort);
+ +
+ +/* Ergebnis eines Bau-Aufrufs übernehmen: Anzahl Schritte oder Fehler */
+@@ -4986,7 +5152,7 @@ index 000000000..d1de2261c
+ +#endif
+ diff --git a/drivers/gpu/drm/gs101/gs101_seq_test.c b/drivers/gpu/drm/gs101/gs101_seq_test.c
+ new file mode 100644
+-index 000000000..c7ff9151b
++index 000000000..b88be6fcf
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_seq_test.c
+ @@ -0,0 +1,177 @@
+@@ -5022,7 +5188,7 @@ index 000000000..c7ff9151b
+ +	unsigned int i;
+ +
+ +	KUNIT_ASSERT_NOT_NULL(test, f);
+-+	f->ctx.dev = kunit_device_register(test, "gs101-seq-test");
+++	gs101_seq_ctx_init(&f->ctx, kunit_device_register(test, "gs101-seq-test"));
+ +	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, f->ctx.dev);
+ +	for (i = 0; i < GS101_RG_COUNT; i++) {
+ +		if (!(mask & BIT(i)))
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 85195886fd..f23de85df4 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=24
++pkgrel=25
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -84,7 +84,7 @@ sha512sums="
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+ 1cd119ecb7ac5591076e34467be3db3551662e377c6c204be5d43d51864449dfb753f2416372668f04d12ecd303525a1dfdbd9eae8c742ae169cfe1e65b684fd  0004-panfrost-devfreq-gs101.patch
+ ae06db8a08157986870ec96dcbb72c4f60c96fd2dfbaf2b9ff8c9f4b0dcce2728773e0182b514a4ce95830afc282cdeed561192e71467ed567bebb1ed8ff46cc  0005-max17042-kapazitaet-oriole.patch
+-141fe43e64a8fdd23eeccc656fff4feb8bf6ed812b5ec766d7a75f1cf0eb5394e853643b82e25af8f413d2143380319fdef8377a034440387b6636174a6eeaf6  0006-drm-gs101-display.patch
++48c9bb5cc94032f4b837987124ac10fa4d5132a992656586a901160088e750911f19f63c2b996740dbb42b7a31a2746fe970a7540ff9ab2f7ff2607526031db4  0006-drm-gs101-display.patch
+ dcc258e73f583d58eb1c3b7ddd7d7884059430129d2ad29cff29c0d0aa51a6083f02948e8cfdbafab07c81d21b75a0da2cb3ef77f84c6b08c6a82cd5fc5e7bb0  0007-drm-panel-samsung-s6e3fc3.patch
+ 88a1e9f8c984556200553314efb5fe4665ebd7b15d3250efa911d1ca5f9e3a20ff585c27c3ca36ad50487a79b48b1a8a8f316bccf3cc118fb077d85d32c3c3ef  0008-dts-gs101-display.patch
+ "
+-- 
+2.56.1
+

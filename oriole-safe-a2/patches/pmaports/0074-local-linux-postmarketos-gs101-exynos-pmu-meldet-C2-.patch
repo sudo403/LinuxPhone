@@ -1,0 +1,84 @@
+From 1009935b986308c62be3fb2ab89b95965fa213fd Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 16 Oct 2026 00:00:00 +0000
+Subject: [PATCH 074/262] local: linux-postmarketos-gs101: exynos-pmu meldet C2
+ auch im s2idle (S.1), pkgrel 65
+
+---
+ .../0014-soc-exynos-pmu-s2idle.patch          | 34 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 ++-
+ 2 files changed, 37 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0014-soc-exynos-pmu-s2idle.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0014-soc-exynos-pmu-s2idle.patch b/device/testing/linux-postmarketos-gs101/0014-soc-exynos-pmu-s2idle.patch
+new file mode 100644
+index 0000000000..818ae71f74
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0014-soc-exynos-pmu-s2idle.patch
+@@ -0,0 +1,34 @@
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Subject: [PATCH] soc: samsung: exynos-pmu: CPU_INFORM/Weck-Freigabe auch im s2idle (Phase S.1) (lokal)
++
++Lokal für das Pixel 6, nicht für upstream.
++
++diff --git a/drivers/soc/samsung/exynos-pmu.c b/drivers/soc/samsung/exynos-pmu.c
++index efccdd63e..8ff6f3122 100644
++--- a/drivers/soc/samsung/exynos-pmu.c
+++++ b/drivers/soc/samsung/exynos-pmu.c
++@@ -18,6 +18,7 @@
++ #include <linux/delay.h>
++ #include <linux/reboot.h>
++ #include <linux/regmap.h>
+++#include <linux/suspend.h>
++ 
++ #include <linux/soc/samsung/exynos-regs-pmu.h>
++ #include <linux/soc/samsung/exynos-pmu.h>
++@@ -553,6 +554,16 @@ static int exynos_pmu_probe(struct platform_device *pdev)
++ 
++ static int exynos_cpupm_suspend_noirq(struct device *dev)
++ {
+++	/*
+++	 * Pixel 6 (S.1): Bei s2idle schlafen die CPUs per cpuidle in C2 und
+++	 * brauchen dafür weiter CPU_INFORM und die Weck-Freigabe im
+++	 * PMU-Interrupt-Generator – sonst weckt kein Interrupt die CPU mehr
+++	 * (zufälliger Hänger, ~1 von 5 Schläfen). Nur Plattform-Suspend
+++	 * (deep, CPUs per Hotplug aus) übergibt an ACPM.
+++	 */
+++	if (pm_suspend_target_state == PM_SUSPEND_TO_IDLE)
+++		return 0;
+++
++ 	raw_spin_lock(&pmu_context->cpupm_lock);
++ 	pmu_context->sys_insuspend = true;
++ 	raw_spin_unlock(&pmu_context->cpupm_lock);
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 5231b9ba50..b621ec6dc7 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=63
++pkgrel=65
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -51,6 +51,7 @@ source="
+ 	0011-pci-gs101.patch
+ 	0012-bluetooth-bcm4389.patch
+ 	0013-gps-bcm47765.patch
++	0014-soc-exynos-pmu-s2idle.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -114,6 +115,7 @@ a8d696afcb204c8459371b861b88d560484996a9db1fd4536c68be18dcc984b93e28044e42eb5679
+ c07f22c68ea08793f175986eba7406b4235aca91f6665afbe8481d74acbbedd411cc7c05bf9fa5c5e6d90acb8e605632465822b10618b424f6944b07eb2e52d8  0011-pci-gs101.patch
+ 7df42935288b09fdee7f83569e568da89e1a1704df429a2501c6caa40e06908d25acffad92fcc89c1286727aac15b2657f61fc63392104bd0d350818c455605b  0012-bluetooth-bcm4389.patch
+ 7fa9c972ad06d3249839561603c3214560f8bc081f8bd8fc0943994dc5610b69e4b8f9f3338aee672167fbc7e6bc3ec41c3ef686d708be14803b31c34ceadd27  0013-gps-bcm47765.patch
++32ab0ba95e406c2c11079e2dfa51cb67ec10d8c4983a98c5572dbb93759a6ee765760d3283cc1202889aa8f466deb2fb3176c910a6868a45b4a888e36407db0a  0014-soc-exynos-pmu-s2idle.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 67058f4a2a42ece70806553a064e0e8ee7e8b57fa6d0707c3f730914306ca72d2967bcff074254f200974678d8b76fa5ebf8f7cfb3316f3f55b5aa6a276261b5  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

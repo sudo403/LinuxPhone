@@ -1,0 +1,102 @@
+From 161f068c3ba58661e5b6b2472f44044573521d1a Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 00:00:00 +0000
+Subject: [PATCH 129/262] local: linux-postmarketos-gs101 r148, GN1 vorerst
+ nicht am CSIS (K.6b offen)
+
+---
+ .../0073-dts-gn1-noch-nicht-am-csis.patch     | 52 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 55 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0073-dts-gn1-noch-nicht-am-csis.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0073-dts-gn1-noch-nicht-am-csis.patch b/device/testing/linux-postmarketos-gs101/0073-dts-gn1-noch-nicht-am-csis.patch
+new file mode 100644
+index 0000000000..f94cec1be9
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0073-dts-gn1-noch-nicht-am-csis.patch
+@@ -0,0 +1,52 @@
++From 552b95ee420ab322a5c38eed828cd0945f761945 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 12:27:09 +0100
++Subject: [PATCH] arm64: dts: oriole: GN1 vorerst nicht am CSIS (Kamera K.6b
++ offen)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Mit der GN1 an Link 0 kommen Bildanfang und -ende an, die Bildzeilen
++noch nicht (ERR_WRONG_CONFIG). Bis das gelöst ist, bietet libcamera nur
++Front- und Ultraweitkamera an; Treiber und Sensor (Chip-ID) bleiben.
++---
++ .../dts/exynos/google/gs101-oriole-camera.dtsi | 18 +++++-------------
++ 1 file changed, 5 insertions(+), 13 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index c96f9790c..241d882f9 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -212,15 +212,11 @@ ports {
++ 			#address-cells = <1>;
++ 			#size-cells = <0>;
++ 
++-			port@0 {
++-				reg = <0>;
++-
++-				csis_in0: endpoint {
++-					remote-endpoint = <&gn1_ep>;
++-					bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
++-					data-lanes = <1 2 3>;
++-				};
++-			};
+++			/*
+++			 * port@0: GN1 (C-PHY) – vorerst nicht verbunden. Die Kurz-
+++			 * pakete kommen an, die Langpakete noch nicht (K.6b offen);
+++			 * zum Testen per DT-Überlagerung csis_in0 <-> gn1_ep setzen.
+++			 */
++ 
++ 			port@1 {
++ 				reg = <1>;
++@@ -327,7 +323,3 @@ imx386_ep: endpoint {
++ &imx386_ep {
++ 	remote-endpoint = <&csis_in1>;
++ };
++-
++-&gn1_ep {
++-	remote-endpoint = <&csis_in0>;
++-};
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 59904ba9b3..6c44f5dfc3 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=147
++pkgrel=148
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -108,6 +108,7 @@ source="
+ 	0070-gs101-csis-mehrere-sensoren.patch
+ 	0071-s5kgn1.patch
+ 	0072-gs101-csis-cphy.patch
++	0073-dts-gn1-noch-nicht-am-csis.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -228,6 +229,7 @@ fc92b949e237b4fcfb5c3733d67ad759ff82c9aa714559645041644bf8d3dbb1cbdd60a2873a3bf3
+ eb3f62d3c450c5ff2fdb02741b98dadc110f37276b532dd90e86fcf0c28bb9ca7b7d0206e566a8e72a44d022dfd1a224d30986c1d6de1290cce8fecff3765494  0070-gs101-csis-mehrere-sensoren.patch
+ 7ac7fccdf516ba347c9ec20e7fa12fef780bc7581a4a68f81baaa9e7eac1121d0daf84fdc95692422e2d4cf57be664433a5679c45ccf494202d465078c7ce938  0071-s5kgn1.patch
+ 54717f4d445e57499bce8b9f181b37f4778129e33321e3af7bf9d94d64e03edabcd58123ee967d7ba3e7bb714fc68822deaa912cee64a5ae41bdd371c05ded1e  0072-gs101-csis-cphy.patch
++50557f4aee2cba253ffcca753c5fa41c5f07ddab7886ddc45b582153c3836cb6210c3e7bd216a54d78af22e4815c8c4985a74f3602246a11253da6018fdca834  0073-dts-gn1-noch-nicht-am-csis.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

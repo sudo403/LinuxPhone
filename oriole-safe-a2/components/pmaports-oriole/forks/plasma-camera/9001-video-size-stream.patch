@@ -1,0 +1,368 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 02:21:40 +0100
+Subject: [PATCH] Record videos from a stream in the size of the video
+
+The viewfinder stream has the full size of the sensor on many cameras. A
+video then had to be made of 12 megapixel frames, whatever resolution was
+selected: far too much for the software ISP, the conversion and the encoder.
+
+Restart the camera with the size of the video when switching to video mode.
+"Auto" is 1080p. Photos keep the full size.
+
+Local change for the Pixel 6.
+---
+ src/contents/ui/camera/CameraPage.qml |  1 +
+ src/plasmacamera.cpp                  | 19 +++++++
+ src/plasmacamera.h                    | 10 ++++
+ src/plasmacamera/worker.cpp           | 33 ++++++++++++
+ src/plasmacamera/worker.h             |  7 +++
+ src/plasmacameramanager.cpp           | 77 +++++++++++++++++++--------
+ src/plasmacameramanager.h             | 20 +++++++
+ 7 files changed, 146 insertions(+), 21 deletions(-)
+
+diff --git a/src/contents/ui/camera/CameraPage.qml b/src/contents/ui/camera/CameraPage.qml
+index 311d6c0..e01c15e 100644
+--- a/src/contents/ui/camera/CameraPage.qml
++++ b/src/contents/ui/camera/CameraPage.qml
+@@ -38,6 +38,7 @@ Kirigami.Page {
+         id: captureSession
+         plasmaCamera: root.camera
+         videoSink: viewfinder.videoSink
++        videoMode: root.captureMode === CameraPage.CaptureMode.Video
+ 
+         recorder: MediaRecorder {}
+         onErrorOccurred: {
+diff --git a/src/plasmacamera.cpp b/src/plasmacamera.cpp
+index f19d172..259565b 100644
+--- a/src/plasmacamera.cpp
++++ b/src/plasmacamera.cpp
+@@ -237,6 +237,11 @@ float PlasmaCamera::fps() const
+     return m_fps;
+ }
+ 
++QSize PlasmaCamera::videoSize() const
++{
++    return m_videoSize;
++}
++
+ int PlasmaCamera::softwareRotationDegrees() const
+ {
+     return m_softwareRotationDegrees;
+@@ -427,6 +432,20 @@ void PlasmaCamera::setFps(const float fps)
+     }
+ }
+ 
++void PlasmaCamera::setVideoSize(const QSize &size)
++{
++    if (m_videoSize == size) {
++        return;
++    }
++    m_videoSize = size;
++
++    if (m_state == State::Running) {
++        // The camera restarts, the worker reports when it is running again
++        setBusy(true);
++    }
++    QMetaObject::invokeMethod(m_cameraWorker, "setVideoSize", Qt::QueuedConnection, Q_ARG(QSize, size));
++}
++
+ void PlasmaCamera::setError(const QString &errorString)
+ {
+     m_error = true;
+diff --git a/src/plasmacamera.h b/src/plasmacamera.h
+index 86af1af..1d5ebfb 100644
+--- a/src/plasmacamera.h
++++ b/src/plasmacamera.h
+@@ -162,6 +162,7 @@ public:
+     // Camera settings
+     Settings settings() const;
+     float fps() const;
++    QSize videoSize() const;
+     int softwareRotationDegrees() const;
+     bool mirrorOutput() const;
+ 
+@@ -220,6 +221,12 @@ public Q_SLOTS:
+ 
+     void setFps(float fps);
+ 
++    /*!
++     * Set the size of the camera stream for videos. An invalid size selects
++     * the default stream of the camera (photos).
++     */
++    void setVideoSize(const QSize &size);
++
+ private Q_SLOTS:
+ 	void setError(const QString &errorString);
+ 	void unsetError();
+@@ -275,6 +282,9 @@ private:
+ 
+     float m_fps = 30.0f;
+ 
++    // Size of the camera stream for videos, invalid for photos
++    QSize m_videoSize;
++
+     // The amount of degrees to rotate captured input by.
+     int m_softwareRotationDegrees = 0;
+ 
+diff --git a/src/plasmacamera/worker.cpp b/src/plasmacamera/worker.cpp
+index db11662..7bf14e5 100644
+--- a/src/plasmacamera/worker.cpp
++++ b/src/plasmacamera/worker.cpp
+@@ -95,6 +95,34 @@ void Worker::setSettings(const Settings& settings)
+     m_settings = settings;
+ }
+ 
++void Worker::setVideoSize(const QSize &size)
++{
++    if (size == m_videoSize) {
++        return;
++    }
++    m_videoSize = size;
++
++    if (m_state != State::Running) {
++        return; // used at the next start
++    }
++
++    setMode(CaptureMode::None);
++    setState(State::SwitchingCamera);
++
++    // This also releases the camera
++    const std::shared_ptr<libcamera::Camera> camera = m_camera;
++    stopViewFinder();
++    if (const int ret = camera->acquire(); ret < 0) {
++        setError(ret);
++        return;
++    }
++    m_camera = camera;
++    startViewFinder();
++
++    setState(State::Running);
++    setMode(CaptureMode::ViewFinder);
++}
++
+ void Worker::setError(const QString &errorString)
+ {
+     m_error = true;
+@@ -466,6 +494,11 @@ void Worker::configure()
+         }
+     }
+ 
++    // The default is often the full size of the sensor, too much work for each frame of a video
++    if (m_videoSize.isValid()) {
++        streamConfig.size = libcamera::Size(m_videoSize.width(), m_videoSize.height());
++    }
++
+     // TODO: allow user to override config
+     //  - https://git.libcamera.org/libcamera/libcamera.git/tree/src/apps/qcam/main_window.cpp#n399
+ 
+diff --git a/src/plasmacamera/worker.h b/src/plasmacamera/worker.h
+index f2e92c7..d2664b6 100644
+--- a/src/plasmacamera/worker.h
++++ b/src/plasmacamera/worker.h
+@@ -71,6 +71,12 @@ public Q_SLOTS:
+ 
+     void setSettings(const Settings &settings);
+ 
++    /*!
++     * Set the size of the stream for videos, restarts a running camera.
++     * An invalid size selects the default stream of the camera (photos).
++     */
++    void setVideoSize(const QSize &size);
++
+ private Q_SLOTS:
+     void setError(int libcameraError);
+     void setError(const QString &errorString);
+@@ -135,6 +141,7 @@ private:
+     std::shared_ptr<libcamera::Camera> m_camera;
+     std::unique_ptr<libcamera::CameraConfiguration> m_config;
+ 
++    QSize m_videoSize;
+     QSize m_size;
+     QImage m_image;
+     Converter m_converter;
+diff --git a/src/plasmacameramanager.cpp b/src/plasmacameramanager.cpp
+index ceedb3a..d801664 100644
+--- a/src/plasmacameramanager.cpp
++++ b/src/plasmacameramanager.cpp
+@@ -121,6 +121,11 @@ PlasmaCameraManager::VideoCodec PlasmaCameraManager::videoCodec() const
+     return m_videoCodec;
+ }
+ 
++bool PlasmaCameraManager::videoMode() const
++{
++    return m_videoMode;
++}
++
+ bool PlasmaCameraManager::audioRecordingEnabled() const
+ {
+     return m_audioRecordingEnabled;
+@@ -271,6 +276,8 @@ void PlasmaCameraManager::setPlasmaCamera(PlasmaCamera *plasmaCamera)
+             connect(plasmaCamera, &PlasmaCamera::stillCaptureFrames, this, &PlasmaCameraManager::processCaptureImage);
+         }
+ 
++        updateCameraVideoSize();
++
+         Q_EMIT plasmaCameraChanged();
+     }
+ }
+@@ -309,6 +316,9 @@ void PlasmaCameraManager::setRecorder(QMediaRecorder *recorder)
+         // - Saving video happens in the gap between calling m_recorder->stop() and stopping state
+         setIsSavingVideo(false);
+ 
++        // The size may have been changed while recording
++        updateCameraVideoSize();
++
+         Q_EMIT isRecordingVideoChanged();
+     });
+ 
+@@ -364,27 +374,7 @@ void PlasmaCameraManager::updateRecorderSettings()
+         break;
+     }
+ 
+-    // Set the resolution
+-    switch (m_videoResolution) {
+-    case ResolutionAuto:
+-        m_recorder->setVideoResolution(QSize());
+-        break;
+-    case Resolution540p:
+-        m_recorder->setVideoResolution(QSize(960, 540));
+-        break;
+-    case Resolution720p:
+-        m_recorder->setVideoResolution(QSize(1280, 720));
+-        break;
+-    case Resolution1080p:
+-        m_recorder->setVideoResolution(QSize(1920, 1080));
+-        break;
+-    case Resolution1440p:
+-        m_recorder->setVideoResolution(QSize(2560, 1440));
+-        break;
+-    case Resolution2160p:
+-        m_recorder->setVideoResolution(QSize(3840, 2160));
+-        break;
+-    }
++    m_recorder->setVideoResolution(videoSize());
+ 
+     // Set the frame rate (let recorder decide)
+     // m_recorder->setVideoFrameRate(m_videoRecordingFps);
+@@ -447,6 +437,51 @@ void PlasmaCameraManager::setVideoResolution(Resolution resolution)
+ 
+     // TODO: persist video resolution, but it needs to be per-camera
+     updateRecorderSettings();
++    updateCameraVideoSize();
++}
++
++void PlasmaCameraManager::setVideoMode(bool videoMode)
++{
++    if (m_videoMode == videoMode) {
++        return;
++    }
++
++    m_videoMode = videoMode;
++    Q_EMIT videoModeChanged();
++
++    updateCameraVideoSize();
++}
++
++QSize PlasmaCameraManager::videoSize() const
++{
++    switch (m_videoResolution) {
++    case Resolution540p:
++        return QSize(960, 540);
++    case Resolution720p:
++        return QSize(1280, 720);
++    case Resolution1440p:
++        return QSize(2560, 1440);
++    case Resolution2160p:
++        return QSize(3840, 2160);
++    case ResolutionAuto:
++    case Resolution1080p:
++        break;
++    }
++    return QSize(1920, 1080);
++}
++
++void PlasmaCameraManager::updateCameraVideoSize()
++{
++    if (!m_plasmaCamera) {
++        return;
++    }
++
++    // All frames of a video need to have the same size
++    if (m_recorder && m_recorder->recorderState() != QMediaRecorder::StoppedState) {
++        return;
++    }
++
++    m_plasmaCamera->setVideoSize(m_videoMode ? videoSize() : QSize());
+ }
+ 
+ void PlasmaCameraManager::setVideoCodec(VideoCodec codec)
+diff --git a/src/plasmacameramanager.h b/src/plasmacameramanager.h
+index e9775f2..abd0465 100644
+--- a/src/plasmacameramanager.h
++++ b/src/plasmacameramanager.h
+@@ -43,6 +43,7 @@ class PlasmaCameraManager : public QObject
+     Q_PROPERTY(QAudioInput *audioInput READ audioInput WRITE setAudioInput NOTIFY audioInputChanged)
+     Q_PROPERTY(float videoRecordingFps READ videoRecordingFps WRITE setVideoRecordingFps NOTIFY videoRecordingFpsChanged)
+     Q_PROPERTY(Resolution videoResolution READ videoResolution WRITE setVideoResolution NOTIFY videoResolutionChanged)
++    Q_PROPERTY(bool videoMode READ videoMode WRITE setVideoMode NOTIFY videoModeChanged)
+     Q_PROPERTY(VideoCodec videoCodec READ videoCodec WRITE setVideoCodec NOTIFY videoCodecChanged)
+ 
+     Q_PROPERTY(bool isRecordingVideo READ isRecordingVideo NOTIFY isRecordingVideoChanged)
+@@ -134,6 +135,12 @@ public:
+     Resolution videoResolution() const;
+     VideoCodec videoCodec() const;
+ 
++    /*!
++     * Whether the camera is used for videos. The camera then delivers frames in
++     * the size of the video, not in the size for photos.
++     */
++    bool videoMode() const;
++
+     bool audioRecordingEnabled() const;
+     void setAudioRecordingEnabled(bool enabled);
+ 
+@@ -169,6 +176,7 @@ Q_SIGNALS:
+     void videoRecordingFpsChanged(float fps);
+     void videoResolutionChanged();
+     void videoCodecChanged();
++    void videoModeChanged();
+     void imageSaved(int id, const QString &fileName);
+ 
+     void audioRecordingEnabledChanged();
+@@ -201,6 +209,7 @@ public Q_SLOTS:
+     void setVideoRecordingFps(float fps);
+     void setVideoResolution(Resolution resolution);
+     void setVideoCodec(VideoCodec codec);
++    void setVideoMode(bool videoMode);
+ 
+ private Q_SLOTS:
+     // error handling
+@@ -235,6 +244,16 @@ private:
+ 
+     void setAudioRecordingEnabledInternal(bool enabled);
+ 
++    /*!
++     * Size of the recorded video. Auto means 1080p.
++     */
++    QSize videoSize() const;
++
++    /*!
++     * Select the size of the camera stream for the current mode and resolution.
++     */
++    void updateCameraVideoSize();
++
+     int captureImageInternal();
+ 
+     /*!
+@@ -276,6 +295,7 @@ private:
+     bool m_audioRecordingEnabled = true;
+     Resolution m_videoResolution = Resolution::ResolutionAuto;
+     VideoCodec m_videoCodec = VideoCodec::H264;
++    bool m_videoMode = false;
+ 
+     // Device orientation for correct rotation
+     QOrientationSensor m_orientationSensor;
+-- 
+2.56.1
+

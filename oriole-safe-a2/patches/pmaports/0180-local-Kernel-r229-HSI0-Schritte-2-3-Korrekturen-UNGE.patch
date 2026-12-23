@@ -1,0 +1,610 @@
+From d077477c305174ba53fc99233fa6651b3809a36c Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 00:00:00 +0000
+Subject: [PATCH 180/262] =?UTF-8?q?local:=20Kernel=20r229=20(HSI0=20Schrit?=
+ =?UTF-8?q?te=202/3=20+=20Korrekturen,=20UNGETESTET=20=E2=80=93=20geflasht?=
+ =?UTF-8?q?=20ist=20r226),=20Ger=C3=A4t=20r29=20(Hardware-Watchdog,=20Selb?=
+ =?UTF-8?q?strettung=20oriole-testboot)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../50-oriole-watchdog.conf                   |   7 +
+ device/testing/device-google-oriole/APKBUILD  |  15 +-
+ .../device-google-oriole/oriole-testboot      |  23 +++
+ .../oriole-testboot.service                   |  10 +
+ .../0121-pmdomain-gs101-hsi0-regler.patch     | 180 ++++++++++++++++++
+ .../0122-clk-gs101-cmu-hsi0-runtime-pm.patch  |  62 ++++++
+ ...123-pmdomain-gs101-hsi0-regler-spaet.patch | 129 +++++++++++++
+ .../0124-dts-gs101-hsi0-ohne-supply.patch     |  44 +++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  10 +-
+ 9 files changed, 478 insertions(+), 2 deletions(-)
+ create mode 100644 device/testing/device-google-oriole/50-oriole-watchdog.conf
+ create mode 100644 device/testing/device-google-oriole/oriole-testboot
+ create mode 100644 device/testing/device-google-oriole/oriole-testboot.service
+ create mode 100644 device/testing/linux-postmarketos-gs101/0121-pmdomain-gs101-hsi0-regler.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0122-clk-gs101-cmu-hsi0-runtime-pm.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0123-pmdomain-gs101-hsi0-regler-spaet.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0124-dts-gs101-hsi0-ohne-supply.patch
+
+diff --git a/device/testing/device-google-oriole/50-oriole-watchdog.conf b/device/testing/device-google-oriole/50-oriole-watchdog.conf
+new file mode 100644
+index 0000000000..1793347dbf
+--- /dev/null
++++ b/device/testing/device-google-oriole/50-oriole-watchdog.conf
+@@ -0,0 +1,7 @@
++# Pixel 6: Hardware-Watchdog (gs101 watchdog_cl0). Bleibt das System stehen,
++# setzt der SoC nach 60 s zurück und startet neu, statt bis zum Halten der
++# Power-Taste zu hängen. Abschalten: diese Datei durch eine gleichnamige in
++# /etc/systemd/system.conf.d mit RuntimeWatchdogSec=off überdecken.
++[Manager]
++RuntimeWatchdogSec=60
++RebootWatchdogSec=3min
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 68ef0363d9..ff775b31b1 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=26
++pkgrel=29
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -43,6 +43,9 @@ source="
+ 	oriole-audio.service
+ 	oriole-aoc-registry
+ 	oriole-aoc-registry.service
++	oriole-testboot
++	oriole-testboot.service
++	50-oriole-watchdog.conf
+ "
+ 
+ build() {
+@@ -97,6 +100,13 @@ package() {
+ 		"$pkgdir"/usr/lib/systemd/system/oriole-aoc-registry.service
+ 	ln -s ../oriole-aoc-registry.service \
+ 		"$pkgdir"/usr/lib/systemd/system/multi-user.target.wants/oriole-aoc-registry.service
++	install -Dm755 "$srcdir"/oriole-testboot "$pkgdir"/usr/libexec/oriole-testboot
++	install -Dm644 "$srcdir"/oriole-testboot.service \
++		"$pkgdir"/usr/lib/systemd/system/oriole-testboot.service
++	ln -s ../oriole-testboot.service \
++		"$pkgdir"/usr/lib/systemd/system/multi-user.target.wants/oriole-testboot.service
++	install -Dm644 "$srcdir"/50-oriole-watchdog.conf \
++		"$pkgdir"/usr/lib/systemd/system.conf.d/50-oriole-watchdog.conf
+ }
+ 
+ sha512sums="
+@@ -120,4 +130,7 @@ d69e4fe4c82b08abb816ede81cd15bf86a29f4857e6a699457b90d51f45ce79bbf4630d6d2baaafb
+ 028f5beb43d11f769179c5dbe4b2b7e10ab244b10a670bda834087f249db0dbc8ec4548b65304c9744bf3239c554b86ffad9e775ab3e2bc3e202fb81546f0eb8  oriole-audio.service
+ 1407c505e2345ed2b8a4fd1a3577d3a82255917d2beee5e6863b5223894d997764cc5910a42945e4832986de038d56c631bfb5cb4ad83e62e39f76bea7648162  oriole-aoc-registry
+ ea73538d33bdd3041b851cc436935ed82aa92010843d8ef8cded1c95b877207d081ae9a4eda3b7b3c0671793138c04e2d3ef9b3f146ad4fa0b7bb4a24521080d  oriole-aoc-registry.service
++74a2395069f9afc5d814351359e6b300141a2ec26a29bc72dc8b762628f9c7853c87123476dc3adf9045f90beb0a4c23179f556965f31b3d34be48348b739769  oriole-testboot
++3dd451b02fda3a334d17c2de589cfb6d39023a6e76262fb86e658e7c87a2a3ef6fe47205658d1275808f6eeb9f18b0099bdd816fc4997f5babf06db03d191bfd  oriole-testboot.service
++e1abae18e72936dd49dbcf6f66c3aee27d88faf0d73d60303a04af716715f0b524c099f661e755977b0923054817dd9a29883556e9b1ee290eaf2a7b66844f45  50-oriole-watchdog.conf
+ "
+diff --git a/device/testing/device-google-oriole/oriole-testboot b/device/testing/device-google-oriole/oriole-testboot
+new file mode 100644
+index 0000000000..51692aa621
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-testboot
+@@ -0,0 +1,23 @@
++#!/bin/sh
++# Pixel 6: Selbstrettung für RAM-Tests neuer Kernel. Liegt beim Start die Marke
++# /var/lib/oriole-testboot, wird sie gelöscht (einmalig, keine Schleife) und
++# nach 150 s geprüft, ob das USB-Gadget vom Rechner eingerichtet wurde. Wenn
++# nicht, Neustart – der startet den geflashten Kernel.
++# Marke setzen (vor dem RAM-Boot): touch /var/lib/oriole-testboot && sync
++# Rettung prüfen: echo probe > /var/lib/oriole-testboot && sync && reboot
++M=/var/lib/oriole-testboot
++[ -e "$M" ] || exit 0
++PROBE=$(cat "$M" 2>/dev/null)
++rm -f "$M"; sync
++# Sofortiger Neustart ohne Herunterfahren: auf einem angeschlagenen Testkernel
++# blieb „systemctl reboot“ hängen (2026-11-22), und der Watchdog-Treiber hält
++# den Watchdog beim Herunterfahren an.
++hart() { sync; echo b > /proc/sysrq-trigger; sleep 5; systemctl reboot --force --force; }
++# Marke mit Inhalt „probe“: die Rettung selbst prüfen (Neustart nach 20 s)
++[ "$PROBE" = probe ] && { sleep 20; echo "oriole-testboot: Probe – Neustart" >&2; hart; }
++sleep 150
++for u in /sys/class/udc/*/state; do
++	[ "$(cat "$u" 2>/dev/null)" = configured ] && { echo "oriole-testboot: USB eingerichtet"; exit 0; }
++done
++echo "oriole-testboot: kein eingerichtetes USB-Gadget – Neustart" >&2
++hart
+diff --git a/device/testing/device-google-oriole/oriole-testboot.service b/device/testing/device-google-oriole/oriole-testboot.service
+new file mode 100644
+index 0000000000..58f81e6800
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-testboot.service
+@@ -0,0 +1,10 @@
++[Unit]
++Description=Pixel 6: Selbstrettung bei RAM-Testboots (nur mit Marke /var/lib/oriole-testboot)
++ConditionPathExists=/var/lib/oriole-testboot
++
++[Service]
++Type=simple
++ExecStart=/usr/libexec/oriole-testboot
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/device/testing/linux-postmarketos-gs101/0121-pmdomain-gs101-hsi0-regler.patch b/device/testing/linux-postmarketos-gs101/0121-pmdomain-gs101-hsi0-regler.patch
+new file mode 100644
+index 0000000000..704854938a
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0121-pmdomain-gs101-hsi0-regler.patch
+@@ -0,0 +1,180 @@
++From 5253b15732e41d98ad33eb945dfb109373ac51c3 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 21 Nov 2026 22:31:49 +0100
++Subject: [PATCH] =?UTF-8?q?pmdomain/dts:=20gs101:=20USB-Schienen=20an=20de?=
++ =?UTF-8?q?r=20Dom=C3=A4ne=20HSI0=20(lokal)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Schritt 2 der HSI0-Portierung: vdd-hsi, vdd085, vdd18, vdd30 (LDO7M–10M)
++als Versorgungen der Domäne, Reihenfolge wie Androids exynos-pd_hsi0.
++Die Schienen bleiben vorerst zusätzlich regulator-always-on.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../dts/exynos/google/gs101-pixel-common.dtsi | 16 +++--
++ drivers/pmdomain/samsung/exynos-pm-domains.c  | 66 ++++++++++++++++++-
++ 2 files changed, 77 insertions(+), 5 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++index 1fed5af51..d1bb01e3d 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++@@ -310,7 +310,7 @@ ldo6m {
++ 				samsung,ext-control = <S2MPG10_EXTCTRL_PWREN_MIF>;
++ 			};
++ 
++-			ldo7m {
+++			ldo7m_reg: ldo7m {
++ 				/* IO (HSI (USB)) */
++ 				regulator-name = "vdd_hsi";
++ 				regulator-min-microvolt = <450000>;
++@@ -323,21 +323,21 @@ ldo7m {
++ 				regulator-always-on;
++ 			};
++ 
++-			ldo8m {
+++			ldo8m_reg: ldo8m {
++ 				regulator-name = "vdd085_usb";
++ 				regulator-min-microvolt = <725000>;
++ 				regulator-max-microvolt = <1300000>;
++ 				regulator-always-on;
++ 			};
++ 
++-			ldo9m {
+++			ldo9m_reg: ldo9m {
++ 				regulator-name = "vdd18_usb";
++ 				regulator-min-microvolt = <1600000>;
++ 				regulator-max-microvolt = <1950000>;
++ 				regulator-always-on;
++ 			};
++ 
++-			ldo10m {
+++			ldo10m_reg: ldo10m {
++ 				regulator-name = "vdd33_usb";
++ 				regulator-min-microvolt = <1800000>;
++ 				regulator-max-microvolt = <3350000>;
++@@ -1363,3 +1363,11 @@ &aoc {
++ 	sensor_3v3-supply = <&ldo6s_reg>;
++ 	sensor_power_list = "sensor_1v8", "sensor_3v3";
++ };
+++
+++/* Lokal (S.2.3): USB-Schienen an der Domäne HSI0 wie Androids exynos-pd-hsi0 */
+++&pd_hsi0 {
+++	vdd-hsi-supply = <&ldo7m_reg>;
+++	vdd085-supply = <&ldo8m_reg>;
+++	vdd18-supply = <&ldo9m_reg>;
+++	vdd30-supply = <&ldo10m_reg>;
+++};
++diff --git a/drivers/pmdomain/samsung/exynos-pm-domains.c b/drivers/pmdomain/samsung/exynos-pm-domains.c
++index 0c803d8bd..231258398 100644
++--- a/drivers/pmdomain/samsung/exynos-pm-domains.c
+++++ b/drivers/pmdomain/samsung/exynos-pm-domains.c
++@@ -109,6 +109,13 @@ struct exynos_pm_domain {
++ 	u32 *cal_saved;
++ 	bool *cal_need_restore;
++ 	unsigned int cal_restores;
+++	/* gs101 HSI0: USB-Schienen wie Androids exynos-pd_hsi0 */
+++	struct regulator *hsi0_reg[4];
+++};
+++
+++/* Einschaltreihenfolge; aus: erst [1..3], dann [0] (Android exynos-pd.c) */
+++static const char * const gs101_hsi0_supplies[] = {
+++	"vdd-hsi", "vdd085", "vdd18", "vdd30",
++ };
++ 
++ /* gs101: HSI0 (USB) nie abschalten – Verhalten vor der HSI0-Portierung */
++@@ -431,6 +438,27 @@ static int exynos_pd_regulator_disable(struct regulator *supply)
++ 	return supply ? regulator_disable(supply) : 0;
++ }
++ 
+++static int exynos_pd_hsi0_regulators(struct exynos_pm_domain *pd, bool an)
+++{
+++	int i, ret;
+++
+++	if (an) {
+++		for (i = 0; i < ARRAY_SIZE(pd->hsi0_reg); i++) {
+++			ret = exynos_pd_regulator_enable(pd->hsi0_reg[i]);
+++			if (ret) {
+++				while (--i >= 0)
+++					exynos_pd_regulator_disable(pd->hsi0_reg[i]);
+++				return ret;
+++			}
+++		}
+++		return 0;
+++	}
+++	for (i = 1; i < ARRAY_SIZE(pd->hsi0_reg); i++)
+++		exynos_pd_regulator_disable(pd->hsi0_reg[i]);
+++	exynos_pd_regulator_disable(pd->hsi0_reg[0]);
+++	return 0;
+++}
+++
++ static int exynos_pd_power_on(struct generic_pm_domain *domain)
++ {
++ 	struct exynos_pm_domain *pd = to_exynos_pd(domain);
++@@ -440,9 +468,17 @@ static int exynos_pd_power_on(struct generic_pm_domain *domain)
++ 	if (ret)
++ 		return ret;
++ 
+++	ret = exynos_pd_hsi0_regulators(pd, true);
+++	if (ret) {
+++		exynos_pd_regulator_disable(pd->supply);
+++		return ret;
+++	}
+++
++ 	ret = exynos_pd_power(domain, true);
++-	if (ret)
+++	if (ret) {
+++		exynos_pd_hsi0_regulators(pd, false);
++ 		exynos_pd_regulator_disable(pd->supply);
+++	}
++ 
++ 	return ret;
++ }
++@@ -457,6 +493,7 @@ static int exynos_pd_power_off(struct generic_pm_domain *domain)
++ 		return ret;
++ 
++ 	/* Ignore regulator errors - the domain was disabled after all. */
+++	exynos_pd_hsi0_regulators(pd, false);
++ 	exynos_pd_regulator_disable(pd->supply);
++ 
++ 	return 0;
++@@ -648,6 +685,33 @@ static int exynos_pd_probe(struct platform_device *pdev)
++ 
++ 	on = val & pd->cfg->local_pwr_cfg;
++ 
+++	/*
+++	 * Lokal (Pixel 6, S.2.3): USB-Schienen der Domäne HSI0. Ist sie beim
+++	 * Start an, die Stimmen abgeben wie Androids exynos_pd_hsi0_probe.
+++	 */
+++	if (of_device_is_compatible(np, "google,gs101-pd") &&
+++	    !strcmp(pd->pd.name, "hsi0")) {
+++		unsigned int i;
+++
+++		for (i = 0; i < ARRAY_SIZE(pd->hsi0_reg); i++) {
+++			pd->hsi0_reg[i] = devm_regulator_get_optional(dev,
+++						gs101_hsi0_supplies[i]);
+++			if (IS_ERR(pd->hsi0_reg[i])) {
+++				if (PTR_ERR(pd->hsi0_reg[i]) != -ENODEV)
+++					return dev_err_probe(dev,
+++						PTR_ERR(pd->hsi0_reg[i]),
+++						"failed to get %s supply\n",
+++						gs101_hsi0_supplies[i]);
+++				pd->hsi0_reg[i] = NULL;
+++			}
+++		}
+++		if (on) {
+++			ret = exynos_pd_hsi0_regulators(pd, true);
+++			if (ret)
+++				return ret;
+++		}
+++	}
+++
++ 	/*
++ 	 * Lokal (Pixel 6, S.2.3): HSI0 (USB) vorerst nie abschalten, bis PHY,
++ 	 * dwc3 und CMU_HSI0 als Verbraucher mit Runtime-PM angehängt sind.
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/0122-clk-gs101-cmu-hsi0-runtime-pm.patch b/device/testing/linux-postmarketos-gs101/0122-clk-gs101-cmu-hsi0-runtime-pm.patch
+new file mode 100644
+index 0000000000..7aca0379df
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0122-clk-gs101-cmu-hsi0-runtime-pm.patch
+@@ -0,0 +1,62 @@
++From d14b56da7f31feb492cf82c9f791757053dd9b59 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 21 Nov 2026 22:32:04 +0100
++Subject: [PATCH] =?UTF-8?q?clk/dts:=20gs101:=20CMU=5FHSI0=20mit=20Runtime-?=
++ =?UTF-8?q?PM=20in=20der=20Dom=C3=A4ne=20HSI0=20(lokal)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Schritt 3 der HSI0-Portierung: cmu_hsi0 wie cmu_dpu als CMU mit
++Runtime-PM und Energiedomäne; sysreg_hsi0 ohne clocks, damit der Syscon
++die CMU nicht dauernd aktiv hält.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ arch/arm64/boot/dts/exynos/google/gs101.dtsi | 8 +++++++-
++ drivers/clk/samsung/clk-gs101.c              | 4 +++-
++ 2 files changed, 10 insertions(+), 2 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++index 9607f1d88..d70835bcd 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++@@ -2122,12 +2122,18 @@ cmu_hsi0: clock-controller@11000000 {
++ 			clock-names = "oscclk", "bus", "dpgtc", "usb31drd",
++ 				      "usbdpdbg";
++ 			samsung,sysreg = <&sysreg_hsi0>;
+++			/* Lokal (S.2.3): CMU_HSI0 liegt in der Domäne HSI0 */
+++			power-domains = <&pd_hsi0>;
++ 		};
++ 
++ 		sysreg_hsi0: syscon@11020000 {
++ 			compatible = "google,gs101-hsi0-sysreg", "syscon";
++ 			reg = <0x11020000 0x10000>;
++-			clocks = <&cmu_hsi0 CLK_GOUT_HSI0_SYSREG_HSI0_PCLK>;
+++			/*
+++			 * Lokal (S.2.3): ohne clocks wie sysreg_dpu – sonst
+++			 * hielte der Syscon CMU_HSI0 dauernd aktiv und
+++			 * pd_hsi0 ginge nie aus. Das Gate läuft automatisch.
+++			 */
++ 		};
++ 
++ 		usbdrd31_phy: phy@11100000 {
++diff --git a/drivers/clk/samsung/clk-gs101.c b/drivers/clk/samsung/clk-gs101.c
++index 372f00615..30d7b492c 100644
++--- a/drivers/clk/samsung/clk-gs101.c
+++++ b/drivers/clk/samsung/clk-gs101.c
++@@ -4727,7 +4727,9 @@ static int __init gs101_cmu_probe(struct platform_device *pdev)
++ 	 * wieder her – ein Aus der Domäne löscht sie (Vorab-Test 3). Die
++ 	 * übrigen gs101-CMUs bleiben ohne Runtime-PM.
++ 	 */
++-	if (of_device_is_compatible(dev->of_node, "google,gs101-cmu-dpu"))
+++	/* S.2.3: ebenso CMU_HSI0 in der Energiedomäne pd_hsi0 (USB). */
+++	if (of_device_is_compatible(dev->of_node, "google,gs101-cmu-dpu") ||
+++	    of_device_is_compatible(dev->of_node, "google,gs101-cmu-hsi0"))
++ 		return exynos_arm64_register_cmu_pm(pdev, true);
++ 
++ 	info = of_device_get_match_data(dev);
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/0123-pmdomain-gs101-hsi0-regler-spaet.patch b/device/testing/linux-postmarketos-gs101/0123-pmdomain-gs101-hsi0-regler-spaet.patch
+new file mode 100644
+index 0000000000..d7b9a2499e
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0123-pmdomain-gs101-hsi0-regler-spaet.patch
+@@ -0,0 +1,129 @@
++From 313c9052018c872a800fac51f4e3c5df5f575532 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 21 Nov 2026 22:44:20 +0100
++Subject: [PATCH] pmdomain: gs101: HSI0-Schienen erst beim ersten Schalten
++ holen (lokal)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Ein auf den PMIC wartender Probe der Domäne verzögerte CMU_HSI0 hinter das
++Ende der Initialisierung (deren Probe liegt im __init-Abschnitt) – r227
++kam ohne USB hoch. Die Domäne probt wieder früh, die Schienen werden beim
++ersten Ein-/Ausschalten geholt.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/pmdomain/samsung/exynos-pm-domains.c | 67 ++++++++++++--------
++ 1 file changed, 41 insertions(+), 26 deletions(-)
++
++diff --git a/drivers/pmdomain/samsung/exynos-pm-domains.c b/drivers/pmdomain/samsung/exynos-pm-domains.c
++index 231258398..09e8a24d5 100644
++--- a/drivers/pmdomain/samsung/exynos-pm-domains.c
+++++ b/drivers/pmdomain/samsung/exynos-pm-domains.c
++@@ -111,6 +111,8 @@ struct exynos_pm_domain {
++ 	unsigned int cal_restores;
++ 	/* gs101 HSI0: USB-Schienen wie Androids exynos-pd_hsi0 */
++ 	struct regulator *hsi0_reg[4];
+++	bool hsi0;		/* dies ist die Domäne HSI0 */
+++	bool hsi0_reg_da;	/* Schienen geholt (erst nach dem PMIC möglich) */
++ };
++ 
++ /* Einschaltreihenfolge; aus: erst [1..3], dann [0] (Android exynos-pd.c) */
++@@ -438,6 +440,41 @@ static int exynos_pd_regulator_disable(struct regulator *supply)
++ 	return supply ? regulator_disable(supply) : 0;
++ }
++ 
+++/*
+++ * Die Schienen erst beim ersten Schalten holen, nicht im Probe: der PMIC
+++ * erscheint spät, ein verzögerter Probe der Domäne würde CMU_HSI0 (Probe im
+++ * __init-Abschnitt) hinter das Ende der Initialisierung schieben. Ist die
+++ * Domäne beim Holen an, die Stimmen abgeben wie Androids exynos_pd_hsi0_probe.
+++ */
+++static void exynos_pd_hsi0_holen(struct exynos_pm_domain *pd, bool ist_an)
+++{
+++	struct regulator *r[ARRAY_SIZE(pd->hsi0_reg)];
+++	int i;
+++
+++	if (!pd->hsi0 || pd->hsi0_reg_da)
+++		return;
+++	for (i = 0; i < ARRAY_SIZE(r); i++) {
+++		r[i] = regulator_get_optional(pd->dev, gs101_hsi0_supplies[i]);
+++		if (IS_ERR(r[i])) {
+++			if (PTR_ERR(r[i]) != -ENODEV) {
+++				/* noch nicht da: später erneut versuchen */
+++				while (--i >= 0)
+++					if (r[i])
+++						regulator_put(r[i]);
+++				return;
+++			}
+++			r[i] = NULL;
+++		}
+++	}
+++	for (i = 0; i < ARRAY_SIZE(r); i++) {
+++		pd->hsi0_reg[i] = r[i];
+++		if (ist_an && r[i] && regulator_enable(r[i]))
+++			dev_warn(pd->dev, "%s nicht einschaltbar\n",
+++				 gs101_hsi0_supplies[i]);
+++	}
+++	pd->hsi0_reg_da = true;
+++}
+++
++ static int exynos_pd_hsi0_regulators(struct exynos_pm_domain *pd, bool an)
++ {
++ 	int i, ret;
++@@ -468,6 +505,7 @@ static int exynos_pd_power_on(struct generic_pm_domain *domain)
++ 	if (ret)
++ 		return ret;
++ 
+++	exynos_pd_hsi0_holen(pd, false);
++ 	ret = exynos_pd_hsi0_regulators(pd, true);
++ 	if (ret) {
++ 		exynos_pd_regulator_disable(pd->supply);
++@@ -488,6 +526,7 @@ static int exynos_pd_power_off(struct generic_pm_domain *domain)
++ 	struct exynos_pm_domain *pd = to_exynos_pd(domain);
++ 	int ret;
++ 
+++	exynos_pd_hsi0_holen(pd, true);
++ 	ret = exynos_pd_power(domain, false);
++ 	if (ret)
++ 		return ret;
++@@ -685,32 +724,8 @@ static int exynos_pd_probe(struct platform_device *pdev)
++ 
++ 	on = val & pd->cfg->local_pwr_cfg;
++ 
++-	/*
++-	 * Lokal (Pixel 6, S.2.3): USB-Schienen der Domäne HSI0. Ist sie beim
++-	 * Start an, die Stimmen abgeben wie Androids exynos_pd_hsi0_probe.
++-	 */
++-	if (of_device_is_compatible(np, "google,gs101-pd") &&
++-	    !strcmp(pd->pd.name, "hsi0")) {
++-		unsigned int i;
++-
++-		for (i = 0; i < ARRAY_SIZE(pd->hsi0_reg); i++) {
++-			pd->hsi0_reg[i] = devm_regulator_get_optional(dev,
++-						gs101_hsi0_supplies[i]);
++-			if (IS_ERR(pd->hsi0_reg[i])) {
++-				if (PTR_ERR(pd->hsi0_reg[i]) != -ENODEV)
++-					return dev_err_probe(dev,
++-						PTR_ERR(pd->hsi0_reg[i]),
++-						"failed to get %s supply\n",
++-						gs101_hsi0_supplies[i]);
++-				pd->hsi0_reg[i] = NULL;
++-			}
++-		}
++-		if (on) {
++-			ret = exynos_pd_hsi0_regulators(pd, true);
++-			if (ret)
++-				return ret;
++-		}
++-	}
+++	pd->hsi0 = of_device_is_compatible(np, "google,gs101-pd") &&
+++		   !strcmp(pd->pd.name, "hsi0");
++ 
++ 	/*
++ 	 * Lokal (Pixel 6, S.2.3): HSI0 (USB) vorerst nie abschalten, bis PHY,
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/0124-dts-gs101-hsi0-ohne-supply.patch b/device/testing/linux-postmarketos-gs101/0124-dts-gs101-hsi0-ohne-supply.patch
+new file mode 100644
+index 0000000000..4a0b25bb6b
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0124-dts-gs101-hsi0-ohne-supply.patch
+@@ -0,0 +1,44 @@
++From e6803c087d48b7e81a75f1b1dcc8eba0e78fc3a9 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 22 Nov 2026 09:47:41 +0100
++Subject: [PATCH] arm64: dts: gs101-pixel: USB-Schienen nicht als Versorgung an
++ pd_hsi0 (lokal)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Die *-supply-Eigenschaften ließen fw_devlink die Domäne auf den PMIC
++warten; CMU_HSI0 (Probe im __init-Abschnitt) wurde dadurch hinter das Ende
++der Initialisierung verzögert und stürzte ab (r227, r228 ohne USB).
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../boot/dts/exynos/google/gs101-pixel-common.dtsi | 14 +++++++-------
++ 1 file changed, 7 insertions(+), 7 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++index d1bb01e3d..e33338a39 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++@@ -1364,10 +1364,10 @@ &aoc {
++ 	sensor_power_list = "sensor_1v8", "sensor_3v3";
++ };
++ 
++-/* Lokal (S.2.3): USB-Schienen an der Domäne HSI0 wie Androids exynos-pd-hsi0 */
++-&pd_hsi0 {
++-	vdd-hsi-supply = <&ldo7m_reg>;
++-	vdd085-supply = <&ldo8m_reg>;
++-	vdd18-supply = <&ldo9m_reg>;
++-	vdd30-supply = <&ldo10m_reg>;
++-};
+++/*
+++ * Lokal (S.2.3): Die USB-Schienen (ldo7m…ldo10m) hängen noch NICHT als
+++ * *-supply an pd_hsi0: fw_devlink ließe die Domäne dann auf den PMIC warten,
+++ * und CMU_HSI0 (Probe im __init-Abschnitt) käme erst nach dem Ende der
+++ * Initialisierung an die Reihe – r227/r228 starteten so ohne USB. Die Regler
+++ * kommen in Schritt 8 über ein eigenes Gerät wie Androids exynos-pd-hsi0.
+++ */
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 1012c8677e..3e990001e4 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=226
++pkgrel=229
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -156,6 +156,10 @@ source="
+ 	0118-dts-gs101-pdn-pins.patch
+ 	0119-gs101-sleep-frueh-aufwachen.patch
+ 	0120-pmdomain-gs101-hsi0-domaene.patch
++	0121-pmdomain-gs101-hsi0-regler.patch
++	0122-clk-gs101-cmu-hsi0-runtime-pm.patch
++	0123-pmdomain-gs101-hsi0-regler-spaet.patch
++	0124-dts-gs101-hsi0-ohne-supply.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -324,6 +328,10 @@ b99069df6ef46aadf505a3e4b0df916052d85d0a8747435ceba6b7525464f8b489a8f4f27aec3bb9
+ 7e0903ae1709b9bc24ba2925515345fa55d183bde20b41195e60ca1648b29555925b3eda436158c002437372f6e1fc9abe22db70ac694de879338e6908907b4f  0118-dts-gs101-pdn-pins.patch
+ 237b4f170a957212ff42977a7a14722fbce9fcf5f8febf2ecee25019d4ca02f7e3c1befcd01f5826c08b3d2535117c79e1ff0917b6a7914a30b19e735420d382  0119-gs101-sleep-frueh-aufwachen.patch
+ 37dab8b8237f6886ff7ab44d3ac5c09fb43c5083cceb010a7f054bc47c664bb8949397ce6a3d5b077a391cbdb5d57e39d89d36b85f62bbcab52d3c0160fac864  0120-pmdomain-gs101-hsi0-domaene.patch
++191cd8a72215b1f9895f08000e0c3bb516ac0bbd51826baef96a71cc78bf8371fe2a1c06d561b1538f2d52f292773c504d50a1e7bc1c33e60b0416c4eaece43b  0121-pmdomain-gs101-hsi0-regler.patch
++ed984c9c70bacde0f0a8949f1418e44c566cf54e3f119620c6325b1ef097c5ce00630ac1f4f8f9c8905364d47cac74de3a1132f6a12c850ac8a2fc6d688a2f45  0122-clk-gs101-cmu-hsi0-runtime-pm.patch
++53aa24ea589a91900b123a746c7301250f9bf314ea967cd3dcdc6c0d2ed39963a3e326ca6c5ab796f95ce6212136338e22272f59004b1e15b9ba8f2cecf395ea  0123-pmdomain-gs101-hsi0-regler-spaet.patch
++f006cbc9d48c01b79dde105e543ec8b85cdcfd40931e6985abfc5d7df1860613103b137803b75e1e1c41579d93db406cafb8dfbdd82b47d13759c72ee5db0de3  0124-dts-gs101-hsi0-ohne-supply.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

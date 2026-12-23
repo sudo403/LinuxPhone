@@ -1,0 +1,2537 @@
+From a9f3c69415fa0305c4cce9bd96a75b8466d84385 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 20 Oct 2026 00:00:00 +0000
+Subject: [PATCH 108/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20Ka?=
+ =?UTF-8?q?mera=20K.3=20=E2=80=93=20RAW-Bild=20per=20CSIS-DMA=20(Patches?=
+ =?UTF-8?q?=200045=E2=80=930057),=20pkgrel=20134?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+HAL-Konfiguration, CSIS-WDMA mit Einzelbild, SYSREG-Route Link → EBUF →
+WDMA, DC-PHY wie die HAL, CSIS-Bustakt 399,36 MHz, CMU_CSIS-User-Mux und
+APB-Teiler, WDMA skip/ctrl wie die HAL, RESOL = Breite, Diagnose
+(Reset-Werte, Momentaufnahme). Erstes vollständiges Bild (Testbild und
+Foto) mit r134.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0045-gs101-csis-hal-config.patch          | 386 +++++++++++++
+ .../0046-gs101-csis-wdma.patch                | 546 ++++++++++++++++++
+ .../0047-gs101-csis-route.patch               | 265 +++++++++
+ .../0048-gs101-csis-dcphy-hal.patch           | 130 +++++
+ .../0049-gs101-csis-bustakt.patch             |  43 ++
+ .../0050-gs101-csis-wdma-grundzustand.patch   | 102 ++++
+ .../0051-gs101-csis-cmu-mux.patch             | 208 +++++++
+ .../0052-gs101-csis-busp-div.patch            | 126 ++++
+ .../0053-gs101-csis-teilbild.patch            |  99 ++++
+ .../0054-gs101-csis-mmu-diag.patch            | 154 +++++
+ .../0055-gs101-csis-wdma-skip.patch           | 104 ++++
+ .../0056-gs101-csis-diag2.patch               | 142 +++++
+ .../0057-gs101-csis-resol-breite.patch        |  50 ++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  28 +-
+ 14 files changed, 2382 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0045-gs101-csis-hal-config.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0046-gs101-csis-wdma.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0047-gs101-csis-route.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0048-gs101-csis-dcphy-hal.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0049-gs101-csis-bustakt.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0050-gs101-csis-wdma-grundzustand.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0051-gs101-csis-cmu-mux.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0052-gs101-csis-busp-div.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0053-gs101-csis-teilbild.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0054-gs101-csis-mmu-diag.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0055-gs101-csis-wdma-skip.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0056-gs101-csis-diag2.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0057-gs101-csis-resol-breite.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0045-gs101-csis-hal-config.patch b/device/testing/linux-postmarketos-gs101/0045-gs101-csis-hal-config.patch
+new file mode 100644
+index 0000000000..02aa69d506
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0045-gs101-csis-hal-config.patch
+@@ -0,0 +1,386 @@
++From 99c4d8d8785c002b59ef635e7eaec135da301478 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 10:59:16 +0200
++Subject: [PATCH] media: gs101-csis: Konfiguration wie Googles HAL (Kamera K.3
++ Task 1)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Per REA aus liblyric_hwl.so: beim Einschalten alle Links und die DMA
++zurücksetzen, SYSREG SC_CON0..2 = 7, gemeinsamer DMA-Teil (clk 1, ctrl 2,
++cfg_csis1 0x100, qurgent 3). Link: CMN_CTRL mit Interleave 3 und Deskew 2,
++ISP_CONFIG mit VC in [20:16] und Pixel-Modus quad für alle vier Kanäle,
++LRTE 0x7FFF7FFF, dbg_option_suite Bit 23. EBUF-Kamera (Index per
++Modulparameter) wie die HAL. DT: Register "ebuf" und "dma".
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../exynos/google/gs101-oriole-camera.dtsi    |  5 +-
++ .../platform/samsung/gs101-csis/gs101_csis.h  |  2 +
++ .../samsung/gs101-csis/gs101_csis_drv.c       |  6 ++
++ .../samsung/gs101-csis/gs101_csis_hw.c        | 21 ++++-
++ .../samsung/gs101-csis/gs101_csis_hw.h        |  1 +
++ .../samsung/gs101-csis/gs101_csis_hw_test.c   | 16 +++-
++ .../samsung/gs101-csis/gs101_csis_regs.h      | 33 ++++++-
++ .../samsung/gs101-csis/gs101_csis_stream.c    | 94 +++++++++++++++++--
++ 8 files changed, 156 insertions(+), 22 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index d306513ec..92d602304 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -131,10 +131,11 @@ csis: csis@1a440000 {
++ 		      <0x1a460000 0x1000>, <0x1a470000 0x1000>,
++ 		      <0x1a480000 0x1000>, <0x1a490000 0x1000>,
++ 		      <0x1a4a0000 0x1000>, <0x1a4b0000 0x1000>,
++-		      <0x1a4f0000 0x10000>, <0x1a420000 0x1000>;
+++		      <0x1a4f0000 0x10000>, <0x1a420000 0x1000>,
+++		      <0x1a4c0000 0x100>, <0x1a4d0000 0x10000>;
++ 		reg-names = "link0", "link1", "link2", "link3",
++ 			    "link4", "link5", "link6", "link7",
++-			    "phy", "sysreg";
+++			    "phy", "sysreg", "ebuf", "dma";
++ 		interrupts = <GIC_SPI 294 IRQ_TYPE_LEVEL_HIGH 0>,
++ 			     <GIC_SPI 295 IRQ_TYPE_LEVEL_HIGH 0>,
++ 			     <GIC_SPI 296 IRQ_TYPE_LEVEL_HIGH 0>,
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++index 8b21bce00..aa53acd97 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++@@ -29,6 +29,8 @@ struct gs101_csis {
++ 	void __iomem *link[GS101_CSIS_LINKS];	/* je 0x1000 */
++ 	void __iomem *phy;			/* CSIS-PHY-Block, 0x10000 */
++ 	void __iomem *sysreg;			/* SYSREG_CSIS, 0x1000 */
+++	void __iomem *ebuf;			/* CSIS-EBUF, 0x100 (K.3) */
+++	void __iomem *dma;			/* CSIS-DMA, 0x10000 (K.3) */
++ 	struct regmap *pmu;			/* PHY-Isolation über SMC */
++ 	struct clk *bus_clk;			/* CMU_TOP CSIS_BUS */
++ 	int irq[GS101_CSIS_LINKS];
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++index 133d13cfd..adffc48ba 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++@@ -370,6 +370,12 @@ static int gs101_csis_probe(struct platform_device *pdev)
++ 	c->sysreg = devm_platform_ioremap_resource_byname(pdev, "sysreg");
++ 	if (IS_ERR(c->sysreg))
++ 		return dev_err_probe(dev, PTR_ERR(c->sysreg), "sysreg\n");
+++	c->ebuf = devm_platform_ioremap_resource_byname(pdev, "ebuf");
+++	if (IS_ERR(c->ebuf))
+++		return dev_err_probe(dev, PTR_ERR(c->ebuf), "ebuf\n");
+++	c->dma = devm_platform_ioremap_resource_byname(pdev, "dma");
+++	if (IS_ERR(c->dma))
+++		return dev_err_probe(dev, PTR_ERR(c->dma), "dma\n");
++ 
++ 	c->bus_clk = devm_clk_get(dev, "bus");
++ 	if (IS_ERR(c->bus_clk))
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
++index 75cb68ddb..17d5e17b4 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
++@@ -75,12 +75,16 @@ u32 gs101_csis_settle(u32 mbps, u32 settle_override)
++ 	return gs101_csis_settle_tab[idx];
++ }
++ 
+++/* Werte wie Googles HAL (REA K.3): Interleave 3 (VC und DT), Deskew 2 */
++ u32 gs101_csis_cmn_ctrl(u32 old, unsigned int lanes, bool enable)
++ {
++ 	u32 v = old & ~(CSIS_CMN_CTRL_LANE_NUMBER | CSIS_CMN_CTRL_PHY_SEL |
++-			CSIS_CMN_CTRL_CSI_EN);
+++			CSIS_CMN_CTRL_CSI_EN | CSIS_CMN_CTRL_INTERLEAVE |
+++			CSIS_CMN_CTRL_DESKEW_LEVEL);
++ 
++-	v |= FIELD_PREP(CSIS_CMN_CTRL_LANE_NUMBER, lanes - 1);
+++	v |= FIELD_PREP(CSIS_CMN_CTRL_LANE_NUMBER, lanes - 1) |
+++	     FIELD_PREP(CSIS_CMN_CTRL_INTERLEAVE, 3) |
+++	     FIELD_PREP(CSIS_CMN_CTRL_DESKEW_LEVEL, 2);
++ 	if (enable)
++ 		v |= FIELD_PREP(CSIS_CMN_CTRL_UPDATE_SHADOW, 0xf) | CSIS_CMN_CTRL_CSI_EN;
++ 	return v;
++@@ -89,12 +93,13 @@ u32 gs101_csis_cmn_ctrl(u32 old, unsigned int lanes, bool enable)
++ u32 gs101_csis_isp_config(u32 old, u32 vc, u32 dataformat)
++ {
++ 	u32 v = old & ~(CSIS_ISP_CONFIG_VC | CSIS_ISP_CONFIG_DATAFORMAT |
++-			CSIS_ISP_CONFIG_DECOMP_EN | CSIS_ISP_CONFIG_POTF_ONLY |
++-			CSIS_ISP_CONFIG_PIXEL_MODE);
+++			CSIS_ISP_CONFIG_DECOMP_EN | CSIS_ISP_CONFIG_DECOMP_PREDICT |
+++			CSIS_ISP_CONFIG_RGB_SWAP | CSIS_ISP_CONFIG_PIXEL_MODE |
+++			CSIS_ISP_CONFIG_BIT15_14);
++ 
++ 	return v | FIELD_PREP(CSIS_ISP_CONFIG_VC, vc) |
++ 	       FIELD_PREP(CSIS_ISP_CONFIG_DATAFORMAT, dataformat) |
++-	       FIELD_PREP(CSIS_ISP_CONFIG_PIXEL_MODE, CSIS_PIXEL_MODE_DUAL);
+++	       FIELD_PREP(CSIS_ISP_CONFIG_PIXEL_MODE, CSIS_PIXEL_MODE_QUAD);
++ }
++ 
++ u32 gs101_csis_isp_resol(u32 width, u32 height)
++@@ -103,6 +108,12 @@ u32 gs101_csis_isp_resol(u32 width, u32 height)
++ 	       FIELD_PREP(CSIS_ISP_RESOL_HRESOL, width);
++ }
++ 
+++/* EBUF chid0_size: Breite in Quad-Pixeln | Höhe << 16 (HAL) */
+++u32 gs101_csis_ebuf_size(u32 width, u32 height)
+++{
+++	return (width / 4) | (height << 16);
+++}
+++
++ u32 gs101_csis_phy_cmn_ctrl(unsigned int lanes, bool on)
++ {
++ 	if (!on)
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++index b480b035e..da74881e0 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++@@ -30,6 +30,7 @@ u32 gs101_csis_settle(u32 mbps, u32 settle_override);
++ u32 gs101_csis_cmn_ctrl(u32 old, unsigned int lanes, bool enable);
++ u32 gs101_csis_isp_config(u32 old, u32 vc, u32 dataformat);
++ u32 gs101_csis_isp_resol(u32 width, u32 height);
+++u32 gs101_csis_ebuf_size(u32 width, u32 height);
++ u32 gs101_csis_phy_cmn_ctrl(unsigned int lanes, bool on);
++ int gs101_csis_dcphy_seq(struct gs101_csis_wr *out, int max, unsigned int lanes,
++ 			 u32 mbps, u32 settle);
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
++index e624e15a4..e1a22757b 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
++@@ -19,15 +19,24 @@ static void settle_tabelle(struct kunit *test)
++ 	KUNIT_EXPECT_EQ(test, gs101_csis_settle(740, 12), 12);
++ }
++ 
+++/* HAL-Werte (REA, docs/kamera/2026-10-20-k3-rea-hal.md): Interleave 3, Deskew 2 */
++ static void cmn_ctrl_vier_lanes(struct kunit *test)
++ {
++-	KUNIT_EXPECT_EQ(test, gs101_csis_cmn_ctrl(0, 4, true), 0x000F0301);
++-	KUNIT_EXPECT_EQ(test, gs101_csis_cmn_ctrl(0x000F0301, 4, false), 0x000F0300);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_cmn_ctrl(0x4000, 4, true), 0x000F4F01);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_cmn_ctrl(0x000F4F01, 4, false), 0x000F4F00);
++ }
++ 
+++/* v5.4: VC in [20:16], Pixel-Modus quad (2) wie die HAL */
++ static void isp_config_raw10(struct kunit *test)
++ {
++-	KUNIT_EXPECT_EQ(test, gs101_csis_isp_config(0, 0, 0x2B), 0x10AC);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_isp_config(0, 0, 0x2B), 0x000020AC);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_isp_config(0, 1, 0x3F), 0x000120FC);
+++}
+++
+++/* EBUF chid0_size: Breite/4 (quad) | Höhe << 16 */
+++static void ebuf_size(struct kunit *test)
+++{
+++	KUNIT_EXPECT_EQ(test, gs101_csis_ebuf_size(3280, 2464), 0x09A00334);
++ }
++ 
++ static void isp_resol(struct kunit *test)
++@@ -87,6 +96,7 @@ static struct kunit_case gs101_csis_hw_cases[] = {
++ 	KUNIT_CASE(settle_tabelle),
++ 	KUNIT_CASE(cmn_ctrl_vier_lanes),
++ 	KUNIT_CASE(isp_config_raw10),
+++	KUNIT_CASE(ebuf_size),
++ 	KUNIT_CASE(isp_resol),
++ 	KUNIT_CASE(phy_cmn_ctrl),
++ 	KUNIT_CASE(dcphy_0504_vier_lanes),
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++index 6a6e3ff98..ecc61c4c6 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++@@ -21,6 +21,8 @@
++ #define  CSIS_CMN_CTRL_SW_RESET		BIT(1)
++ #define  CSIS_CMN_CTRL_UPD_SDW_CTRL	BIT(2)
++ #define  CSIS_CMN_CTRL_LANE_NUMBER	GENMASK(9, 8)	/* Lanes - 1 */
+++#define  CSIS_CMN_CTRL_INTERLEAVE	GENMASK(11, 10)	/* HAL: 3 (VC und DT) */
+++#define  CSIS_CMN_CTRL_DESKEW_LEVEL	GENMASK(15, 13)	/* HAL: 2 */
++ #define  CSIS_CMN_CTRL_UPDATE_SHADOW	GENMASK(19, 16)
++ #define  CSIS_CMN_CTRL_PHY_SEL		BIT(21)		/* 0 = D-PHY */
++ #define CSIS_UPD_SDW			0x000c		/* gs101, nicht in v5.2 */
++@@ -43,11 +45,14 @@
++ #define CSIS_FE_INT_MSK			0x0028		/* Bit n = Frame-Ende Kanal n */
++ #define CSIS_FE_INT_SRC			0x002c
++ #define CSIS_ISP_CONFIG_CH(n)		(0x0040 + (n) * 0x10)
++-#define  CSIS_ISP_CONFIG_VC		GENMASK(1, 0)
+++/* v5.4 laut HAL-Settern: VC in [20:16] (Resetwerte CH1..3 = VC 1..3) */
++ #define  CSIS_ISP_CONFIG_DATAFORMAT	GENMASK(7, 2)
++ #define  CSIS_ISP_CONFIG_DECOMP_EN	BIT(8)
++-#define  CSIS_ISP_CONFIG_POTF_ONLY	BIT(11)
+++#define  CSIS_ISP_CONFIG_DECOMP_PREDICT	BIT(9)
+++#define  CSIS_ISP_CONFIG_RGB_SWAP	BIT(10)
++ #define  CSIS_ISP_CONFIG_PIXEL_MODE	GENMASK(13, 12)
+++#define  CSIS_ISP_CONFIG_BIT15_14	GENMASK(15, 14)	/* HAL: 0, Bedeutung unbekannt */
+++#define  CSIS_ISP_CONFIG_VC		GENMASK(20, 16)
++ #define CSIS_ISP_RESOL_CH(n)		(0x0044 + (n) * 0x10)
++ #define  CSIS_ISP_RESOL_HRESOL		GENMASK(15, 0)
++ #define  CSIS_ISP_RESOL_VRESOL		GENMASK(31, 16)
++@@ -61,12 +66,34 @@
++ #define  CSIS_PHY_CMN_ENABLE_CLK	BIT(0)
++ #define  CSIS_PHY_CMN_ENABLE_DAT	GENMASK(4, 1)
++ 
+++#define CSIS_LRTE_CONFIG		0x0600		/* HAL: 0x7FFF7FFF (EPD aus) */
+++#define CSIS_DBG_OPTION_SUITE		0x0690		/* HAL: Bit 23 setzen */
+++#define  CSIS_DBG_OPTION_BIT23		BIT(23)
+++
++ #define CSIS_DATAFORMAT_RAW10		0x2b
+++#define CSIS_DATAFORMAT_UNUSED		0x3f
++ #define CSIS_PIXEL_MODE_DUAL		1
+++#define CSIS_PIXEL_MODE_QUAD		2
+++
+++/* CSIS-EBUF (0x1A4C0000), Kamera i ab i * 0x20 (REA K.3) */
+++#define EBUF_CTRL			0x0000
+++#define EBUF_NUM_OF_CAMERAS		0x0004
+++#define EBUF_CTRL_EN(i)			(0x0014 + (i) * 0x20)
+++#define EBUF_OUT_SYNC_CTRL(i)		(0x0018 + (i) * 0x20)
+++#define EBUF_BUF_LEVEL_THRESHOLD(i)	(0x001c + (i) * 0x20)
+++#define EBUF_GEN_FAKE_SIGNAL(i)		(0x0020 + (i) * 0x20)
+++#define EBUF_CHID0_SIZE(i)		(0x0024 + (i) * 0x20)
+++#define EBUF_CHID1_SIZE(i)		(0x0028 + (i) * 0x20)
+++
+++/* CSIS-DMA (0x1A4D0000): gemeinsamer Teil (REA K.3) */
+++#define DMA_CMN_CTRL			0x0008		/* Bit 0 SW-Reset, Bit 1 IP_PROCESSING */
+++#define DMA_CMN_CLK_CTRL		0x0014
+++#define DMA_CMN_CFG_CSIS1		0x0048		/* HAL: 0x100 */
+++#define DMA_CMN_QURGENT_EN		0x00a0		/* HAL: 3 */
++ 
++ /* SYSREG_CSIS (0x1A420000) */
++ #define SYSREG_CSIS_PHY_RESET		0x0500		/* Bit n = Link n, Polarität siehe Ledger */
++-#define SYSREG_CSIS_SC_CON(n)		(0x0408 + (n) * 4)	/* HAL „CSIS_SC_CON0..2" */
+++#define SYSREG_CSIS_SC_CON(n)		(0x0408 + (n) * 4)	/* HAL „CSIS_SC_CON0..2", Wert 7 */
++ 
++ /* PMU: Isolation der CSIS-DC-PHYs, Bit 0 = Bypass (Isolation aufgehoben) */
++ #define GS101_PMU_PHY_CTRL_MIPI_CSIS	0x3ebc
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++index 66244f128..d68a07f6f 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++@@ -32,9 +32,12 @@ module_param(lanes, uint, 0644);
++ MODULE_PARM_DESC(lanes, "MIPI-Lanes (0 = aus dem DT, sonst 4)");
++ 
++ /* Versuchsschalter für die Fehlersuche (K.2), Vorgabe = Normalbetrieb */
++-static unsigned int pixel_mode = CSIS_PIXEL_MODE_DUAL;
+++static unsigned int pixel_mode = CSIS_PIXEL_MODE_QUAD;
++ module_param(pixel_mode, uint, 0644);
++ MODULE_PARM_DESC(pixel_mode, "ISP_CONFIG PIXEL_MODE (0 einfach, 1 dual, 2 quad)");
+++static unsigned int ebuf;
+++module_param(ebuf, uint, 0644);
+++MODULE_PARM_DESC(ebuf, "EBUF-Kamera-Index 0..3");
++ static unsigned int hresol, vresol;
++ module_param(hresol, uint, 0644);
++ MODULE_PARM_DESC(hresol, "ISP_RESOL Breite (0 = Sensorformat)");
++@@ -227,6 +230,81 @@ static int gs101_csis_sw_reset(void __iomem *base)
++ 	return -ETIMEDOUT;
++ }
++ 
+++/*
+++ * Einschaltablauf wie Googles HAL (REA K.3, „CsiDriver-PowerUpLocked"):
+++ * alle Links und die DMA zurücksetzen, SYSREG SC_CON0..2 = 7, dann den
+++ * gemeinsamen DMA-Teil einrichten.
+++ */
+++static int gs101_csis_hal_power_up(struct gs101_csis *c)
+++{
+++	unsigned int n;
+++	u32 v;
+++	int ret;
+++
+++	for (n = 0; n < GS101_CSIS_LINKS; n++) {
+++		writel(CSIS_CMN_CTRL_SW_RESET, c->link[n] + CSIS_CMN_CTRL);
+++		ret = readl_poll_timeout(c->link[n] + CSIS_CMN_CTRL, v,
+++					 !(v & CSIS_CMN_CTRL_SW_RESET), 10, 20000);
+++		if (ret) {
+++			dev_err(c->dev, "Link %u: SW-Reset hängt\n", n);
+++			return ret;
+++		}
+++	}
+++	writel(BIT(0), c->dma + DMA_CMN_CTRL);
+++	ret = readl_poll_timeout(c->dma + DMA_CMN_CTRL, v, !(v & BIT(0)), 10, 20000);
+++	if (ret) {
+++		dev_err(c->dev, "DMA: SW-Reset hängt\n");
+++		return ret;
+++	}
+++	for (n = 0; n < 3; n++)
+++		writel(7, c->sysreg + SYSREG_CSIS_SC_CON(n));
+++
+++	writel(1, c->dma + DMA_CMN_CLK_CTRL);
+++	writel(BIT(1), c->dma + DMA_CMN_CTRL);		/* IP_PROCESSING */
+++	writel(0x100, c->dma + DMA_CMN_CFG_CSIS1);
+++	writel(3, c->dma + DMA_CMN_QURGENT_EN);
+++	return 0;
+++}
+++
+++/* Link-Register wie die HAL (csi_context.cc): alle vier Kanäle, LRTE, Debug */
+++static void gs101_csis_link_config(struct gs101_csis *c, void __iomem *base,
+++				   u32 width, u32 height)
+++{
+++	unsigned int ch;
+++	u32 cfg;
+++
+++	writel(readl(base + CSIS_DBG_OPTION_SUITE) | CSIS_DBG_OPTION_BIT23,
+++	       base + CSIS_DBG_OPTION_SUITE);
+++	writel(0, base + CSIS_INT_SRC0);
+++	writel(0, base + CSIS_INT_SRC1);
+++	cfg = gs101_csis_isp_config(readl(base + CSIS_ISP_CONFIG_CH(0)), 0,
+++				    CSIS_DATAFORMAT_RAW10);
+++	cfg = (cfg & ~CSIS_ISP_CONFIG_PIXEL_MODE) |
+++	      FIELD_PREP(CSIS_ISP_CONFIG_PIXEL_MODE, pixel_mode);
+++	writel(cfg, base + CSIS_ISP_CONFIG_CH(0));
+++	for (ch = 1; ch < 4; ch++)
+++		writel(gs101_csis_isp_config(readl(base + CSIS_ISP_CONFIG_CH(ch)), ch,
+++					     CSIS_DATAFORMAT_UNUSED),
+++		       base + CSIS_ISP_CONFIG_CH(ch));
+++	writel(gs101_csis_isp_resol(width, height), base + CSIS_ISP_RESOL_CH(0));
+++	writel(0x7fff7fff, base + CSIS_LRTE_CONFIG);
+++	writel(0xf, base + CSIS_UPD_SDW);
+++}
+++
+++/* EBUF-Kamera wie die HAL; Index per Modulparameter (Zuordnung unbekannt) */
+++static void gs101_csis_ebuf_config(struct gs101_csis *c, u32 width, u32 height)
+++{
+++	unsigned int i = ebuf & 3;
+++
+++	writel(1, c->ebuf + EBUF_NUM_OF_CAMERAS);
+++	writel(gs101_csis_ebuf_size(width, height), c->ebuf + EBUF_CHID0_SIZE(i));
+++	writel(0, c->ebuf + EBUF_CHID1_SIZE(i));
+++	writel(0x2c, c->ebuf + EBUF_OUT_SYNC_CTRL(i));
+++	writel(1, c->ebuf + EBUF_CTRL_EN(i));
+++	writel(0x42, c->ebuf + EBUF_BUF_LEVEL_THRESHOLD(i));
+++	writel(0, c->ebuf + EBUF_GEN_FAKE_SIGNAL(i));
+++}
+++
++ static void gs101_csis_hw_stop(struct gs101_csis *c)
++ {
++ 	void __iomem *base = c->link[c->stream_link];
++@@ -254,7 +332,6 @@ static int gs101_csis_stream_on(struct gs101_csis *c)
++ 	void __iomem *base;
++ 	struct media_pad *src;
++ 	s64 freq;
++-	u32 cfg;
++ 	int n, ret;
++ 
++ 	if (!c->sensor)
++@@ -288,6 +365,9 @@ static int gs101_csis_stream_on(struct gs101_csis *c)
++ 		return ret;
++ 	base = c->link[c->stream_link];
++ 
+++	ret = gs101_csis_hal_power_up(c);
+++	if (ret)
+++		goto err_power;
++ 	ret = regmap_update_bits(c->pmu, GS101_PMU_PHY_CTRL_MIPI_CSIS,
++ 				 GS101_PMU_MIPI_PHY_ISO_BYPASS,
++ 				 GS101_PMU_MIPI_PHY_ISO_BYPASS);
++@@ -303,13 +383,9 @@ static int gs101_csis_stream_on(struct gs101_csis *c)
++ 		dev_err(c->dev, "Link %u: SW-Reset hängt\n", c->stream_link);
++ 		goto err_hw;
++ 	}
++-	cfg = gs101_csis_isp_config(readl(base + CSIS_ISP_CONFIG_CH(0)), 0,
++-				    CSIS_DATAFORMAT_RAW10);
++-	cfg = (cfg & ~CSIS_ISP_CONFIG_PIXEL_MODE) |
++-	      FIELD_PREP(CSIS_ISP_CONFIG_PIXEL_MODE, pixel_mode);
++-	writel(cfg, base + CSIS_ISP_CONFIG_CH(0));
++-	writel(gs101_csis_isp_resol(hresol ?: fmt.format.width, vresol ?: fmt.format.height),
++-	       base + CSIS_ISP_RESOL_CH(0));
+++	gs101_csis_link_config(c, base, hresol ?: fmt.format.width,
+++			       vresol ?: fmt.format.height);
+++	gs101_csis_ebuf_config(c, fmt.format.width, fmt.format.height);
++ 	writel(CSIS_INT0_ERRORS, base + CSIS_INT_MSK0);
++ 	writel(CSIS_INT1_ERRORS | CSIS_INT1_FRAME_START | CSIS_INT1_FRAME_END,
++ 	       base + CSIS_INT_MSK1);
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0046-gs101-csis-wdma.patch b/device/testing/linux-postmarketos-gs101/0046-gs101-csis-wdma.patch
+new file mode 100644
+index 0000000000..42062e1bcc
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0046-gs101-csis-wdma.patch
+@@ -0,0 +1,546 @@
++From f16c23c92cd6a530905677d10ac67248eabc93e3 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 11:07:12 +0200
++Subject: [PATCH] media: gs101-csis: Einzelbild per CSIS-WDMA (Kamera K.3 Task
++ 2)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Kohärenter 16-MiB-Puffer unter 4 GiB (SysMMU im Reset-Bypass), WDMA-
++Kanal nach REA: Stride (RAW10 gepackt, 16 Byte), Zeilen, Datentyp 7,
++ADDR1, FCNTSEQ Bit 0, CTRL ENABLE|UPDT_PTR_EN; Interrupt (0x404/0x408)
++zählt mit Namen und schaltet den Kanal nach FRAME_END0 sofort aus.
++debugfs capture (Stream mit scharfer DMA, ≤ 1 s auf FRAME_END), frame
++(Blob), dma_counters; Modulparameter wdma 0..3. DT: 4 DMA-IRQs.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../exynos/google/gs101-oriole-camera.dtsi    |   7 +-
++ .../platform/samsung/gs101-csis/Makefile      |   2 +-
++ .../platform/samsung/gs101-csis/gs101_csis.h  |  21 ++
++ .../samsung/gs101-csis/gs101_csis_dma.c       | 179 ++++++++++++++++++
++ .../samsung/gs101-csis/gs101_csis_drv.c       |  36 ++++
++ .../samsung/gs101-csis/gs101_csis_hw.c        |  12 ++
++ .../samsung/gs101-csis/gs101_csis_hw.h        |   4 +
++ .../samsung/gs101-csis/gs101_csis_hw_test.c   |  10 +
++ .../samsung/gs101-csis/gs101_csis_regs.h      |  23 +++
++ .../samsung/gs101-csis/gs101_csis_stream.c    |  39 ++++
++ 10 files changed, 331 insertions(+), 2 deletions(-)
++ create mode 100644 drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index 92d602304..6e90663e0 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -143,7 +143,12 @@ csis: csis@1a440000 {
++ 			     <GIC_SPI 298 IRQ_TYPE_LEVEL_HIGH 0>,
++ 			     <GIC_SPI 299 IRQ_TYPE_LEVEL_HIGH 0>,
++ 			     <GIC_SPI 300 IRQ_TYPE_LEVEL_HIGH 0>,
++-			     <GIC_SPI 301 IRQ_TYPE_LEVEL_HIGH 0>;
+++			     <GIC_SPI 301 IRQ_TYPE_LEVEL_HIGH 0>,
+++			     /* CSIS-WDMA 0..3 (Android: csis-dma0..3) */
+++			     <GIC_SPI 302 IRQ_TYPE_LEVEL_HIGH 0>,
+++			     <GIC_SPI 303 IRQ_TYPE_LEVEL_HIGH 0>,
+++			     <GIC_SPI 304 IRQ_TYPE_LEVEL_HIGH 0>,
+++			     <GIC_SPI 305 IRQ_TYPE_LEVEL_HIGH 0>;
++ 		power-domains = <&pd_csis>;
++ 		clocks = <&cmu_top CLK_GOUT_CMU_CSIS_BUS>;
++ 		clock-names = "bus";
++diff --git a/drivers/media/platform/samsung/gs101-csis/Makefile b/drivers/media/platform/samsung/gs101-csis/Makefile
++index 6fa2ced81..596df0a74 100644
++--- a/drivers/media/platform/samsung/gs101-csis/Makefile
+++++ b/drivers/media/platform/samsung/gs101-csis/Makefile
++@@ -1,4 +1,4 @@
++ # SPDX-License-Identifier: GPL-2.0-only
++-gs101-csis-y := gs101_csis_drv.o gs101_csis_hw.o gs101_csis_stream.o
+++gs101-csis-y := gs101_csis_drv.o gs101_csis_hw.o gs101_csis_stream.o gs101_csis_dma.o
++ gs101-csis-$(CONFIG_VIDEO_GS101_CSIS_KUNIT_TEST) += gs101_csis_hw_test.o
++ obj-$(CONFIG_VIDEO_GS101_CSIS) += gs101-csis.o
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++index aa53acd97..1b6eaa604 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++@@ -7,6 +7,8 @@
++ #ifndef __GS101_CSIS_H__
++ #define __GS101_CSIS_H__
++ 
+++#include <linux/completion.h>
+++#include <linux/debugfs.h>
++ #include <linux/mutex.h>
++ #include <linux/notifier.h>
++ #include <linux/spinlock.h>
++@@ -66,6 +68,19 @@ struct gs101_csis {
++ 	bool storm_all;			/* zweite Stufe: Interrupt gesperrt */
++ 
++ 	struct notifier_block pm_nb;		/* Stream vor System-Suspend stoppen */
+++
+++	/* CSIS-WDMA, Einzelbild (K.3) */
+++	int irq_dma[GS101_CSIS_WDMAS];
+++	void *buf;				/* kohärent, 16 MiB, < 4 GiB */
+++	dma_addr_t buf_dma;
+++	struct debugfs_blob_wrapper blob;	/* debugfs „frame" */
+++	struct completion dma_done;
+++	bool capture_req, dma_armed, dma_storm;
+++	unsigned int dma_inst;
+++	u32 frame_stride, frame_width, frame_height;
+++	u64 dma_irqs, dma_bits[32];
+++	unsigned long dma_win_start;
+++	u32 dma_win_irqs;
++ };
++ 
++ int gs101_csis_power(struct gs101_csis *c, bool on);
++@@ -79,7 +94,13 @@ int gs101_csis_stream(struct gs101_csis *c, bool on);	/* nimmt c->lock */
++ void gs101_csis_reset_counters(struct gs101_csis *c);
++ void gs101_csis_show_counters(struct gs101_csis *c, struct seq_file *s);
++ int gs101_csis_reg_write(struct gs101_csis *c, u32 off, u32 val);
+++int gs101_csis_capture(struct gs101_csis *c);
++ void gs101_csis_attach_sensor(struct gs101_csis *c, struct v4l2_subdev *sd);
++ void gs101_csis_detach_sensor(struct gs101_csis *c);
++ 
+++/* gs101_csis_dma.c – Aufrufer hält c->lock */
+++int gs101_csis_dma_arm(struct gs101_csis *c, u32 width, u32 height);
+++void gs101_csis_dma_disarm(struct gs101_csis *c);
+++void gs101_csis_show_dma_counters(struct gs101_csis *c, struct seq_file *s);
+++
++ #endif /* __GS101_CSIS_H__ */
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
++new file mode 100644
++index 000000000..3659f739b
++--- /dev/null
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
++@@ -0,0 +1,179 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * CSIS-WDMA (Kamera K.3): ein Bild per DMA in einen kohärenten Puffer.
+++ * Registerlage und Werte per REA aus Googles HAL (docs/kamera/
+++ * 2026-10-20-k3-rea-hal.md). Die SysMMU der CSIS ist nach dem Einschalten
+++ * im Reset (Bypass), deshalb ein Puffer unter 4 GiB (32-Bit-DMA-Maske).
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++
+++#include <linux/bitops.h>
+++#include <linux/delay.h>
+++#include <linux/dma-mapping.h>
+++#include <linux/interrupt.h>
+++#include <linux/io.h>
+++#include <linux/jiffies.h>
+++#include <linux/module.h>
+++#include <linux/seq_file.h>
+++#include <linux/sizes.h>
+++#include <linux/string.h>
+++
+++#include "gs101_csis.h"
+++#include "gs101_csis_hw.h"
+++
+++static unsigned int wdma;
+++module_param(wdma, uint, 0644);
+++MODULE_PARM_DESC(wdma, "CSIS-WDMA-Instanz 0..3 für die Aufnahme");
+++
+++#define GS101_CSIS_BUF_SIZE	SZ_16M
+++#define GS101_CSIS_DMA_STORM	10000		/* IRQs je Sekunde */
+++
+++static const char * const gs101_csis_dma_int_name[32] = {
+++	[0] = "LINE_END0", [1] = "LINE_END1", [2] = "LINE_END2", [3] = "LINE_END3",
+++	[4] = "FRAME_START0", [5] = "FRAME_START1", [6] = "FRAME_START2",
+++	[7] = "FRAME_START3", [8] = "FRAME_END0", [9] = "FRAME_END1",
+++	[10] = "FRAME_END2", [11] = "FRAME_END3", [12] = "FIFO_FULL", [13] = "QREQN_P",
+++	[14] = "LASTDATA_ERROR", [15] = "LASTADDR_ERROR", [16] = "ABORT_DONE",
+++	[17] = "FSTART_IN_FLUSH_CH0", [18] = "FSTART_IN_FLUSH_CH1",
+++	[20] = "OVERLAP0", [21] = "OVERLAP1", [22] = "OVERLAP2", [23] = "OVERLAP3",
+++	[24] = "FRAME_DROP0", [25] = "FRAME_DROP1", [26] = "FRAME_DROP2",
+++	[27] = "FRAME_DROP3", [28] = "C2COM_LOST_FLUSH_CH0",
+++	[29] = "C2COM_LOST_FLUSH_CH1", [30] = "C2COM_SLOW_RING",
+++};
+++
+++static void __iomem *gs101_csis_wdma_base(struct gs101_csis *c)
+++{
+++	return c->dma + DMA_CSIS_WDMA(c->dma_inst);
+++}
+++
+++static irqreturn_t gs101_csis_dma_irq(int irq, void *data)
+++{
+++	struct gs101_csis *c = data;
+++	void __iomem *b = gs101_csis_wdma_base(c);
+++	unsigned long bits;
+++	unsigned int n;
+++	u32 src;
+++
+++	src = readl(b + DMA_INT_SRC);
+++	if (!src)
+++		return IRQ_NONE;
+++	writel(src, b + DMA_INT_SRC);			/* W1C */
+++
+++	spin_lock(&c->cnt_lock);
+++	c->dma_irqs++;
+++	bits = src;
+++	for_each_set_bit(n, &bits, 32)
+++		c->dma_bits[n]++;
+++	if (time_after(jiffies, c->dma_win_start + HZ)) {
+++		c->dma_win_start = jiffies;
+++		c->dma_win_irqs = 0;
+++	}
+++	if (++c->dma_win_irqs > GS101_CSIS_DMA_STORM && !c->dma_storm) {
+++		c->dma_storm = true;
+++		writel(0, b + DMA_INT_MSK);
+++		disable_irq_nosync(irq);
+++	}
+++	spin_unlock(&c->cnt_lock);
+++
+++	if (src & DMA_INT_FRAME_END0) {
+++		/* Einzelbild: Kanal sofort aus, sonst überschreibt das nächste Bild */
+++		writel(gs101_csis_dma_ctrl(false), b + DMA_CH_CTRL);
+++		complete(&c->dma_done);
+++	}
+++	return IRQ_HANDLED;
+++}
+++
+++/* Aufrufer hält c->lock, Domäne an. Vor dem Sensorstart aufrufen. */
+++int gs101_csis_dma_arm(struct gs101_csis *c, u32 width, u32 height)
+++{
+++	u32 stride = gs101_csis_dma_stride(width);
+++	void __iomem *b;
+++	unsigned long flags;
+++	int ret;
+++
+++	if (wdma >= GS101_CSIS_WDMAS)
+++		return -EINVAL;
+++	if (!c->buf) {
+++		c->buf = dmam_alloc_coherent(c->dev, GS101_CSIS_BUF_SIZE, &c->buf_dma,
+++					     GFP_KERNEL);
+++		if (!c->buf)
+++			return -ENOMEM;
+++		c->blob.data = c->buf;
+++	}
+++	if ((size_t)stride * height > GS101_CSIS_BUF_SIZE)
+++		return -EINVAL;
+++
+++	c->dma_inst = wdma;
+++	b = gs101_csis_wdma_base(c);
+++	memset(c->buf, 0, (size_t)stride * height);
+++	c->blob.size = 0;
+++	c->frame_stride = stride;
+++	c->frame_width = width;
+++	c->frame_height = height;
+++
+++	spin_lock_irqsave(&c->cnt_lock, flags);
+++	c->dma_irqs = 0;
+++	memset(c->dma_bits, 0, sizeof(c->dma_bits));
+++	c->dma_win_start = jiffies;
+++	c->dma_win_irqs = 0;
+++	c->dma_storm = false;
+++	spin_unlock_irqrestore(&c->cnt_lock, flags);
+++	reinit_completion(&c->dma_done);
+++
+++	writel(stride, b + DMA_CH_STRIDE);
+++	writel(0, b + DMA_CH_SKIP);
+++	writel(0, b + DMA_CH_SKIP_SEQ);
+++	writel(DMA_FMT_RAW10, b + DMA_CH_FMT);
+++	writel(height, b + DMA_CH_RESOL);
+++	writel(lower_32_bits(c->buf_dma), b + DMA_CH_ADDR(0));
+++	writel(BIT(0), b + DMA_CH_FCNTSEQ);
+++	writel(~0u, b + DMA_INT_MSK);
+++	writel(~0u, b + DMA_INT_SRC);
+++
+++	ret = request_irq(c->irq_dma[c->dma_inst], gs101_csis_dma_irq, 0,
+++			  dev_name(c->dev), c);
+++	if (ret)
+++		return ret;
+++	writel(gs101_csis_dma_ctrl(true), b + DMA_CH_CTRL);
+++	c->dma_armed = true;
+++	return 0;
+++}
+++
+++/*
+++ * Aufrufer hält c->lock, Domäne an. Kanal aus, ein Bild abwarten (ein
+++ * laufender Burst darf nicht in einen Puffer gehen, der danach frei ist).
+++ */
+++void gs101_csis_dma_disarm(struct gs101_csis *c)
+++{
+++	void __iomem *b;
+++
+++	if (!c->dma_armed)
+++		return;
+++	b = gs101_csis_wdma_base(c);
+++	writel(gs101_csis_dma_ctrl(false), b + DMA_CH_CTRL);
+++	writel(0, b + DMA_INT_MSK);
+++	msleep(50);					/* > 1 Bild bei 30 fps */
+++	free_irq(c->irq_dma[c->dma_inst], c);
+++	c->dma_armed = false;
+++}
+++
+++void gs101_csis_show_dma_counters(struct gs101_csis *c, struct seq_file *s)
+++{
+++	unsigned long flags;
+++	unsigned int n;
+++
+++	mutex_lock(&c->lock);
+++	seq_printf(s, "WDMA %u, Puffer %pad, %ux%u, Stride %u, Bild %zu Byte%s\n",
+++		   c->dma_inst, &c->buf_dma, c->frame_width, c->frame_height,
+++		   c->frame_stride, c->blob.size, c->dma_armed ? ", scharf" : "");
+++	spin_lock_irqsave(&c->cnt_lock, flags);
+++	seq_printf(s, "DMA-IRQs %llu%s\n", c->dma_irqs,
+++		   c->dma_storm ? " (Sturm: gesperrt)" : "");
+++	for (n = 0; n < 32; n++)
+++		if (c->dma_bits[n])
+++			seq_printf(s, "DMA %-22s %llu\n",
+++				   gs101_csis_dma_int_name[n] ?: "?", c->dma_bits[n]);
+++	spin_unlock_irqrestore(&c->cnt_lock, flags);
+++	mutex_unlock(&c->lock);
+++}
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++index adffc48ba..ae73bd246 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++@@ -11,6 +11,7 @@
++ 
++ #include <linux/clk.h>
++ #include <linux/debugfs.h>
+++#include <linux/dma-mapping.h>
++ #include <linux/io.h>
++ #include <linux/kstrtox.h>
++ #include <linux/lockdep.h>
++@@ -187,6 +188,28 @@ static const struct file_operations gs101_csis_regw_fops = {
++ 	.llseek = noop_llseek,
++ };
++ 
+++static ssize_t gs101_csis_capture_write(struct file *f, const char __user *buf,
+++					size_t len, loff_t *ppos)
+++{
+++	int ret = gs101_csis_capture(f->private_data);
+++
+++	return ret ?: len;
+++}
+++
+++static const struct file_operations gs101_csis_capture_fops = {
+++	.owner = THIS_MODULE,
+++	.open = simple_open,
+++	.write = gs101_csis_capture_write,
+++	.llseek = noop_llseek,
+++};
+++
+++static int gs101_csis_dma_counters_show(struct seq_file *s, void *data)
+++{
+++	gs101_csis_show_dma_counters(s->private, s);
+++	return 0;
+++}
+++DEFINE_SHOW_ATTRIBUTE(gs101_csis_dma_counters);
+++
++ static int gs101_csis_counters_show(struct seq_file *s, void *data)
++ {
++ 	gs101_csis_show_counters(s->private, s);
++@@ -364,6 +387,15 @@ static int gs101_csis_probe(struct platform_device *pdev)
++ 		if (c->irq[n] < 0)
++ 			return c->irq[n];
++ 	}
+++	for (n = 0; n < GS101_CSIS_WDMAS; n++) {
+++		c->irq_dma[n] = platform_get_irq(pdev, GS101_CSIS_LINKS + n);
+++		if (c->irq_dma[n] < 0)
+++			return c->irq_dma[n];
+++	}
+++	init_completion(&c->dma_done);
+++	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
+++	if (ret)
+++		return dev_err_probe(dev, ret, "DMA-Maske\n");
++ 	c->phy = devm_platform_ioremap_resource_byname(pdev, "phy");
++ 	if (IS_ERR(c->phy))
++ 		return dev_err_probe(dev, PTR_ERR(c->phy), "phy\n");
++@@ -413,6 +445,10 @@ static int gs101_csis_probe(struct platform_device *pdev)
++ 	debugfs_create_file("reset_counters", 0200, c->dbg, c, &gs101_csis_reset_fops);
++ 	/* Versuchszugang: "<offset> <wert>" hexadezimal, Link-Register */
++ 	debugfs_create_file("regw", 0200, c->dbg, c, &gs101_csis_regw_fops);
+++	/* K.3: Einzelbild per DMA */
+++	debugfs_create_file("capture", 0200, c->dbg, c, &gs101_csis_capture_fops);
+++	debugfs_create_file("dma_counters", 0400, c->dbg, c, &gs101_csis_dma_counters_fops);
+++	debugfs_create_blob("frame", 0400, c->dbg, &c->blob);
++ 
++ 	dev_info(dev, "CSIS: 8 Links, benutzt Link %u (IRQ %d), Domäne aus\n",
++ 		 c->link_id, c->irq[c->link_id]);
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
++index 17d5e17b4..b82807931 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
++@@ -10,6 +10,7 @@
++ #include <linux/align.h>
++ #include <linux/bitfield.h>
++ #include <linux/errno.h>
+++#include <linux/math.h>
++ #include <linux/minmax.h>
++ 
++ #include "gs101_csis_hw.h"
++@@ -114,6 +115,17 @@ u32 gs101_csis_ebuf_size(u32 width, u32 height)
++ 	return (width / 4) | (height << 16);
++ }
++ 
+++/* Gepacktes RAW10: 4 Pixel in 5 Byte; Zeilen auf 16 Byte ausgerichtet */
+++u32 gs101_csis_dma_stride(u32 width)
+++{
+++	return ALIGN(DIV_ROUND_UP(width * 10, 8), 16);
+++}
+++
+++u32 gs101_csis_dma_ctrl(bool enable)
+++{
+++	return enable ? (DMA_CH_CTRL_ENABLE | DMA_CH_CTRL_UPDT_PTR_EN) : 0;
+++}
+++
++ u32 gs101_csis_phy_cmn_ctrl(unsigned int lanes, bool on)
++ {
++ 	if (!on)
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++index da74881e0..066a95551 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++@@ -10,6 +10,8 @@
++ 
++ #include <linux/types.h>
++ 
+++#include "gs101_csis_regs.h"
+++
++ enum gs101_csis_wr_region {
++ 	GS101_CSIS_RG_PHY = 0,		/* PHY-Fenster des Links (S0 0x1300, S1 0x1B00, …) */
++ 	GS101_CSIS_RG_BIAS = 1,		/* Bias, CSIS-PHY-Block + 0x1000 */
++@@ -31,6 +33,8 @@ u32 gs101_csis_cmn_ctrl(u32 old, unsigned int lanes, bool enable);
++ u32 gs101_csis_isp_config(u32 old, u32 vc, u32 dataformat);
++ u32 gs101_csis_isp_resol(u32 width, u32 height);
++ u32 gs101_csis_ebuf_size(u32 width, u32 height);
+++u32 gs101_csis_dma_stride(u32 width);
+++u32 gs101_csis_dma_ctrl(bool enable);
++ u32 gs101_csis_phy_cmn_ctrl(unsigned int lanes, bool on);
++ int gs101_csis_dcphy_seq(struct gs101_csis_wr *out, int max, unsigned int lanes,
++ 			 u32 mbps, u32 settle);
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
++index e1a22757b..2e9affed1 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
++@@ -92,11 +92,21 @@ static void dcphy_0504_vier_lanes(struct kunit *test)
++ 	}
++ }
++ 
+++/* DMA (REA K.3): Stride = RAW10-Bytes je Zeile, auf 16 Byte; CTRL ENABLE|UPDT_PTR_EN */
+++static void dma_werte(struct kunit *test)
+++{
+++	KUNIT_EXPECT_EQ(test, gs101_csis_dma_stride(3280), 4112);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_dma_stride(1640), 2064);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_dma_ctrl(true), 0x3);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_dma_ctrl(false), 0x0);
+++}
+++
++ static struct kunit_case gs101_csis_hw_cases[] = {
++ 	KUNIT_CASE(settle_tabelle),
++ 	KUNIT_CASE(cmn_ctrl_vier_lanes),
++ 	KUNIT_CASE(isp_config_raw10),
++ 	KUNIT_CASE(ebuf_size),
+++	KUNIT_CASE(dma_werte),
++ 	KUNIT_CASE(isp_resol),
++ 	KUNIT_CASE(phy_cmn_ctrl),
++ 	KUNIT_CASE(dcphy_0504_vier_lanes),
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++index ecc61c4c6..1369b70ce 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++@@ -91,6 +91,29 @@
++ #define DMA_CMN_CFG_CSIS1		0x0048		/* HAL: 0x100 */
++ #define DMA_CMN_QURGENT_EN		0x00a0		/* HAL: 3 */
++ 
+++/*
+++ * CSIS-DMA-Instanzen: ZSL 0..2 = 0x1000..0x3000, STRP 0..2 = 0x4000..0x6000,
+++ * CSIS-WDMA 0..3 = 0x7000..0xA000 (HAL-Offsettabelle + DT-IRQ-Namen).
+++ */
+++#define GS101_CSIS_WDMAS		4
+++#define DMA_CSIS_WDMA(n)		(0x7000 + (n) * 0x1000)
+++#define DMA_CH_CTRL			0x0000
+++#define  DMA_CH_CTRL_ENABLE		BIT(0)
+++#define  DMA_CH_CTRL_UPDT_PTR_EN	BIT(1)
+++#define DMA_CH_FMT			0x0004		/* [4:0] Datentyp, RAW10 = 7 */
+++#define  DMA_FMT_RAW10			7
+++#define DMA_CH_SKIP			0x0008
+++#define DMA_CH_SKIP_SEQ			0x000c
+++#define DMA_CH_ADDR(n)			(0x0010 + (n) * 4)	/* ADDR1..32 */
+++#define DMA_CH_RESOL			0x00a4		/* [14:0] Zeilen */
+++#define DMA_CH_STRIDE			0x00a8
+++#define DMA_CH_FCNTSEQ			0x00b0		/* Bit n = Puffer n gültig */
+++#define DMA_DATA_CTRL			0x0400
+++#define DMA_INT_MSK			0x0404		/* Android-DT csi-event-info */
+++#define DMA_INT_SRC			0x0408
+++#define  DMA_INT_FRAME_START0		BIT(4)
+++#define  DMA_INT_FRAME_END0		BIT(8)
+++
++ /* SYSREG_CSIS (0x1A420000) */
++ #define SYSREG_CSIS_PHY_RESET		0x0500		/* Bit n = Link n, Polarität siehe Ledger */
++ #define SYSREG_CSIS_SC_CON(n)		(0x0408 + (n) * 4)	/* HAL „CSIS_SC_CON0..2", Wert 7 */
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++index d68a07f6f..c29b0ab04 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++@@ -386,6 +386,11 @@ static int gs101_csis_stream_on(struct gs101_csis *c)
++ 	gs101_csis_link_config(c, base, hresol ?: fmt.format.width,
++ 			       vresol ?: fmt.format.height);
++ 	gs101_csis_ebuf_config(c, fmt.format.width, fmt.format.height);
+++	if (c->capture_req) {
+++		ret = gs101_csis_dma_arm(c, fmt.format.width, fmt.format.height);
+++		if (ret)
+++			goto err_hw;
+++	}
++ 	writel(CSIS_INT0_ERRORS, base + CSIS_INT_MSK0);
++ 	writel(CSIS_INT1_ERRORS | CSIS_INT1_FRAME_START | CSIS_INT1_FRAME_END,
++ 	       base + CSIS_INT_MSK1);
++@@ -417,6 +422,7 @@ static int gs101_csis_stream_on(struct gs101_csis *c)
++ err_irq:
++ 	free_irq(c->irq[c->stream_link], c);
++ err_hw:
+++	gs101_csis_dma_disarm(c);
++ 	gs101_csis_hw_stop(c);
++ err_power:
++ 	gs101_csis_power(c, false);
++@@ -448,6 +454,7 @@ static void gs101_csis_stream_off(struct gs101_csis *c)
++ 	if (c->sensor)
++ 		v4l2_subdev_call(c->sensor, video, s_stream, 0);
++ 	gs101_csis_wait_lp11(c);
+++	gs101_csis_dma_disarm(c);
++ 	free_irq(c->irq[c->stream_link], c);
++ 	gs101_csis_hw_stop(c);
++ 	gs101_csis_power(c, false);
++@@ -474,6 +481,38 @@ int gs101_csis_reg_write(struct gs101_csis *c, u32 off, u32 val)
++ 	return ret;
++ }
++ 
+++/*
+++ * Ein Bild aufnehmen: Stream mit scharfer DMA starten, auf FRAME_END der
+++ * DMA warten (≤ 1 s), Stream stoppen. Das Bild liegt danach in debugfs
+++ * „frame" (gepacktes RAW10, Zeilen im Abstand frame_stride).
+++ */
+++int gs101_csis_capture(struct gs101_csis *c)
+++{
+++	unsigned long left;
+++	int ret;
+++
+++	mutex_lock(&c->lock);
+++	if (c->streaming) {
+++		ret = -EBUSY;
+++		goto out;
+++	}
+++	c->capture_req = true;
+++	ret = gs101_csis_stream_on(c);
+++	c->capture_req = false;
+++	if (ret)
+++		goto out;
+++	left = wait_for_completion_timeout(&c->dma_done, HZ);
+++	if (left)
+++		c->blob.size = (size_t)c->frame_stride * c->frame_height;
+++	gs101_csis_stream_off(c);
+++	ret = left ? 0 : -ETIMEDOUT;
+++	dev_info(c->dev, "Aufnahme WDMA %u: %s\n", c->dma_inst,
+++		 left ? "Bild fertig" : "kein FRAME_END der DMA");
+++out:
+++	mutex_unlock(&c->lock);
+++	return ret;
+++}
+++
++ /* Sensor-Unbind: Stopp und Freigabe in einem kritischen Abschnitt */
++ void gs101_csis_detach_sensor(struct gs101_csis *c)
++ {
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0047-gs101-csis-route.patch b/device/testing/linux-postmarketos-gs101/0047-gs101-csis-route.patch
+new file mode 100644
+index 0000000000..ae902d48ca
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0047-gs101-csis-route.patch
+@@ -0,0 +1,265 @@
++From dfa8aa5576c4d6344af4975dd7d07afdae5bf2ad Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 11:24:57 +0200
++Subject: [PATCH] media: gs101-csis: Datenweg Link -> EBUF -> CSIS-WDMA (Kamera
++ K.3 Task 2)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Die WDMA bekam keine Daten: Der Weg vom Link zur DMA wird in
++SYSREG_CSIS geschaltet (REA K.3, csi_context.cc). Start setzt
++0x430 + 4 * EBUF-Kanal = Link, die Kontext-Einrichtung
++0x414 + 4 * CSIS-WDMA = EBUF-Kanal. gs101_csis_route() liefert beide
++Schreibzugriffe als Daten (KUnit), dma_arm schaltet sie vor dem Start.
++
++Außerdem wie die HAL: nach dem Link-Reset CMN_CTRL = QCHANNEL_EN auf
++allen Links, beim Einschalten EBUF_CTRL = 0, beim Start EBUF_CTRL =
++Qactive und ebuf_num_of_cameras = Anzahl - 1 (ein Kanal = 0, bisher 1).
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../platform/samsung/gs101-csis/gs101_csis.h  |  1 +
++ .../samsung/gs101-csis/gs101_csis_dma.c       | 17 ++++++++----
++ .../samsung/gs101-csis/gs101_csis_hw.c        | 20 ++++++++++++++
++ .../samsung/gs101-csis/gs101_csis_hw.h        |  3 +++
++ .../samsung/gs101-csis/gs101_csis_hw_test.c   | 27 +++++++++++++++++++
++ .../samsung/gs101-csis/gs101_csis_regs.h      |  5 ++++
++ .../samsung/gs101-csis/gs101_csis_stream.c    | 13 +++++++--
++ 7 files changed, 79 insertions(+), 7 deletions(-)
++
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++index 1b6eaa604..774d91b5c 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++@@ -56,6 +56,7 @@ struct gs101_csis {
++ 	bool streaming;
++ 	unsigned int stream_link;
++ 	unsigned int stream_lanes;
+++	unsigned int stream_ebuf;	/* EBUF-Kanal des Streams */
++ 	u32 stream_mbps, stream_settle;
++ 
++ 	/* Zähler, im Interrupt geschrieben */
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
++index 3659f739b..379a02df5 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
++@@ -8,6 +8,7 @@
++  * Lokal für das Pixel 6, nicht für upstream.
++  */
++ 
+++#include <linux/array_size.h>
++ #include <linux/bitops.h>
++ #include <linux/delay.h>
++ #include <linux/dma-mapping.h>
++@@ -88,12 +89,15 @@ static irqreturn_t gs101_csis_dma_irq(int irq, void *data)
++ int gs101_csis_dma_arm(struct gs101_csis *c, u32 width, u32 height)
++ {
++ 	u32 stride = gs101_csis_dma_stride(width);
+++	struct gs101_csis_wr route[2];
++ 	void __iomem *b;
++ 	unsigned long flags;
++-	int ret;
+++	int i, n, ret;
++ 
++-	if (wdma >= GS101_CSIS_WDMAS)
++-		return -EINVAL;
+++	n = gs101_csis_route(route, ARRAY_SIZE(route), c->stream_link,
+++			     c->stream_ebuf, wdma);
+++	if (n < 0)
+++		return n;
++ 	if (!c->buf) {
++ 		c->buf = dmam_alloc_coherent(c->dev, GS101_CSIS_BUF_SIZE, &c->buf_dma,
++ 					     GFP_KERNEL);
++@@ -130,6 +134,8 @@ int gs101_csis_dma_arm(struct gs101_csis *c, u32 width, u32 height)
++ 	writel(BIT(0), b + DMA_CH_FCNTSEQ);
++ 	writel(~0u, b + DMA_INT_MSK);
++ 	writel(~0u, b + DMA_INT_SRC);
+++	for (i = 0; i < n; i++)
+++		writel(route[i].val, c->sysreg + route[i].off);
++ 
++ 	ret = request_irq(c->irq_dma[c->dma_inst], gs101_csis_dma_irq, 0,
++ 			  dev_name(c->dev), c);
++@@ -164,8 +170,9 @@ void gs101_csis_show_dma_counters(struct gs101_csis *c, struct seq_file *s)
++ 	unsigned int n;
++ 
++ 	mutex_lock(&c->lock);
++-	seq_printf(s, "WDMA %u, Puffer %pad, %ux%u, Stride %u, Bild %zu Byte%s\n",
++-		   c->dma_inst, &c->buf_dma, c->frame_width, c->frame_height,
+++	seq_printf(s, "Link %u -> EBUF %u -> WDMA %u, Puffer %pad, %ux%u, Stride %u, Bild %zu Byte%s\n",
+++		   c->stream_link, c->stream_ebuf, c->dma_inst, &c->buf_dma,
+++		   c->frame_width, c->frame_height,
++ 		   c->frame_stride, c->blob.size, c->dma_armed ? ", scharf" : "");
++ 	spin_lock_irqsave(&c->cnt_lock, flags);
++ 	seq_printf(s, "DMA-IRQs %llu%s\n", c->dma_irqs,
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
++index b82807931..5cb1fbed1 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
++@@ -207,3 +207,23 @@ int gs101_csis_dcphy_seq(struct gs101_csis_wr *out, int max, unsigned int lanes,
++ 
++ 	return l.n <= max ? l.n : -ENOSPC;
++ }
+++
+++/*
+++ * Datenweg Link -> EBUF-Kanal -> CSIS-WDMA in SYSREG_CSIS (REA K.3,
+++ * csi_context.cc: Start schreibt 0x430 + 4 * EBUF-Kanal = Link, die
+++ * Kontext-Einrichtung 0x414 + 4 * WDMA = EBUF-Kanal). Rückgabe: Anzahl
+++ * Schritte, -EINVAL bei ungültiger Nummer, -ENOSPC bei zu kleinem max.
+++ */
+++int gs101_csis_route(struct gs101_csis_wr *out, int max, unsigned int link,
+++		     unsigned int ebuf_ch, unsigned int wdma)
+++{
+++	struct gs101_csis_wr_list l = { .out = out, .max = max };
+++
+++	if (link >= GS101_CSIS_LINKS || ebuf_ch >= GS101_CSIS_EBUFS ||
+++	    wdma >= GS101_CSIS_WDMAS)
+++		return -EINVAL;
+++	wr(&l, GS101_CSIS_RG_SYSREG, SYSREG_CSIS_EBUF_IN(ebuf_ch), 0, link);
+++	wr(&l, GS101_CSIS_RG_SYSREG, SYSREG_CSIS_WDMA_IN(wdma), 0, ebuf_ch);
+++
+++	return l.n <= max ? l.n : -ENOSPC;
+++}
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++index 066a95551..15c3c951d 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++@@ -15,6 +15,7 @@
++ enum gs101_csis_wr_region {
++ 	GS101_CSIS_RG_PHY = 0,		/* PHY-Fenster des Links (S0 0x1300, S1 0x1B00, …) */
++ 	GS101_CSIS_RG_BIAS = 1,		/* Bias, CSIS-PHY-Block + 0x1000 */
+++	GS101_CSIS_RG_SYSREG = 2,	/* SYSREG_CSIS */
++ 	GS101_CSIS_RG_PAUSE = 0xff,	/* usleep_range(200, 201) */
++ };
++ 
++@@ -38,5 +39,7 @@ u32 gs101_csis_dma_ctrl(bool enable);
++ u32 gs101_csis_phy_cmn_ctrl(unsigned int lanes, bool on);
++ int gs101_csis_dcphy_seq(struct gs101_csis_wr *out, int max, unsigned int lanes,
++ 			 u32 mbps, u32 settle);
+++int gs101_csis_route(struct gs101_csis_wr *out, int max, unsigned int link,
+++		     unsigned int ebuf_ch, unsigned int wdma);
++ 
++ #endif /* __GS101_CSIS_HW_H__ */
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
++index 2e9affed1..4ff7af8db 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
++@@ -101,8 +101,35 @@ static void dma_werte(struct kunit *test)
++ 	KUNIT_EXPECT_EQ(test, gs101_csis_dma_ctrl(false), 0x0);
++ }
++ 
+++/*
+++ * SYSREG-Route (REA K.3, csi_context.cc FUN_01034b40/FUN_010347b0):
+++ * 0x430 + 4 * EBUF-Kanal = Link, 0x414 + 4 * CSIS-WDMA = EBUF-Kanal.
+++ */
+++static void route_link_ebuf_wdma(struct kunit *test)
+++{
+++	struct gs101_csis_wr w[4];
+++
+++	KUNIT_ASSERT_EQ(test, gs101_csis_route(w, ARRAY_SIZE(w), 4, 0, 0), 2);
+++	KUNIT_EXPECT_EQ(test, w[0].off, 0x430);
+++	KUNIT_EXPECT_EQ(test, w[0].val, 4);
+++	KUNIT_EXPECT_EQ(test, w[1].off, 0x414);
+++	KUNIT_EXPECT_EQ(test, w[1].val, 0);
+++	KUNIT_ASSERT_EQ(test, gs101_csis_route(w, ARRAY_SIZE(w), 7, 3, 3), 2);
+++	KUNIT_EXPECT_EQ(test, w[0].off, 0x43c);
+++	KUNIT_EXPECT_EQ(test, w[0].val, 7);
+++	KUNIT_EXPECT_EQ(test, w[1].off, 0x420);
+++	KUNIT_EXPECT_EQ(test, w[1].val, 3);
+++	KUNIT_EXPECT_EQ(test, w[0].mask, 0);
+++	KUNIT_EXPECT_EQ(test, w[0].region, GS101_CSIS_RG_SYSREG);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_route(w, ARRAY_SIZE(w), 8, 0, 0), -EINVAL);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_route(w, ARRAY_SIZE(w), 4, 4, 0), -EINVAL);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_route(w, ARRAY_SIZE(w), 4, 0, 4), -EINVAL);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_route(w, 1, 4, 0, 0), -ENOSPC);
+++}
+++
++ static struct kunit_case gs101_csis_hw_cases[] = {
++ 	KUNIT_CASE(settle_tabelle),
+++	KUNIT_CASE(route_link_ebuf_wdma),
++ 	KUNIT_CASE(cmn_ctrl_vier_lanes),
++ 	KUNIT_CASE(isp_config_raw10),
++ 	KUNIT_CASE(ebuf_size),
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++index 1369b70ce..da38f4ab5 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++@@ -24,6 +24,7 @@
++ #define  CSIS_CMN_CTRL_INTERLEAVE	GENMASK(11, 10)	/* HAL: 3 (VC und DT) */
++ #define  CSIS_CMN_CTRL_DESKEW_LEVEL	GENMASK(15, 13)	/* HAL: 2 */
++ #define  CSIS_CMN_CTRL_UPDATE_SHADOW	GENMASK(19, 16)
+++#define  CSIS_CMN_CTRL_QCHANNEL_EN	BIT(20)		/* HAL nach dem Reset */
++ #define  CSIS_CMN_CTRL_PHY_SEL		BIT(21)		/* 0 = D-PHY */
++ #define CSIS_UPD_SDW			0x000c		/* gs101, nicht in v5.2 */
++ /*
++@@ -77,6 +78,7 @@
++ 
++ /* CSIS-EBUF (0x1A4C0000), Kamera i ab i * 0x20 (REA K.3) */
++ #define EBUF_CTRL			0x0000
+++#define  EBUF_CTRL_QACTIVE		BIT(1)		/* HAL „EBUF Qactive" */
++ #define EBUF_NUM_OF_CAMERAS		0x0004
++ #define EBUF_CTRL_EN(i)			(0x0014 + (i) * 0x20)
++ #define EBUF_OUT_SYNC_CTRL(i)		(0x0018 + (i) * 0x20)
++@@ -96,6 +98,7 @@
++  * CSIS-WDMA 0..3 = 0x7000..0xA000 (HAL-Offsettabelle + DT-IRQ-Namen).
++  */
++ #define GS101_CSIS_WDMAS		4
+++#define GS101_CSIS_EBUFS		4
++ #define DMA_CSIS_WDMA(n)		(0x7000 + (n) * 0x1000)
++ #define DMA_CH_CTRL			0x0000
++ #define  DMA_CH_CTRL_ENABLE		BIT(0)
++@@ -117,6 +120,8 @@
++ /* SYSREG_CSIS (0x1A420000) */
++ #define SYSREG_CSIS_PHY_RESET		0x0500		/* Bit n = Link n, Polarität siehe Ledger */
++ #define SYSREG_CSIS_SC_CON(n)		(0x0408 + (n) * 4)	/* HAL „CSIS_SC_CON0..2", Wert 7 */
+++#define SYSREG_CSIS_WDMA_IN(n)		(0x0414 + (n) * 4)	/* CSIS-WDMA n <- EBUF-Kanal */
+++#define SYSREG_CSIS_EBUF_IN(n)		(0x0430 + (n) * 4)	/* EBUF-Kanal n <- Link */
++ 
++ /* PMU: Isolation der CSIS-DC-PHYs, Bit 0 = Bypass (Isolation aufgehoben) */
++ #define GS101_PMU_PHY_CTRL_MIPI_CSIS	0x3ebc
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++index c29b0ab04..7f3d95674 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++@@ -250,6 +250,8 @@ static int gs101_csis_hal_power_up(struct gs101_csis *c)
++ 			return ret;
++ 		}
++ 	}
+++	for (n = 0; n < GS101_CSIS_LINKS; n++)
+++		writel(CSIS_CMN_CTRL_QCHANNEL_EN, c->link[n] + CSIS_CMN_CTRL);
++ 	writel(BIT(0), c->dma + DMA_CMN_CTRL);
++ 	ret = readl_poll_timeout(c->dma + DMA_CMN_CTRL, v, !(v & BIT(0)), 10, 20000);
++ 	if (ret) {
++@@ -258,6 +260,7 @@ static int gs101_csis_hal_power_up(struct gs101_csis *c)
++ 	}
++ 	for (n = 0; n < 3; n++)
++ 		writel(7, c->sysreg + SYSREG_CSIS_SC_CON(n));
+++	writel(0, c->ebuf + EBUF_CTRL);
++ 
++ 	writel(1, c->dma + DMA_CMN_CLK_CTRL);
++ 	writel(BIT(1), c->dma + DMA_CMN_CTRL);		/* IP_PROCESSING */
++@@ -291,12 +294,18 @@ static void gs101_csis_link_config(struct gs101_csis *c, void __iomem *base,
++ 	writel(0xf, base + CSIS_UPD_SDW);
++ }
++ 
++-/* EBUF-Kamera wie die HAL; Index per Modulparameter (Zuordnung unbekannt) */
+++/*
+++ * EBUF-Kanal wie die HAL (FUN_0102fa60/FUN_01036dc0): Qactive, ein aktiver
+++ * Kanal (num_of_cameras = Anzahl - 1), Kanal per Modulparameter. Die
+++ * Zuordnung Link -> Kanal steht in SYSREG (gs101_csis_route).
+++ */
++ static void gs101_csis_ebuf_config(struct gs101_csis *c, u32 width, u32 height)
++ {
++ 	unsigned int i = ebuf & 3;
++ 
++-	writel(1, c->ebuf + EBUF_NUM_OF_CAMERAS);
+++	c->stream_ebuf = i;
+++	writel(EBUF_CTRL_QACTIVE, c->ebuf + EBUF_CTRL);
+++	writel(0, c->ebuf + EBUF_NUM_OF_CAMERAS);
++ 	writel(gs101_csis_ebuf_size(width, height), c->ebuf + EBUF_CHID0_SIZE(i));
++ 	writel(0, c->ebuf + EBUF_CHID1_SIZE(i));
++ 	writel(0x2c, c->ebuf + EBUF_OUT_SYNC_CTRL(i));
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0048-gs101-csis-dcphy-hal.patch b/device/testing/linux-postmarketos-gs101/0048-gs101-csis-dcphy-hal.patch
+new file mode 100644
+index 0000000000..0d817ae487
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0048-gs101-csis-dcphy-hal.patch
+@@ -0,0 +1,130 @@
++From a774fc15b77eecab6a4817a5ce39ac31bddcdbe3 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 11:34:00 +0200
++Subject: [PATCH] media: gs101-csis: DC-PHY wie die Kamera-HAL (Kamera K.3)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Die Link-Fehler (ECC, CRC, LOST_FS/FE) deuten auf Bitfehler im PHY.
++Die Kamera-HAL (csi_context.cc FUN_01035a10, REA K.3) programmiert den
++DC-PHY im D-PHY-Modus mit weiteren Werten als Googles 0504_0000:
++je Lane ANA_CON0 = 9, ANA_CON1 = 0xEA40, ANA_CON3 = 0x8600 (statt
++0x600), ANA_CON4 = 0x4000, ANA_CON5 = 0, Daten-Lanes zusätzlich
++ANA_CON6 = 0 und vorab GNR_CON0 = 0, Takt-Lane DATA_CON0 = 1; Bias
++CON3 = 0, CON4 = 0x200. Settle-Tabelle der HAL bestätigt 740 -> 37.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../samsung/gs101-csis/gs101_csis_hw.c        | 20 ++++++++++++++++---
++ .../samsung/gs101-csis/gs101_csis_hw.h        |  2 +-
++ .../samsung/gs101-csis/gs101_csis_hw_test.c   | 16 ++++++++++++---
++ 3 files changed, 31 insertions(+), 7 deletions(-)
++
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
++index 5cb1fbed1..72c27c97a 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
++@@ -148,7 +148,8 @@ static void wr(struct gs101_csis_wr_list *l, u8 region, u16 off, u32 mask, u32 v
++ 
++ /*
++  * DC-PHY im D-PHY-Modus, Takt-Lane am Fensteranfang, Daten-Lanes bei
++- * +0x100 * i (Googles 0504_0000). Für 4 Lanes auf den Links 2/4/6 ist das
+++ * +0x100 * i (Googles 0504_0000, ergänzt um die Werte der Kamera-HAL,
+++ * csi_context.cc FUN_01035a10, REA K.3). Für 4 Lanes auf den Links 2/4/6 ist das
++  * Fenster das Paar ab der geraden Hälfte. Rückgabe: Anzahl Schritte oder
++  * -ENOSPC, wenn max zu klein ist.
++  */
++@@ -179,22 +180,35 @@ int gs101_csis_dcphy_seq(struct gs101_csis_wr *out, int max, unsigned int lanes,
++ 	wr(&l, GS101_CSIS_RG_BIAS, 0x0000, 0, 0x10);			/* M_BIAS_CON0 */
++ 	wr(&l, GS101_CSIS_RG_BIAS, 0x0004, 0, 0x110);			/* M_BIAS_CON1 */
++ 	wr(&l, GS101_CSIS_RG_BIAS, 0x0008, 0, 0x3223);			/* M_BIAS_CON2 */
+++	wr(&l, GS101_CSIS_RG_BIAS, 0x000c, 0, 0);			/* M_BIAS_CON3 */
+++	wr(&l, GS101_CSIS_RG_BIAS, 0x0010, 0, 0x200);			/* M_BIAS_CON4 */
++ 
++ 	/* Takt-Lane */
++ 	wr(&l, GS101_CSIS_RG_PHY, 0x0004, 0, 0x1450);			/* SC_GNR_CON1 */
+++	wr(&l, GS101_CSIS_RG_PHY, 0x0008, 0, 0x9);			/* SC_ANA_CON0 */
+++	wr(&l, GS101_CSIS_RG_PHY, 0x000c, 0, 0xea40);			/* SC_ANA_CON1 */
++ 	wr(&l, GS101_CSIS_RG_PHY, 0x0010, 0, 0x2);			/* SC_ANA_CON2 */
++-	wr(&l, GS101_CSIS_RG_PHY, 0x0014, 0, 0x600);			/* SC_ANA_CON3 */
+++	wr(&l, GS101_CSIS_RG_PHY, 0x0014, 0, 0x8600);			/* SC_ANA_CON3 */
+++	wr(&l, GS101_CSIS_RG_PHY, 0x0018, 0, 0x4000);			/* SC_ANA_CON4 */
+++	wr(&l, GS101_CSIS_RG_PHY, 0x001c, 0, 0);			/* SC_ANA_CON5 */
++ 	wr(&l, GS101_CSIS_RG_PHY, 0x0030, 0, 0x301);			/* SC_TIME_CON0 */
+++	wr(&l, GS101_CSIS_RG_PHY, 0x0040, 0, 0x1);			/* SC_DATA_CON0 */
++ 	wr(&l, GS101_CSIS_RG_PHY, 0x0000, 0, 0x1);			/* SC_GNR_CON0: an */
++ 
++ 	/* Daten-Lanes */
++ 	for (i = 1; i <= lanes; i++) {
++ 		u16 b = i * 0x100;
++ 
+++		wr(&l, GS101_CSIS_RG_PHY, b + 0x00, 0, 0);		/* SD_GNR_CON0: aus */
++ 		wr(&l, GS101_CSIS_RG_PHY, b + 0x04, 0, 0x1450);		/* SD_GNR_CON1 */
+++		wr(&l, GS101_CSIS_RG_PHY, b + 0x08, 0, 0x9);		/* SD_ANA_CON0 */
+++		wr(&l, GS101_CSIS_RG_PHY, b + 0x0c, 0, 0xea40);		/* SD_ANA_CON1 */
++ 		wr(&l, GS101_CSIS_RG_PHY, b + 0x10, 0, 0x2);		/* SD_ANA_CON2 */
++ 		wr(&l, GS101_CSIS_RG_PHY, b + 0x10, 0x300, skew_delay_sel << 8);
++-		wr(&l, GS101_CSIS_RG_PHY, b + 0x14, 0, 0x600);		/* SD_ANA_CON3 */
+++		wr(&l, GS101_CSIS_RG_PHY, b + 0x14, 0, 0x8600);		/* SD_ANA_CON3 */
+++		wr(&l, GS101_CSIS_RG_PHY, b + 0x18, 0, 0x4000);		/* SD_ANA_CON4 */
+++		wr(&l, GS101_CSIS_RG_PHY, b + 0x1c, 0, 0);		/* SD_ANA_CON5 */
+++		wr(&l, GS101_CSIS_RG_PHY, b + 0x20, 0, 0);		/* SD_ANA_CON6 */
++ 		wr(&l, GS101_CSIS_RG_PHY, b + 0x24, 0, 0x40);		/* SD_ANA_CON7 */
++ 		wr(&l, GS101_CSIS_RG_PHY, b + 0x30, 0xff, settle);	/* SD_TIME_CON0 */
++ 		wr(&l, GS101_CSIS_RG_PHY, b + 0x30, 0x100, settle_clk_sel << 8);
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++index 15c3c951d..79778bbeb 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++@@ -27,7 +27,7 @@ struct gs101_csis_wr {
++ 	u32 val;
++ };
++ 
++-#define GS101_CSIS_DCPHY_MAX_WR	64
+++#define GS101_CSIS_DCPHY_MAX_WR	96
++ 
++ u32 gs101_csis_settle(u32 mbps, u32 settle_override);
++ u32 gs101_csis_cmn_ctrl(u32 old, unsigned int lanes, bool enable);
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
++index 4ff7af8db..0c4a9ad57 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
++@@ -53,11 +53,18 @@ static void phy_cmn_ctrl(struct kunit *test)
++ #define P GS101_CSIS_RG_PHY
++ #define B GS101_CSIS_RG_BIAS
++ #define Z GS101_CSIS_RG_PAUSE
+++/* HAL csi_context.cc FUN_01035a10 (REA K.3), D-PHY-Zweig */
++ #define LANE(i) \
+++	{ P, (i) * 0x100 + 0x00, 0, 0x0 }, \
++ 	{ P, (i) * 0x100 + 0x04, 0, 0x1450 }, \
+++	{ P, (i) * 0x100 + 0x08, 0, 0x9 }, \
+++	{ P, (i) * 0x100 + 0x0c, 0, 0xea40 }, \
++ 	{ P, (i) * 0x100 + 0x10, 0, 0x2 }, \
++ 	{ P, (i) * 0x100 + 0x10, 0x300, 0x0 },	/* skew_delay_sel 0 (< 1500) */ \
++-	{ P, (i) * 0x100 + 0x14, 0, 0x600 }, \
+++	{ P, (i) * 0x100 + 0x14, 0, 0x8600 }, \
+++	{ P, (i) * 0x100 + 0x18, 0, 0x4000 }, \
+++	{ P, (i) * 0x100 + 0x1c, 0, 0x0 }, \
+++	{ P, (i) * 0x100 + 0x20, 0, 0x0 }, \
++ 	{ P, (i) * 0x100 + 0x24, 0, 0x40 }, \
++ 	{ P, (i) * 0x100 + 0x30, 0xff, 37 },	/* SETTLE */ \
++ 	{ P, (i) * 0x100 + 0x30, 0x100, 0x100 },	/* settle_clk_sel 1 (< 1500) */ \
++@@ -71,8 +78,11 @@ static const struct gs101_csis_wr dcphy_0504_740_37[] = {
++ 	{ P, 0x0300, 0, 0 }, { P, 0x0400, 0, 0 },
++ 	{ Z, 0, 0, 0 },
++ 	{ B, 0x0000, 0, 0x10 }, { B, 0x0004, 0, 0x110 }, { B, 0x0008, 0, 0x3223 },
++-	{ P, 0x0004, 0, 0x1450 }, { P, 0x0010, 0, 0x2 }, { P, 0x0014, 0, 0x600 },
++-	{ P, 0x0030, 0, 0x301 }, { P, 0x0000, 0, 0x1 },
+++	{ B, 0x000c, 0, 0 }, { B, 0x0010, 0, 0x200 },
+++	{ P, 0x0004, 0, 0x1450 }, { P, 0x0008, 0, 0x9 }, { P, 0x000c, 0, 0xea40 },
+++	{ P, 0x0010, 0, 0x2 }, { P, 0x0014, 0, 0x8600 }, { P, 0x0018, 0, 0x4000 },
+++	{ P, 0x001c, 0, 0 }, { P, 0x0030, 0, 0x301 }, { P, 0x0040, 0, 0x1 },
+++	{ P, 0x0000, 0, 0x1 },
++ 	LANE(1), LANE(2), LANE(3), LANE(4),
++ 	{ Z, 0, 0, 0 },
++ };
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0049-gs101-csis-bustakt.patch b/device/testing/linux-postmarketos-gs101/0049-gs101-csis-bustakt.patch
+new file mode 100644
+index 0000000000..c4c3f03b80
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0049-gs101-csis-bustakt.patch
+@@ -0,0 +1,43 @@
++From ef954ebb5a2aa85341ef70514a39560ae2dcf713 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 11:45:06 +0200
++Subject: [PATCH] arm64: dts: gs101 oriole: CSIS-Bustakt 399,36 MHz wie Android
++ (Kamera K.3)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++dout_cmu_csis_bus stand auf der Reset-Vorgabe /6 = 66,56 MHz. Mit dem
++Sensor-Testbild kam von jeder Zeile nur ~39 % im DMA-Puffer an, mit
++festem Lückenmuster alle 80 Byte (EBUF/DMA laufen über, Link meldet
++ERR_OVER). Android betreibt CLKCMU_CSIS_BUS in der Stufe VDD_INT NM mit
++PLL_SHARED2_DIV2 / 1 = 399,36 MHz (cal-if gs101, cmucal-vclklut.c); der
++DPU-Bus derselben Domäne läuft bereits mit 399,36 MHz.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi | 7 +++++++
++ 1 file changed, 7 insertions(+)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index 6e90663e0..db362deb3 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -152,6 +152,13 @@ csis: csis@1a440000 {
++ 		power-domains = <&pd_csis>;
++ 		clocks = <&cmu_top CLK_GOUT_CMU_CSIS_BUS>;
++ 		clock-names = "bus";
+++		/*
+++		 * Android (cal-if gs101, VDD_INT NM): PLL_SHARED2_DIV2 / 1. Die
+++		 * Reset-Vorgabe /6 (66,56 MHz) ist zu langsam: EBUF/DMA verloren
+++		 * ~60 % jeder Zeile (Gerätetest K.3 r125, Testbild).
+++		 */
+++		assigned-clocks = <&cmu_top CLK_DOUT_CMU_CSIS_BUS>;
+++		assigned-clock-rates = <399360000>;
++ 		samsung,pmu-syscon = <&pmu_system_controller>;
++ 		/* Frontsensor IMX355 hängt an Link 4 (Link-Suche K.2, 2026-10-20) */
++ 		google,csis-link = <4>;
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0050-gs101-csis-wdma-grundzustand.patch b/device/testing/linux-postmarketos-gs101/0050-gs101-csis-wdma-grundzustand.patch
+new file mode 100644
+index 0000000000..4aed61131b
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0050-gs101-csis-wdma-grundzustand.patch
+@@ -0,0 +1,102 @@
++From e09c5dcd68955fc0b79f9b6bd46483c71b8d947e Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 11:52:05 +0200
++Subject: [PATCH] media: gs101-csis: WDMA-Grundzustand wie die HAL, Reset-Werte
++ sichern (Kamera K.3)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Mit dem Testbild kommen nur ~39 % jeder Zeile im Puffer an. Die HAL
++(csi_wdma.cc ConfigureDmaBwLimiter) schreibt ohne Bandbreitenvorgabe
++dma_bw_limit_0..2 = 0 (Begrenzer aus), der Grundzustand je WDMA setzt
++data_ctrl = 0; sbwc_ctrl = 0 für unkomprimiertes RAW. dma_arm sichert
++vorher ctrl/fmt/data_ctrl/sbwc_ctrl/bw_limit_0/1, dma_counters zeigt sie.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../platform/samsung/gs101-csis/gs101_csis.h  |  1 +
++ .../samsung/gs101-csis/gs101_csis_dma.c       | 19 +++++++++++++++++++
++ .../samsung/gs101-csis/gs101_csis_regs.h      |  2 ++
++ 3 files changed, 22 insertions(+)
++
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++index 774d91b5c..f1b779a02 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++@@ -80,6 +80,7 @@ struct gs101_csis {
++ 	unsigned int dma_inst;
++ 	u32 frame_stride, frame_width, frame_height;
++ 	u64 dma_irqs, dma_bits[32];
+++	u32 dma_reset[6];		/* Reset-Werte vor dem Scharfschalten */
++ 	unsigned long dma_win_start;
++ 	u32 dma_win_irqs;
++ };
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
++index 379a02df5..7dd8e211d 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
++@@ -43,6 +43,14 @@ static const char * const gs101_csis_dma_int_name[32] = {
++ 	[29] = "C2COM_LOST_FLUSH_CH1", [30] = "C2COM_SLOW_RING",
++ };
++ 
+++/* Beim Scharfschalten gesicherte Register (Diagnose, dma_counters) */
+++static const u16 gs101_csis_dma_dump[] = {
+++	DMA_CH_CTRL, DMA_CH_FMT, DMA_DATA_CTRL, DMA_SBWC_CTRL,
+++	DMA_BW_LIMIT(0), DMA_BW_LIMIT(1),
+++};
+++static_assert(ARRAY_SIZE(gs101_csis_dma_dump) ==
+++	      ARRAY_SIZE(((struct gs101_csis *)0)->dma_reset));
+++
++ static void __iomem *gs101_csis_wdma_base(struct gs101_csis *c)
++ {
++ 	return c->dma + DMA_CSIS_WDMA(c->dma_inst);
++@@ -110,6 +118,8 @@ int gs101_csis_dma_arm(struct gs101_csis *c, u32 width, u32 height)
++ 
++ 	c->dma_inst = wdma;
++ 	b = gs101_csis_wdma_base(c);
+++	for (i = 0; i < ARRAY_SIZE(gs101_csis_dma_dump); i++)
+++		c->dma_reset[i] = readl(b + gs101_csis_dma_dump[i]);
++ 	memset(c->buf, 0, (size_t)stride * height);
++ 	c->blob.size = 0;
++ 	c->frame_stride = stride;
++@@ -125,6 +135,11 @@ int gs101_csis_dma_arm(struct gs101_csis *c, u32 width, u32 height)
++ 	spin_unlock_irqrestore(&c->cnt_lock, flags);
++ 	reinit_completion(&c->dma_done);
++ 
+++	/* Grundzustand wie die HAL ohne Bandbreitenvorgabe (csi_wdma.cc) */
+++	writel(0, b + DMA_DATA_CTRL);
+++	writel(0, b + DMA_SBWC_CTRL);
+++	for (i = 0; i < 3; i++)
+++		writel(0, b + DMA_BW_LIMIT(i));
++ 	writel(stride, b + DMA_CH_STRIDE);
++ 	writel(0, b + DMA_CH_SKIP);
++ 	writel(0, b + DMA_CH_SKIP_SEQ);
++@@ -174,6 +189,10 @@ void gs101_csis_show_dma_counters(struct gs101_csis *c, struct seq_file *s)
++ 		   c->stream_link, c->stream_ebuf, c->dma_inst, &c->buf_dma,
++ 		   c->frame_width, c->frame_height,
++ 		   c->frame_stride, c->blob.size, c->dma_armed ? ", scharf" : "");
+++	seq_puts(s, "Reset-Werte:");
+++	for (n = 0; n < ARRAY_SIZE(gs101_csis_dma_dump); n++)
+++		seq_printf(s, " +0x%03x=0x%08x", gs101_csis_dma_dump[n], c->dma_reset[n]);
+++	seq_putc(s, '\n');
++ 	spin_lock_irqsave(&c->cnt_lock, flags);
++ 	seq_printf(s, "DMA-IRQs %llu%s\n", c->dma_irqs,
++ 		   c->dma_storm ? " (Sturm: gesperrt)" : "");
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++index da38f4ab5..455cb6190 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++@@ -112,6 +112,8 @@
++ #define DMA_CH_STRIDE			0x00a8
++ #define DMA_CH_FCNTSEQ			0x00b0		/* Bit n = Puffer n gültig */
++ #define DMA_DATA_CTRL			0x0400
+++#define DMA_SBWC_CTRL			0x0440
+++#define DMA_BW_LIMIT(n)			(0x0560 + (n) * 4)	/* HAL ConfigureDmaBwLimiter, 0 = aus */
++ #define DMA_INT_MSK			0x0404		/* Android-DT csi-event-info */
++ #define DMA_INT_SRC			0x0408
++ #define  DMA_INT_FRAME_START0		BIT(4)
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0051-gs101-csis-cmu-mux.patch b/device/testing/linux-postmarketos-gs101/0051-gs101-csis-cmu-mux.patch
+new file mode 100644
+index 0000000000..355a2e3985
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0051-gs101-csis-cmu-mux.patch
+@@ -0,0 +1,208 @@
++From ca1aa30ba1ecfd3ff451ec73305820a95563dca1 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 12:07:49 +0200
++Subject: [PATCH] media: gs101-csis: CMU_CSIS-Bustakt auf CLKCMU_CSIS_BUS
++ umschalten (Kamera K.3)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Mit dem Sensor-Testbild kommt je Zeile nur ~39 % im DMA-Puffer an; mit
++Pixelmodus 8 statt 4 je Takt ~65 %, ERR_ID/VRESOL verschwinden – der
++Link-Ausgang ist zu langsam. Die Rechnung passt auf 24,576 MHz: Der
++User-Mux in CMU_CSIS (PLL_CON0_MUX_CLKCMU_CSIS_BUS_USER, 0x1A400600,
++MUX_SEL Bit 4, cal-if gs101) steht nach dem Einschalten von pd_csis auf
++OSCCLK; Mainline hat keinen CMU_CSIS-Treiber. gs101_csis_power schaltet
++ihn nach jedem Einschalten auf CLKCMU_CSIS_BUS (399,36 MHz) und wartet
++auf BUSY; status zeigt den Wert beim Einschalten und DIV_BUSP. DT: reg
++"cmu" (0x1A400000, 0x2000).
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../exynos/google/gs101-oriole-camera.dtsi    |  5 ++--
++ .../platform/samsung/gs101-csis/gs101_csis.h  |  2 ++
++ .../samsung/gs101-csis/gs101_csis_drv.c       | 24 +++++++++++++++++++
++ .../samsung/gs101-csis/gs101_csis_hw.c        |  6 +++++
++ .../samsung/gs101-csis/gs101_csis_hw.h        |  1 +
++ .../samsung/gs101-csis/gs101_csis_hw_test.c   | 10 ++++++++
++ .../samsung/gs101-csis/gs101_csis_regs.h      | 10 ++++++++
++ 7 files changed, 56 insertions(+), 2 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index db362deb3..bb5da1eba 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -132,10 +132,11 @@ csis: csis@1a440000 {
++ 		      <0x1a480000 0x1000>, <0x1a490000 0x1000>,
++ 		      <0x1a4a0000 0x1000>, <0x1a4b0000 0x1000>,
++ 		      <0x1a4f0000 0x10000>, <0x1a420000 0x1000>,
++-		      <0x1a4c0000 0x100>, <0x1a4d0000 0x10000>;
+++		      <0x1a4c0000 0x100>, <0x1a4d0000 0x10000>,
+++		      <0x1a400000 0x2000>;
++ 		reg-names = "link0", "link1", "link2", "link3",
++ 			    "link4", "link5", "link6", "link7",
++-			    "phy", "sysreg", "ebuf", "dma";
+++			    "phy", "sysreg", "ebuf", "dma", "cmu";
++ 		interrupts = <GIC_SPI 294 IRQ_TYPE_LEVEL_HIGH 0>,
++ 			     <GIC_SPI 295 IRQ_TYPE_LEVEL_HIGH 0>,
++ 			     <GIC_SPI 296 IRQ_TYPE_LEVEL_HIGH 0>,
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++index f1b779a02..c4aba9d7c 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++@@ -33,6 +33,8 @@ struct gs101_csis {
++ 	void __iomem *sysreg;			/* SYSREG_CSIS, 0x1000 */
++ 	void __iomem *ebuf;			/* CSIS-EBUF, 0x100 (K.3) */
++ 	void __iomem *dma;			/* CSIS-DMA, 0x10000 (K.3) */
+++	void __iomem *cmu;			/* CMU_CSIS, 0x2000 (K.3) */
+++	u32 cmu_mux_seen;			/* BUS_USER beim letzten Einschalten */
++ 	struct regmap *pmu;			/* PHY-Isolation über SMC */
++ 	struct clk *bus_clk;			/* CMU_TOP CSIS_BUS */
++ 	int irq[GS101_CSIS_LINKS];
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++index ae73bd246..25e346e48 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++@@ -13,6 +13,7 @@
++ #include <linux/debugfs.h>
++ #include <linux/dma-mapping.h>
++ #include <linux/io.h>
+++#include <linux/iopoll.h>
++ #include <linux/kstrtox.h>
++ #include <linux/lockdep.h>
++ #include <linux/module.h>
++@@ -28,6 +29,7 @@
++ #include <media/v4l2-mc.h>
++ 
++ #include "gs101_csis.h"
+++#include "gs101_csis_hw.h"
++ 
++ unsigned int gs101_csis_link_param = UINT_MAX;
++ module_param_named(link, gs101_csis_link_param, uint, 0644);
++@@ -36,6 +38,7 @@ MODULE_PARM_DESC(link, "benutzter CSIS-Link 0..7 (Vorgabe: DT google,csis-link,
++ /* Aufrufer hält c->lock. Referenzgezählt: jedes „an" braucht ein „aus". */
++ int gs101_csis_power(struct gs101_csis *c, bool on)
++ {
+++	u32 v;
++ 	int ret;
++ 
++ 	lockdep_assert_held(&c->lock);
++@@ -57,6 +60,21 @@ int gs101_csis_power(struct gs101_csis *c, bool on)
++ 		pm_runtime_put_sync(c->dev);
++ 		return ret;
++ 	}
+++	/*
+++	 * CMU_CSIS liegt in pd_csis und startet nach jedem Einschalten mit
+++	 * OSCCLK als Bustakt – zu langsam für den Link (K.3: ~39 % jeder
+++	 * Zeile). Auf CLKCMU_CSIS_BUS umschalten.
+++	 */
+++	c->cmu_mux_seen = readl(c->cmu + CMU_CSIS_BUS_USER);
+++	writel(gs101_csis_cmu_user_mux(c->cmu_mux_seen), c->cmu + CMU_CSIS_BUS_USER);
+++	ret = readl_poll_timeout(c->cmu + CMU_CSIS_BUS_USER, v,
+++				 !(v & CMU_CSIS_BUS_USER_BUSY), 1, 1000);
+++	if (ret) {
+++		dev_err(c->dev, "CMU_CSIS: Mux bleibt beschäftigt (0x%08x)\n", v);
+++		clk_disable_unprepare(c->bus_clk);
+++		pm_runtime_put_sync(c->dev);
+++		return ret;
+++	}
++ 	c->pwr_refs++;
++ 	return 0;
++ }
++@@ -94,6 +112,9 @@ static int gs101_csis_status_show(struct seq_file *s, void *data)
++ 	for (n = 0; n < 3; n++)
++ 		seq_printf(s, "SYSREG +0x%03x (SC_CON%u): 0x%08x\n", SYSREG_CSIS_SC_CON(n),
++ 			   n, readl(c->sysreg + SYSREG_CSIS_SC_CON(n)));
+++	seq_printf(s, "CMU_CSIS BUS_USER 0x%08x (beim Einschalten 0x%08x) DIV_BUSP 0x%08x\n",
+++		   readl(c->cmu + CMU_CSIS_BUS_USER), c->cmu_mux_seen,
+++		   readl(c->cmu + CMU_CSIS_DIV_BUSP));
++ out:
++ 	mutex_unlock(&c->lock);
++ 	return 0;
++@@ -408,6 +429,9 @@ static int gs101_csis_probe(struct platform_device *pdev)
++ 	c->dma = devm_platform_ioremap_resource_byname(pdev, "dma");
++ 	if (IS_ERR(c->dma))
++ 		return dev_err_probe(dev, PTR_ERR(c->dma), "dma\n");
+++	c->cmu = devm_platform_ioremap_resource_byname(pdev, "cmu");
+++	if (IS_ERR(c->cmu))
+++		return dev_err_probe(dev, PTR_ERR(c->cmu), "cmu\n");
++ 
++ 	c->bus_clk = devm_clk_get(dev, "bus");
++ 	if (IS_ERR(c->bus_clk))
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
++index 72c27c97a..67bc25e10 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
++@@ -134,6 +134,12 @@ u32 gs101_csis_phy_cmn_ctrl(unsigned int lanes, bool on)
++ 	       CSIS_PHY_CMN_ENABLE_CLK;
++ }
++ 
+++/* User-Mux auf CLKCMU_CSIS_BUS (CMU_TOP) statt OSCCLK; BUSY ist nur lesbar */
+++u32 gs101_csis_cmu_user_mux(u32 old)
+++{
+++	return (old & ~CMU_CSIS_BUS_USER_BUSY) | CMU_CSIS_BUS_USER_MUX_SEL;
+++}
+++
++ struct gs101_csis_wr_list {
++ 	struct gs101_csis_wr *out;
++ 	int max, n;
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++index 79778bbeb..bc9b3b1cd 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++@@ -37,6 +37,7 @@ u32 gs101_csis_ebuf_size(u32 width, u32 height);
++ u32 gs101_csis_dma_stride(u32 width);
++ u32 gs101_csis_dma_ctrl(bool enable);
++ u32 gs101_csis_phy_cmn_ctrl(unsigned int lanes, bool on);
+++u32 gs101_csis_cmu_user_mux(u32 old);
++ int gs101_csis_dcphy_seq(struct gs101_csis_wr *out, int max, unsigned int lanes,
++ 			 u32 mbps, u32 settle);
++ int gs101_csis_route(struct gs101_csis_wr *out, int max, unsigned int link,
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
++index 0c4a9ad57..d6d4a81c7 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
++@@ -137,8 +137,18 @@ static void route_link_ebuf_wdma(struct kunit *test)
++ 	KUNIT_EXPECT_EQ(test, gs101_csis_route(w, 1, 4, 0, 0), -ENOSPC);
++ }
++ 
+++/* CMU_CSIS PLL_CON0_MUX_CLKCMU_CSIS_BUS_USER (cal-if gs101): MUX_SEL Bit 4, BUSY Bit 16 (nur lesbar) */
+++static void cmu_user_mux(struct kunit *test)
+++{
+++	KUNIT_EXPECT_EQ(test, gs101_csis_cmu_user_mux(0x0), 0x10);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_cmu_user_mux(0x10000), 0x10);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_cmu_user_mux(0x10), 0x10);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_cmu_user_mux(0x20000004), 0x20000014);
+++}
+++
++ static struct kunit_case gs101_csis_hw_cases[] = {
++ 	KUNIT_CASE(settle_tabelle),
+++	KUNIT_CASE(cmu_user_mux),
++ 	KUNIT_CASE(route_link_ebuf_wdma),
++ 	KUNIT_CASE(cmn_ctrl_vier_lanes),
++ 	KUNIT_CASE(isp_config_raw10),
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++index 455cb6190..882665c2c 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++@@ -119,6 +119,16 @@
++ #define  DMA_INT_FRAME_START0		BIT(4)
++ #define  DMA_INT_FRAME_END0		BIT(8)
++ 
+++/*
+++ * CMU_CSIS (0x1A400000, in pd_csis): User-Mux des Bustakts. Nach dem
+++ * Einschalten der Domäne steht er auf OSCCLK (24,576 MHz); Android schaltet
+++ * auf CLKCMU_CSIS_BUS aus CMU_TOP (cal-if gs101 cmucal-sfr.c).
+++ */
+++#define CMU_CSIS_BUS_USER		0x0600		/* PLL_CON0_MUX_CLKCMU_CSIS_BUS_USER */
+++#define  CMU_CSIS_BUS_USER_MUX_SEL	BIT(4)
+++#define  CMU_CSIS_BUS_USER_BUSY		BIT(16)
+++#define CMU_CSIS_DIV_BUSP		0x1800		/* CLK_CON_DIV_DIV_CLK_CSIS_BUSP */
+++
++ /* SYSREG_CSIS (0x1A420000) */
++ #define SYSREG_CSIS_PHY_RESET		0x0500		/* Bit n = Link n, Polarität siehe Ledger */
++ #define SYSREG_CSIS_SC_CON(n)		(0x0408 + (n) * 4)	/* HAL „CSIS_SC_CON0..2", Wert 7 */
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0052-gs101-csis-busp-div.patch b/device/testing/linux-postmarketos-gs101/0052-gs101-csis-busp-div.patch
+new file mode 100644
+index 0000000000..e81748e08f
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0052-gs101-csis-busp-div.patch
+@@ -0,0 +1,126 @@
++From 671fff15f292be42642b20fb3030c1626a05da65 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 12:13:56 +0200
++Subject: [PATCH] media: gs101-csis: CMU_CSIS-APB-Teiler /2 vor dem Mux (Kamera
++ K.3)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Nach dem Umschalten des User-Mux lief BUSP mit vollen 399,36 MHz
++(DIV_CLK_CSIS_BUSP Reset-Ratio 0). Android setzt die Ratio fest auf 1
++(cal-if gs101 blk_csis, /2 = 199,68 MHz). Gerätetest r128 war wechselhaft:
++erster Stream sauber, danach Interrupt-Sturm, WDMA ohne Schreibzugriffe.
++Teiler jetzt vor dem Mux setzen und auf BUSY warten.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../samsung/gs101-csis/gs101_csis_drv.c         | 17 ++++++++++++-----
++ .../platform/samsung/gs101-csis/gs101_csis_hw.c |  7 +++++++
++ .../platform/samsung/gs101-csis/gs101_csis_hw.h |  1 +
++ .../samsung/gs101-csis/gs101_csis_hw_test.c     | 10 ++++++++++
++ .../samsung/gs101-csis/gs101_csis_regs.h        |  2 ++
++ 5 files changed, 32 insertions(+), 5 deletions(-)
++
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++index 25e346e48..e01051de8 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++@@ -63,14 +63,21 @@ int gs101_csis_power(struct gs101_csis *c, bool on)
++ 	/*
++ 	 * CMU_CSIS liegt in pd_csis und startet nach jedem Einschalten mit
++ 	 * OSCCLK als Bustakt – zu langsam für den Link (K.3: ~39 % jeder
++-	 * Zeile). Auf CLKCMU_CSIS_BUS umschalten.
+++	 * Zeile). Erst den APB-Teiler auf /2 (sonst liefe BUSP mit vollen
+++	 * 399 MHz), dann auf CLKCMU_CSIS_BUS umschalten.
++ 	 */
++ 	c->cmu_mux_seen = readl(c->cmu + CMU_CSIS_BUS_USER);
++-	writel(gs101_csis_cmu_user_mux(c->cmu_mux_seen), c->cmu + CMU_CSIS_BUS_USER);
++-	ret = readl_poll_timeout(c->cmu + CMU_CSIS_BUS_USER, v,
++-				 !(v & CMU_CSIS_BUS_USER_BUSY), 1, 1000);
+++	writel(gs101_csis_cmu_busp_div(readl(c->cmu + CMU_CSIS_DIV_BUSP)),
+++	       c->cmu + CMU_CSIS_DIV_BUSP);
+++	ret = readl_poll_timeout(c->cmu + CMU_CSIS_DIV_BUSP, v,
+++				 !(v & CMU_CSIS_DIV_BUSP_BUSY), 1, 1000);
+++	if (!ret) {
+++		writel(gs101_csis_cmu_user_mux(c->cmu_mux_seen), c->cmu + CMU_CSIS_BUS_USER);
+++		ret = readl_poll_timeout(c->cmu + CMU_CSIS_BUS_USER, v,
+++					 !(v & CMU_CSIS_BUS_USER_BUSY), 1, 1000);
+++	}
++ 	if (ret) {
++-		dev_err(c->dev, "CMU_CSIS: Mux bleibt beschäftigt (0x%08x)\n", v);
+++		dev_err(c->dev, "CMU_CSIS: Teiler/Mux bleibt beschäftigt (0x%08x)\n", v);
++ 		clk_disable_unprepare(c->bus_clk);
++ 		pm_runtime_put_sync(c->dev);
++ 		return ret;
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
++index 67bc25e10..3e6c214c1 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
++@@ -140,6 +140,13 @@ u32 gs101_csis_cmu_user_mux(u32 old)
++ 	return (old & ~CMU_CSIS_BUS_USER_BUSY) | CMU_CSIS_BUS_USER_MUX_SEL;
++ }
++ 
+++/* APB-Takt BUSP = BUSD / 2 wie Android (cal-if blk_csis), vor dem Mux setzen */
+++u32 gs101_csis_cmu_busp_div(u32 old)
+++{
+++	return (old & ~(CMU_CSIS_DIV_BUSP_RATIO | CMU_CSIS_DIV_BUSP_BUSY)) |
+++	       FIELD_PREP(CMU_CSIS_DIV_BUSP_RATIO, 1);
+++}
+++
++ struct gs101_csis_wr_list {
++ 	struct gs101_csis_wr *out;
++ 	int max, n;
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++index bc9b3b1cd..8bbeca25e 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++@@ -38,6 +38,7 @@ u32 gs101_csis_dma_stride(u32 width);
++ u32 gs101_csis_dma_ctrl(bool enable);
++ u32 gs101_csis_phy_cmn_ctrl(unsigned int lanes, bool on);
++ u32 gs101_csis_cmu_user_mux(u32 old);
+++u32 gs101_csis_cmu_busp_div(u32 old);
++ int gs101_csis_dcphy_seq(struct gs101_csis_wr *out, int max, unsigned int lanes,
++ 			 u32 mbps, u32 settle);
++ int gs101_csis_route(struct gs101_csis_wr *out, int max, unsigned int link,
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
++index d6d4a81c7..9f4f59a9e 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
++@@ -146,9 +146,19 @@ static void cmu_user_mux(struct kunit *test)
++ 	KUNIT_EXPECT_EQ(test, gs101_csis_cmu_user_mux(0x20000004), 0x20000014);
++ }
++ 
+++/* CLK_CON_DIV_DIV_CLK_CSIS_BUSP: DIVRATIO [2:0] = 1 (cal-if blk_csis), BUSY Bit 16 */
+++static void cmu_busp_div(struct kunit *test)
+++{
+++	KUNIT_EXPECT_EQ(test, gs101_csis_cmu_busp_div(0x10), 0x11);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_cmu_busp_div(0x17), 0x11);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_cmu_busp_div(0x10010), 0x11);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_cmu_busp_div(0x10000010), 0x10000011);
+++}
+++
++ static struct kunit_case gs101_csis_hw_cases[] = {
++ 	KUNIT_CASE(settle_tabelle),
++ 	KUNIT_CASE(cmu_user_mux),
+++	KUNIT_CASE(cmu_busp_div),
++ 	KUNIT_CASE(route_link_ebuf_wdma),
++ 	KUNIT_CASE(cmn_ctrl_vier_lanes),
++ 	KUNIT_CASE(isp_config_raw10),
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++index 882665c2c..421ffe906 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++@@ -128,6 +128,8 @@
++ #define  CMU_CSIS_BUS_USER_MUX_SEL	BIT(4)
++ #define  CMU_CSIS_BUS_USER_BUSY		BIT(16)
++ #define CMU_CSIS_DIV_BUSP		0x1800		/* CLK_CON_DIV_DIV_CLK_CSIS_BUSP */
+++#define  CMU_CSIS_DIV_BUSP_RATIO	GENMASK(2, 0)	/* Android: 1 (/2) */
+++#define  CMU_CSIS_DIV_BUSP_BUSY		BIT(16)
++ 
++ /* SYSREG_CSIS (0x1A420000) */
++ #define SYSREG_CSIS_PHY_RESET		0x0500		/* Bit n = Link n, Polarität siehe Ledger */
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0053-gs101-csis-teilbild.patch b/device/testing/linux-postmarketos-gs101/0053-gs101-csis-teilbild.patch
+new file mode 100644
+index 0000000000..dec6919e56
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0053-gs101-csis-teilbild.patch
+@@ -0,0 +1,99 @@
++From d012a9f079e765e41c339cb6c05bbd630ae57167 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 12:18:42 +0200
++Subject: [PATCH] =?UTF-8?q?media:=20gs101-csis:=20Teilbild=20lesbar,=20all?=
++ =?UTF-8?q?e=20WDMA-Adresspl=C3=A4tze=20belegt=20(Kamera=20K.3)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Nach einer Zeitüberschreitung war frame leer, ein Teilbild ließ sich
++nicht ansehen (Gerätetest r129: DMA hält nach ~34 Zeilen an). frame
++zeigt jetzt den Puffer nach jedem Versuch, dma_counters markiert ihn
++als unvollständig. ADDR1..32 zeigen alle auf den Puffer, damit ein
++Platzwechsel der DMA nie an Adresse 0 schreibt.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../media/platform/samsung/gs101-csis/gs101_csis.h    |  2 +-
++ .../platform/samsung/gs101-csis/gs101_csis_dma.c      | 11 +++++++----
++ .../platform/samsung/gs101-csis/gs101_csis_regs.h     |  1 +
++ .../platform/samsung/gs101-csis/gs101_csis_stream.c   |  5 +++--
++ 4 files changed, 12 insertions(+), 7 deletions(-)
++
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++index c4aba9d7c..b2f09948d 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++@@ -78,7 +78,7 @@ struct gs101_csis {
++ 	dma_addr_t buf_dma;
++ 	struct debugfs_blob_wrapper blob;	/* debugfs „frame" */
++ 	struct completion dma_done;
++-	bool capture_req, dma_armed, dma_storm;
+++	bool capture_req, dma_armed, dma_storm, frame_complete;
++ 	unsigned int dma_inst;
++ 	u32 frame_stride, frame_width, frame_height;
++ 	u64 dma_irqs, dma_bits[32];
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
++index 7dd8e211d..44bb3ab17 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
++@@ -145,7 +145,9 @@ int gs101_csis_dma_arm(struct gs101_csis *c, u32 width, u32 height)
++ 	writel(0, b + DMA_CH_SKIP_SEQ);
++ 	writel(DMA_FMT_RAW10, b + DMA_CH_FMT);
++ 	writel(height, b + DMA_CH_RESOL);
++-	writel(lower_32_bits(c->buf_dma), b + DMA_CH_ADDR(0));
+++	/* Alle Plätze auf den Puffer: ein Platzwechsel schreibt nie nach 0 */
+++	for (i = 0; i < DMA_CH_ADDRS; i++)
+++		writel(lower_32_bits(c->buf_dma), b + DMA_CH_ADDR(i));
++ 	writel(BIT(0), b + DMA_CH_FCNTSEQ);
++ 	writel(~0u, b + DMA_INT_MSK);
++ 	writel(~0u, b + DMA_INT_SRC);
++@@ -185,10 +187,11 @@ void gs101_csis_show_dma_counters(struct gs101_csis *c, struct seq_file *s)
++ 	unsigned int n;
++ 
++ 	mutex_lock(&c->lock);
++-	seq_printf(s, "Link %u -> EBUF %u -> WDMA %u, Puffer %pad, %ux%u, Stride %u, Bild %zu Byte%s\n",
+++	seq_printf(s, "Link %u -> EBUF %u -> WDMA %u, Puffer %pad, %ux%u, Stride %u, Bild %zu Byte%s%s\n",
++ 		   c->stream_link, c->stream_ebuf, c->dma_inst, &c->buf_dma,
++-		   c->frame_width, c->frame_height,
++-		   c->frame_stride, c->blob.size, c->dma_armed ? ", scharf" : "");
+++		   c->frame_width, c->frame_height, c->frame_stride, c->blob.size,
+++		   c->blob.size && !c->frame_complete ? " (unvollständig)" : "",
+++		   c->dma_armed ? ", scharf" : "");
++ 	seq_puts(s, "Reset-Werte:");
++ 	for (n = 0; n < ARRAY_SIZE(gs101_csis_dma_dump); n++)
++ 		seq_printf(s, " +0x%03x=0x%08x", gs101_csis_dma_dump[n], c->dma_reset[n]);
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++index 421ffe906..7640de5ad 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++@@ -108,6 +108,7 @@
++ #define DMA_CH_SKIP			0x0008
++ #define DMA_CH_SKIP_SEQ			0x000c
++ #define DMA_CH_ADDR(n)			(0x0010 + (n) * 4)	/* ADDR1..32 */
+++#define DMA_CH_ADDRS			32
++ #define DMA_CH_RESOL			0x00a4		/* [14:0] Zeilen */
++ #define DMA_CH_STRIDE			0x00a8
++ #define DMA_CH_FCNTSEQ			0x00b0		/* Bit n = Puffer n gültig */
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++index 7f3d95674..29db6f125 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++@@ -511,9 +511,10 @@ int gs101_csis_capture(struct gs101_csis *c)
++ 	if (ret)
++ 		goto out;
++ 	left = wait_for_completion_timeout(&c->dma_done, HZ);
++-	if (left)
++-		c->blob.size = (size_t)c->frame_stride * c->frame_height;
++ 	gs101_csis_stream_off(c);
+++	/* Auch ein abgebrochenes Bild lesbar lassen (Diagnose), DMA steht jetzt */
+++	c->frame_complete = left;
+++	c->blob.size = (size_t)c->frame_stride * c->frame_height;
++ 	ret = left ? 0 : -ETIMEDOUT;
++ 	dev_info(c->dev, "Aufnahme WDMA %u: %s\n", c->dma_inst,
++ 		 left ? "Bild fertig" : "kein FRAME_END der DMA");
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0054-gs101-csis-mmu-diag.patch b/device/testing/linux-postmarketos-gs101/0054-gs101-csis-mmu-diag.patch
+new file mode 100644
+index 0000000000..9cd9609ada
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0054-gs101-csis-mmu-diag.patch
+@@ -0,0 +1,154 @@
++From 673d6ffb30f1b1856a70a038c613cbee58e230ed Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 12:24:34 +0200
++Subject: [PATCH] media: gs101-csis: SysMMU/S2MPU der CSIS nach der Aufnahme
++ lesen (Kamera K.3)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Gerätetest r130: die erste Zeile des Testbilds liegt fehlerfrei im
++Puffer, ab der 4-KiB-Grenze kommt nichts mehr, die DMA meldet weiter
++LINE_END und hält an. Verdacht: SYSMMU_CSIS0 (0x1A510000) oder
++S2MPU_CSIS0 (0x1A520000), beide in pd_csis. Nach jeder Aufnahme, noch
++bei eingeschalteter Domäne, nur Register lesen, die auch Androids
++Fehlerbehandlung liest (S2MPU-STATUS +0x68 nie, C.1); dma_counters
++zeigt sie.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../exynos/google/gs101-oriole-camera.dtsi    |  6 ++--
++ .../platform/samsung/gs101-csis/gs101_csis.h  |  4 +++
++ .../samsung/gs101-csis/gs101_csis_dma.c       | 36 +++++++++++++++++++
++ .../samsung/gs101-csis/gs101_csis_drv.c       |  6 ++++
++ .../samsung/gs101-csis/gs101_csis_stream.c    |  1 +
++ 5 files changed, 51 insertions(+), 2 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index bb5da1eba..695bb5751 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -133,10 +133,12 @@ csis: csis@1a440000 {
++ 		      <0x1a4a0000 0x1000>, <0x1a4b0000 0x1000>,
++ 		      <0x1a4f0000 0x10000>, <0x1a420000 0x1000>,
++ 		      <0x1a4c0000 0x100>, <0x1a4d0000 0x10000>,
++-		      <0x1a400000 0x2000>;
+++		      <0x1a400000 0x2000>,
+++		      <0x1a510000 0x10000>, <0x1a520000 0x3000>;
++ 		reg-names = "link0", "link1", "link2", "link3",
++ 			    "link4", "link5", "link6", "link7",
++-			    "phy", "sysreg", "ebuf", "dma", "cmu";
+++			    "phy", "sysreg", "ebuf", "dma", "cmu",
+++			    "sysmmu", "s2mpu";	/* nur gelesen (Diagnose K.3) */
++ 		interrupts = <GIC_SPI 294 IRQ_TYPE_LEVEL_HIGH 0>,
++ 			     <GIC_SPI 295 IRQ_TYPE_LEVEL_HIGH 0>,
++ 			     <GIC_SPI 296 IRQ_TYPE_LEVEL_HIGH 0>,
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++index b2f09948d..95a71926d 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++@@ -34,6 +34,9 @@ struct gs101_csis {
++ 	void __iomem *ebuf;			/* CSIS-EBUF, 0x100 (K.3) */
++ 	void __iomem *dma;			/* CSIS-DMA, 0x10000 (K.3) */
++ 	void __iomem *cmu;			/* CMU_CSIS, 0x2000 (K.3) */
+++	void __iomem *sysmmu;			/* SYSMMU_CSIS0, nur lesen */
+++	void __iomem *s2mpu;			/* S2MPU_CSIS0, nur lesen */
+++	u32 mmu_snap[15];			/* nach der Aufnahme gelesen */
++ 	u32 cmu_mux_seen;			/* BUS_USER beim letzten Einschalten */
++ 	struct regmap *pmu;			/* PHY-Isolation über SMC */
++ 	struct clk *bus_clk;			/* CMU_TOP CSIS_BUS */
++@@ -105,6 +108,7 @@ void gs101_csis_detach_sensor(struct gs101_csis *c);
++ /* gs101_csis_dma.c – Aufrufer hält c->lock */
++ int gs101_csis_dma_arm(struct gs101_csis *c, u32 width, u32 height);
++ void gs101_csis_dma_disarm(struct gs101_csis *c);
+++void gs101_csis_mmu_snapshot(struct gs101_csis *c);
++ void gs101_csis_show_dma_counters(struct gs101_csis *c, struct seq_file *s);
++ 
++ #endif /* __GS101_CSIS_H__ */
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
++index 44bb3ab17..531219e9b 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
++@@ -51,6 +51,38 @@ static const u16 gs101_csis_dma_dump[] = {
++ static_assert(ARRAY_SIZE(gs101_csis_dma_dump) ==
++ 	      ARRAY_SIZE(((struct gs101_csis *)0)->dma_reset));
++ 
+++/*
+++ * SysMMU/S2MPU der CSIS (beide in pd_csis): nur Register, die auch Androids
+++ * Fehlerbehandlung liest (samsung-iommu-fault.c, s2mpu). S2MPU-STATUS
+++ * (+0x68) nie lesen – hängte bei HSI2 das Gerät auf (C.1).
+++ */
+++static const struct {
+++	bool s2mpu;
+++	u16 off;
+++	const char *name;
+++} gs101_csis_mmu_regs[] = {
+++	{ false, 0x0000, "MMU_CTRL" }, { false, 0x0004, "MMU_CFG" },
+++	{ false, 0x0008, "MMU_STATUS" }, { false, 0x0034, "MMU_VERSION" },
+++	{ false, 0x0060, "MMU_INT_STATUS" }, { false, 0x8000, "MMU_CTRL_VM0" },
+++	{ false, 0x8004, "MMU_CFG_VM0" }, { false, 0x1000, "MMU_FAULT_VA0" },
+++	{ false, 0x1004, "MMU_FAULT_INFO0" },
+++	{ true, 0x0000, "S2MPU_CTRL0" }, { true, 0x0004, "S2MPU_CTRL1" },
+++	{ true, 0x0010, "S2MPU_CFG" }, { true, 0x2000, "S2MPU_FAULT_STATUS" },
+++	{ true, 0x2004, "S2MPU_FAULT_PA0" }, { true, 0x2010, "S2MPU_FAULT_INFO0" },
+++};
+++static_assert(ARRAY_SIZE(gs101_csis_mmu_regs) ==
+++	      ARRAY_SIZE(((struct gs101_csis *)0)->mmu_snap));
+++
+++/* Aufrufer hält c->lock, Domäne an */
+++void gs101_csis_mmu_snapshot(struct gs101_csis *c)
+++{
+++	unsigned int i;
+++
+++	for (i = 0; i < ARRAY_SIZE(gs101_csis_mmu_regs); i++)
+++		c->mmu_snap[i] = readl((gs101_csis_mmu_regs[i].s2mpu ? c->s2mpu : c->sysmmu) +
+++				       gs101_csis_mmu_regs[i].off);
+++}
+++
++ static void __iomem *gs101_csis_wdma_base(struct gs101_csis *c)
++ {
++ 	return c->dma + DMA_CSIS_WDMA(c->dma_inst);
++@@ -196,6 +228,10 @@ void gs101_csis_show_dma_counters(struct gs101_csis *c, struct seq_file *s)
++ 	for (n = 0; n < ARRAY_SIZE(gs101_csis_dma_dump); n++)
++ 		seq_printf(s, " +0x%03x=0x%08x", gs101_csis_dma_dump[n], c->dma_reset[n]);
++ 	seq_putc(s, '\n');
+++	seq_puts(s, "Nach der Aufnahme:");
+++	for (n = 0; n < ARRAY_SIZE(gs101_csis_mmu_regs); n++)
+++		seq_printf(s, " %s=0x%08x", gs101_csis_mmu_regs[n].name, c->mmu_snap[n]);
+++	seq_putc(s, '\n');
++ 	spin_lock_irqsave(&c->cnt_lock, flags);
++ 	seq_printf(s, "DMA-IRQs %llu%s\n", c->dma_irqs,
++ 		   c->dma_storm ? " (Sturm: gesperrt)" : "");
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++index e01051de8..2903f95dd 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++@@ -439,6 +439,12 @@ static int gs101_csis_probe(struct platform_device *pdev)
++ 	c->cmu = devm_platform_ioremap_resource_byname(pdev, "cmu");
++ 	if (IS_ERR(c->cmu))
++ 		return dev_err_probe(dev, PTR_ERR(c->cmu), "cmu\n");
+++	c->sysmmu = devm_platform_ioremap_resource_byname(pdev, "sysmmu");
+++	if (IS_ERR(c->sysmmu))
+++		return dev_err_probe(dev, PTR_ERR(c->sysmmu), "sysmmu\n");
+++	c->s2mpu = devm_platform_ioremap_resource_byname(pdev, "s2mpu");
+++	if (IS_ERR(c->s2mpu))
+++		return dev_err_probe(dev, PTR_ERR(c->s2mpu), "s2mpu\n");
++ 
++ 	c->bus_clk = devm_clk_get(dev, "bus");
++ 	if (IS_ERR(c->bus_clk))
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++index 29db6f125..7957a0f89 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++@@ -511,6 +511,7 @@ int gs101_csis_capture(struct gs101_csis *c)
++ 	if (ret)
++ 		goto out;
++ 	left = wait_for_completion_timeout(&c->dma_done, HZ);
+++	gs101_csis_mmu_snapshot(c);			/* vor dem Abschalten */
++ 	gs101_csis_stream_off(c);
++ 	/* Auch ein abgebrochenes Bild lesbar lassen (Diagnose), DMA steht jetzt */
++ 	c->frame_complete = left;
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0055-gs101-csis-wdma-skip.patch b/device/testing/linux-postmarketos-gs101/0055-gs101-csis-wdma-skip.patch
+new file mode 100644
+index 0000000000..471ea457d0
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0055-gs101-csis-wdma-skip.patch
+@@ -0,0 +1,104 @@
++From d3560aa191f681c718af673a929f321b6e46cc7f Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 12:30:01 +0200
++Subject: [PATCH] media: gs101-csis: WDMA skip/skip_seq/ctrl wie die HAL
++ (Kamera K.3)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Gerätetest r131: SysMMU (MMU_CTRL 0x24, VM0 aus) und S2MPU (CTRL0 0)
++lassen durch, ohne Fehlereintrag; trotzdem schreibt die DMA nur die
++erste Zeile. Die HAL (csi_wdma.cc FUN_01046a10) programmiert für einen
++Puffer skip = SKIP_EN (Bit 31), skip_seq = Maske 1 mit getauschten
++16-Bit-Hälften (0x00010000) und ctrl = ENABLE | UPDT_PTR_EN |
++UPDT_FRAMEPTR 0 | UPDT_SKIPPTR 0x1f (0xF83) – wir bisher 0/0/0x3.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../media/platform/samsung/gs101-csis/gs101_csis_dma.c    | 5 +++--
++ drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c | 6 +++++-
++ .../platform/samsung/gs101-csis/gs101_csis_hw_test.c      | 8 ++++++--
++ .../media/platform/samsung/gs101-csis/gs101_csis_regs.h   | 6 +++++-
++ 4 files changed, 19 insertions(+), 6 deletions(-)
++
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
++index 531219e9b..1e56cb68d 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
++@@ -173,8 +173,9 @@ int gs101_csis_dma_arm(struct gs101_csis *c, u32 width, u32 height)
++ 	for (i = 0; i < 3; i++)
++ 		writel(0, b + DMA_BW_LIMIT(i));
++ 	writel(stride, b + DMA_CH_STRIDE);
++-	writel(0, b + DMA_CH_SKIP);
++-	writel(0, b + DMA_CH_SKIP_SEQ);
+++	/* skip/skip_seq wie die HAL für einen Puffer (csi_wdma.cc) */
+++	writel(DMA_CH_SKIP_EN, b + DMA_CH_SKIP);
+++	writel(DMA_CH_SKIP_SEQ_ONE, b + DMA_CH_SKIP_SEQ);
++ 	writel(DMA_FMT_RAW10, b + DMA_CH_FMT);
++ 	writel(height, b + DMA_CH_RESOL);
++ 	/* Alle Plätze auf den Puffer: ein Platzwechsel schreibt nie nach 0 */
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
++index 3e6c214c1..bfa9b173f 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
++@@ -123,7 +123,11 @@ u32 gs101_csis_dma_stride(u32 width)
++ 
++ u32 gs101_csis_dma_ctrl(bool enable)
++ {
++-	return enable ? (DMA_CH_CTRL_ENABLE | DMA_CH_CTRL_UPDT_PTR_EN) : 0;
+++	if (!enable)
+++		return 0;
+++	return DMA_CH_CTRL_ENABLE | DMA_CH_CTRL_UPDT_PTR_EN |
+++	       FIELD_PREP(DMA_CH_CTRL_UPDT_FRAMEPTR, 0) |
+++	       FIELD_PREP(DMA_CH_CTRL_UPDT_SKIPPTR, 0x1f);
++ }
++ 
++ u32 gs101_csis_phy_cmn_ctrl(unsigned int lanes, bool on)
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
++index 9f4f59a9e..d90760550 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
++@@ -102,12 +102,16 @@ static void dcphy_0504_vier_lanes(struct kunit *test)
++ 	}
++ }
++ 
++-/* DMA (REA K.3): Stride = RAW10-Bytes je Zeile, auf 16 Byte; CTRL ENABLE|UPDT_PTR_EN */
+++/*
+++ * DMA (REA K.3): Stride = RAW10-Bytes je Zeile, auf 16 Byte; CTRL wie die HAL
+++ * für einen Puffer (csi_wdma.cc): ENABLE|UPDT_PTR_EN, UPDT_FRAMEPTR [6:2] = 0,
+++ * UPDT_SKIPPTR [11:7] = 0x1f.
+++ */
++ static void dma_werte(struct kunit *test)
++ {
++ 	KUNIT_EXPECT_EQ(test, gs101_csis_dma_stride(3280), 4112);
++ 	KUNIT_EXPECT_EQ(test, gs101_csis_dma_stride(1640), 2064);
++-	KUNIT_EXPECT_EQ(test, gs101_csis_dma_ctrl(true), 0x3);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_dma_ctrl(true), 0xf83);
++ 	KUNIT_EXPECT_EQ(test, gs101_csis_dma_ctrl(false), 0x0);
++ }
++ 
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++index 7640de5ad..f615d3847 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++@@ -103,10 +103,14 @@
++ #define DMA_CH_CTRL			0x0000
++ #define  DMA_CH_CTRL_ENABLE		BIT(0)
++ #define  DMA_CH_CTRL_UPDT_PTR_EN	BIT(1)
+++#define  DMA_CH_CTRL_UPDT_FRAMEPTR	GENMASK(6, 2)
+++#define  DMA_CH_CTRL_UPDT_SKIPPTR	GENMASK(11, 7)	/* HAL bei einem Puffer: 0x1f */
++ #define DMA_CH_FMT			0x0004		/* [4:0] Datentyp, RAW10 = 7 */
++ #define  DMA_FMT_RAW10			7
++ #define DMA_CH_SKIP			0x0008
++-#define DMA_CH_SKIP_SEQ			0x000c
+++#define  DMA_CH_SKIP_EN			BIT(31)
+++#define DMA_CH_SKIP_SEQ			0x000c		/* Puffermaske, 16-Bit-Hälften getauscht */
+++#define  DMA_CH_SKIP_SEQ_ONE		0x00010000	/* HAL bei einem Puffer */
++ #define DMA_CH_ADDR(n)			(0x0010 + (n) * 4)	/* ADDR1..32 */
++ #define DMA_CH_ADDRS			32
++ #define DMA_CH_RESOL			0x00a4		/* [14:0] Zeilen */
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0056-gs101-csis-diag2.patch b/device/testing/linux-postmarketos-gs101/0056-gs101-csis-diag2.patch
+new file mode 100644
+index 0000000000..f7121100cb
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0056-gs101-csis-diag2.patch
+@@ -0,0 +1,142 @@
++From aa9268d3c15da164245ae6339acd1fd26da8b395 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 12:35:56 +0200
++Subject: [PATCH] media: gs101-csis: Momentaufnahme um EBUF/WDMA/DMA/SYSREG
++ erweitert (Kamera K.3)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++r132: Die DMA schreibt weiter nur die erste Zeile, ohne Fehler-IRQ.
++Nach der Aufnahme jetzt auch EBUF-Status (+0xD0: FULL/FAKE_FRAME_DONE,
++Android-DT csi_ebuf-event-info), die tatsächlich stehenden WDMA- und
++DMA-Werte und die SYSREG-Route lesen; dma_counters zeigt sie.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../platform/samsung/gs101-csis/gs101_csis.h  |  2 +-
++ .../samsung/gs101-csis/gs101_csis_dma.c       | 53 ++++++++++++-------
++ .../samsung/gs101-csis/gs101_csis_regs.h      |  3 ++
++ 3 files changed, 38 insertions(+), 20 deletions(-)
++
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++index 95a71926d..fe1b89ac7 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++@@ -36,7 +36,7 @@ struct gs101_csis {
++ 	void __iomem *cmu;			/* CMU_CSIS, 0x2000 (K.3) */
++ 	void __iomem *sysmmu;			/* SYSMMU_CSIS0, nur lesen */
++ 	void __iomem *s2mpu;			/* S2MPU_CSIS0, nur lesen */
++-	u32 mmu_snap[15];			/* nach der Aufnahme gelesen */
+++	u32 mmu_snap[29];			/* nach der Aufnahme gelesen */
++ 	u32 cmu_mux_seen;			/* BUS_USER beim letzten Einschalten */
++ 	struct regmap *pmu;			/* PHY-Isolation über SMC */
++ 	struct clk *bus_clk;			/* CMU_TOP CSIS_BUS */
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
++index 1e56cb68d..c7b0e6cdd 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
++@@ -52,35 +52,50 @@ static_assert(ARRAY_SIZE(gs101_csis_dma_dump) ==
++ 	      ARRAY_SIZE(((struct gs101_csis *)0)->dma_reset));
++ 
++ /*
++- * SysMMU/S2MPU der CSIS (beide in pd_csis): nur Register, die auch Androids
++- * Fehlerbehandlung liest (samsung-iommu-fault.c, s2mpu). S2MPU-STATUS
++- * (+0x68) nie lesen – hängte bei HSI2 das Gerät auf (C.1).
+++ * Momentaufnahme nach der Aufnahme (Domäne noch an): EBUF-Status, die
+++ * tatsächlich stehenden WDMA-/DMA-/SYSREG-Werte und SysMMU/S2MPU. Bei
+++ * SysMMU/S2MPU nur Register, die auch Androids Fehlerbehandlung liest;
+++ * S2MPU-STATUS (+0x68) nie – hängte bei HSI2 das Gerät auf (C.1).
++  */
+++enum { SN_EBUF, SN_WDMA, SN_DMA, SN_SYSREG, SN_SYSMMU, SN_S2MPU };
+++
++ static const struct {
++-	bool s2mpu;
+++	u8 region;
++ 	u16 off;
++ 	const char *name;
++-} gs101_csis_mmu_regs[] = {
++-	{ false, 0x0000, "MMU_CTRL" }, { false, 0x0004, "MMU_CFG" },
++-	{ false, 0x0008, "MMU_STATUS" }, { false, 0x0034, "MMU_VERSION" },
++-	{ false, 0x0060, "MMU_INT_STATUS" }, { false, 0x8000, "MMU_CTRL_VM0" },
++-	{ false, 0x8004, "MMU_CFG_VM0" }, { false, 0x1000, "MMU_FAULT_VA0" },
++-	{ false, 0x1004, "MMU_FAULT_INFO0" },
++-	{ true, 0x0000, "S2MPU_CTRL0" }, { true, 0x0004, "S2MPU_CTRL1" },
++-	{ true, 0x0010, "S2MPU_CFG" }, { true, 0x2000, "S2MPU_FAULT_STATUS" },
++-	{ true, 0x2004, "S2MPU_FAULT_PA0" }, { true, 0x2010, "S2MPU_FAULT_INFO0" },
+++} gs101_csis_snap_regs[] = {
+++	{ SN_EBUF, EBUF_CTRL, "EBUF_CTRL" }, { SN_EBUF, EBUF_NUM_OF_CAMERAS, "EBUF_NUM" },
+++	{ SN_EBUF, EBUF_CTRL_EN(0), "EBUF0_EN" }, { SN_EBUF, EBUF_OUT_SYNC_CTRL(0), "EBUF0_SYNC" },
+++	{ SN_EBUF, EBUF_BUF_LEVEL_THRESHOLD(0), "EBUF0_THR" }, { SN_EBUF, EBUF_CHID0_SIZE(0), "EBUF0_SIZE" },
+++	{ SN_EBUF, EBUF_INT_SRC, "EBUF_INT_SRC" }, { SN_EBUF, EBUF_INT_MSK, "EBUF_INT_MSK" },
+++	{ SN_WDMA, DMA_CH_CTRL, "CTRL" }, { SN_WDMA, DMA_CH_FMT, "FMT" },
+++	{ SN_WDMA, DMA_CH_SKIP, "SKIP" }, { SN_WDMA, DMA_CH_SKIP_SEQ, "SKIP_SEQ" },
+++	{ SN_WDMA, DMA_CH_ADDR(0), "ADDR1" }, { SN_WDMA, DMA_CH_RESOL, "RESOL" },
+++	{ SN_WDMA, DMA_CH_STRIDE, "STRIDE" }, { SN_WDMA, DMA_CH_FCNTSEQ, "FCNTSEQ" },
+++	{ SN_WDMA, DMA_DATA_CTRL, "DATA_CTRL" }, { SN_WDMA, DMA_INT_SRC, "INT_SRC" },
+++	{ SN_WDMA, DMA_FRO_INT_FRAME_NUM, "FRO" },
+++	{ SN_DMA, DMA_CMN_CTRL, "CMN_CTRL" }, { SN_DMA, DMA_CMN_CLK_CTRL, "CMN_CLK" },
+++	{ SN_DMA, DMA_CMN_CFG_CSIS1, "CMN_CFG_CSIS1" }, { SN_DMA, DMA_CMN_QURGENT_EN, "CMN_QURGENT" },
+++	{ SN_SYSREG, SYSREG_CSIS_WDMA_IN(0), "SYS_WDMA_IN0" }, { SN_SYSREG, SYSREG_CSIS_EBUF_IN(0), "SYS_EBUF_IN0" },
+++	{ SN_SYSMMU, 0x0000, "MMU_CTRL" }, { SN_SYSMMU, 0x0060, "MMU_INT_STATUS" },
+++	{ SN_S2MPU, 0x0000, "S2MPU_CTRL0" }, { SN_S2MPU, 0x2000, "S2MPU_FAULT_STATUS" },
++ };
++-static_assert(ARRAY_SIZE(gs101_csis_mmu_regs) ==
+++static_assert(ARRAY_SIZE(gs101_csis_snap_regs) ==
++ 	      ARRAY_SIZE(((struct gs101_csis *)0)->mmu_snap));
++ 
++ /* Aufrufer hält c->lock, Domäne an */
++ void gs101_csis_mmu_snapshot(struct gs101_csis *c)
++ {
+++	void __iomem *base[] = {
+++		[SN_EBUF] = c->ebuf, [SN_WDMA] = c->dma + DMA_CSIS_WDMA(c->dma_inst),
+++		[SN_DMA] = c->dma, [SN_SYSREG] = c->sysreg,
+++		[SN_SYSMMU] = c->sysmmu, [SN_S2MPU] = c->s2mpu,
+++	};
++ 	unsigned int i;
++ 
++-	for (i = 0; i < ARRAY_SIZE(gs101_csis_mmu_regs); i++)
++-		c->mmu_snap[i] = readl((gs101_csis_mmu_regs[i].s2mpu ? c->s2mpu : c->sysmmu) +
++-				       gs101_csis_mmu_regs[i].off);
+++	for (i = 0; i < ARRAY_SIZE(gs101_csis_snap_regs); i++)
+++		c->mmu_snap[i] = readl(base[gs101_csis_snap_regs[i].region] +
+++				       gs101_csis_snap_regs[i].off);
++ }
++ 
++ static void __iomem *gs101_csis_wdma_base(struct gs101_csis *c)
++@@ -230,8 +245,8 @@ void gs101_csis_show_dma_counters(struct gs101_csis *c, struct seq_file *s)
++ 		seq_printf(s, " +0x%03x=0x%08x", gs101_csis_dma_dump[n], c->dma_reset[n]);
++ 	seq_putc(s, '\n');
++ 	seq_puts(s, "Nach der Aufnahme:");
++-	for (n = 0; n < ARRAY_SIZE(gs101_csis_mmu_regs); n++)
++-		seq_printf(s, " %s=0x%08x", gs101_csis_mmu_regs[n].name, c->mmu_snap[n]);
+++	for (n = 0; n < ARRAY_SIZE(gs101_csis_snap_regs); n++)
+++		seq_printf(s, " %s=0x%08x", gs101_csis_snap_regs[n].name, c->mmu_snap[n]);
++ 	seq_putc(s, '\n');
++ 	spin_lock_irqsave(&c->cnt_lock, flags);
++ 	seq_printf(s, "DMA-IRQs %llu%s\n", c->dma_irqs,
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++index f615d3847..6cae81f5f 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++@@ -86,6 +86,8 @@
++ #define EBUF_GEN_FAKE_SIGNAL(i)		(0x0020 + (i) * 0x20)
++ #define EBUF_CHID0_SIZE(i)		(0x0024 + (i) * 0x20)
++ #define EBUF_CHID1_SIZE(i)		(0x0028 + (i) * 0x20)
+++#define EBUF_INT_SRC			0x00d0		/* Bit i FULL, Bit 4+i FAKE_FRAME_DONE */
+++#define EBUF_INT_MSK			0x00d4
++ 
++ /* CSIS-DMA (0x1A4D0000): gemeinsamer Teil (REA K.3) */
++ #define DMA_CMN_CTRL			0x0008		/* Bit 0 SW-Reset, Bit 1 IP_PROCESSING */
++@@ -121,6 +123,7 @@
++ #define DMA_BW_LIMIT(n)			(0x0560 + (n) * 4)	/* HAL ConfigureDmaBwLimiter, 0 = aus */
++ #define DMA_INT_MSK			0x0404		/* Android-DT csi-event-info */
++ #define DMA_INT_SRC			0x0408
+++#define DMA_FRO_INT_FRAME_NUM		0x0420
++ #define  DMA_INT_FRAME_START0		BIT(4)
++ #define  DMA_INT_FRAME_END0		BIT(8)
++ 
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0057-gs101-csis-resol-breite.patch b/device/testing/linux-postmarketos-gs101/0057-gs101-csis-resol-breite.patch
+new file mode 100644
+index 0000000000..8cc1122477
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0057-gs101-csis-resol-breite.patch
+@@ -0,0 +1,50 @@
++From 8ffe2b5c0e605d47b77a5adafb4cb3770e592c26 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 12:40:05 +0200
++Subject: [PATCH] media: gs101-csis: WDMA-RESOL ist die Zeilenbreite (Kamera
++ K.3)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Mit dem PN9-Testbild endet der Schreibzugriff exakt nach 3080 Byte =
++2464 Pixel RAW10 – dem bisher als Zeilenzahl geschriebenen RESOL-Wert.
++RESOL [14:0] ist also die Breite in Pixeln (HAL: __dest[1]); die
++Zeilenzahl folgt aus FRAME_END, der Zeilenabstand aus STRIDE.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c  | 2 +-
++ drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h | 2 +-
++ 2 files changed, 2 insertions(+), 2 deletions(-)
++
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
++index c7b0e6cdd..4be622c97 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
++@@ -192,7 +192,7 @@ int gs101_csis_dma_arm(struct gs101_csis *c, u32 width, u32 height)
++ 	writel(DMA_CH_SKIP_EN, b + DMA_CH_SKIP);
++ 	writel(DMA_CH_SKIP_SEQ_ONE, b + DMA_CH_SKIP_SEQ);
++ 	writel(DMA_FMT_RAW10, b + DMA_CH_FMT);
++-	writel(height, b + DMA_CH_RESOL);
+++	writel(width, b + DMA_CH_RESOL);		/* Breite, nicht Zeilen (PN9-Test r133) */
++ 	/* Alle Plätze auf den Puffer: ein Platzwechsel schreibt nie nach 0 */
++ 	for (i = 0; i < DMA_CH_ADDRS; i++)
++ 		writel(lower_32_bits(c->buf_dma), b + DMA_CH_ADDR(i));
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++index 6cae81f5f..3ae609612 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++@@ -115,7 +115,7 @@
++ #define  DMA_CH_SKIP_SEQ_ONE		0x00010000	/* HAL bei einem Puffer */
++ #define DMA_CH_ADDR(n)			(0x0010 + (n) * 4)	/* ADDR1..32 */
++ #define DMA_CH_ADDRS			32
++-#define DMA_CH_RESOL			0x00a4		/* [14:0] Zeilen */
+++#define DMA_CH_RESOL			0x00a4		/* [14:0] Breite in Pixeln (Gerätetest r133) */
++ #define DMA_CH_STRIDE			0x00a8
++ #define DMA_CH_FCNTSEQ			0x00b0		/* Bit n = Puffer n gültig */
++ #define DMA_DATA_CTRL			0x0400
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 7fb5001c08..e68ef2e7a4 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=121
++pkgrel=134
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -80,6 +80,19 @@ source="
+ 	0042-gs101-csis-sturm-fsfe.patch
+ 	0043-gs101-csis-link4-suspend.patch
+ 	0044-gs101-csis-review-fixes.patch
++	0045-gs101-csis-hal-config.patch
++	0046-gs101-csis-wdma.patch
++	0047-gs101-csis-route.patch
++	0048-gs101-csis-dcphy-hal.patch
++	0049-gs101-csis-bustakt.patch
++	0050-gs101-csis-wdma-grundzustand.patch
++	0051-gs101-csis-cmu-mux.patch
++	0052-gs101-csis-busp-div.patch
++	0053-gs101-csis-teilbild.patch
++	0054-gs101-csis-mmu-diag.patch
++	0055-gs101-csis-wdma-skip.patch
++	0056-gs101-csis-diag2.patch
++	0057-gs101-csis-resol-breite.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -172,6 +185,19 @@ bc985e928b0ca3c1375dbed0bb6ca87015315e88631f58b7651d596cfb54e96c86ac84a6dd7a6a6d
+ c133266834e131d19c347f16bc77eff248349663c3b12c8b617d57e1b0bfbc96e4d594f7bc9a8d63aa02a07611a24e641f0f2963cdf4b3be47e1029d75e2a988  0042-gs101-csis-sturm-fsfe.patch
+ aaedf35655b6c16f320a89d588c9fe8d0d181d2850e3af7150759363bba2322ae6c57301ccb1a30e6120215bac7136a0e09ad0da102756a8c7ccf98ee778355f  0043-gs101-csis-link4-suspend.patch
+ d91b5a89748b1901c6bcd2e1046b102f5f24b37b65012e43142dbe0a837fc3efc2d0fa19a45a5177d874e431e243a95b1b5c6da4cdb21e0c6c96ebd538fcf0a7  0044-gs101-csis-review-fixes.patch
++96c187a24fd0f70d7f846559ab5c201f6859498d9b157472d7d79f0beea509aff1a4074c805753b97cae00dea7d25fb6f10896ae68b1921ca31ac4ee2b9fb832  0045-gs101-csis-hal-config.patch
++866d1d3f8c88e2f40302bc66bd43246f5705cb2bc38020ec75144b33bbe2cc55b28cb015f61f6af3f225bc003d0c576e857c572ef49493110167156dd805bfb4  0046-gs101-csis-wdma.patch
++b1dc2256ca40ee6c72900371676714bc3100ef2d4c3d6ec66a0dbef5810036fe059f8dc8cc7698dec2e6392991905399323d5271034b03fc9333241936401991  0047-gs101-csis-route.patch
++407aedfd0364e3d4b6c3edba13bdc4d582ab33da935533b059029a5dc4d984139b03b06b5a4baad5dc1730f83dff57ef56d645537349e01b7444345ab68afec5  0048-gs101-csis-dcphy-hal.patch
++02c162df6d55affd6642594ef1253ddb4b026312ecb58775fe4cf955e96c7055542ba31e7fc0cafa9faab5d86ed7097e7107e8174fb563399c667b6b26624a9a  0049-gs101-csis-bustakt.patch
++e27c02a8e915653c1f965209a11d103201818111a5bb710aac2d0f72709841434bbffb140a67e2f234c94c22427cca7148b4f9f37725b119419b474e6741608d  0050-gs101-csis-wdma-grundzustand.patch
++0ae5f6cf8ff854c02392b0a0803de34f8f98cac4aaa9374b48b16aac3cf43847c5c3f60bed563c9ceaf0577739a88ad5a9376e821cd2af4c973c336ca44095d4  0051-gs101-csis-cmu-mux.patch
++a381a1a920f72d0a9bacaec3b7b4da02c462dc0d6ebd6cbb527440f321b397e8f98b56eecede47e0832f557da9f32e9e408bee9ec6648c6fd9995d41721d3d8f  0052-gs101-csis-busp-div.patch
++19f9d322f1e9af74e912034b8877ed84811e6a0aab9d445bf256ddd9d71e3ea590b5a75ec1ebe95891635648c934822dab3818b7e0109ff3a09a8b60ee5cdd3b  0053-gs101-csis-teilbild.patch
++db57f8d0356b344a17be2a802eea44be46ca278f92af76b958a730e2e3378bbf44303e3f22e16bb441e81cb4e9be416fe8c4ebcdd5819a63683347d7976460e6  0054-gs101-csis-mmu-diag.patch
++3f49ef8dfc150f7701bd0023e31189055d43c28e5744ab27558a061e4c2343975bc3b865215c9e73bbc4c148a107c3bc1a8e8cf01d8f586d2bd82e4bce1494d2  0055-gs101-csis-wdma-skip.patch
++90377d31d63edb075766319ac56353bd52b4702441b5536709ac5306f8a78032416bcb914e8f3af59630f1c262ed2a4149cef42af9af8bf4723cd13a3c2528a8  0056-gs101-csis-diag2.patch
++0ca8bd763a189ff7df3ad3c103dba5645de6dcaafeb68ba7c507f44901eaca3173e92673503e0e5ee894a62f20ee320dd5dddc588400c8661d344aa4316c741c  0057-gs101-csis-resol-breite.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

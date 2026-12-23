@@ -1,0 +1,117 @@
+From 925235e04ba2fa13c1b5b9b9167f2b192da9071c Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 00:00:00 +0000
+Subject: [PATCH 175/262] local: Kernel r220 (= r219 + Sensor-Versorgung am AoC
+ wie Android)
+
+---
+ ...0113-dts-gs101-aoc-sensor-versorgung.patch | 67 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 70 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0113-dts-gs101-aoc-sensor-versorgung.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0113-dts-gs101-aoc-sensor-versorgung.patch b/device/testing/linux-postmarketos-gs101/0113-dts-gs101-aoc-sensor-versorgung.patch
+new file mode 100644
+index 0000000000..8125b109d3
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0113-dts-gs101-aoc-sensor-versorgung.patch
+@@ -0,0 +1,67 @@
++From 5c1b42fda562bdc75e99213dc8852b9eee7b7edf Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 21 Nov 2026 15:40:33 +0100
++Subject: [PATCH] arm64: dts: gs101-pixel: Sensor-Versorgung am AoC wie Android
++ (sensor_power_list) (lokal)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Android lässt den AoC-Treiber LDO6S/LDO7S (Sensoren) halten. Ohne die
++Liste schaltet Linux beide beim Regler-Aufräumen ab; der Sensor-Hub der
++AoC-Firmware (USF) und CHRE geben dann ihre MIF-Stimmen nie zurück.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../dts/exynos/google/gs101-pixel-common.dtsi | 20 +++++++++++++++++--
++ 1 file changed, 18 insertions(+), 2 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++index ccbb64c3a..1324c53fe 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++@@ -602,18 +602,27 @@ ldo2s {
++ 
++ 			/* ldo3s & ldo5s are unused, ldo4s is board specific */
++ 
++-			ldo6s {
+++			/*
+++			 * Lokal (S.2.3): Versorgung der Sensoren am AoC. Android
+++			 * (s_ldo6_reg/s_ldo7_reg, regulator-boot-on) lässt den
+++			 * AoC-Treiber beide halten (sensor_power_list). Ohne das
+++			 * schaltet Linux sie beim Aufräumen ab, der Sensor-Hub
+++			 * im AoC wird nie fertig und hält den Speicherblock MIF.
+++			 */
+++			ldo6s_reg: ldo6s {
++ 				/* sensors */
++ 				regulator-name = "vdd_prox";
++ 				regulator-min-microvolt = <2500000>;
++ 				regulator-max-microvolt = <3300000>;
+++				regulator-boot-on;
++ 			};
++ 
++-			ldo7s {
+++			ldo7s_reg: ldo7s {
++ 				/* sensors */
++ 				regulator-name = "vdd_sensors";
++ 				regulator-min-microvolt = <1600000>;
++ 				regulator-max-microvolt = <1950000>;
+++				regulator-boot-on;
++ 			};
++ 
++ 			ldo8s {
++@@ -1271,3 +1280,10 @@ controller-data {
++ 		};
++ 	};
++ };
+++
+++/* Lokal (S.2.3): Sensor-Versorgung wie Android (gs101-common.dtsi) */
+++&aoc {
+++	sensor_1v8-supply = <&ldo7s_reg>;
+++	sensor_3v3-supply = <&ldo6s_reg>;
+++	sensor_power_list = "sensor_1v8", "sensor_3v3";
+++};
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 9eeb99aeb8..84208b5d7c 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=219
++pkgrel=220
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -148,6 +148,7 @@ source="
+ 	0110-aoc-alsa-pfad-folgt-stream.patch
+ 	0111-dts-gs101-acpm-dump-dss-kopf-reserviert.patch
+ 	0112-pmdomain-gs101-eh-domaene.patch
++	0113-dts-gs101-aoc-sensor-versorgung.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -308,6 +309,7 @@ c58215ab2e2caea5fd887e8c6f9275c659c7c3532cb3d68f46f835f660f09e314c501ddca49a3e1e
+ 777e76b56ddfd83b7e460a6181f11679313f217a5bd1f095a0146b775cc9eb373fef54e679a22becec61837fc412151dd8627e1bf82069458ee1b87ad16c9bd2  0110-aoc-alsa-pfad-folgt-stream.patch
+ 9cc5048512543235ee68c9af7b2cb97d6a0164cd1a273c28de09f85f6b31b57d7346f56e5587a18a706bba567046eeca098ffb95d0a9749a792bb32132cf0033  0111-dts-gs101-acpm-dump-dss-kopf-reserviert.patch
+ 511b2c814240ddbf5ea1be58dbe34fb6ef8e2ca4ba0d2d61a4e96328cfc2479630e82e4599d4c8bdfab34507071a7c5f6913745161e698750c130b39f3861f63  0112-pmdomain-gs101-eh-domaene.patch
++0a27be3df8112ba6f4d958e25b0ffe5ce4c8395d64776a0fff613ab5786550715cf538a237db03ef550636ba098bc26ebd1543f4185dab46d877ee21837aeb3b  0113-dts-gs101-aoc-sensor-versorgung.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

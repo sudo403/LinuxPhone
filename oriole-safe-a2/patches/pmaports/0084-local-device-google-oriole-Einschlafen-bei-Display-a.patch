@@ -1,0 +1,264 @@
+From f8e3d83634e6760426a7b20029ad9940c63b4282 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 17 Oct 2026 00:00:00 +0000
+Subject: [PATCH 084/262] local: device-google-oriole: Einschlafen bei Display
+ aus (oriole-einschlafen), WoWLAN-Timer im Hook mit 100 ms Genauigkeit (S.1c),
+ pkgrel 17
+
+---
+ device/testing/device-google-oriole/APKBUILD  |  16 ++-
+ .../testing/device-google-oriole/einschlafen  | 122 ++++++++++++++++++
+ .../oriole-einschlafen.service                |  14 ++
+ .../device-google-oriole/oriole-s2idle.conf   |   7 +
+ .../device-google-oriole/oriole-s2idle.sleep  |   7 +-
+ 5 files changed, 160 insertions(+), 6 deletions(-)
+ create mode 100644 device/testing/device-google-oriole/einschlafen
+ create mode 100644 device/testing/device-google-oriole/oriole-einschlafen.service
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index d258609940..38a3d5e9c9 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=16
++pkgrel=17
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -31,6 +31,8 @@ source="
+ 	oriole-s2idle.sleep
+ 	oriole-s2idle.conf
+ 	wlan-schlafmodus
++	einschlafen
++	oriole-einschlafen.service
+ 	oriole-mark-boot-successful
+ 	oriole-mark-boot-successful.service
+ 	90-oriole-wlan.conf
+@@ -56,6 +58,10 @@ package() {
+ 		"$pkgdir"/etc/oriole-s2idle.conf
+ 	install -Dm755 "$srcdir"/wlan-schlafmodus \
+ 		"$pkgdir"/usr/lib/oriole/wlan-schlafmodus
++	# S.1c: bei ausgeschaltetem Display einschlafen (Akkubetrieb), fest aktiviert
++	install -Dm755 "$srcdir"/einschlafen "$pkgdir"/usr/lib/oriole/einschlafen
++	install -Dm644 "$srcdir"/oriole-einschlafen.service \
++		"$pkgdir"/usr/lib/systemd/system/oriole-einschlafen.service
+ 	# A/B-Slot nach dem Start als erfolgreich markieren (wie Android), fest aktiviert
+ 	install -Dm755 "$srcdir"/oriole-mark-boot-successful \
+ 		"$pkgdir"/usr/libexec/oriole-mark-boot-successful
+@@ -64,6 +70,8 @@ package() {
+ 	mkdir -p "$pkgdir"/usr/lib/systemd/system/multi-user.target.wants
+ 	ln -s ../oriole-mark-boot-successful.service \
+ 		"$pkgdir"/usr/lib/systemd/system/multi-user.target.wants/oriole-mark-boot-successful.service
++	ln -s ../oriole-einschlafen.service \
++		"$pkgdir"/usr/lib/systemd/system/multi-user.target.wants/oriole-einschlafen.service
+ 	# WLAN (Phase C.2): udev lädt bcmdhd über den PCI-Alias, sobald das Endgerät
+ 	# erscheint – kein modules-load.d (lief vor dem PCIe-Controller, Init scheiterte)
+ 	install -Dm644 "$srcdir"/90-oriole-wlan.conf \
+@@ -78,9 +86,11 @@ cdfa963f52c21dc4defbce6186b1a5444a825b546226596450d25325e64d84586603b0ac800567cf
+ 72b86434432b8107594d88ccb24fa22a53233ef81d25983f267f506c646f27d2ae6c0f7f52110395d8775da1e890ef1dcc6d75642e9b9b0b713a785f3b36eb27  90_google-oriole.gschema.override
+ a46641895f5a89f56cf603fcb8020fca5b9ddb0e404710bfe6bc33c18c6810d42eed6d41417b91c909211b68c418c06574a9e6dd30dd438eebd1db42535702de  90-google-oriole-suspend.conf
+ a131db05ae5d65f9cd68dcb4d809136a9af62fb5634dd936547f50ef324495aa8a5811652ef5775d221319a4b4d04665213b0fba38ae5e16d04f741b2b1874f1  90-oriole-wakeup.rules
+-51ec6e186ab0c21a5c12cd3d87990e07e1f02658741f1dce8f119523cca062e4445da3fbe802b231dd712ead2add909cb1abbb3f8e63762a09b98319e7a1686f  oriole-s2idle.sleep
+-b2610cdcbbe1a725317ae0aae28f02e8448cfc6616792b71dd1fb003b6d08fe73e488a8a6e831d2e7baf9e46566fd31ea829c04210f19baf6f97b235921eeb3d  oriole-s2idle.conf
++55e0e64abb40f04e02760a30a3686e05bbf18eb47cc8b875228cacbc2c07e4368a4ee48f54daf07f4f652a9c9037b38ce1c836640697b82569b22974cb0ee1c2  oriole-s2idle.sleep
++42dbc54b4a22c9e1395dfa125616a1a4d681aff9fd893e1099a752a1cfebe3a24908159c633c9693f11adc2a211a2920bac7ed6454317e74c9db9d6a83797e60  oriole-s2idle.conf
+ 92ba55bcbc394f5a2de166849a791df26fb02c7f9fee49c7ae44be9e9b1a4155ff892674f71daf24a438e72478cd6725006b405c6861a50d8f24da24e9cc2d23  wlan-schlafmodus
++a152012e7335f29501bef11a39edcbdfc16a4db7d219e37d062828208ba9333eb033dc5ad5412d8da7f9bd497578210c8df675ff1384a259104dbf6fbe417bf2  einschlafen
++8119d55475330c9c1685cca4d57b8cb89e1be2f3ab2a4a36f2fab9f48d2622d368f2d8c1fc0b3d897b95495989696fc27889eb5b7c7bcff3eddcb19afbe30c38  oriole-einschlafen.service
+ e0dd4bb2afa043d6695e19cc14dac3b7288675872284aa444ecce87e81c63098f98bc3468b811172e0a86cae70fe9535ce07ef98b2299e93f9a4d9fc5e0f73d7  oriole-mark-boot-successful
+ b202857bc330e79f45e80ec06f4c3779369e2bcb58061c8e2452a457a6179afffab2f1ff3107603c803ec9f1e90332260f3db03f0ddee2b69ce01a4a1092d90d  oriole-mark-boot-successful.service
+ 3da8d3f3db5297fd0a30fec06a33018d403ce713f822480d145a56bc946c631ec2bc53bcb0aaad3f3202b9a26816e90a62ce4fdff26ef97dcf261340ac40b136  90-oriole-wlan.conf
+diff --git a/device/testing/device-google-oriole/einschlafen b/device/testing/device-google-oriole/einschlafen
+new file mode 100644
+index 0000000000..394f20dfee
+--- /dev/null
++++ b/device/testing/device-google-oriole/einschlafen
+@@ -0,0 +1,122 @@
++#!/usr/bin/python3
++# oriole-einschlafen – Pixel 6 (S.1c): schlafen, sobald das Display aus ist (wie Android)
++#
++# gsd-power schläft erst nach 15 min Leerlauf ein; nach jedem Hintergrund-Wecken
++# (WLAN, Wecker) blieb das Handy dann wieder ≥ 15 min wach. Dieser Dienst schickt
++# das Handy im Akkubetrieb schlafen, wenn das Display
++#   - nach dem Aufwachen aus bleibt (Hintergrund-Wecken): nach SCHLAF_NACH_WECKEN s,
++#   - vom Nutzer/Leerlauf ausgeschaltet wurde:            nach SCHLAF_NACH_AUS s,
++# außer ein Programm hält eine logind-Sperre („sleep“, block; z. B. offene SSH-Sitzung,
++# Medienwiedergabe über gnome-session). Am Kabel nie (wie gsd-power).
++# Einstellungen in /etc/oriole-s2idle.conf (0 = aus), Notschalter:
++#   systemctl mask --now oriole-einschlafen.service
++import json
++import os
++import subprocess
++import time
++
++KONF = '/etc/oriole-s2idle.conf'
++TAKT = 2
++ANLAUF = 120		# s nach dem Start: nie (Phosh startet, Display-Zustand unklar)
++
++
++def einstellungen():
++	werte = {'SCHLAF_NACH_WECKEN': 20, 'SCHLAF_NACH_AUS': 60}
++	try:
++		with open(KONF) as f:
++			for zeile in f:
++				schluessel, _, wert = zeile.partition('=')
++				schluessel = schluessel.strip()
++				if schluessel in werte:
++					try:
++						werte[schluessel] = int(wert.split('#')[0].strip().strip('"'))
++					except ValueError:
++						pass
++	except OSError:
++		pass
++	return werte
++
++
++def display_aus():
++	for karte in os.listdir('/sys/class/drm'):
++		if karte.endswith('-DSI-1'):
++			try:
++				with open(f'/sys/class/drm/{karte}/dpms') as f:
++					return f.read().strip() == 'Off'
++			except OSError:
++				return False
++	return False
++
++
++def bus(*argumente):
++	r = subprocess.run(['busctl', '--json=short', *argumente], capture_output=True, text=True)
++	return json.loads(r.stdout)['data'] if r.returncode == 0 else None
++
++
++def am_kabel():
++	# wie UPower „OnBattery“: irgendeine Netz-/USB-Quelle online (ohne Lesbares: am Kabel)
++	gefunden = False
++	for quelle in os.listdir('/sys/class/power_supply'):
++		try:
++			with open(f'/sys/class/power_supply/{quelle}/type') as f:
++				if f.read().strip() not in ('USB', 'Mains'):
++					continue
++			with open(f'/sys/class/power_supply/{quelle}/online') as f:
++				if f.read().strip() == '1':
++					return True
++			gefunden = True
++		except OSError:
++			pass
++	return not gefunden
++
++
++def sperren():
++	daten = bus('call', 'org.freedesktop.login1', '/org/freedesktop/login1',
++		    'org.freedesktop.login1.Manager', 'ListInhibitors')
++	if daten is None:
++		return ['logind nicht erreichbar']
++	return [f'{wer} ({warum})' for was, wer, warum, modus, _uid, _pid in daten[0]
++		if modus == 'block' and 'sleep' in was.split(':')]
++
++
++def schlafdauer():
++	return time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()
++
++
++def main():
++	geschlafen = schlafdauer()
++	aus_seit = None		# monotone Zeit, seit der das Display aus ist
++	frist = 0
++	gemeldet = None
++	while True:
++		time.sleep(TAKT)
++		jetzt = time.monotonic()
++		konf = einstellungen()
++		dauer = schlafdauer()
++		if dauer > geschlafen + 1:
++			print(f'aufgewacht nach {dauer - geschlafen:.0f} s Schlaf', flush=True)
++			geschlafen = dauer
++			aus_seit, frist = jetzt, konf['SCHLAF_NACH_WECKEN']
++		if jetzt < ANLAUF or not display_aus():
++			aus_seit = None
++			continue
++		if aus_seit is None:
++			aus_seit, frist = jetzt, konf['SCHLAF_NACH_AUS']
++		if frist <= 0 or jetzt - aus_seit < frist or am_kabel():
++			continue
++		hemmer = sperren()
++		if hemmer:
++			if hemmer != gemeldet:
++				print('bleibe wach, gesperrt von: ' + ', '.join(hemmer), flush=True)
++				gemeldet = hemmer
++			continue
++		gemeldet = None
++		print(f'schlafe ein (Display seit {jetzt - aus_seit:.0f} s aus)', flush=True)
++		subprocess.run(['systemctl', 'suspend'])
++		# Scheitert der Schlaf (z. B. Treiber hält eine Wecksperre), nach der
++		# kurzen Frist erneut versuchen
++		aus_seit, frist = time.monotonic(), konf['SCHLAF_NACH_WECKEN']
++
++
++if __name__ == '__main__':
++	main()
+diff --git a/device/testing/device-google-oriole/oriole-einschlafen.service b/device/testing/device-google-oriole/oriole-einschlafen.service
+new file mode 100644
+index 0000000000..ffaca7d693
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-einschlafen.service
+@@ -0,0 +1,14 @@
++# Pixel 6 (S.1c): im Akkubetrieb schlafen, sobald das Display aus ist (Fristen in
++# /etc/oriole-s2idle.conf). Notschalter: systemctl mask --now oriole-einschlafen.service
++# Lokal für das Pixel 6, nicht für upstream.
++[Unit]
++Description=Pixel 6: bei ausgeschaltetem Display einschlafen
++After=systemd-logind.service
++
++[Service]
++ExecStart=/usr/bin/python3 /usr/lib/oriole/einschlafen
++Restart=on-failure
++RestartSec=10
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/device/testing/device-google-oriole/oriole-s2idle.conf b/device/testing/device-google-oriole/oriole-s2idle.conf
+index cb6feb2fc6..1636e5e3f1 100644
+--- a/device/testing/device-google-oriole/oriole-s2idle.conf
++++ b/device/testing/device-google-oriole/oriole-s2idle.conf
+@@ -2,3 +2,10 @@
+ # an  = WLAN bleibt verbunden, eingehende Daten wecken das Handy (Standard)
+ # aus = WLAN vor dem Schlaf herunterfahren, danach wieder hoch (Verhalten S.1, Notschalter)
+ WLAN_IM_SCHLAF=an
++
++# Pixel 6 (S.1c): Dienst oriole-einschlafen – im Akkubetrieb schlafen, wenn das
++# Display aus ist und keine logind-Sperre („sleep“, block) besteht. Sekunden, 0 = nie.
++# Nach einem Hintergrund-Wecken (WLAN, Wecker), wenn das Display aus bleibt:
++SCHLAF_NACH_WECKEN=20
++# Nachdem das Display ausgeschaltet wurde (Power-Taste, Leerlauf):
++SCHLAF_NACH_AUS=60
+diff --git a/device/testing/device-google-oriole/oriole-s2idle.sleep b/device/testing/device-google-oriole/oriole-s2idle.sleep
+index 8c84f8ee24..a1cea64c92 100644
+--- a/device/testing/device-google-oriole/oriole-s2idle.sleep
++++ b/device/testing/device-google-oriole/oriole-s2idle.sleep
+@@ -6,8 +6,9 @@
+ # 2. WLAN (S.1b, WLAN_IM_SCHLAF=an, Standard): bleibt verbunden, der Chip weckt
+ #    über wl_host_wake. Vor dem Schlaf bcmdhd-Schlafmodus (Paketfilter: nur Unicast
+ #    weckt; ARP-Offload; DTIM-Sparen). Nach dem Schlaf WoWLAN kurz aus, sonst trennt
+-#    NetworkManager „Wake-on-LAN-Geräte“ nach dem Aufwachen und verbindet neu; 10 s
+-#    später wieder an (NM prüft WoWLAN beim nächsten Einschlafen).
++#    NetworkManager „Wake-on-LAN-Geräte“ nach dem Aufwachen und verbindet neu; 3 s
++#    später wieder an (NM prüft WoWLAN beim nächsten Einschlafen; Timer-Genauigkeit
++#    100 ms, Standard wäre 1 min – dann trennte NM bei frühem Wiedereinschlafen).
+ #    WLAN_IM_SCHLAF=aus in /etc/oriole-s2idle.conf = Verhalten S.1: wlan0 vorher
+ #    herunterfahren, danach wieder hoch.
+ # $1 = pre|post, $2 = suspend|hibernate|…
+@@ -50,7 +51,7 @@ post)
+ 		phy=$(cat /sys/class/net/wlan0/phy80211/name 2>/dev/null)
+ 		if [ -n "$phy" ] && iw phy "$phy" wowlan show 2>/dev/null | grep -q "is enabled"; then
+ 			iw phy "$phy" wowlan disable
+-			systemd-run --quiet --on-active=10 iw phy "$phy" wowlan enable any
++			systemd-run --quiet --on-active=3 --timer-property=AccuracySec=100ms iw phy "$phy" wowlan enable any
+ 		fi
+ 		python3 "$schlafmodus" 0 >/dev/null 2>&1
+ 	fi
+-- 
+2.56.1
+

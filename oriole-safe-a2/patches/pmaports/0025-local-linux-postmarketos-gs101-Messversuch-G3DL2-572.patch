@@ -1,0 +1,70 @@
+From 4a83e1157e7ccada2539b204e493e80c28b2d9c5 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 13 Oct 2026 00:00:00 +0000
+Subject: [PATCH 025/262] local: linux-postmarketos-gs101: Messversuch G3DL2
+ 572 MHz + MIF 1716 MHz, pkgrel 10
+
+---
+ .../0003-dts-gs101-gpu-acpm-takt.patch            | 15 +++++++++------
+ device/testing/linux-postmarketos-gs101/APKBUILD  |  4 ++--
+ 2 files changed, 11 insertions(+), 8 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0003-dts-gs101-gpu-acpm-takt.patch b/device/testing/linux-postmarketos-gs101/0003-dts-gs101-gpu-acpm-takt.patch
+index aefaaab64e..6aa8400df6 100644
+--- a/device/testing/linux-postmarketos-gs101/0003-dts-gs101-gpu-acpm-takt.patch
++++ b/device/testing/linux-postmarketos-gs101/0003-dts-gs101-gpu-acpm-takt.patch
+@@ -1,13 +1,13 @@
+ From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+-Subject: [PATCH] arm64: dts: gs101: GPU-Takt über ACPM, fest 572 MHz (lokal)
++Subject: [PATCH] arm64: dts: gs101: GPU-Takt über ACPM, fest 572 MHz, L2 572, MIF 1716 (lokal)
+ 
+-Lokal für das Pixel 6, nicht für upstream.
++Lokal für das Pixel 6, nicht für upstream. Messversuch.
+ 
+ diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+-index b521950..35626b2 100644
++index b521950..e706bd5 100644
+ --- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+ +++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+-@@ -1919,7 +1919,13 @@
++@@ -1919,7 +1919,16 @@
+  		gpu: gpu@1c500000 {
+  			compatible = "google,gs101-mali", "arm,mali-valhall-jm";
+  			reg = <0x1c500000 0x5000>;
+@@ -17,8 +17,11 @@ index b521950..35626b2 100644
+ +			 * Oszillators; ohne das bleibt die GPU auf 151 MHz.
+ +			 */
+ +			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_G3D>;
+-+			assigned-clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_G3D>;
+-+			assigned-clock-rates = <572000000>;
+++			/* Messversuch: L2- und Speichertakt fest mit anheben. */
+++			assigned-clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_G3D>,
+++					  <&acpm_ipc GS101_CLK_ACPM_DVFS_G3DL2>,
+++					  <&acpm_ipc GS101_CLK_ACPM_DVFS_MIF>;
+++			assigned-clock-rates = <572000000>, <572000000>, <1716000000>;
+  			interrupt-names = "job", "mmu", "gpu";
+  			interrupts = <GIC_SPI 420 IRQ_TYPE_LEVEL_HIGH 0>,
+  				     <GIC_SPI 421 IRQ_TYPE_LEVEL_HIGH 0>,
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index a7ee17c0a1..b326c2e884 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=9
++pkgrel=10
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -76,5 +76,5 @@ sha512sums="
+ f668b4eaeca4ae4ff67755686cfb81f97b1c276a631d889c940402eefeb3d5e6bf4caa62f50e0d0a2c91c39f065f5f1415f32785cb5b16d80cd7686c22e3bc6c  config-postmarketos-gs101.aarch64
+ 638480308b5bd515a216218b6d034ad4fc834a645e8ca0c834cde6364315a0c0dd594092e71b13b799d4cfd754d9ff4ae80fce548d7d48e1a9108140f4b6298d  0001-drm-panfrost-add-Mali-G78.patch
+ 6b5aad02af7f041d992708f2d87f1b77f0bd36302f9f2bafc3ab9140ab8905fc1454f932d521a25decf3c15ef3912712a25a4af8f6ca56b967fb46e85668a9d8  0002-drm-sysfb-cache-sync.patch
+-269150e86ee4bbcd953c21aa807cc10907029345c35ac43eaff22ed4d676f09fc61ab1e02d3e655f7024731e38bfd0c638dc6583d60e77115c9edf940f3f0689  0003-dts-gs101-gpu-acpm-takt.patch
++b04519c1c77dc0c42af3b79ee2e6d16cde236c7c48483313ab88d2921c579a02b0d8560c3e07cf517544491e010bf14f202ded5c65f604b9b8f98dd97e473889  0003-dts-gs101-gpu-acpm-takt.patch
+ "
+-- 
+2.56.1
+

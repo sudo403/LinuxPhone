@@ -1,0 +1,3445 @@
+From 90f8c6e880a457e6e950f43c7dc09f822c53a48c Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 00:00:00 +0000
+Subject: [PATCH 250/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20r2?=
+ =?UTF-8?q?90=20SysMMU=20der=20DPU:=20vollst=C3=A4ndiger=20Treiber=20ohne?=
+ =?UTF-8?q?=20Kunden=20(5e.3=20Schritt=202)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Patch 0169: dt-bindings-Kopf samsung,sysmmu-v8.h aus Android (Kernel
+fa78b109a). Patch 0170: samsung-iommu als vollständiger Port von
+Androids Treiber (Kernel abac38408) - An/Aus-Folgen, TLB-Eigenschaften,
+Seitentabellen, Fehler-Dump wie Android, Anbindung an den IOMMU-Kern
+neu, KUnit (15 Tests). Knoten sysmmu_dpu0..2 mit qos, #iommu-cells und
+TLB-Eigenschaften aus Androids gs101-sysmmu.dtsi. Weiterhin kein
+"iommus" an DECON/DPP: ohne Kunden schreibt der Treiber kein Register.
+Schalter samsung_iommu.durchlass (Vorgabe 1), samsung_iommu.fehler_panik,
+samsung_iommu.lesen; debugfs samsung-iommu/<Gerät>/{status,lesen}.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../0169-dt-bindings-samsung-sysmmu-v8.patch  |   70 +
+ ...u-vollstaendiger-treiber-ohne-kunden.patch | 3300 +++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |    6 +-
+ 3 files changed, 3375 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0169-dt-bindings-samsung-sysmmu-v8.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0170-samsung-iommu-vollstaendiger-treiber-ohne-kunden.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0169-dt-bindings-samsung-sysmmu-v8.patch b/device/testing/linux-postmarketos-gs101/0169-dt-bindings-samsung-sysmmu-v8.patch
+new file mode 100644
+index 0000000000..fe2c47a014
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0169-dt-bindings-samsung-sysmmu-v8.patch
+@@ -0,0 +1,70 @@
++From fa78b109a279a9caf239ad23c0ba8a274bc94f20 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 13 Dec 2026 23:48:32 +0100
++Subject: [PATCH] dt-bindings: soc: samsung,sysmmu-v8: TLB-Konstanten der
++ SysMMU v8 aus Android
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Kopf mit den Makros für sysmmu,default_tlb und sysmmu,tlb_property
++(TLB_CFG, BLn, PREFETCH_*, DIR_*, SYSMMU_ID_MASK), unverändert aus
++Androids include/dt-bindings/soc/samsung,sysmmu-v8.h (gs101). Gebraucht
++von den SysMMU-Knoten der Anzeige und vom Treiber samsung-iommu
++(5e.3 Schritt 2).
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++---
++ include/dt-bindings/soc/samsung,sysmmu-v8.h | 40 +++++++++++++++++++++
++ 1 file changed, 40 insertions(+)
++ create mode 100644 include/dt-bindings/soc/samsung,sysmmu-v8.h
++
++diff --git a/include/dt-bindings/soc/samsung,sysmmu-v8.h b/include/dt-bindings/soc/samsung,sysmmu-v8.h
++new file mode 100644
++index 000000000..2a222663c
++--- /dev/null
+++++ b/include/dt-bindings/soc/samsung,sysmmu-v8.h
++@@ -0,0 +1,40 @@
+++/* SPDX-License-Identifier: GPL-2.0-only */
+++/*
+++ * Copyright (c) 2014 Samsung Electronics Co., Ltd.
+++ *
+++ * Device Tree binding constants for Samsung System MMU.
+++ */
+++
+++#ifndef _DT_BINDINGS_SAMSUNG_SYSMMU_V8_H
+++#define _DT_BINDINGS_SAMSUNG_SYSMMU_V8_H
+++
+++/* define for fetchsize in TLB_CFG */
+++#define BL1			(0x0 << 5)
+++#define BL2			(0x1 << 5)
+++#define BL4			(0x2 << 5)
+++#define BL8			(0x3 << 5)
+++#define BL16			(0x4 << 5)
+++#define BL32			(0x5 << 5)
+++#define BL64			(0x6 << 5)
+++
+++/* define for prefetch in TLB_CFG */
+++#define PREFETCH_NONE		(0x0 << 1)
+++#define PREFETCH_DESCENDING	(0x1 << 1)
+++#define PREFETCH_ASCENDING	(0x3 << 1)
+++#define PREFETCH_PREDICTION	(0x5 << 1)
+++
+++/* combine fetchsize and prefetch */
+++#define TLB_CFG(fetchsize, prefetch)	((fetchsize) | (prefetch))
+++#define TLB_CFG_DEFAULT		0x0
+++
+++/* define for direction in TLB_MATCH_CFG */
+++#define DIR_NONE		(0x0 << 8)
+++#define DIR_READ		(0x1 << 8)
+++#define DIR_WRITE		(0x2 << 8)
+++#define DIR_RW			(0x3 << 8)
+++
+++/* define for TLB_MATCH_SID */
+++#define SYSMMU_ID_MASK(id, mask)	((mask) << 16 | (id))
+++#define SYSMMU_NOID			0
+++
+++#endif /* _DT_BINDINGS_SAMSUNG_SYSMMU_V8_H */
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/0170-samsung-iommu-vollstaendiger-treiber-ohne-kunden.patch b/device/testing/linux-postmarketos-gs101/0170-samsung-iommu-vollstaendiger-treiber-ohne-kunden.patch
+new file mode 100644
+index 0000000000..4331f61dc9
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0170-samsung-iommu-vollstaendiger-treiber-ohne-kunden.patch
+@@ -0,0 +1,3300 @@
++From abac38408f3a848988cee80dfa88ddc0ba9b21c1 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 13 Dec 2026 23:48:32 +0100
++Subject: [PATCH] =?UTF-8?q?iommu:=20samsung-iommu:=20vollst=C3=A4ndiger=20?=
++ =?UTF-8?q?Treiber=20der=20SysMMU=20v8=20ohne=20Kunden=20(5e.3=20Schritt?=
++ =?UTF-8?q?=202)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Baut das Gerüst aus Schritt 1 zum vollständigen Port von Androids
++samsung-iommu (gs101, SysMMU v8) aus. Es gibt weiterhin keinen Kunden
++(kein "iommus" an DECON/DPP), und ohne angebundene Übersetzungsdomäne
++schreibt der Treiber kein Register.
++
++Wie Android (Hardware-Teil wörtlich übernommen):
++- Registersätze mit und ohne VM (sysmmu_reg_set), Erkennung über
++  VERSION und CAPA1 (VCR, Blockmodus, TLB-Anzahl);
++- An/Aus-Folgen __sysmmu_enable/_disable/_init_config/_set_tlb/
++  _enable_vid: CTRL und CFG werden gelesen und nur bitweise geändert,
++  QoS und TLB-Eigenschaften kommen aus dem Gerätebaum;
++- Seitentabellen: 65536 Einträge in Stufe 1 (256 KiB), 1 M / 64 K / 4 K,
++  Zähler je Stufe-2-Tabelle, "shareable" bei IOMMU_CACHE;
++- TLB-Pflege (alles, Bereich), nur zwischen Runtime-Resume und -Suspend;
++- Runtime-PM: jedes Resume programmiert vollständig neu, wenn eine
++  Domäne angebunden ist; Systemschlaf in der späten Phase;
++- Fehler-Dump (Register, TLB, SBB, Tabelleneinträge).
++
++Neu gegen den IOMMU-Kern dieses Baums (Vorlage exynos-iommu):
++domain_alloc_paging (IOVA auf 32 Bit begrenzt), attach_dev mit
++Vorgänger, statische Identitätsdomäne (zugleich release_domain),
++map_pages als Schleife über Androids map, ein Gerät je Gruppe
++(generic_single_device_group), reservierte Bereiche über
++iommu_dma_get_resv_regions. Die Liste der SysMMUs hängt an der Domäne
++statt an Androids Gruppenknoten. Der Cache der Tabellen wird über die
++erste SysMMU gespült (Android: Attrappen-Gerät).
++
++Identitätsdomäne = Hardware unberührt: Anbinden schreibt nichts, Resume
++und Suspend schreiben nichts, die SysMMU bleibt im Reset-Durchlass.
++Schalter samsung_iommu.durchlass (Vorgabe 1) macht die Identitätsdomäne
++zur Vorgabe (def_domain_type).
++
++Bewusste Abweichungen von Android:
++- kein Secure-IRQ, secure_base wird nie angefasst, kein samsung,tzmp;
++- kein PASID/VID 1-7, kein dma-window, kein Gruppenknoten, kein pKVM;
++- statt panic-action (Scan-to-DRAM) wird ein Seitenfehler gemeldet,
++  gezählt und der Interrupt gelöscht; Panik wie Android nur mit
++  samsung_iommu.fehler_panik=1; der ausführliche Dump ist gedrosselt;
++- ein Interrupt ohne angebundene Domäne oder bei ruhender SysMMU sperrt
++  die Leitung, ohne ein Register anzufassen (Registerzugriff bei
++  ausgeschalteter Energiedomäne hängt das Gerät auf); Status 0 wird
++  abgefangen (__ffs(0));
++- Probe liest VERSION/CAPA1 mit Runtime-PM-Referenz und fordert den IRQ
++  erst danach an;
++- Takt "gate" (Android: am DPU-Knoten keiner, nie geschaltet) ist an,
++  solange die SysMMU Runtime-aktiv ist - hält CMU_DPU wach (Schritt 1);
++- BUG() bei ungültigem Stufe-1-Eintrag ist ein WARN mit Fehler;
++- der Zähler bei "already attached to other domain" wird zurückgenommen
++  (Android lässt ihn erhöht).
++
++Gerätebaum: sysmmu_dpu0..2 bekommen qos = <15>, #iommu-cells = <0>,
++sysmmu,default_tlb und sysmmu,tlb_property wörtlich aus Androids
++gs101-sysmmu.dtsi (dpu0/dpu1 fünf lesende Einträge, dpu2 dazu vier
++schreibende für Writeback). Ohne Secure-IRQ, sysmmu,secure_base und
++panic-action.
++
++debugfs (root) samsung-iommu/<Gerät>/: "lesen" aus Schritt 1 bleibt
++(ein Register je Befehl); neu "status" (Version, VCR, Blockmodus,
++TLB-Anzahl und -Einträge, Zustand, Zähler), ohne Hardwarezugriff.
++
++KUnit (CONFIG_SAMSUNG_IOMMU_KUNIT_TEST, Registermodell mit
++Schreibprotokoll, 15 Tests): Auswertung von VERSION 0x80200001 und
++CAPA1 0x0000E0A1 (8.1.0, VCR, kein Blockmodus, 10 TLBs),
++Seitentabellen-Einträge und Zähler, Lösen über Abschnittsgrenzen,
++Schreibfolge beim Ein- und Ausschalten mit und ohne Blockmodus,
++CFG nur bitweise, TLB-Eigenschaften der drei DPU-Knoten, Runtime-PM
++mit Kunde, und: ohne angebundene Domäne kein Lese- und kein
++Schreibzugriff in Resume/Suspend.
++
++Lauf: ./tools/testing/kunit/kunit.py run --arch=arm64 \
++  --make_options LLVM=1 --kunitconfig=drivers/iommu/samsung-iommu.kunitconfig
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++---
++ arch/arm64/boot/dts/exynos/google/gs101.dtsi |   44 +-
++ drivers/iommu/Kconfig                        |   22 +-
++ drivers/iommu/Makefile                       |    2 +-
++ drivers/iommu/samsung-iommu-fault.c          |  472 ++++++
++ drivers/iommu/samsung-iommu-test.c           |  769 ++++++++++
++ drivers/iommu/samsung-iommu.c                | 1410 +++++++++++++++++-
++ drivers/iommu/samsung-iommu.h                |  246 +++
++ drivers/iommu/samsung-iommu.kunitconfig      |    7 +
++ 8 files changed, 2900 insertions(+), 72 deletions(-)
++ create mode 100644 drivers/iommu/samsung-iommu-fault.c
++ create mode 100644 drivers/iommu/samsung-iommu-test.c
++ create mode 100644 drivers/iommu/samsung-iommu.h
++ create mode 100644 drivers/iommu/samsung-iommu.kunitconfig
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++index 06b935d3c..aa03a0c14 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++@@ -12,6 +12,7 @@
++ #include <dt-bindings/gpio/gpio.h>
++ #include <dt-bindings/interrupt-controller/arm-gic.h>
++ #include <dt-bindings/soc/samsung,exynos-usi.h>
+++#include <dt-bindings/soc/samsung,sysmmu-v8.h>
++ 
++ / {
++ 	compatible = "google,gs101";
++@@ -2781,17 +2782,28 @@ dpp0: dpp@1c0b0000 {
++ 		};
++ 
++ 		/*
++-		 * Lokal (5e.3 Schritt 1): SysMMU der Anzeige, Adressen, IRQ und
++-		 * Domäne wie Androids gs101-sysmmu.dtsi. Noch ohne Kunden (kein
++-		 * „iommus“), der Treiber liest nur auf Befehl. Android hat am
++-		 * Knoten keinen Takt (Q-Kanal); hier das Gatter der Stufe 1 unter
++-		 * Androids Namen „gate“, damit CMU_DPU beim Zugriff sicher läuft.
+++		 * Lokal (5e.3 Schritt 2): SysMMU der Anzeige, Adressen, IRQ,
+++		 * Domäne, QoS und TLB-Eigenschaften wie Androids
+++		 * gs101-sysmmu.dtsi. Noch ohne Kunden (kein „iommus“ am DECON):
+++		 * der Treiber schreibt kein Register. Weggelassen: Secure-IRQ,
+++		 * sysmmu,secure_base, panic-action. Android hat am Knoten keinen
+++		 * Takt (Q-Kanal); hier das Gatter der Stufe 1 unter Androids
+++		 * Namen „gate“, damit CMU_DPU beim Zugriff sicher läuft.
++ 		 */
++ 		sysmmu_dpu0: sysmmu@1c100000 {
++ 			compatible = "samsung,sysmmu-v8";
++ 			reg = <0x1c100000 0x10000>;
++ 			interrupts = <GIC_SPI 370 IRQ_TYPE_LEVEL_HIGH 0>;
++ 			port-name = "DPU L0/L1";
+++			qos = <15>;
+++			#iommu-cells = <0>;
+++			sysmmu,default_tlb = <TLB_CFG(BL16, PREFETCH_PREDICTION)>;
+++			sysmmu,tlb_property =
+++			<1 TLB_CFG(BL1,  PREFETCH_PREDICTION) DIR_READ SYSMMU_ID_MASK(0x2, 0x7)>,
+++			<2 TLB_CFG(BL32, PREFETCH_PREDICTION) DIR_READ SYSMMU_ID_MASK(0x4, 0x7)>,
+++			<3 TLB_CFG(BL32, PREFETCH_PREDICTION) DIR_READ SYSMMU_ID_MASK(0x5, 0x7)>,
+++			<4 TLB_CFG(BL8,  PREFETCH_PREDICTION) DIR_READ SYSMMU_ID_MASK(0x6, 0x7)>,
+++			<5 TLB_CFG(BL8,  PREFETCH_PREDICTION) DIR_READ SYSMMU_ID_MASK(0x7, 0x7)>;
++ 			clocks = <&cmu_dpu CLK_GOUT_DPU_SYSMMU_DPUD0_CLK_S1>;
++ 			clock-names = "gate";
++ 			power-domains = <&pd_dpu>;
++@@ -2803,6 +2815,15 @@ sysmmu_dpu1: sysmmu@1c110000 {
++ 			reg = <0x1c110000 0x10000>;
++ 			interrupts = <GIC_SPI 373 IRQ_TYPE_LEVEL_HIGH 0>;
++ 			port-name = "DPU L2/L3";
+++			qos = <15>;
+++			#iommu-cells = <0>;
+++			sysmmu,default_tlb = <TLB_CFG(BL16, PREFETCH_PREDICTION)>;
+++			sysmmu,tlb_property =
+++			<1 TLB_CFG(BL1,  PREFETCH_PREDICTION) DIR_READ SYSMMU_ID_MASK(0x2, 0x7)>,
+++			<2 TLB_CFG(BL32, PREFETCH_PREDICTION) DIR_READ SYSMMU_ID_MASK(0x4, 0x7)>,
+++			<3 TLB_CFG(BL32, PREFETCH_PREDICTION) DIR_READ SYSMMU_ID_MASK(0x5, 0x7)>,
+++			<4 TLB_CFG(BL8,  PREFETCH_PREDICTION) DIR_READ SYSMMU_ID_MASK(0x6, 0x7)>,
+++			<5 TLB_CFG(BL8,  PREFETCH_PREDICTION) DIR_READ SYSMMU_ID_MASK(0x7, 0x7)>;
++ 			clocks = <&cmu_dpu CLK_GOUT_DPU_SYSMMU_DPUD1_CLK_S1>;
++ 			clock-names = "gate";
++ 			power-domains = <&pd_dpu>;
++@@ -2814,6 +2835,19 @@ sysmmu_dpu2: sysmmu@1c120000 {
++ 			reg = <0x1c120000 0x10000>;
++ 			interrupts = <GIC_SPI 376 IRQ_TYPE_LEVEL_HIGH 0>;
++ 			port-name = "DPU L4/L5/W";
+++			qos = <15>;
+++			#iommu-cells = <0>;
+++			sysmmu,default_tlb = <TLB_CFG(BL16, PREFETCH_PREDICTION)>;
+++			sysmmu,tlb_property =
+++			<1 TLB_CFG(BL1,  PREFETCH_PREDICTION) DIR_READ SYSMMU_ID_MASK(0x2, 0x7)>,
+++			<2 TLB_CFG(BL32, PREFETCH_PREDICTION) DIR_READ SYSMMU_ID_MASK(0x4, 0x7)>,
+++			<3 TLB_CFG(BL32, PREFETCH_PREDICTION) DIR_READ SYSMMU_ID_MASK(0x5, 0x7)>,
+++			<4 TLB_CFG(BL8,  PREFETCH_PREDICTION) DIR_READ SYSMMU_ID_MASK(0x6, 0x7)>,
+++			<5 TLB_CFG(BL8,  PREFETCH_PREDICTION) DIR_READ SYSMMU_ID_MASK(0x7, 0x7)>,
+++			<6 TLB_CFG(BL1,  PREFETCH_PREDICTION) DIR_WRITE SYSMMU_ID_MASK(0x0, 0x7)>,
+++			<7 TLB_CFG(BL1,  PREFETCH_PREDICTION) DIR_WRITE SYSMMU_ID_MASK(0x1, 0x7)>,
+++			<8 TLB_CFG(BL1,  PREFETCH_PREDICTION) DIR_WRITE SYSMMU_ID_MASK(0x2, 0x7)>,
+++			<9 TLB_CFG(BL1,  PREFETCH_PREDICTION) DIR_WRITE SYSMMU_ID_MASK(0x3, 0x7)>;
++ 			clocks = <&cmu_dpu CLK_GOUT_DPU_SYSMMU_DPUD2_CLK_S1>;
++ 			clock-names = "gate";
++ 			power-domains = <&pd_dpu>;
++diff --git a/drivers/iommu/Kconfig b/drivers/iommu/Kconfig
++index 4634ac13b..52f5ffa25 100644
++--- a/drivers/iommu/Kconfig
+++++ b/drivers/iommu/Kconfig
++@@ -273,11 +273,27 @@ config EXYNOS_IOMMU
++ config SAMSUNG_IOMMU
++ 	bool "Samsung SysMMU v8 (Google gs101)"
++ 	depends on ARCH_EXYNOS || COMPILE_TEST
+++	depends on !CPU_BIG_ENDIAN
+++	select IOMMU_API
++ 	help
++ 	  SysMMU v8 der Google-Tensor-SoCs (gs101), portiert aus Androids
++-	  samsung-iommu. Derzeit nur ein Gerüst: bildet die Register ab und
++-	  liest auf Befehl über debugfs einzelne Register; keine Übersetzung,
++-	  keine Anmeldung beim IOMMU-Kern.
+++	  samsung-iommu: Hardware-Teil (An/Aus-Folgen, TLB-Eigenschaften,
+++	  Seitentabellen, Fehler-Dump) wie Android, Anbindung an den
+++	  IOMMU-Kern nach dem Muster von exynos-iommu. Solange kein Kunde
+++	  eine Übersetzungsdomäne bekommt (Vorgabe samsung_iommu.durchlass=1),
+++	  schreibt der Treiber kein Register.
+++
+++	  If unsure, say N here.
+++
+++config SAMSUNG_IOMMU_KUNIT_TEST
+++	bool "KUnit-Tests des SysMMU-v8-Treibers" if !KUNIT_ALL_TESTS
+++	depends on SAMSUNG_IOMMU=y && KUNIT=y
+++	default KUNIT_ALL_TESTS
+++	help
+++	  Tests der Seitentabellen, der Schreibfolgen beim Ein- und
+++	  Ausschalten und der TLB-Eigenschaften gegen ein Registermodell,
+++	  ohne Hardware. Im Testbau laufen die Registerzugriffe des Treibers
+++	  über das Modell.
++ 
++ 	  If unsure, say N here.
++ 
++diff --git a/drivers/iommu/Makefile b/drivers/iommu/Makefile
++index 66242eac3..40214f0fe 100644
++--- a/drivers/iommu/Makefile
+++++ b/drivers/iommu/Makefile
++@@ -29,7 +29,7 @@ obj-$(CONFIG_ROCKCHIP_IOMMU) += rockchip-iommu.o
++ obj-$(CONFIG_SUN50I_IOMMU) += sun50i-iommu.o
++ obj-$(CONFIG_TEGRA_IOMMU_SMMU) += tegra-smmu.o
++ obj-$(CONFIG_EXYNOS_IOMMU) += exynos-iommu.o
++-obj-$(CONFIG_SAMSUNG_IOMMU) += samsung-iommu.o
+++obj-$(CONFIG_SAMSUNG_IOMMU) += samsung-iommu.o samsung-iommu-fault.o
++ obj-$(CONFIG_FSL_PAMU) += fsl_pamu.o fsl_pamu_domain.o
++ obj-$(CONFIG_S390_IOMMU) += s390-iommu.o
++ obj-$(CONFIG_VIRTIO_IOMMU) += virtio-iommu.o
++diff --git a/drivers/iommu/samsung-iommu-fault.c b/drivers/iommu/samsung-iommu-fault.c
++new file mode 100644
++index 000000000..e35fca129
++--- /dev/null
+++++ b/drivers/iommu/samsung-iommu-fault.c
++@@ -0,0 +1,472 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * Copyright (c) 2020 Samsung Electronics Co., Ltd.
+++ *
+++ * Fehlerbehandlung der SysMMU v8 (Google gs101), portiert aus der
+++ * gleichnamigen Datei von Androids Treiber samsung-iommu. Auslesen und Dump
+++ * unverändert.
+++ *
+++ * Abweichungen von Android:
+++ *  - kein Secure-Zweig (kein Secure-IRQ, secure_base wird nie angefasst);
+++ *  - der Kunde wird über report_iommu_fault() benachrichtigt (Android:
+++ *    iommu_report_device_fault() über die Gruppe);
+++ *  - statt „panic-action“ (Scan-to-DRAM) wird der Interrupt gelöscht und
+++ *    gezählt, Panik nur mit samsung_iommu.fehler_panik=1;
+++ *  - ein Interrupt ohne angebundene Domäne oder bei ruhender SysMMU sperrt
+++ *    die Interruptleitung, ohne ein Register anzufassen;
+++ *  - der ausführliche Dump ist gedrosselt.
+++ */
+++
+++#define pr_fmt(fmt) "sysmmu: " fmt
+++
+++#include <linux/of.h>
+++#include <linux/panic.h>
+++#include <linux/pm_runtime.h>
+++
+++#include "samsung-iommu.h"
+++
+++#define MMU_TLB_INFO(n)			(0x2000 + ((n) * 0x20))
+++#define MMU_CAPA1_NUM_TLB_SET(reg)	(((reg) >> 16) & 0xFF)
+++#define MMU_CAPA1_NUM_TLB_WAY(reg)	((reg) & 0xFF)
+++#define MMU_CAPA1_SET_TLB_READ_ENTRY(tid, set, way, line)		\
+++					((set) | ((way) << 8) |		\
+++					 ((line) << 16) | ((tid) << 20))
+++
+++#define MMU_TLB_ENTRY_VALID(reg)	((reg) >> 28)
+++#define MMU_SBB_ENTRY_VALID(reg)	((reg) >> 28)
+++#define MMU_VADDR_FROM_TLB(reg, idx)	((((reg) & 0xFFFFC) | ((idx) & 0x3)) << 12)
+++#define MMU_VID_FROM_TLB(reg)		(((reg) >> 20) & 0x7U)
+++#define MMU_PADDR_FROM_TLB(reg)		((phys_addr_t)((reg) & 0xFFFFFF) << 12)
+++#define MMU_VADDR_FROM_SBB(reg)		(((reg) & 0xFFFFF) << 12)
+++#define MMU_VID_FROM_SBB(reg)		(((reg) >> 20) & 0x7U)
+++#define MMU_PADDR_FROM_SBB(reg)		((phys_addr_t)((reg) & 0x3FFFFFF) << 10)
+++
+++#define REG_MMU_INT_STATUS		0x060
+++#define REG_MMU_INT_CLEAR		0x064
+++#define REG_MMU_FAULT_RW_MASK		GENMASK(20, 20)
+++#define IS_READ_FAULT(x)		(((x) & REG_MMU_FAULT_RW_MASK) == 0)
+++
+++#define SYSMMU_FAULT_PTW_ACCESS   0
+++#define SYSMMU_FAULT_PAGE_FAULT   1
+++#define SYSMMU_FAULT_ACCESS       2
+++#define SYSMMU_FAULT_RESERVED     3
+++
+++#define SYSMMU_FAULTS_NUM         (SYSMMU_FAULT_RESERVED + 1)
+++
+++static const char * const sysmmu_fault_name[SYSMMU_FAULTS_NUM] = {
+++	"PTW ACCESS FAULT",
+++	"PAGE FAULT",
+++	"ACCESS FAULT",
+++	"RESERVED",
+++};
+++
+++static inline u32 __sysmmu_get_intr_status(struct sysmmu_drvdata *data)
+++{
+++	return readl_relaxed(data->sfrbase + REG_MMU_INT_STATUS);
+++}
+++
+++static inline sysmmu_iova_t __sysmmu_get_fault_address(struct sysmmu_drvdata *data,
+++						       unsigned int vid)
+++{
+++	return readl_relaxed(MMU_VM_REG(data, IDX_FAULT_VA, vid));
+++}
+++
+++static inline void sysmmu_tlb_compare(phys_addr_t pgtable[MAX_VIDS],
+++				      unsigned int idx_sub, u32 vpn, u32 ppn, u32 attr)
+++{
+++	sysmmu_pte_t *entry;
+++	sysmmu_iova_t vaddr = MMU_VADDR_FROM_TLB(vpn, idx_sub);
+++	unsigned int vid = MMU_VID_FROM_TLB(attr);
+++	phys_addr_t paddr = MMU_PADDR_FROM_TLB(ppn);
+++	phys_addr_t phys = 0;
+++
+++	if (!pgtable[vid])
+++		return;
+++
+++	entry = section_entry(phys_to_virt(pgtable[vid]), vaddr);
+++
+++	if (lv1ent_section(entry)) {
+++		phys = section_phys(entry);
+++	} else if (lv1ent_page(entry)) {
+++		entry = page_entry(entry, vaddr);
+++
+++		if (lv2ent_large(entry))
+++			phys = lpage_phys(entry);
+++		else if (lv2ent_small(entry))
+++			phys = spage_phys(entry);
+++	} else {
+++		pr_crit(">> Invalid address detected! entry: %#lx",
+++			(unsigned long)*entry);
+++		return;
+++	}
+++
+++	if (paddr != phys) {
+++		pr_crit(">> TLB mismatch detected!\n");
+++		pr_crit("   TLB: %pa, PT entry: %pa\n", &paddr, &phys);
+++	}
+++}
+++
+++static inline void sysmmu_sbb_compare(u32 sbb_vpn, u32 sbb_link, u32 sbbattr,
+++				      phys_addr_t pgtable[MAX_VIDS])
+++{
+++	sysmmu_pte_t *entry;
+++	sysmmu_iova_t vaddr = MMU_VADDR_FROM_SBB(sbb_vpn);
+++	unsigned int vid = MMU_VID_FROM_SBB(sbbattr);
+++	phys_addr_t paddr = MMU_PADDR_FROM_SBB(sbb_link);
+++	phys_addr_t phys = 0;
+++
+++	if (!pgtable[vid])
+++		return;
+++
+++	entry = section_entry(phys_to_virt(pgtable[vid]), vaddr);
+++
+++	if (lv1ent_page(entry)) {
+++		phys = lv2table_base(entry);
+++
+++		if (paddr != phys) {
+++			pr_crit(">> SBB mismatch detected!\n");
+++			pr_crit("   entry addr: %pa / SBB addr %pa\n",
+++				&paddr, &phys);
+++		}
+++	} else {
+++		pr_crit(">> Invalid address detected! entry: %#lx",
+++			(unsigned long)*entry);
+++	}
+++}
+++
+++static inline
+++unsigned int dump_tlb_entry_port_type(struct sysmmu_drvdata *drvdata, phys_addr_t pgtable[MAX_VIDS],
+++				      unsigned int idx_way, unsigned int idx_set,
+++				      unsigned int idx_sub)
+++{
+++	u32 attr = readl_relaxed(MMU_REG(drvdata, IDX_TLB_ATTR));
+++
+++	if (MMU_TLB_ENTRY_VALID(attr)) {
+++		u32 vpn, ppn;
+++
+++		vpn = readl_relaxed(MMU_REG(drvdata, IDX_TLB_VPN)) + idx_sub;
+++		ppn = readl_relaxed(MMU_REG(drvdata, IDX_TLB_PPN));
+++
+++		pr_crit("[%02u][%02u] VPN: %#010x, PPN: %#010x, ATTR: %#010x\n",
+++			idx_way, idx_set, vpn, ppn, attr);
+++		sysmmu_tlb_compare(pgtable, idx_sub, vpn, ppn, attr);
+++
+++		return 1;
+++	}
+++
+++	return 0;
+++}
+++
+++#define MMU_NUM_TLB_SUBLINE		4
+++static unsigned int dump_tlb_entry_port(struct sysmmu_drvdata *drvdata,
+++					phys_addr_t pgtable[MAX_VIDS],
+++					unsigned int tlb, unsigned int way, unsigned int num_set)
+++{
+++	unsigned int cnt = 0;
+++	unsigned int set, line, val;
+++
+++	for (set = 0; set < num_set; set++) {
+++		for (line = 0; line < MMU_NUM_TLB_SUBLINE; line++) {
+++			val = MMU_CAPA1_SET_TLB_READ_ENTRY(tlb, set, way, line);
+++			writel_relaxed(val, MMU_REG(drvdata, IDX_TLB_READ));
+++			cnt += dump_tlb_entry_port_type(drvdata, pgtable,
+++							way, set, line);
+++		}
+++	}
+++
+++	return cnt;
+++}
+++
+++static inline void dump_sysmmu_tlb_status(struct sysmmu_drvdata *drvdata,
+++					  phys_addr_t pgtable[MAX_VIDS])
+++{
+++	unsigned int t, i;
+++	u32 capa0, capa1, info;
+++	unsigned int cnt = 0;
+++	unsigned int num_tlb, num_port, num_sbb;
+++	void __iomem *sfrbase = drvdata->sfrbase;
+++
+++	capa0 = readl_relaxed(sfrbase + REG_MMU_CAPA0_V7);
+++	capa1 = readl_relaxed(sfrbase + REG_MMU_CAPA1_V7);
+++
+++	num_tlb = MMU_CAPA1_NUM_TLB(capa1);
+++	num_port = MMU_CAPA1_NUM_PORT(capa1);
+++	num_sbb = 1 << MMU_CAPA_NUM_SBB_ENTRY(capa0);
+++
+++	pr_crit("SysMMU has %u TLBs, %u ports, %u sbb entries\n",
+++		num_tlb, num_port, num_sbb);
+++
+++	for (t = 0; t < num_tlb; t++) {
+++		unsigned int num_set, num_way;
+++
+++		info = readl_relaxed(sfrbase + MMU_TLB_INFO(t));
+++		num_way = MMU_CAPA1_NUM_TLB_WAY(info);
+++		num_set = MMU_CAPA1_NUM_TLB_SET(info);
+++
+++		pr_crit("TLB.%u has %u way, %u set.\n", t, num_way, num_set);
+++		pr_crit("------------- TLB[WAY][SET][ENTRY] -------------\n");
+++		for (i = 0, cnt = 0; i < num_way; i++)
+++			cnt += dump_tlb_entry_port(drvdata, pgtable,
+++						   t, i, num_set);
+++	}
+++	if (!cnt)
+++		pr_crit(">> No Valid TLB Entries\n");
+++
+++	pr_crit("--- SBB(Second-Level Page Table Base Address Buffer) ---\n");
+++	for (i = 0, cnt = 0; i < num_sbb; i++) {
+++		u32 sbb_vpn, sbblink, sbbattr;
+++
+++		writel_relaxed(i, MMU_REG(drvdata, IDX_SBB_READ));
+++		sbb_vpn = readl_relaxed(MMU_REG(drvdata, IDX_SBB_VPN));
+++
+++		if (MMU_SBB_ENTRY_VALID(sbb_vpn)) {
+++			sbblink = readl_relaxed(MMU_REG(drvdata, IDX_SBB_LINK));
+++			sbbattr = readl_relaxed(MMU_REG(drvdata, IDX_SBB_ATTR));
+++
+++			pr_crit("[%02d] VPN: %#010x, PPN: %#010x, ATTR: %#010x",
+++				i, sbb_vpn, sbblink, sbbattr);
+++			sysmmu_sbb_compare(sbb_vpn, sbblink, sbbattr, pgtable);
+++			cnt++;
+++		}
+++	}
+++	if (!cnt)
+++		pr_crit(">> No Valid SBB Entries\n");
+++}
+++
+++static inline void dump_sysmmu_status(struct sysmmu_drvdata *drvdata,
+++				      phys_addr_t pgtable[MAX_VIDS], unsigned int vid)
+++{
+++	int info;
+++	void __iomem *sfrbase = drvdata->sfrbase;
+++
+++	info = MMU_RAW_VER(readl_relaxed(sfrbase + REG_MMU_VERSION));
+++
+++	pr_crit("ADDR: (VA: %p), MMU_CTRL: %#010x, PT_BASE: %#010x\n",
+++		sfrbase,
+++		readl_relaxed(sfrbase + REG_MMU_CTRL),
+++		readl_relaxed(MMU_VM_REG(drvdata, IDX_FLPT_BASE, vid)));
+++	pr_crit("VERSION %d.%d.%d, MMU_CFG: %#010x, MMU_STATUS: %#010x\n",
+++		MMU_MAJ_VER(info), MMU_MIN_VER(info), MMU_REV_VER(info),
+++		readl_relaxed(sfrbase + REG_MMU_CFG),
+++		readl_relaxed(sfrbase + REG_MMU_STATUS));
+++
+++	if (drvdata->has_vcr)
+++		pr_crit("MMU_CTRL_VM: %#010x, MMU_CFG_VM: %#010x\n",
+++			readl_relaxed(MMU_VM_REG(drvdata, IDX_CTRL_VM, vid)),
+++			readl_relaxed(MMU_VM_REG(drvdata, IDX_CFG_VM, vid)));
+++
+++	dump_sysmmu_tlb_status(drvdata, pgtable);
+++}
+++
+++static u32 sysmmu_get_fault_msg(struct sysmmu_drvdata *drvdata, unsigned int intr_type,
+++				unsigned int vid, sysmmu_iova_t fault_addr,
+++				char *fault_msg, size_t fault_msg_sz)
+++{
+++	const char *port_name = NULL;
+++	unsigned int info;
+++
+++	of_property_read_string(drvdata->dev->of_node, "port-name", &port_name);
+++
+++	info = readl_relaxed(MMU_VM_REG(drvdata, IDX_FAULT_TRANS_INFO, vid));
+++	scnprintf(fault_msg, fault_msg_sz,
+++		  "SysMMU %s %s from %s VID %u at %#010x",
+++		  IS_READ_FAULT(info) ? "READ" : "WRITE",
+++		  sysmmu_fault_name[intr_type],
+++		  port_name ? port_name : dev_name(drvdata->dev), vid,
+++		  fault_addr);
+++
+++	return info;
+++}
+++
+++static void sysmmu_show_fault_info_simple(struct sysmmu_drvdata *drvdata,
+++					  unsigned int intr_type, unsigned int vid,
+++					  sysmmu_iova_t fault_addr, phys_addr_t *pt)
+++{
+++	u32 info;
+++	char err_msg[128];
+++
+++	info = sysmmu_get_fault_msg(drvdata, intr_type, vid, fault_addr,
+++				    err_msg, sizeof(err_msg));
+++
+++	pr_crit("%s (pgtable @ %pa, AxID: %#x)\n", err_msg, pt, info & 0xFFFF);
+++}
+++
+++static void sysmmu_show_fault_information(struct sysmmu_drvdata *drvdata,
+++					  unsigned int intr_type, unsigned int vid,
+++					  sysmmu_iova_t fault_addr)
+++{
+++	unsigned int i;
+++	phys_addr_t pgtable[MAX_VIDS] = {};
+++
+++	for (i = 0; i < __max_vids(drvdata); i++) {
+++		pgtable[i] = readl_relaxed(MMU_VM_REG(drvdata, IDX_FLPT_BASE, i));
+++		pgtable[i] <<= PT_BASE_SHIFT;
+++	}
+++
+++	pr_crit("----------------------------------------------------------\n");
+++	sysmmu_show_fault_info_simple(drvdata, intr_type, vid, fault_addr, &pgtable[vid]);
+++
+++	for (i = 0; i < __max_vids(drvdata); i++) {
+++		if (pgtable[i] != drvdata->pgtable[i])
+++			pr_crit("Page table (VID %u) base of driver: %pa\n", i,
+++				&drvdata->pgtable[i]);
+++		if (pgtable[i] && !pfn_valid(PFN_DOWN(pgtable[i]))) {
+++			pr_crit("Page table (VID %u) base is not in a valid memory region\n", i);
+++			pgtable[i] = 0;
+++		}
+++	}
+++
+++	if (pgtable[vid]) {
+++		sysmmu_pte_t *ent;
+++
+++		ent = section_entry(phys_to_virt(pgtable[vid]), fault_addr);
+++		pr_crit("Lv1 entry: %#010x\n", *ent);
+++
+++		if (lv1ent_page(ent)) {
+++			ent = page_entry(ent, fault_addr);
+++			pr_crit("Lv2 entry: %#010x\n", *ent);
+++		}
+++	}
+++
+++	if (intr_type == SYSMMU_FAULT_PTW_ACCESS) {
+++		pr_crit("System MMU has failed to access page table\n");
+++		pgtable[vid] = 0;
+++	}
+++
+++	dump_sysmmu_status(drvdata, pgtable, vid);
+++	pr_crit("----------------------------------------------------------\n");
+++}
+++
+++/* Android prüft den Status nicht auf 0 (__ffs(0) ist nicht definiert). */
+++static bool sysmmu_get_interrupt_info(struct sysmmu_drvdata *data, unsigned int *intr_type,
+++				      unsigned int *vid, sysmmu_iova_t *addr)
+++{
+++	u32 status = __sysmmu_get_intr_status(data);
+++	u32 istatus;
+++
+++	if (!status)
+++		return false;
+++
+++	istatus = (unsigned int)__ffs(status);
+++	*vid = istatus / 4;
+++	*intr_type = istatus % 4;
+++	*addr = __sysmmu_get_fault_address(data, *vid);
+++
+++	return true;
+++}
+++
+++static void sysmmu_clear_interrupt(struct sysmmu_drvdata *data)
+++{
+++	u32 val = __sysmmu_get_intr_status(data);
+++
+++	writel(val, data->sfrbase + REG_MMU_INT_CLEAR);
+++}
+++
+++irqreturn_t samsung_sysmmu_irq(int irq, void *dev_id)
+++{
+++	unsigned int itype;
+++	unsigned int vid;
+++	sysmmu_iova_t addr;
+++	struct sysmmu_drvdata *drvdata = dev_id;
+++
+++	/*
+++	 * Nur im Port: Ohne angebundene Domäne hat der Treiber die SysMMU nie
+++	 * eingeschaltet, bei ruhender SysMMU kann die Energiedomäne aus sein
+++	 * (Registerzugriff = Stillstand). In beiden Fällen kein Register
+++	 * anfassen; die Leitung sperren, damit ein stehender Pegel keinen
+++	 * Sturm auslöst. Das nächste Anbinden gibt sie wieder frei.
+++	 */
+++	if (!READ_ONCE(drvdata->rpm_resume) ||
+++	    !READ_ONCE(drvdata->attached_count[0])) {
+++		drvdata->n_irq_unerwartet++;
+++		drvdata->irq_gesperrt = true;
+++		disable_irq_nosync(irq);
+++		dev_err(drvdata->dev,
+++			"Interrupt %d ohne angebundene Domäne oder bei ruhender SysMMU, Leitung gesperrt\n",
+++			irq);
+++		return IRQ_HANDLED;
+++	}
+++
+++	if (drvdata->hide_page_fault)
+++		return IRQ_WAKE_THREAD;
+++
+++	dev_info(drvdata->dev, "[Non-secure] interrupt (%d) happened\n", irq);
+++
+++	if (drvdata->async_fault_mode)
+++		return IRQ_WAKE_THREAD;
+++
+++	if (sysmmu_get_interrupt_info(drvdata, &itype, &vid, &addr) &&
+++	    __ratelimit(&drvdata->dump_rs))
+++		sysmmu_show_fault_information(drvdata, itype, vid, addr);
+++
+++	return IRQ_WAKE_THREAD;
+++}
+++
+++irqreturn_t samsung_sysmmu_irq_thread(int irq, void *dev_id)
+++{
+++	unsigned int itype, vid;
+++	int ret = -ENODEV;
+++	u32 info;
+++	sysmmu_iova_t addr;
+++	struct sysmmu_drvdata *drvdata = dev_id;
+++	struct iommu_domain *domain;
+++	struct device *client;
+++	unsigned long flags;
+++	char fault_msg[128] = "Unspecified SysMMU fault";
+++
+++	/* Prevent power down while handling faults */
+++	pm_runtime_get_sync(drvdata->dev);
+++
+++	if (!sysmmu_get_interrupt_info(drvdata, &itype, &vid, &addr)) {
+++		dev_warn(drvdata->dev, "Interrupt %d ohne Fehlerstatus\n", irq);
+++		goto out;
+++	}
+++
+++	info = sysmmu_get_fault_msg(drvdata, itype, vid, addr, fault_msg,
+++				    sizeof(fault_msg));
+++
+++	spin_lock_irqsave(&drvdata->lock, flags);
+++	domain = drvdata->domain;
+++	client = drvdata->client;
+++	drvdata->n_fehler++;
+++	spin_unlock_irqrestore(&drvdata->lock, flags);
+++
+++	/* Android: iommu_report_device_fault() an jedes Gerät der Gruppe */
+++	if (domain && client)
+++		ret = report_iommu_fault(domain, client, addr,
+++					 IS_READ_FAULT(info) ? IOMMU_FAULT_READ :
+++							       IOMMU_FAULT_WRITE);
+++	if (ret == -EAGAIN) {
+++		phys_addr_t pgtable;
+++
+++		pgtable = readl_relaxed(MMU_VM_REG(drvdata, IDX_FLPT_BASE, vid));
+++		pgtable <<= PT_BASE_SHIFT;
+++		if (!drvdata->hide_page_fault)
+++			sysmmu_show_fault_info_simple(drvdata, itype, vid, addr, &pgtable);
+++		sysmmu_clear_interrupt(drvdata);
+++		goto out;
+++	}
+++
+++	if ((drvdata->async_fault_mode || drvdata->hide_page_fault) &&
+++	    __ratelimit(&drvdata->dump_rs))
+++		sysmmu_show_fault_information(drvdata, itype, vid, addr);
+++
+++	/* Androids Verhalten (panic-action); ohne Scan-to-DRAM nur auf Wunsch */
+++	if (samsung_iommu_fehler_panik) {
+++		pm_runtime_put(drvdata->dev);
+++		panic("%s", fault_msg);
+++	}
+++
+++	/*
+++	 * Abweichung von Android: Interrupt löschen und weiterlaufen. Im
+++	 * Stall-Modus setzt das den angehaltenen Zugriff fort; steht die
+++	 * Abbildung weiter aus, folgt der nächste Fehler.
+++	 */
+++	dev_err_ratelimited(drvdata->dev, "%s – Interrupt gelöscht, läuft weiter\n",
+++			    fault_msg);
+++	sysmmu_clear_interrupt(drvdata);
+++out:
+++	pm_runtime_put(drvdata->dev);
+++
+++	return IRQ_HANDLED;
+++}
++diff --git a/drivers/iommu/samsung-iommu-test.c b/drivers/iommu/samsung-iommu-test.c
++new file mode 100644
++index 000000000..63533be95
++--- /dev/null
+++++ b/drivers/iommu/samsung-iommu-test.c
++@@ -0,0 +1,769 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * KUnit-Tests des SysMMU-v8-Treibers (ohne Hardware).
+++ *
+++ * Diese Datei wird am Ende von samsung-iommu.c eingebunden. Die
+++ * Registerzugriffe des Treibers laufen im KUnit-Bau über das Modell unten:
+++ * ein Speicherbereich in der Größe des Registerblocks samt Protokoll aller
+++ * Schreibzugriffe in ihrer Reihenfolge.
+++ *
+++ * Geprüft werden die Auswertung von VERSION/CAPA1 mit den am Gerät gelesenen
+++ * Werten, die Seitentabellen-Einträge (1 M / 64 K / 4 K), die Zähler der
+++ * Stufe-2-Tabellen, das Lösen über Abschnittsgrenzen, die Schreibfolgen beim
+++ * Ein- und Ausschalten gegen Androids Reihenfolge, die TLB-Eigenschaften der
+++ * drei DPU-Knoten und – als Kern von Schritt 2 – dass ohne angebundene
+++ * Domäne kein Register geschrieben oder gelesen wird.
+++ */
+++
+++#include <kunit/device.h>
+++#include <kunit/test.h>
+++
+++#include <dt-bindings/soc/samsung,sysmmu-v8.h>
+++
+++#define MODELL_GROESSE	0x10000
+++#define MODELL_LOG_MAX	64
+++
+++/* Am Gerät gelesen (Schritt 1), alle drei DPU-SysMMUs gleich */
+++#define DPU_VERSION	0x80200001
+++#define DPU_CAPA1	0x0000E0A1
+++#define DPU_CTRL	0x24
+++#define DPU_CFG		0x0
+++
+++struct sysmmu_schreibzugriff {
+++	u32 offset;
+++	u32 wert;
+++};
+++
+++static struct {
+++	u32 *reg;
+++	struct sysmmu_schreibzugriff log[MODELL_LOG_MAX];
+++	unsigned int n_schreiben;
+++	unsigned int n_lesen;
+++} modell;
+++
+++static u32 sysmmu_test_readl(const void __iomem *addr)
+++{
+++	unsigned long off = (unsigned long)addr - (unsigned long)modell.reg;
+++
+++	/* Kein Test aktiv oder fremde Adresse: echter Zugriff */
+++	if (!modell.reg || off >= MODELL_GROESSE)
+++		return ioread32(addr);
+++
+++	modell.n_lesen++;
+++	return modell.reg[off / 4];
+++}
+++
+++static void sysmmu_test_writel(u32 val, void __iomem *addr)
+++{
+++	unsigned long off = (unsigned long)addr - (unsigned long)modell.reg;
+++
+++	if (!modell.reg || off >= MODELL_GROESSE) {
+++		iowrite32(val, addr);
+++		return;
+++	}
+++
+++	if (modell.n_schreiben < MODELL_LOG_MAX) {
+++		modell.log[modell.n_schreiben].offset = off;
+++		modell.log[modell.n_schreiben].wert = val;
+++	}
+++	modell.n_schreiben++;
+++	modell.reg[off / 4] = val;
+++}
+++
+++static void modell_log_leeren(void)
+++{
+++	modell.n_schreiben = 0;
+++	modell.n_lesen = 0;
+++}
+++
+++#define ERWARTE_SCHREIBEN(test, nr, off, val) do {			\
+++	KUNIT_ASSERT_LT(test, (unsigned int)(nr), modell.n_schreiben);	\
+++	KUNIT_EXPECT_EQ(test, modell.log[nr].offset, (u32)(off));	\
+++	KUNIT_EXPECT_EQ(test, modell.log[nr].wert, (u32)(val));	\
+++} while (0)
+++
+++/* sysmmu,tlb_property der DPU-Knoten wie in gs101.dtsi (Android gs101-sysmmu.dtsi) */
+++static const struct tlb_config dpu01_tlb[] = {
+++	{ 1, TLB_CFG(BL1,  PREFETCH_PREDICTION), DIR_READ, SYSMMU_ID_MASK(0x2, 0x7) },
+++	{ 2, TLB_CFG(BL32, PREFETCH_PREDICTION), DIR_READ, SYSMMU_ID_MASK(0x4, 0x7) },
+++	{ 3, TLB_CFG(BL32, PREFETCH_PREDICTION), DIR_READ, SYSMMU_ID_MASK(0x5, 0x7) },
+++	{ 4, TLB_CFG(BL8,  PREFETCH_PREDICTION), DIR_READ, SYSMMU_ID_MASK(0x6, 0x7) },
+++	{ 5, TLB_CFG(BL8,  PREFETCH_PREDICTION), DIR_READ, SYSMMU_ID_MASK(0x7, 0x7) },
+++};
+++
+++static const struct tlb_config dpu2_tlb[] = {
+++	{ 1, TLB_CFG(BL1,  PREFETCH_PREDICTION), DIR_READ,  SYSMMU_ID_MASK(0x2, 0x7) },
+++	{ 2, TLB_CFG(BL32, PREFETCH_PREDICTION), DIR_READ,  SYSMMU_ID_MASK(0x4, 0x7) },
+++	{ 3, TLB_CFG(BL32, PREFETCH_PREDICTION), DIR_READ,  SYSMMU_ID_MASK(0x5, 0x7) },
+++	{ 4, TLB_CFG(BL8,  PREFETCH_PREDICTION), DIR_READ,  SYSMMU_ID_MASK(0x6, 0x7) },
+++	{ 5, TLB_CFG(BL8,  PREFETCH_PREDICTION), DIR_READ,  SYSMMU_ID_MASK(0x7, 0x7) },
+++	{ 6, TLB_CFG(BL1,  PREFETCH_PREDICTION), DIR_WRITE, SYSMMU_ID_MASK(0x0, 0x7) },
+++	{ 7, TLB_CFG(BL1,  PREFETCH_PREDICTION), DIR_WRITE, SYSMMU_ID_MASK(0x1, 0x7) },
+++	{ 8, TLB_CFG(BL1,  PREFETCH_PREDICTION), DIR_WRITE, SYSMMU_ID_MASK(0x2, 0x7) },
+++	{ 9, TLB_CFG(BL1,  PREFETCH_PREDICTION), DIR_WRITE, SYSMMU_ID_MASK(0x3, 0x7) },
+++};
+++
+++/* Schreibzugriffe einer Einschaltfolge mit den TLB-Einträgen von dpu0/dpu1 */
+++#define DPU01_N_EIN	(1 + 3 * ARRAY_SIZE(dpu01_tlb) + 5)
+++
+++struct sysmmu_test {
+++	struct device *dev;
+++	struct sysmmu_drvdata *data;
+++	struct iommu_domain *dom;
+++	struct samsung_sysmmu_domain *domain;
+++	struct sysmmu_clientdata client;
+++	struct sysmmu_drvdata *sysmmu;
+++};
+++
+++static void sysmmu_test_domain_frei(void *dom)
+++{
+++	samsung_sysmmu_domain_free(dom);
+++}
+++
+++/* SysMMU im Modell: Reset-Werte wie am Gerät, CAPA1 nach Wahl */
+++static void sysmmu_test_hw(struct kunit *test, u32 capa1,
+++			   const struct tlb_config *tlb, int cnt)
+++{
+++	struct sysmmu_test *t = test->priv;
+++	struct sysmmu_drvdata *data = t->data;
+++	struct tlb_config *cfg;
+++
+++	memset(modell.reg, 0, MODELL_GROESSE);
+++	modell.reg[REG_MMU_VERSION / 4] = DPU_VERSION;
+++	modell.reg[REG_MMU_CAPA1_V7 / 4] = capa1;
+++	modell.reg[REG_MMU_CTRL / 4] = DPU_CTRL;
+++	modell.reg[REG_MMU_CFG / 4] = DPU_CFG;
+++
+++	data->has_vcr = false;
+++	data->no_block_mode = false;
+++	KUNIT_ASSERT_EQ(test, sysmmu_get_hw_info(data), 0);
+++
+++	data->qos = 15;
+++	data->tlb_props.default_cfg = TLB_CFG(BL16, PREFETCH_PREDICTION);
+++	data->tlb_props.id_cnt = 0;
+++	data->tlb_props.cfg = NULL;
+++	if (cnt) {
+++		cfg = kunit_kmalloc_array(test, cnt, sizeof(*tlb), GFP_KERNEL);
+++		KUNIT_ASSERT_NOT_NULL(test, cfg);
+++		memcpy(cfg, tlb, cnt * sizeof(*tlb));
+++		sysmmu_set_tlb_property(data, cfg, cnt);
+++	}
+++
+++	modell_log_leeren();
+++}
+++
+++static int sysmmu_test_init(struct kunit *test)
+++{
+++	struct sysmmu_test *t;
+++
+++	t = kunit_kzalloc(test, sizeof(*t), GFP_KERNEL);
+++	KUNIT_ASSERT_NOT_NULL(test, t);
+++	test->priv = t;
+++
+++	memset(&modell, 0, sizeof(modell));
+++	modell.reg = kunit_kzalloc(test, MODELL_GROESSE, GFP_KERNEL);
+++	KUNIT_ASSERT_NOT_NULL(test, modell.reg);
+++
+++	t->dev = kunit_device_register(test, "sysmmu-test");
+++	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, t->dev);
+++
+++	t->data = kunit_kzalloc(test, sizeof(*t->data), GFP_KERNEL);
+++	KUNIT_ASSERT_NOT_NULL(test, t->data);
+++	t->data->dev = t->dev;
+++	t->data->sfrbase = (void __iomem *)modell.reg;
+++	t->data->reg_set = sysmmu_reg_set[REG_IDX_DEFAULT];
+++	t->data->qos = DEFAULT_QOS_VALUE;
+++	t->data->tlb_props.default_cfg = DEFAULT_TLB_NONE;
+++	INIT_LIST_HEAD(&t->data->list);
+++	spin_lock_init(&t->data->lock);
+++	dev_set_drvdata(t->dev, t->data);
+++
+++	t->dom = samsung_sysmmu_domain_alloc_paging(NULL);
+++	KUNIT_ASSERT_NOT_NULL(test, t->dom);
+++	t->dom->ops = samsung_sysmmu_ops.default_domain_ops;
+++	t->domain = to_sysmmu_domain(t->dom);
+++	KUNIT_ASSERT_EQ(test, 0,
+++			kunit_add_action_or_reset(test, sysmmu_test_domain_frei,
+++						  t->dom));
+++
+++	t->sysmmu = t->data;
+++	t->client.sysmmus = &t->sysmmu;
+++	t->client.sysmmu_count = 1;
+++
+++	return 0;
+++}
+++
+++static void sysmmu_test_exit(struct kunit *test)
+++{
+++	modell.reg = NULL;
+++}
+++
+++/* VERSION 0x80200001 und CAPA1 0x0000E0A1 wie am Gerät gelesen */
+++static void sysmmu_test_hw_info(struct kunit *test)
+++{
+++	struct sysmmu_test *t = test->priv;
+++	struct sysmmu_drvdata *data = t->data;
+++
+++	sysmmu_test_hw(test, DPU_CAPA1, NULL, 0);
+++
+++	KUNIT_EXPECT_EQ(test, MMU_MAJ_VER(data->version), 8);
+++	KUNIT_EXPECT_EQ(test, MMU_MIN_VER(data->version), 1);
+++	KUNIT_EXPECT_EQ(test, MMU_REV_VER(data->version), 0);
+++	KUNIT_EXPECT_EQ(test, data->num_tlb, 10);
+++	KUNIT_EXPECT_TRUE(test, data->has_vcr);
+++	KUNIT_EXPECT_TRUE(test, data->no_block_mode);
+++	KUNIT_EXPECT_PTR_EQ(test, data->reg_set, &sysmmu_reg_set[REG_IDX_VM][0]);
+++	KUNIT_EXPECT_EQ(test, __max_vids(data), MAX_VIDS);
+++
+++	/* Das Erkennen liest nur und schreibt nichts */
+++	sysmmu_test_hw(test, 0x000060A1, NULL, 0);
+++	KUNIT_EXPECT_FALSE(test, data->no_block_mode);
+++	modell_log_leeren();
+++	sysmmu_get_hw_info(data);
+++	KUNIT_EXPECT_EQ(test, modell.n_schreiben, 0);
+++	KUNIT_EXPECT_EQ(test, modell.n_lesen, 4);
+++}
+++
+++static void sysmmu_test_pte(struct kunit *test)
+++{
+++	/* Adresse um 4 Bit geschoben, Art in den unteren Bits */
+++	KUNIT_EXPECT_EQ(test, make_sysmmu_pte(0x987654000ULL, SPAGE_FLAG, 0),
+++			0x98765402U);
+++	KUNIT_EXPECT_EQ(test, make_sysmmu_pte(0x987650000ULL, LPAGE_FLAG,
+++					      SLPD_SHAREABLE_FLAG),
+++			0x98765011U);
+++	KUNIT_EXPECT_EQ(test, make_sysmmu_pte(0x900100000ULL, SECT_FLAG,
+++					      FLPD_SHAREABLE_FLAG),
+++			0x90010042U);
+++	KUNIT_EXPECT_EQ(test, lv1ent_offset(0xFAC00000U), 0xFACU);
+++	KUNIT_EXPECT_EQ(test, lv2ent_offset(0xFAC12000U), 0x12U);
+++	KUNIT_EXPECT_EQ(test, LV1TABLE_SIZE, 256UL * 1024);
+++	KUNIT_EXPECT_EQ(test, LV2TABLE_SIZE, 1024UL);
+++}
+++
+++static void sysmmu_test_map_4k(struct kunit *test)
+++{
+++	struct sysmmu_test *t = test->priv;
+++	sysmmu_pte_t *sent, *pent;
+++	size_t mapped = 0;
+++
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_map_pages(t->dom, 0x10001000, 0x987654000ULL,
+++						 SPAGE_SIZE, 3, IOMMU_READ,
+++						 GFP_KERNEL, &mapped));
+++	KUNIT_EXPECT_EQ(test, mapped, 3 * SPAGE_SIZE);
+++
+++	sent = section_entry(t->domain->page_table, 0x10001000);
+++	KUNIT_ASSERT_TRUE(test, lv1ent_page(sent));
+++	pent = page_entry(sent, 0x10001000);
+++	KUNIT_EXPECT_EQ(test, pent[-1], 0U);
+++	KUNIT_EXPECT_EQ(test, pent[0], 0x98765402U);
+++	KUNIT_EXPECT_EQ(test, pent[1], 0x98765502U);
+++	KUNIT_EXPECT_EQ(test, pent[2], 0x98765602U);
+++	KUNIT_EXPECT_EQ(test, pent[3], 0U);
+++	KUNIT_EXPECT_EQ(test, atomic_read(&t->domain->lv2entcnt[0x100]), 3);
+++	KUNIT_EXPECT_EQ(test, samsung_sysmmu_iova_to_phys(t->dom, 0x10002234),
+++			(phys_addr_t)0x987655234ULL);
+++	KUNIT_EXPECT_EQ(test, samsung_sysmmu_iova_to_phys(t->dom, 0x10004000),
+++			(phys_addr_t)0);
+++
+++	/* IOMMU_CACHE setzt „shareable“, IOMMU_PRIV nimmt es wieder weg */
+++	mapped = 0;
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_map_pages(t->dom, 0x10008000, 0x987654000ULL,
+++						 SPAGE_SIZE, 1, IOMMU_READ | IOMMU_CACHE,
+++						 GFP_KERNEL, &mapped));
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_map_pages(t->dom, 0x10009000, 0x987654000ULL,
+++						 SPAGE_SIZE, 1,
+++						 IOMMU_READ | IOMMU_CACHE | IOMMU_PRIV,
+++						 GFP_KERNEL, &mapped));
+++	KUNIT_EXPECT_EQ(test, *page_entry(sent, 0x10008000), 0x98765412U);
+++	KUNIT_EXPECT_EQ(test, *page_entry(sent, 0x10009000), 0x98765402U);
+++	KUNIT_EXPECT_EQ(test, atomic_read(&t->domain->lv2entcnt[0x100]), 5);
+++}
+++
+++static void sysmmu_test_map_64k(struct kunit *test)
+++{
+++	struct sysmmu_test *t = test->priv;
+++	sysmmu_pte_t *sent, *pent;
+++	size_t mapped = 0;
+++	unsigned int i;
+++
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_map_pages(t->dom, 0x10010000, 0x800010000ULL,
+++						 LPAGE_SIZE, 1, IOMMU_READ,
+++						 GFP_KERNEL, &mapped));
+++	KUNIT_EXPECT_EQ(test, mapped, LPAGE_SIZE);
+++
+++	sent = section_entry(t->domain->page_table, 0x10010000);
+++	KUNIT_ASSERT_TRUE(test, lv1ent_page(sent));
+++	pent = page_entry(sent, 0x10010000);
+++	for (i = 0; i < SPAGES_PER_LPAGE; i++)
+++		KUNIT_EXPECT_EQ(test, pent[i], 0x80001001U);
+++	KUNIT_EXPECT_EQ(test, pent[SPAGES_PER_LPAGE], 0U);
+++	KUNIT_EXPECT_EQ(test, atomic_read(&t->domain->lv2entcnt[0x100]), 16);
+++	KUNIT_EXPECT_EQ(test, samsung_sysmmu_iova_to_phys(t->dom, 0x10013abc),
+++			(phys_addr_t)0x800013abcULL);
+++}
+++
+++static void sysmmu_test_map_1m(struct kunit *test)
+++{
+++	struct sysmmu_test *t = test->priv;
+++	sysmmu_pte_t *sent;
+++	size_t mapped = 0;
+++
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_map_pages(t->dom, 0x20000000, 0x900100000ULL,
+++						 SECT_SIZE, 2, IOMMU_READ | IOMMU_CACHE,
+++						 GFP_KERNEL, &mapped));
+++	KUNIT_EXPECT_EQ(test, mapped, 2 * SECT_SIZE);
+++
+++	sent = section_entry(t->domain->page_table, 0x20000000);
+++	KUNIT_EXPECT_TRUE(test, lv1ent_section(sent));
+++	KUNIT_EXPECT_EQ(test, sent[0], 0x90010042U);
+++	KUNIT_EXPECT_EQ(test, sent[1], 0x90020042U);
+++	KUNIT_EXPECT_EQ(test, sent[2], 0U);
+++	KUNIT_EXPECT_EQ(test, samsung_sysmmu_iova_to_phys(t->dom, 0x201abcde),
+++			(phys_addr_t)0x9002abcdeULL);
+++}
+++
+++/* 4-K-Seiten beiderseits einer Abschnittsgrenze abbilden und am Stück lösen */
+++static void sysmmu_test_unmap_grenze(struct kunit *test)
+++{
+++	struct sysmmu_test *t = test->priv;
+++	struct iommu_iotlb_gather gather;
+++	sysmmu_pte_t *sent;
+++	size_t mapped = 0;
+++
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_map_pages(t->dom, 0x100fe000, 0x880000000ULL,
+++						 SPAGE_SIZE, 4, IOMMU_READ,
+++						 GFP_KERNEL, &mapped));
+++	/* eine weitere Seite im zweiten Abschnitt bleibt stehen */
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_map_pages(t->dom, 0x10105000, 0x880010000ULL,
+++						 SPAGE_SIZE, 1, IOMMU_READ,
+++						 GFP_KERNEL, &mapped));
+++	KUNIT_EXPECT_EQ(test, atomic_read(&t->domain->lv2entcnt[0x100]), 2);
+++	KUNIT_EXPECT_EQ(test, atomic_read(&t->domain->lv2entcnt[0x101]), 3);
+++
+++	iommu_iotlb_gather_init(&gather);
+++	KUNIT_EXPECT_EQ(test, 4 * SPAGE_SIZE,
+++			samsung_sysmmu_unmap_pages(t->dom, 0x100fe000, SPAGE_SIZE,
+++						   4, &gather));
+++	KUNIT_EXPECT_EQ(test, gather.start, 0x100fe000UL);
+++	KUNIT_EXPECT_EQ(test, gather.end, 0x10101fffUL);
+++
+++	/* Stufe-2-Tabellen bleiben stehen, die Einträge sind leer */
+++	sent = section_entry(t->domain->page_table, 0x100fe000);
+++	KUNIT_ASSERT_TRUE(test, lv1ent_page(sent));
+++	KUNIT_ASSERT_TRUE(test, lv1ent_page(sent + 1));
+++	KUNIT_EXPECT_EQ(test, *page_entry(sent, 0x100fe000), 0U);
+++	KUNIT_EXPECT_EQ(test, *page_entry(sent, 0x100ff000), 0U);
+++	KUNIT_EXPECT_EQ(test, *page_entry(sent + 1, 0x10100000), 0U);
+++	KUNIT_EXPECT_EQ(test, *page_entry(sent + 1, 0x10101000), 0U);
+++	KUNIT_EXPECT_EQ(test, *page_entry(sent + 1, 0x10105000), 0x88001002U);
+++	KUNIT_EXPECT_EQ(test, atomic_read(&t->domain->lv2entcnt[0x100]), 0);
+++	KUNIT_EXPECT_EQ(test, atomic_read(&t->domain->lv2entcnt[0x101]), 1);
+++	KUNIT_EXPECT_EQ(test, samsung_sysmmu_iova_to_phys(t->dom, 0x100ff000),
+++			(phys_addr_t)0);
+++}
+++
+++/* Lösen in 1-M-Schritten über Abschnitte und eine Stufe-2-Tabelle hinweg */
+++static void sysmmu_test_unmap_abschnitte(struct kunit *test)
+++{
+++	struct sysmmu_test *t = test->priv;
+++	struct iommu_iotlb_gather gather;
+++	sysmmu_pte_t *sent;
+++	size_t mapped = 0;
+++
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_map_pages(t->dom, 0x30000000, 0x900000000ULL,
+++						 SECT_SIZE, 1, IOMMU_READ,
+++						 GFP_KERNEL, &mapped));
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_map_pages(t->dom, 0x30100000, 0x900100000ULL,
+++						 LPAGE_SIZE, 16, IOMMU_READ,
+++						 GFP_KERNEL, &mapped));
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_map_pages(t->dom, 0x30200000, 0x900200000ULL,
+++						 SECT_SIZE, 1, IOMMU_READ,
+++						 GFP_KERNEL, &mapped));
+++	KUNIT_EXPECT_EQ(test, mapped, 3 * SECT_SIZE);
+++	KUNIT_EXPECT_EQ(test, atomic_read(&t->domain->lv2entcnt[0x301]), 256);
+++
+++	iommu_iotlb_gather_init(&gather);
+++	KUNIT_EXPECT_EQ(test, 3 * SECT_SIZE,
+++			samsung_sysmmu_unmap_pages(t->dom, 0x30000000, SECT_SIZE,
+++						   3, &gather));
+++	KUNIT_EXPECT_EQ(test, gather.start, 0x30000000UL);
+++	KUNIT_EXPECT_EQ(test, gather.end, 0x302fffffUL);
+++
+++	sent = section_entry(t->domain->page_table, 0x30000000);
+++	KUNIT_EXPECT_EQ(test, sent[0], 0U);
+++	KUNIT_ASSERT_TRUE(test, lv1ent_page(sent + 1));
+++	KUNIT_EXPECT_EQ(test, sent[2], 0U);
+++	KUNIT_EXPECT_EQ(test, *page_entry(sent + 1, 0x30100000), 0U);
+++	KUNIT_EXPECT_EQ(test, *page_entry(sent + 1, 0x301ff000), 0U);
+++	KUNIT_EXPECT_EQ(test, atomic_read(&t->domain->lv2entcnt[0x301]), 0);
+++}
+++
+++/* Ein Abschnitt ersetzt eine leere Stufe-2-Tabelle */
+++static void sysmmu_test_abschnitt_ueber_leerer_tabelle(struct kunit *test)
+++{
+++	struct sysmmu_test *t = test->priv;
+++	struct iommu_iotlb_gather gather;
+++	sysmmu_pte_t *sent;
+++	size_t mapped = 0;
+++
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_map_pages(t->dom, 0x40000000, 0x900000000ULL,
+++						 SPAGE_SIZE, 1, IOMMU_READ,
+++						 GFP_KERNEL, &mapped));
+++	iommu_iotlb_gather_init(&gather);
+++	samsung_sysmmu_unmap_pages(t->dom, 0x40000000, SPAGE_SIZE, 1, &gather);
+++
+++	sent = section_entry(t->domain->page_table, 0x40000000);
+++	KUNIT_ASSERT_TRUE(test, lv1ent_page(sent));
+++
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_map_pages(t->dom, 0x40000000, 0x900100000ULL,
+++						 SECT_SIZE, 1, IOMMU_READ,
+++						 GFP_KERNEL, &mapped));
+++	KUNIT_EXPECT_EQ(test, sent[0], 0x90010002U);
+++	KUNIT_EXPECT_EQ(test, atomic_read(&t->domain->lv2entcnt[0x400]), 256);
+++}
+++
+++/* Prüft die Einschaltfolge von dpu0/dpu1 ab Protokollstelle nr (ohne Blockmodus) */
+++static void sysmmu_erwarte_einschaltfolge(struct kunit *test, unsigned int nr)
+++{
+++	struct sysmmu_test *t = test->priv;
+++	unsigned int ende = nr + DPU01_N_EIN;
+++
+++	KUNIT_ASSERT_GE(test, modell.n_schreiben, ende);
+++
+++	/* TLB-Vorgabe, dann je Eintrag CFG, MATCH_CFG, MATCH_ID */
+++	ERWARTE_SCHREIBEN(test, nr + 0, 0x2004, 0x8a);
+++	ERWARTE_SCHREIBEN(test, nr + 1, 0x2024, 0x0a);
+++	ERWARTE_SCHREIBEN(test, nr + 2, 0x2028, 0x100);
+++	ERWARTE_SCHREIBEN(test, nr + 3, 0x2034, 0x70002);
+++	ERWARTE_SCHREIBEN(test, nr + 4, 0x2044, 0xaa);
+++	ERWARTE_SCHREIBEN(test, nr + 5, 0x2048, 0x100);
+++	ERWARTE_SCHREIBEN(test, nr + 6, 0x2054, 0x70004);
+++	ERWARTE_SCHREIBEN(test, nr + 13, 0x20a4, 0x6a);
+++	ERWARTE_SCHREIBEN(test, nr + 14, 0x20a8, 0x100);
+++	ERWARTE_SCHREIBEN(test, nr + 15, 0x20b4, 0x70007);
+++	/* CFG: nur QoS 15 mit Übersteuerung dazu */
+++	ERWARTE_SCHREIBEN(test, ende - 5, REG_MMU_CFG, 0xf80);
+++	/* VID 0: Tabellenbasis, TLB leeren, CTRL_VM mit Stall und An */
+++	ERWARTE_SCHREIBEN(test, ende - 4, 0x800c,
+++			  virt_to_phys(t->domain->page_table) >> PT_BASE_SHIFT);
+++	ERWARTE_SCHREIBEN(test, ende - 3, 0x8010, 1);
+++	ERWARTE_SCHREIBEN(test, ende - 2, 0x8000, 0x9);
+++	/* zuletzt CTRL: Reset-Wert 0x24 mit An-Bit */
+++	ERWARTE_SCHREIBEN(test, ende - 1, REG_MMU_CTRL, 0x25);
+++}
+++
+++/* Schreibfolge von __sysmmu_enable wie am Gerät: VCR, kein Blockmodus */
+++static void sysmmu_test_einschalten_dpu(struct kunit *test)
+++{
+++	struct sysmmu_test *t = test->priv;
+++	struct sysmmu_drvdata *data = t->data;
+++
+++	sysmmu_test_hw(test, DPU_CAPA1, dpu01_tlb, ARRAY_SIZE(dpu01_tlb));
+++
+++	/* Runtime-PM des Testgeräts ist aus: gilt als aktiv, Anbinden schaltet ein */
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_attach_client(t->domain, &t->client, t->dev));
+++	KUNIT_EXPECT_EQ(test, modell.n_schreiben, DPU01_N_EIN);
+++	sysmmu_erwarte_einschaltfolge(test, 0);
+++	KUNIT_EXPECT_EQ(test, data->attached_count[0], 1);
+++	KUNIT_EXPECT_EQ(test, data->n_enable, 1);
+++	KUNIT_EXPECT_PTR_EQ(test, data->domain, t->dom);
+++	KUNIT_EXPECT_FALSE(test, list_empty(&t->domain->sysmmu_list));
+++
+++	/* Abschalten ohne Blockmodus: nur TLB leeren, CTRL bleibt */
+++	modell_log_leeren();
+++	samsung_sysmmu_detach_client(&t->client, t->dev);
+++	KUNIT_EXPECT_EQ(test, modell.n_schreiben, 1);
+++	ERWARTE_SCHREIBEN(test, 0, 0x8010, 1);
+++	KUNIT_EXPECT_EQ(test, data->attached_count[0], 0);
+++	KUNIT_EXPECT_EQ(test, data->pgtable[0], (phys_addr_t)0);
+++	KUNIT_EXPECT_NULL(test, data->domain);
+++	KUNIT_EXPECT_NULL(test, t->client.domain);
+++	KUNIT_EXPECT_TRUE(test, list_empty(&t->domain->sysmmu_list));
+++}
+++
+++/* Mit Blockmodus: zuerst Block, zuletzt An ohne Block; Abschalten = Block */
+++static void sysmmu_test_einschalten_block(struct kunit *test)
+++{
+++	struct sysmmu_test *t = test->priv;
+++
+++	sysmmu_test_hw(test, 0x000060A1, NULL, 0);
+++	t->data->async_fault_mode = true;
+++
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_attach_client(t->domain, &t->client, t->dev));
+++	KUNIT_ASSERT_EQ(test, modell.n_schreiben, 7);
+++	ERWARTE_SCHREIBEN(test, 0, REG_MMU_CTRL, 0x26);
+++	ERWARTE_SCHREIBEN(test, 1, 0x2004, 0x8a);
+++	ERWARTE_SCHREIBEN(test, 2, REG_MMU_CFG, 0xf80);
+++	ERWARTE_SCHREIBEN(test, 3, 0x800c,
+++			  virt_to_phys(t->domain->page_table) >> PT_BASE_SHIFT);
+++	ERWARTE_SCHREIBEN(test, 4, 0x8010, 1);
+++	/* async: kein Stall-Bit */
+++	ERWARTE_SCHREIBEN(test, 5, 0x8000, 0x1);
+++	ERWARTE_SCHREIBEN(test, 6, REG_MMU_CTRL, 0x25);
+++
+++	modell_log_leeren();
+++	samsung_sysmmu_detach_client(&t->client, t->dev);
+++	KUNIT_ASSERT_EQ(test, modell.n_schreiben, 1);
+++	ERWARTE_SCHREIBEN(test, 0, REG_MMU_CTRL, 0x26);
+++}
+++
+++/* CFG wird nur um QoS geändert, fremde Bits bleiben; ohne „qos“ unverändert */
+++static void sysmmu_test_cfg_bitweise(struct kunit *test)
+++{
+++	struct sysmmu_test *t = test->priv;
+++
+++	sysmmu_test_hw(test, DPU_CAPA1, NULL, 0);
+++	t->data->tlb_props.default_cfg = DEFAULT_TLB_NONE;
+++	modell.reg[REG_MMU_CFG / 4] = 0x01100284;
+++
+++	t->data->qos = 9;
+++	__sysmmu_init_config(t->data);
+++	KUNIT_ASSERT_EQ(test, modell.n_schreiben, 1);
+++	ERWARTE_SCHREIBEN(test, 0, REG_MMU_CFG, 0x01100c84);
+++
+++	modell_log_leeren();
+++	modell.reg[REG_MMU_CFG / 4] = 0x01100284;
+++	t->data->qos = DEFAULT_QOS_VALUE;
+++	__sysmmu_init_config(t->data);
+++	KUNIT_ASSERT_EQ(test, modell.n_schreiben, 1);
+++	ERWARTE_SCHREIBEN(test, 0, REG_MMU_CFG, 0x01100284);
+++}
+++
+++/*
+++ * Kern von Schritt 2: Ohne angebundene Domäne fassen Runtime-Resume und
+++ * -Suspend sowie die Systemschlaf-Rückrufe kein Register an.
+++ */
+++static void sysmmu_test_ohne_kunden_kein_zugriff(struct kunit *test)
+++{
+++	struct sysmmu_test *t = test->priv;
+++	struct sysmmu_drvdata *data = t->data;
+++	struct iommu_iotlb_gather gather = {
+++		.start = 0x10000000,
+++		.end = 0x10000fff,
+++	};
+++
+++	sysmmu_test_hw(test, DPU_CAPA1, dpu01_tlb, ARRAY_SIZE(dpu01_tlb));
+++
+++	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_runtime_resume(t->dev));
+++	KUNIT_EXPECT_TRUE(test, data->rpm_resume);
+++	/* TLB-Pflege einer Domäne ohne SysMMU erreicht keine Hardware */
+++	samsung_sysmmu_flush_iotlb_all(t->dom);
+++	samsung_sysmmu_iotlb_sync(t->dom, &gather);
+++	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_runtime_suspend(t->dev));
+++	KUNIT_EXPECT_FALSE(test, data->rpm_resume);
+++	/* Systemschlaf bei ruhendem Gerät (Zustand „suspended“): nichts zu tun */
+++	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_suspend(t->dev));
+++	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_resume(t->dev));
+++
+++	KUNIT_EXPECT_EQ(test, modell.n_schreiben, 0);
+++	KUNIT_EXPECT_EQ(test, modell.n_lesen, 0);
+++	KUNIT_EXPECT_EQ(test, data->n_resume, 1);
+++	KUNIT_EXPECT_EQ(test, data->n_suspend, 1);
+++	KUNIT_EXPECT_EQ(test, data->n_enable, 0);
+++	KUNIT_EXPECT_EQ(test, data->n_disable, 0);
+++	KUNIT_EXPECT_EQ(test, modell.reg[REG_MMU_CTRL / 4], DPU_CTRL);
+++	KUNIT_EXPECT_EQ(test, modell.reg[REG_MMU_CFG / 4], DPU_CFG);
+++}
+++
+++static void sysmmu_test_rpm_aus(void *dev)
+++{
+++	pm_runtime_disable(dev);
+++}
+++
+++/*
+++ * Mit Kunde: Anbinden bei ruhender SysMMU merkt nur die Tabelle; jedes
+++ * Runtime-Resume programmiert vollständig neu; TLB-Pflege nur zwischen
+++ * Resume und Suspend.
+++ */
+++static void sysmmu_test_rpm_mit_kunde(struct kunit *test)
+++{
+++	struct sysmmu_test *t = test->priv;
+++	struct sysmmu_drvdata *data = t->data;
+++	struct iommu_iotlb_gather gather = {
+++		.start = 0x10001234,
+++		.end = 0x10003fff,
+++	};
+++
+++	sysmmu_test_hw(test, DPU_CAPA1, dpu01_tlb, ARRAY_SIZE(dpu01_tlb));
+++
+++	/* Runtime-PM an, Zustand „suspended“ */
+++	pm_runtime_enable(t->dev);
+++	KUNIT_ASSERT_EQ(test, 0,
+++			kunit_add_action_or_reset(test, sysmmu_test_rpm_aus, t->dev));
+++	KUNIT_ASSERT_FALSE(test, pm_runtime_active(t->dev));
+++
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_attach_client(t->domain, &t->client, t->dev));
+++	KUNIT_EXPECT_EQ(test, modell.n_schreiben, 0);
+++	KUNIT_EXPECT_EQ(test, modell.n_lesen, 0);
+++	KUNIT_EXPECT_EQ(test, data->pgtable[0], virt_to_phys(t->domain->page_table));
+++
+++	/* TLB-Pflege bei ruhender SysMMU: kein Zugriff */
+++	samsung_sysmmu_flush_iotlb_all(t->dom);
+++	samsung_sysmmu_iotlb_sync(t->dom, &gather);
+++	KUNIT_EXPECT_EQ(test, modell.n_schreiben, 0);
+++
+++	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_runtime_resume(t->dev));
+++	KUNIT_EXPECT_EQ(test, modell.n_schreiben, DPU01_N_EIN);
+++	sysmmu_erwarte_einschaltfolge(test, 0);
+++
+++	/* Bereich leeren: Anfang und Ende auf 4 K abgerundet, dann auslösen */
+++	modell_log_leeren();
+++	samsung_sysmmu_iotlb_sync(t->dom, &gather);
+++	KUNIT_ASSERT_EQ(test, modell.n_schreiben, 3);
+++	ERWARTE_SCHREIBEN(test, 0, 0x8020, 0x10001000);
+++	ERWARTE_SCHREIBEN(test, 1, 0x8024, 0x10003000);
+++	ERWARTE_SCHREIBEN(test, 2, 0x8018, 1);
+++
+++	modell_log_leeren();
+++	samsung_sysmmu_flush_iotlb_all(t->dom);
+++	KUNIT_ASSERT_EQ(test, modell.n_schreiben, 1);
+++	ERWARTE_SCHREIBEN(test, 0, 0x8010, 1);
+++
+++	/* Suspend: Abschaltfolge (ohne Blockmodus nur TLB leeren) */
+++	modell_log_leeren();
+++	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_runtime_suspend(t->dev));
+++	KUNIT_ASSERT_EQ(test, modell.n_schreiben, 1);
+++	ERWARTE_SCHREIBEN(test, 0, 0x8010, 1);
+++
+++	/* Energiedomäne aus/an: Register im Reset-Zustand, Resume schreibt alles neu */
+++	memset(modell.reg, 0, MODELL_GROESSE);
+++	modell.reg[REG_MMU_CTRL / 4] = DPU_CTRL;
+++	modell_log_leeren();
+++	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_runtime_resume(t->dev));
+++	KUNIT_EXPECT_EQ(test, modell.n_schreiben, DPU01_N_EIN);
+++	sysmmu_erwarte_einschaltfolge(test, 0);
+++	KUNIT_EXPECT_EQ(test, data->n_enable, 2);
+++	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_runtime_suspend(t->dev));
+++
+++	/* Lösen bei ruhender SysMMU: kein Zugriff, danach wieder unberührt */
+++	modell_log_leeren();
+++	samsung_sysmmu_detach_client(&t->client, t->dev);
+++	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_runtime_resume(t->dev));
+++	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_runtime_suspend(t->dev));
+++	KUNIT_EXPECT_EQ(test, modell.n_schreiben, 0);
+++	KUNIT_EXPECT_EQ(test, modell.n_lesen, 0);
+++}
+++
+++/* Zwei Kunden derselben Domäne zählen; eine fremde Tabelle wird abgewiesen */
+++static void sysmmu_test_anbinden_mehrfach(struct kunit *test)
+++{
+++	struct sysmmu_test *t = test->priv;
+++	struct sysmmu_drvdata *data = t->data;
+++	struct sysmmu_clientdata zweiter = {
+++		.sysmmus = &t->sysmmu,
+++		.sysmmu_count = 1,
+++	};
+++	struct iommu_domain *fremd;
+++
+++	sysmmu_test_hw(test, DPU_CAPA1, NULL, 0);
+++
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_attach_client(t->domain, &t->client, t->dev));
+++	modell_log_leeren();
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_attach_client(t->domain, &zweiter, t->dev));
+++	KUNIT_EXPECT_EQ(test, data->attached_count[0], 2);
+++	KUNIT_EXPECT_EQ(test, modell.n_schreiben, 0);
+++
+++	fremd = samsung_sysmmu_domain_alloc_paging(NULL);
+++	KUNIT_ASSERT_NOT_NULL(test, fremd);
+++	samsung_sysmmu_detach_client(&zweiter, t->dev);
+++	KUNIT_EXPECT_EQ(test, -EINVAL,
+++			samsung_sysmmu_attach_client(to_sysmmu_domain(fremd),
+++						     &zweiter, t->dev));
+++	KUNIT_EXPECT_EQ(test, data->attached_count[0], 1);
+++	KUNIT_EXPECT_NULL(test, zweiter.domain);
+++	samsung_sysmmu_domain_free(fremd);
+++
+++	samsung_sysmmu_detach_client(&t->client, t->dev);
+++	KUNIT_EXPECT_EQ(test, data->attached_count[0], 0);
+++}
+++
+++/* TLB-Eigenschaften der drei DPU-Knoten gegen die TLB-Anzahl aus CAPA1 */
+++static void sysmmu_test_tlb_eigenschaften(struct kunit *test)
+++{
+++	struct sysmmu_test *t = test->priv;
+++	struct sysmmu_drvdata *data = t->data;
+++	unsigned int i;
+++
+++	/* dpu0/dpu1: 5 Einträge, alle gültig bei 10 TLBs */
+++	sysmmu_test_hw(test, DPU_CAPA1, dpu01_tlb, ARRAY_SIZE(dpu01_tlb));
+++	KUNIT_ASSERT_EQ(test, data->tlb_props.id_cnt, 5);
+++	for (i = 0; i < 5; i++)
+++		KUNIT_EXPECT_EQ(test, data->tlb_props.cfg[i].index, i + 1);
+++	__sysmmu_set_tlb(data);
+++	KUNIT_EXPECT_EQ(test, modell.n_schreiben, 1 + 3 * 5);
+++
+++	/* dpu2: 9 Einträge (5 lesend, 4 schreibend), der letzte braucht TLB 9 */
+++	sysmmu_test_hw(test, DPU_CAPA1, dpu2_tlb, ARRAY_SIZE(dpu2_tlb));
+++	KUNIT_ASSERT_EQ(test, data->tlb_props.id_cnt, 9);
+++	for (i = 0; i < 9; i++)
+++		KUNIT_EXPECT_EQ(test, data->tlb_props.cfg[i].index, i + 1);
+++	__sysmmu_set_tlb(data);
+++	KUNIT_ASSERT_EQ(test, modell.n_schreiben, 1 + 3 * 9);
+++	ERWARTE_SCHREIBEN(test, 0, 0x2004, 0x8a);
+++	/* Eintrag 6: Writeback, BL1, schreibend, ID 0 Maske 7 */
+++	ERWARTE_SCHREIBEN(test, 16, 0x20c4, 0x0a);
+++	ERWARTE_SCHREIBEN(test, 17, 0x20c8, 0x200);
+++	ERWARTE_SCHREIBEN(test, 18, 0x20d4, 0x70000);
+++	ERWARTE_SCHREIBEN(test, 25, 0x2124, 0x0a);
+++	ERWARTE_SCHREIBEN(test, 26, 0x2128, 0x200);
+++	ERWARTE_SCHREIBEN(test, 27, 0x2134, 0x70003);
+++
+++	/* Hätte die Hardware nur 6 TLBs, fielen die Einträge 6–9 weg */
+++	sysmmu_test_hw(test, 0x0000E061, dpu2_tlb, ARRAY_SIZE(dpu2_tlb));
+++	KUNIT_EXPECT_EQ(test, data->num_tlb, 6);
+++	for (i = 0; i < 5; i++)
+++		KUNIT_EXPECT_EQ(test, data->tlb_props.cfg[i].index, i + 1);
+++	for (i = 5; i < 9; i++)
+++		KUNIT_EXPECT_EQ(test, data->tlb_props.cfg[i].index, UNUSED_TLB_INDEX);
+++	__sysmmu_set_tlb(data);
+++	KUNIT_EXPECT_EQ(test, modell.n_schreiben, 1 + 3 * 5);
+++
+++	/* Nur erlaubte Bits erreichen die Register */
+++	KUNIT_EXPECT_EQ(test, MMU_TLB_CFG_MASK(0xffffffffU), 0xeeU);
+++	KUNIT_EXPECT_EQ(test, MMU_TLB_MATCH_CFG_MASK(0xffffffffU), 0xffff0300U);
+++}
+++
+++static struct kunit_case sysmmu_test_cases[] = {
+++	KUNIT_CASE(sysmmu_test_hw_info),
+++	KUNIT_CASE(sysmmu_test_pte),
+++	KUNIT_CASE(sysmmu_test_map_4k),
+++	KUNIT_CASE(sysmmu_test_map_64k),
+++	KUNIT_CASE(sysmmu_test_map_1m),
+++	KUNIT_CASE(sysmmu_test_unmap_grenze),
+++	KUNIT_CASE(sysmmu_test_unmap_abschnitte),
+++	KUNIT_CASE(sysmmu_test_abschnitt_ueber_leerer_tabelle),
+++	KUNIT_CASE(sysmmu_test_einschalten_dpu),
+++	KUNIT_CASE(sysmmu_test_einschalten_block),
+++	KUNIT_CASE(sysmmu_test_cfg_bitweise),
+++	KUNIT_CASE(sysmmu_test_ohne_kunden_kein_zugriff),
+++	KUNIT_CASE(sysmmu_test_rpm_mit_kunde),
+++	KUNIT_CASE(sysmmu_test_anbinden_mehrfach),
+++	KUNIT_CASE(sysmmu_test_tlb_eigenschaften),
+++	{}
+++};
+++
+++static struct kunit_suite sysmmu_test_suite = {
+++	.name = "samsung-iommu",
+++	.init = sysmmu_test_init,
+++	.exit = sysmmu_test_exit,
+++	.test_cases = sysmmu_test_cases,
+++};
+++kunit_test_suite(sysmmu_test_suite);
++diff --git a/drivers/iommu/samsung-iommu.c b/drivers/iommu/samsung-iommu.c
++index bb96fee73..085803c08 100644
++--- a/drivers/iommu/samsung-iommu.c
+++++ b/drivers/iommu/samsung-iommu.c
++@@ -1,44 +1,1124 @@
++ // SPDX-License-Identifier: GPL-2.0-only
++ /*
++- * SysMMU v8 (Samsung/Google gs101) – Gerüst, Schritt 1 der Portierung von
++- * Androids samsung-iommu: nur abbilden und auf Befehl EIN Register lesen.
+++ * Copyright (c) 2020 Samsung Electronics Co., Ltd.
++  *
++- * Der Treiber schreibt kein Register, fordert keinen Interrupt an und meldet
++- * sich nicht beim IOMMU-Kern an. Probe bildet den Registerbereich ab und holt
++- * den Takt; gelesen wird ausschließlich über debugfs:
+++ * SysMMU v8 (Samsung/Google gs101), portiert aus Androids Treiber
+++ * samsung-iommu (Schritt 2 der Portierung, 5e.3).
++  *
++- *   echo version|capa1|ctrl|cfg > /sys/kernel/debug/samsung-iommu/<Gerät>/lesen
+++ * Hardware-Teil wie Android: Registersätze, An/Aus-Folgen (CTRL und CFG
+++ * werden nur bitweise geändert), TLB-Eigenschaften aus dem Gerätebaum,
+++ * Seitentabellenformat (65536 Einträge in Stufe 1, 1 M / 64 K / 4 K),
+++ * TLB-Pflege, Runtime-PM mit vollständigem Neuprogrammieren im Resume.
++  *
++- * Jeder Befehl liest genau ein Register bei eingeschalteter Energiedomäne
++- * (Runtime-PM) und eingeschaltetem Takt. Die Zeile „lese …“ erscheint vor dem
++- * Zugriff im Kernel-Protokoll, damit bei einem Hänger das Register feststeht.
+++ * Neu gegen den IOMMU-Kern dieses Baums (Vorlage exynos-iommu.c):
+++ * domain_alloc_paging, attach_dev mit Vorgänger, statische
+++ * Identitätsdomäne, map_pages, ein Gerät je Gruppe. Die Liste der SysMMUs
+++ * hängt an der Domäne (Android: an der Gruppe).
++  *
++- * Registeradressen aus Androids drivers/iommu/samsung-iommu.h (gs101).
+++ * Grundsatz des Ports: Die Identitätsdomäne fasst die Hardware nicht an.
+++ * Solange keine Übersetzungsdomäne angebunden ist (attached_count == 0),
+++ * schreibt der Treiber kein Register – weder im Probe noch im
+++ * Runtime-Resume/-Suspend noch im Interrupt. Die SysMMU bleibt dann im
+++ * Reset-Zustand (Durchlass), wie der Bootloader sie hinterlässt.
+++ *
+++ * Schalter:
+++ *   samsung_iommu.durchlass=1    Kunden bekommen die Identitätsdomäne
+++ *                                (Vorgabe bis zum Abschluss von 5e.3)
+++ *   samsung_iommu.fehler_panik=1 Panik bei einem Seitenfehler wie Android
+++ *   samsung_iommu.lesen=0        debugfs „lesen“ fasst die Hardware nicht an
+++ *
+++ * debugfs (root) samsung-iommu/<Gerät>/:
+++ *   status  Kennwerte, Zustand und Zähler, ohne Hardwarezugriff
+++ *   lesen   echo version|capa1|ctrl|cfg liest genau ein Register bei
+++ *           eingeschalteter Energiedomäne; die Zeile „lese …“ erscheint
+++ *           vor dem Zugriff im Kernel-Protokoll
+++ *
+++ * Nicht portiert: Secure-IRQ und secure_base, PASID/VID 1–7, dma-window,
+++ * Gruppenknoten, pKVM-S2MPU, panic-action.
++  */
++ 
++-#include <linux/clk.h>
+++#define pr_fmt(fmt) "sysmmu: " fmt
+++
++ #include <linux/debugfs.h>
++-#include <linux/io.h>
++-#include <linux/kernel.h>
+++#include <linux/dma-mapping.h>
+++#include <linux/kmemleak.h>
++ #include <linux/mod_devicetable.h>
++ #include <linux/module.h>
++ #include <linux/mutex.h>
+++#include <linux/of.h>
+++#include <linux/of_platform.h>
++ #include <linux/platform_device.h>
++ #include <linux/pm_runtime.h>
++ #include <linux/seq_file.h>
+++#include <linux/slab.h>
++ #include <linux/string.h>
++ #include <linux/uaccess.h>
++ 
++-#define REG_MMU_CTRL		0x000
++-#define REG_MMU_CFG		0x004
++-#define REG_MMU_VERSION		0x034
++-#define REG_MMU_CAPA1_V7	0x874
+++#include "dma-iommu.h"
+++#include "samsung-iommu.h"
+++
+++#if IS_ENABLED(CONFIG_SAMSUNG_IOMMU_KUNIT_TEST)
+++/*
+++ * Im KUnit-Bau laufen die Registerzugriffe dieser Datei über ein Modell mit
+++ * Protokoll (samsung-iommu-test.c, am Ende eingebunden). Der Text der
+++ * Hardware-Funktionen bleibt dadurch derselbe wie bei Android.
+++ */
+++static u32 sysmmu_test_readl(const void __iomem *addr);
+++static void sysmmu_test_writel(u32 val, void __iomem *addr);
+++#undef readl
+++#undef readl_relaxed
+++#undef writel
+++#undef writel_relaxed
+++#define readl(a)		sysmmu_test_readl(a)
+++#define readl_relaxed(a)	sysmmu_test_readl(a)
+++#define writel(v, a)		sysmmu_test_writel(v, a)
+++#define writel_relaxed(v, a)	sysmmu_test_writel(v, a)
+++#endif
+++
+++#define FLPD_SHAREABLE_FLAG	BIT(6)
+++#define SLPD_SHAREABLE_FLAG	BIT(4)
+++
+++#define MMU_TLB_CFG_MASK(reg)		((reg) & (GENMASK(7, 5) | GENMASK(3, 2) | GENMASK(1, 1)))
+++#define MMU_TLB_MATCH_CFG_MASK(reg)	((reg) & (GENMASK(31, 16) | GENMASK(9, 8)))
+++
+++#define REG_MMU_TLB_CFG(n)		(0x2000 + ((n) * 0x20) + 0x4)
+++#define REG_MMU_TLB_MATCH_CFG(n)	(0x2000 + ((n) * 0x20) + 0x8)
+++#define REG_MMU_TLB_MATCH_ID(n)		(0x2000 + ((n) * 0x20) + 0x14)
+++
+++#define DEFAULT_QOS_VALUE	-1
+++#define DEFAULT_TLB_NONE	~0U
+++#define UNUSED_TLB_INDEX	~0U
+++
+++#define REG_MMU_S2PF_ENABLE	0x7000
+++#define MMU_S2PF_ENABLE		BIT(0)
+++
+++/* Notschalter: Kunden bekommen die Identitätsdomäne, Hardware unberührt */
+++static bool durchlass = true;
+++module_param(durchlass, bool, 0444);
+++MODULE_PARM_DESC(durchlass,
+++		 "Identitätsdomäne als Vorgabe, SysMMU wird nie beschrieben (Vorgabe 1)");
+++
+++/* Androids Verhalten bei einem Seitenfehler (panic-action) */
+++bool samsung_iommu_fehler_panik;
+++module_param_named(fehler_panik, samsung_iommu_fehler_panik, bool, 0644);
+++MODULE_PARM_DESC(fehler_panik,
+++		 "Panik bei einem Seitenfehler wie Android (Vorgabe 0: löschen, zählen)");
++ 
++ /* Notschalter: 0 = debugfs „lesen“ fasst die Hardware nicht an */
++ static bool lesen = true;
++ module_param(lesen, bool, 0644);
++ MODULE_PARM_DESC(lesen, "Registerlesen über debugfs erlauben (Vorgabe 1)");
++ 
+++static const unsigned int sysmmu_reg_set[MAX_SET_IDX][MAX_REG_IDX] = {
+++	/* Default without VM */
+++	{
+++		/*
+++		 * SysMMUs without VM support do not have the two registers CTRL_VM and CFG_VM.
+++		 * Setting the offsets to 1 will trigger an unaligned access exception.
+++		 */
+++		0x1,	0x1,
+++		/* FLPT base, TLB invalidation, Fault information */
+++		0x000C,	0x0010,	0x0014,	0x0018,
+++		0x0020,	0x0024,	0x0070,	0x0078,
+++		/* TLB information */
+++		0x8000,	0x8004,	0x8008,	0x800C,
+++		/* SBB information */
+++		0x8020,	0x8024,	0x8028,	0x802C,
+++		/* secure FLPT base (same as non-secure) */
+++		0x000C,
+++	},
+++	/* VM */
+++	{
+++		/* CTRL_VM, CFG_VM */
+++		0x8000,	0x8004,
+++		/* FLPT base, TLB invalidation, Fault information */
+++		0x800C,	0x8010,	0x8014,	0x8018,
+++		0x8020,	0x8024,	0x1000,	0x1004,
+++		/* TLB information */
+++		0x3000,	0x3004,	0x3008,	0x300C,
+++		/* SBB information */
+++		0x3020,	0x3024,	0x3028,	0x302C,
+++		/* secure FLPT base */
+++		0x000C,
+++	},
+++};
+++
+++static const struct iommu_ops samsung_sysmmu_ops;
+++
+++struct samsung_sysmmu_domain {
+++	struct iommu_domain domain;
+++	sysmmu_pte_t *page_table;
+++	atomic_t *lv2entcnt;
+++	spinlock_t pgtablelock; /* serialize races to page table updates */
+++	/* Android: sysmmu_list[0] und sysmmu_list_lock[0] der Gruppe */
+++	struct list_head sysmmu_list;
+++	spinlock_t sysmmu_list_lock; /* Protects .sysmmu_list */
+++};
+++
+++/* Android: Attrappen-Gerät sync_dev; hier wie exynos-iommu die erste SysMMU */
+++static struct device *sysmmu_dma_dev;
+++static struct kmem_cache *flpt_cache, *slpt_cache;
+++static struct dentry *sysmmu_debugfs_root;
+++
+++static inline u32 __sysmmu_get_tlb_num(struct sysmmu_drvdata *data)
+++{
+++	return MMU_CAPA1_NUM_TLB(readl_relaxed(data->sfrbase +
+++					       REG_MMU_CAPA1_V7));
+++}
+++
+++static inline u32 __sysmmu_get_hw_version(struct sysmmu_drvdata *data)
+++{
+++	return MMU_RAW_VER(readl_relaxed(data->sfrbase + REG_MMU_VERSION));
+++}
+++
+++static inline bool __sysmmu_get_capa_no_block_mode(struct sysmmu_drvdata *data)
+++{
+++	return MMU_CAPA1_NO_BLOCK_MODE(readl_relaxed(data->sfrbase +
+++						     REG_MMU_CAPA1_V7));
+++}
+++
+++static inline bool __sysmmu_get_capa_vcr_enabled(struct sysmmu_drvdata *data)
+++{
+++	return MMU_CAPA1_VCR_ENABLED(readl_relaxed(data->sfrbase +
+++						   REG_MMU_CAPA1_V7));
+++}
+++
+++static inline void __sysmmu_tlb_invalidate_all(struct sysmmu_drvdata *data, unsigned int vid)
+++{
+++	writel(0x1, MMU_VM_REG(data, IDX_ALL_INV, vid));
+++}
+++
+++static inline void __sysmmu_tlb_invalidate(struct sysmmu_drvdata *data, unsigned int vid,
+++					   dma_addr_t start, dma_addr_t end)
+++{
+++	writel_relaxed(ALIGN_DOWN(start, SPAGE_SIZE), MMU_VM_REG(data, IDX_RANGE_INV_START, vid));
+++	writel_relaxed(ALIGN_DOWN(end, SPAGE_SIZE), MMU_VM_REG(data, IDX_RANGE_INV_END, vid));
+++	writel(0x1, MMU_VM_REG(data, IDX_RANGE_INV, vid));
+++}
+++
+++static inline void __sysmmu_disable(struct sysmmu_drvdata *data)
+++{
+++	if (data->no_block_mode) {
+++		__sysmmu_tlb_invalidate_all(data, 0);
+++	} else {
+++		u32 ctrl_val = readl_relaxed(data->sfrbase + REG_MMU_CTRL);
+++
+++		ctrl_val &= ~CTRL_MMU_ENABLE;
+++		writel(ctrl_val | CTRL_MMU_BLOCK, data->sfrbase + REG_MMU_CTRL);
+++	}
+++}
+++
+++static inline void __sysmmu_set_tlb(struct sysmmu_drvdata *data)
+++{
+++	struct tlb_props *tlb_props = &data->tlb_props;
+++	struct tlb_config *cfg = tlb_props->cfg;
+++	int id_cnt = tlb_props->id_cnt;
+++	int i;
+++	unsigned int index;
+++
+++	if (tlb_props->default_cfg != DEFAULT_TLB_NONE)
+++		writel_relaxed(MMU_TLB_CFG_MASK(tlb_props->default_cfg),
+++			       data->sfrbase + REG_MMU_TLB_CFG(0));
+++
+++	for (i = 0; i < id_cnt; i++) {
+++		if (cfg[i].index == UNUSED_TLB_INDEX)
+++			continue;
+++
+++		index = cfg[i].index;
+++		writel_relaxed(MMU_TLB_CFG_MASK(cfg[i].cfg),
+++			       data->sfrbase + REG_MMU_TLB_CFG(index));
+++		writel_relaxed(MMU_TLB_MATCH_CFG_MASK(cfg[i].match_cfg),
+++			       data->sfrbase + REG_MMU_TLB_MATCH_CFG(index));
+++		writel_relaxed(cfg[i].match_id,
+++			       data->sfrbase + REG_MMU_TLB_MATCH_ID(index));
+++	}
+++}
+++
+++static inline void __sysmmu_init_config(struct sysmmu_drvdata *data)
+++{
+++	u32 cfg = readl_relaxed(data->sfrbase + REG_MMU_CFG);
+++
+++	if (data->qos != DEFAULT_QOS_VALUE) {
+++		cfg &= ~CFG_QOS(0xF);
+++		cfg |= CFG_QOS_OVRRIDE | CFG_QOS((u32)data->qos);
+++	}
+++
+++	if (data->no_s2pf) {
+++		u32 val = readl_relaxed(data->sfrbase + REG_MMU_S2PF_ENABLE);
+++
+++		writel_relaxed(val & ~MMU_S2PF_ENABLE, data->sfrbase + REG_MMU_S2PF_ENABLE);
+++	}
+++
+++	__sysmmu_set_tlb(data);
+++
+++	writel_relaxed(cfg, data->sfrbase + REG_MMU_CFG);
+++}
+++
+++static inline void __sysmmu_enable_vid(struct sysmmu_drvdata *data, unsigned int vid)
+++{
+++	u32 ctrl_val;
+++
+++	writel_relaxed(data->pgtable[vid] >> PT_BASE_SHIFT, MMU_VM_REG(data, IDX_FLPT_BASE, vid));
+++
+++	__sysmmu_tlb_invalidate_all(data, vid);
+++
+++	ctrl_val = readl_relaxed(MMU_VM_REG(data, IDX_CTRL_VM, vid));
+++	if (!data->async_fault_mode)
+++		ctrl_val |= CTRL_FAULT_STALL_MODE;
+++	else
+++		ctrl_val &= ~CTRL_FAULT_STALL_MODE;
+++	writel(ctrl_val | CTRL_VID_ENABLE, MMU_VM_REG(data, IDX_CTRL_VM, vid));
+++}
+++
+++static inline void __sysmmu_enable(struct sysmmu_drvdata *data)
+++{
+++	unsigned int vid;
+++	u32 ctrl_val = readl_relaxed(data->sfrbase + REG_MMU_CTRL);
+++
+++	if (!data->no_block_mode)
+++		writel_relaxed(ctrl_val | CTRL_MMU_BLOCK, data->sfrbase + REG_MMU_CTRL);
+++
+++	__sysmmu_init_config(data);
+++
+++	for (vid = 0; vid < __max_vids(data); vid++)
+++		if (data->pgtable[vid])
+++			__sysmmu_enable_vid(data, vid);
+++
+++	writel(ctrl_val | CTRL_MMU_ENABLE, data->sfrbase + REG_MMU_CTRL);
+++}
+++
+++static struct samsung_sysmmu_domain *to_sysmmu_domain(struct iommu_domain *dom)
+++{
+++	return container_of(dom, struct samsung_sysmmu_domain, domain);
+++}
+++
+++static inline void pgtable_flush(void *vastart, void *vaend)
+++{
+++	/* Ohne gebundene SysMMU (KUnit) liest keine Hardware die Tabelle. */
+++	if (!sysmmu_dma_dev)
+++		return;
+++
+++	dma_sync_single_for_device(sysmmu_dma_dev, virt_to_phys(vastart),
+++				   (size_t)(vaend - vastart), DMA_TO_DEVICE);
+++}
+++
+++static bool samsung_sysmmu_capable(struct device *dev, enum iommu_cap cap)
+++{
+++	return cap == IOMMU_CAP_CACHE_COHERENCY;
+++}
+++
+++static struct iommu_domain *samsung_sysmmu_domain_alloc_paging(struct device *dev)
+++{
+++	struct samsung_sysmmu_domain *domain;
+++
+++	domain = kzalloc_obj(*domain);
+++	if (!domain)
+++		return NULL;
+++
+++	domain->page_table =
+++		(sysmmu_pte_t *)kmem_cache_alloc(flpt_cache,
+++						 GFP_KERNEL | __GFP_ZERO);
+++	if (!domain->page_table)
+++		goto err_pgtable;
+++
+++	domain->lv2entcnt = kvcalloc(NUM_LV1ENTRIES, sizeof(*domain->lv2entcnt),
+++				     GFP_KERNEL);
+++	if (!domain->lv2entcnt)
+++		goto err_counter;
+++
+++	pgtable_flush(domain->page_table, domain->page_table + NUM_LV1ENTRIES);
+++
+++	spin_lock_init(&domain->pgtablelock);
+++	spin_lock_init(&domain->sysmmu_list_lock);
+++	INIT_LIST_HEAD(&domain->sysmmu_list);
+++
+++	/* Android: ops->pgsize_bitmap; die IOVA ist 32 Bit (sysmmu_iova_t) */
+++	domain->domain.pgsize_bitmap = SECT_SIZE | LPAGE_SIZE | SPAGE_SIZE;
+++	domain->domain.geometry.aperture_start = 0;
+++	domain->domain.geometry.aperture_end = DMA_BIT_MASK(32);
+++	domain->domain.geometry.force_aperture = true;
+++
+++	return &domain->domain;
+++
+++err_counter:
+++	kmem_cache_free(flpt_cache, domain->page_table);
+++err_pgtable:
+++	kfree(domain);
+++	return NULL;
+++}
+++
+++static void samsung_sysmmu_domain_free(struct iommu_domain *dom)
+++{
+++	struct samsung_sysmmu_domain *domain = to_sysmmu_domain(dom);
+++	int i;
+++
+++	WARN_ON(!list_empty(&domain->sysmmu_list));
+++
+++	for (i = 0; i < NUM_LV1ENTRIES; i++) {
+++		sysmmu_pte_t *sent = domain->page_table + i;
+++
+++		if (lv1ent_page(sent)) {
+++			phys_addr_t base = lv2table_base(sent);
+++
+++			kmem_cache_free(slpt_cache, phys_to_virt(base));
+++		}
+++	}
+++	kmem_cache_free(flpt_cache, domain->page_table);
+++	kvfree(domain->lv2entcnt);
+++	kfree(domain);
+++}
+++
+++static inline void samsung_sysmmu_detach_drvdata(struct sysmmu_drvdata *data)
+++{
+++	unsigned long flags;
+++
+++	spin_lock_irqsave(&data->lock, flags);
+++	if (--data->attached_count[0] == 0) {
+++		if (pm_runtime_active(data->dev)) {
+++			__sysmmu_disable(data);
+++			data->n_disable++;
+++		}
+++
+++		list_del(&data->list);
+++		data->pgtable[0] = 0;
+++		data->domain = NULL;
+++		data->client = NULL;
+++	}
+++	spin_unlock_irqrestore(&data->lock, flags);
+++}
+++
+++/* Androids samsung_sysmmu_detach_dev(); der Kern dieses Baums ruft es nicht mehr */
+++static void samsung_sysmmu_detach_client(struct sysmmu_clientdata *client,
+++					 struct device *dev)
+++{
+++	struct samsung_sysmmu_domain *domain = to_sysmmu_domain(client->domain);
+++	struct sysmmu_drvdata *drvdata;
+++	unsigned long flags;
+++	phys_addr_t page_table;
+++	unsigned int i;
+++
+++	spin_lock_irqsave(&domain->sysmmu_list_lock, flags);
+++	for (i = 0; i < client->sysmmu_count; i++) {
+++		drvdata = client->sysmmus[i];
+++
+++		samsung_sysmmu_detach_drvdata(drvdata);
+++	}
+++	spin_unlock_irqrestore(&domain->sysmmu_list_lock, flags);
+++
+++	client->domain = NULL;
+++
+++	page_table = virt_to_phys(domain->page_table);
+++	dev_info(dev, "detached from pgtable %pap\n", &page_table);
+++}
+++
+++/* Androids samsung_sysmmu_attach_dev() ohne dma-window und PASID */
+++static int samsung_sysmmu_attach_client(struct samsung_sysmmu_domain *domain,
+++					struct sysmmu_clientdata *client,
+++					struct device *dev)
+++{
+++	struct sysmmu_drvdata *drvdata;
+++	unsigned long flags;
+++	phys_addr_t page_table;
+++	int i;
+++
+++	/* Nach einem Interrupt ohne Kunden gesperrte Leitung wieder freigeben */
+++	for (i = 0; i < (int)client->sysmmu_count; i++) {
+++		drvdata = client->sysmmus[i];
+++
+++		if (drvdata->irq_gesperrt) {
+++			drvdata->irq_gesperrt = false;
+++			enable_irq(drvdata->irq);
+++		}
+++	}
+++
+++	page_table = virt_to_phys(domain->page_table);
+++
+++	spin_lock_irqsave(&domain->sysmmu_list_lock, flags);
+++	for (i = 0; i < (int)client->sysmmu_count; i++) {
+++		drvdata = client->sysmmus[i];
+++
+++		spin_lock(&drvdata->lock);
+++		if (drvdata->attached_count[0]++ == 0) {
+++			list_add(&drvdata->list, &domain->sysmmu_list);
+++			drvdata->domain = &domain->domain;
+++			drvdata->client = dev;
+++			drvdata->pgtable[0] = page_table;
+++
+++			if (pm_runtime_active(drvdata->dev)) {
+++				__sysmmu_enable(drvdata);
+++				drvdata->n_enable++;
+++			}
+++		} else if (drvdata->pgtable[0] != page_table) {
+++			dev_err(dev, "%s is already attached to other domain\n",
+++				dev_name(drvdata->dev));
+++			/* Android lässt den Zähler hier erhöht stehen */
+++			drvdata->attached_count[0]--;
+++			spin_unlock(&drvdata->lock);
+++			spin_unlock_irqrestore(&domain->sysmmu_list_lock, flags);
+++			goto err_drvdata_add;
+++		}
+++		spin_unlock(&drvdata->lock);
+++	}
+++	spin_unlock_irqrestore(&domain->sysmmu_list_lock, flags);
+++
+++	client->domain = &domain->domain;
+++
+++	dev_info(dev, "attached with pgtable %pap\n", &page_table);
+++
+++	return 0;
+++
+++err_drvdata_add:
+++	spin_lock_irqsave(&domain->sysmmu_list_lock, flags);
+++	while (i-- > 0) {
+++		drvdata = client->sysmmus[i];
+++
+++		samsung_sysmmu_detach_drvdata(drvdata);
+++	}
+++	spin_unlock_irqrestore(&domain->sysmmu_list_lock, flags);
+++
+++	return -EINVAL;
+++}
+++
+++static int samsung_sysmmu_attach_dev(struct iommu_domain *dom,
+++				     struct device *dev,
+++				     struct iommu_domain *old)
+++{
+++	struct sysmmu_clientdata *client = dev_iommu_priv_get(dev);
+++
+++	if (!client) {
+++		dev_err(dev, "has no IOMMU\n");
+++		return -ENODEV;
+++	}
+++
+++	if (client->domain == dom)
+++		return 0;
+++
+++	/* Androids Kern ruft vor dem Anbinden detach_dev der alten Domäne */
+++	if (client->domain)
+++		samsung_sysmmu_detach_client(client, dev);
+++
+++	return samsung_sysmmu_attach_client(to_sysmmu_domain(dom), client, dev);
+++}
+++
+++/*
+++ * Identitätsdomäne: Die Hardware wird nicht angefasst. War nie eine
+++ * Übersetzungsdomäne angebunden, steht die SysMMU im Reset-Zustand
+++ * (Durchlass) und bleibt dort.
+++ *
+++ * Nach einer Übersetzungsdomäne läuft Androids Abschaltfolge. Sie stellt
+++ * keinen Durchlass her (mit Blockmodus steht der Verkehr, ohne Blockmodus
+++ * bleibt die Übersetzung mit geleertem TLB an); Durchlass gilt erst wieder
+++ * nach dem nächsten Aus/An der Energiedomäne. Android kennt diesen Übergang
+++ * nicht, der Kunde muss dabei ruhen.
+++ */
+++static int samsung_sysmmu_identity_attach(struct iommu_domain *identity_domain,
+++					  struct device *dev,
+++					  struct iommu_domain *old)
+++{
+++	struct sysmmu_clientdata *client = dev_iommu_priv_get(dev);
+++
+++	if (!client)
+++		return -ENODEV;
+++
+++	if (!client->domain)
+++		return 0;
+++
+++	samsung_sysmmu_detach_client(client, dev);
+++	dev_warn(dev,
+++		 "Übersetzung gelöst; Durchlass erst nach dem nächsten Aus/An der Energiedomäne\n");
+++
+++	return 0;
+++}
+++
+++static const struct iommu_domain_ops samsung_sysmmu_identity_ops = {
+++	.attach_dev = samsung_sysmmu_identity_attach,
+++};
+++
+++static struct iommu_domain samsung_sysmmu_identity_domain = {
+++	.type = IOMMU_DOMAIN_IDENTITY,
+++	.ops = &samsung_sysmmu_identity_ops,
+++};
+++
+++static inline sysmmu_pte_t make_sysmmu_pte(phys_addr_t paddr,
+++					   unsigned int pgsize, unsigned int attr)
+++{
+++	return ((sysmmu_pte_t)((paddr) >> PG_ENT_SHIFT)) | pgsize | attr;
+++}
+++
+++static sysmmu_pte_t *alloc_lv2entry(struct samsung_sysmmu_domain *domain,
+++				    sysmmu_pte_t *sent, sysmmu_iova_t iova,
+++				    atomic_t *pgcounter, gfp_t gfp)
+++{
+++	if (lv1ent_section(sent)) {
+++		WARN(1, "Trying to install second level page table for va %#010x over valid 1MB descriptor: %#010x",
+++		     iova, *sent);
+++		return ERR_PTR(-EADDRINUSE);
+++	}
+++
+++	/* Android: BUG() */
+++	if (WARN(!(lv1ent_page(sent) || *sent == 0),
+++		 "Found invalid first level page descriptor %#010x when trying to map va %#010x",
+++		 *sent, iova))
+++		return ERR_PTR(-EINVAL);
+++
+++	if (lv1ent_unmapped(sent)) {
+++		unsigned long flags;
+++		sysmmu_pte_t *pent;
+++
+++		pent = kmem_cache_zalloc(slpt_cache, gfp);
+++		if (!pent)
+++			return ERR_PTR(-ENOMEM);
+++
+++		spin_lock_irqsave(&domain->pgtablelock, flags);
+++		if (lv1ent_unmapped(sent)) {
+++			*sent = make_sysmmu_pte(virt_to_phys(pent),
+++						SLPD_FLAG, 0);
+++			kmemleak_ignore(pent);
+++			atomic_set(pgcounter, 0);
+++			pgtable_flush(pent, pent + NUM_LV2ENTRIES);
+++			pgtable_flush(sent, sent + 1);
+++		} else {
+++			/* allocated entry is not used, so free it. */
+++			kmem_cache_free(slpt_cache, pent);
+++		}
+++		spin_unlock_irqrestore(&domain->pgtablelock, flags);
+++	}
+++
+++	return page_entry(sent, iova);
+++}
+++
+++static inline void clear_page_table(sysmmu_pte_t *ent, unsigned int n)
+++{
+++	memset(ent, 0, sizeof(*ent) * n);
+++}
+++
+++static int lv1set_section(struct samsung_sysmmu_domain *domain,
+++			  sysmmu_pte_t *sent, sysmmu_iova_t iova,
+++			  phys_addr_t paddr, int prot, atomic_t *pgcnt)
+++{
+++	unsigned int attr = !!(prot & IOMMU_CACHE) ? FLPD_SHAREABLE_FLAG : 0;
+++	sysmmu_pte_t *pent_to_free = NULL;
+++
+++	if (lv1ent_section(sent)) {
+++		WARN(1, "Trying to map 1MB@%#010x over valid 1MB descriptor: %#010x",
+++		     iova, *sent);
+++		return -EADDRINUSE;
+++	}
+++
+++	if (lv1ent_page(sent)) {
+++		if (atomic_read(pgcnt) != 0) {
+++			WARN(1, "Trying to map 1MB@%#010x over base address of second level page table: %#010x",
+++			     iova, *sent);
+++			return -EADDRINUSE;
+++		}
+++
+++		pent_to_free = page_entry(sent, 0);
+++		atomic_set(pgcnt, NUM_LV2ENTRIES);
+++	}
+++
+++	*sent = make_sysmmu_pte(paddr, SECT_FLAG, attr);
+++	pgtable_flush(sent, sent + 1);
+++
+++	if (pent_to_free) {
+++		struct iommu_iotlb_gather gather = {
+++			.start = iova,
+++			.end = iova + SECT_SIZE - 1,
+++		};
+++
+++		iommu_iotlb_sync(&domain->domain, &gather);
+++		kmem_cache_free(slpt_cache, pent_to_free);
+++	}
+++
+++	return 0;
+++}
+++
+++static int lv2set_page(sysmmu_pte_t *pent, phys_addr_t paddr,
+++		       size_t size, int prot, atomic_t *pgcnt)
+++{
+++	unsigned int attr = !!(prot & IOMMU_CACHE) ? SLPD_SHAREABLE_FLAG : 0;
+++
+++	if (size == SPAGE_SIZE) {
+++		if (WARN_ON(!lv2ent_unmapped(pent)))
+++			return -EADDRINUSE;
+++
+++		*pent = make_sysmmu_pte(paddr, SPAGE_FLAG, attr);
+++		atomic_inc(pgcnt);
+++	} else {	/* size == LPAGE_SIZE */
+++		unsigned int i;
+++
+++		for (i = 0; i < SPAGES_PER_LPAGE; i++, pent++) {
+++			if (WARN_ON(!lv2ent_unmapped(pent))) {
+++				clear_page_table(pent - i, i);
+++				return -EADDRINUSE;
+++			}
+++
+++			*pent = make_sysmmu_pte(paddr, LPAGE_FLAG, attr);
+++		}
+++		atomic_add(SPAGES_PER_LPAGE, pgcnt);
+++	}
+++
+++	return 0;
+++}
+++
+++static int samsung_sysmmu_map(struct iommu_domain *dom, unsigned long l_iova,
+++			      phys_addr_t paddr, size_t size, int prot,
+++			      gfp_t gfp)
+++{
+++	struct samsung_sysmmu_domain *domain = to_sysmmu_domain(dom);
+++	sysmmu_iova_t iova = (sysmmu_iova_t)l_iova;
+++	atomic_t *lv2entcnt = &domain->lv2entcnt[lv1ent_offset(iova)];
+++	sysmmu_pte_t *entry;
+++	int ret = -ENOMEM;
+++
+++	/* Do not use IO coherency if iOMMU_PRIV exists */
+++	if (!!(prot & IOMMU_PRIV))
+++		prot &= ~IOMMU_CACHE;
+++
+++	entry = section_entry(domain->page_table, iova);
+++
+++	if (size == SECT_SIZE) {
+++		ret = lv1set_section(domain, entry, iova, paddr, prot,
+++				     lv2entcnt);
+++	} else {
+++		sysmmu_pte_t *pent;
+++
+++		pent = alloc_lv2entry(domain, entry, iova, lv2entcnt, gfp);
+++
+++		if (IS_ERR(pent))
+++			ret = PTR_ERR(pent);
+++		else
+++			ret = lv2set_page(pent, paddr, size, prot, lv2entcnt);
+++	}
+++
+++	if (ret)
+++		pr_err("failed to map %#zx @ %#x, ret:%d\n", size, iova, ret);
+++
+++	return ret;
+++}
+++
+++/* Der Kern dieses Baums kennt nur map_pages; Android: .map je Seite */
+++static int samsung_sysmmu_map_pages(struct iommu_domain *dom, unsigned long iova,
+++				    phys_addr_t paddr, size_t pgsize,
+++				    size_t pgcount, int prot, gfp_t gfp,
+++				    size_t *mapped)
+++{
+++	int ret;
+++
+++	while (pgcount--) {
+++		ret = samsung_sysmmu_map(dom, iova, paddr, pgsize, prot, gfp);
+++		if (ret)
+++			return ret;
+++
+++		iova += pgsize;
+++		paddr += pgsize;
+++		*mapped += pgsize;
+++	}
+++
+++	return 0;
+++}
+++
+++static inline void clear_and_flush_pgtable(sysmmu_pte_t *ent, int count, atomic_t *lv2entcnt)
+++{
+++	clear_page_table(ent, count);
+++	pgtable_flush(ent, ent + count);
+++	if (lv2entcnt)
+++		atomic_sub(count, lv2entcnt);
+++}
+++
+++static void unmap_slpt(struct samsung_sysmmu_domain *domain, unsigned long iova, size_t size)
+++{
+++	sysmmu_pte_t *sent, *pent;
+++	unsigned long section_end, end = iova + size;
+++	atomic_t *lv2entcnt;
+++	int nent;
+++
+++	sent = section_entry(domain->page_table, iova);
+++	while (iova < end) {
+++		section_end = (iova + SECT_SIZE) & SECT_MASK;
+++		if (end < section_end)
+++			section_end = end;
+++
+++		if (WARN_ON(!lv1ent_page(sent)))
+++			goto next_section;
+++
+++		pent = page_entry(sent, iova);
+++		lv2entcnt = &domain->lv2entcnt[lv1ent_offset(iova)];
+++		nent = (section_end - iova) >> SPAGE_ORDER;
+++		clear_and_flush_pgtable(pent, nent, lv2entcnt);
+++
+++next_section:
+++		iova = section_end;
+++		sent++;
+++	}
+++}
+++
+++static size_t samsung_sysmmu_unmap_pages(struct iommu_domain *dom, unsigned long iova_org,
+++					 size_t pgsize, size_t pgcount,
+++					 struct iommu_iotlb_gather *gather)
+++{
+++	struct samsung_sysmmu_domain *domain = to_sysmmu_domain(dom);
+++	unsigned long iova = iova_org;
+++	size_t size = pgsize * pgcount;
+++
+++	if (pgsize == SECT_SIZE) {
+++		sysmmu_pte_t *sent, *flush_start;
+++		unsigned long flush_count = 0;
+++
+++		sent = section_entry(domain->page_table, iova);
+++		flush_start = sent;
+++		while (pgcount--) {
+++			if (lv1ent_page(sent)) {
+++				if (flush_count) {
+++					clear_and_flush_pgtable(flush_start, flush_count, NULL);
+++					flush_count = 0;
+++				}
+++				flush_start = sent + 1;
+++				unmap_slpt(domain, iova, SECT_SIZE);
+++			} else {
+++				flush_count++;
+++			}
+++			iova += SECT_SIZE;
+++			sent++;
+++		}
+++		if (flush_count)
+++			clear_and_flush_pgtable(flush_start, flush_count, NULL);
+++	} else {
+++		unmap_slpt(domain, iova, size);
+++	}
+++
+++	iommu_iotlb_gather_add_page(dom, gather, iova_org, size);
+++
+++	return size;
+++}
+++
+++static void samsung_sysmmu_flush_iotlb_all(struct iommu_domain *dom)
+++{
+++	unsigned long flags;
+++	struct samsung_sysmmu_domain *domain = to_sysmmu_domain(dom);
+++	struct sysmmu_drvdata *drvdata;
+++
+++	spin_lock_irqsave(&domain->sysmmu_list_lock, flags);
+++	list_for_each_entry(drvdata, &domain->sysmmu_list, list) {
+++		spin_lock(&drvdata->lock);
+++		if (drvdata->attached_count[0] && drvdata->rpm_resume)
+++			__sysmmu_tlb_invalidate_all(drvdata, 0);
+++		spin_unlock(&drvdata->lock);
+++	}
+++	spin_unlock_irqrestore(&domain->sysmmu_list_lock, flags);
+++}
+++
+++static int samsung_sysmmu_iotlb_sync_map(struct iommu_domain *dom,
+++					 unsigned long iova, size_t size)
+++{
+++	struct samsung_sysmmu_domain *domain = to_sysmmu_domain(dom);
+++	sysmmu_pte_t *sent, *pent;
+++	unsigned long section_end, end = iova + size;
+++	int idx_count;
+++
+++	sent = section_entry(domain->page_table, iova);
+++
+++	while (iova < end) {
+++		section_end = (iova + SECT_SIZE) & SECT_MASK;
+++		if (end < section_end)
+++			section_end = end;
+++
+++		if (lv1ent_section(sent))
+++			goto next_section;
+++
+++		pent = page_entry(sent, iova);
+++		idx_count = (section_end - iova) >> SPAGE_ORDER;
+++		pgtable_flush(pent, pent + idx_count);
+++
+++next_section:
+++		iova = section_end;
+++		sent++;
+++	}
+++
+++	return 0;
+++}
+++
+++static void samsung_sysmmu_iotlb_sync(struct iommu_domain *dom,
+++				      struct iommu_iotlb_gather *gather)
+++{
+++	unsigned long flags;
+++	struct samsung_sysmmu_domain *domain = to_sysmmu_domain(dom);
+++	struct sysmmu_drvdata *drvdata;
+++
+++	spin_lock_irqsave(&domain->sysmmu_list_lock, flags);
+++	list_for_each_entry(drvdata, &domain->sysmmu_list, list) {
+++		spin_lock(&drvdata->lock);
+++		if (drvdata->attached_count[0] && drvdata->rpm_resume)
+++			__sysmmu_tlb_invalidate(drvdata, 0, gather->start, gather->end);
+++		spin_unlock(&drvdata->lock);
+++	}
+++	spin_unlock_irqrestore(&domain->sysmmu_list_lock, flags);
+++}
+++
+++static phys_addr_t samsung_sysmmu_iova_to_phys(struct iommu_domain *dom,
+++					       dma_addr_t d_iova)
+++{
+++	struct samsung_sysmmu_domain *domain = to_sysmmu_domain(dom);
+++	sysmmu_iova_t iova = (sysmmu_iova_t)d_iova;
+++	sysmmu_pte_t *entry;
+++	phys_addr_t phys = 0;
+++
+++	entry = section_entry(domain->page_table, iova);
+++
+++	if (lv1ent_section(entry)) {
+++		phys = section_phys(entry) + section_offs(iova);
+++	} else if (lv1ent_page(entry)) {
+++		entry = page_entry(entry, iova);
+++
+++		if (lv2ent_large(entry))
+++			phys = lpage_phys(entry) + lpage_offs(iova);
+++		else if (lv2ent_small(entry))
+++			phys = spage_phys(entry) + spage_offs(iova);
+++	}
+++
+++	return phys;
+++}
+++
+++static struct iommu_device *samsung_sysmmu_probe_device(struct device *dev)
+++{
+++	struct sysmmu_clientdata *client = dev_iommu_priv_get(dev);
+++	int i;
+++
+++	if (!client || !client->sysmmu_count) {
+++		dev_dbg(dev, "IOMMU instance data is not initialized\n");
+++		return ERR_PTR(-ENODEV);
+++	}
+++
+++	client->dev_link = kcalloc(client->sysmmu_count,
+++				   sizeof(*client->dev_link), GFP_KERNEL);
+++	if (!client->dev_link)
+++		return ERR_PTR(-ENOMEM);
+++
+++	for (i = 0; i < (int)client->sysmmu_count; i++) {
+++		client->dev_link[i] =
+++			device_link_add(dev,
+++					client->sysmmus[i]->dev,
+++					DL_FLAG_STATELESS | DL_FLAG_PM_RUNTIME);
+++		if (!client->dev_link[i]) {
+++			dev_err(dev, "failed to add device link of %s\n",
+++				dev_name(client->sysmmus[i]->dev));
+++			while (i-- > 0)
+++				device_link_del(client->dev_link[i]);
+++			kfree(client->dev_link);
+++			client->dev_link = NULL;
+++			return ERR_PTR(-EINVAL);
+++		}
+++		dev_dbg(dev, "device link to %s\n",
+++			dev_name(client->sysmmus[i]->dev));
+++	}
+++
+++	return &client->sysmmus[0]->iommu;
+++}
+++
+++static void samsung_sysmmu_release_device(struct device *dev)
+++{
+++	struct sysmmu_clientdata *client = dev_iommu_priv_get(dev);
+++	unsigned int i;
+++
+++	if (!client)
+++		return;
+++
+++	if (client->dev_link) {
+++		for (i = 0; i < client->sysmmu_count; i++)
+++			device_link_del(client->dev_link[i]);
+++		kfree(client->dev_link);
+++	}
+++	kfree(client->sysmmus);
+++	kfree(client);
+++}
+++
+++static int samsung_sysmmu_of_xlate(struct device *dev,
+++				   const struct of_phandle_args *args)
+++{
+++	struct platform_device *sysmmu = of_find_device_by_node(args->np);
+++	struct sysmmu_drvdata *data;
+++	struct sysmmu_drvdata **new_link;
+++	struct sysmmu_clientdata *client;
+++	unsigned int fwid = 0;
+++	unsigned int i;
+++	int ret;
+++
+++	if (!sysmmu)
+++		return -ENODEV;
+++
+++	data = platform_get_drvdata(sysmmu);
+++	put_device(&sysmmu->dev);
+++	if (!data)
+++		return -ENODEV;
+++
+++	client = dev_iommu_priv_get(dev);
+++	if (client) {
+++		/* Wiederholter Aufruf nach einem zurückgestellten Probe */
+++		for (i = 0; i < client->sysmmu_count; i++)
+++			if (client->sysmmus[i] == data)
+++				return 0;
+++	}
+++
+++	ret = iommu_fwspec_add_ids(dev, &fwid, 1);
+++	if (ret) {
+++		dev_err(dev, "failed to add fwspec. (err:%d)\n", ret);
+++		return ret;
+++	}
+++
+++	if (!client) {
+++		client = kzalloc_obj(*client);
+++		if (!client)
+++			return -ENOMEM;
+++		dev_iommu_priv_set(dev, client);
+++	}
+++
+++	new_link = krealloc_array(client->sysmmus, client->sysmmu_count + 1,
+++				  sizeof(data), GFP_KERNEL);
+++	if (!new_link)
+++		return -ENOMEM;
+++
+++	client->sysmmus = new_link;
+++	client->sysmmus[client->sysmmu_count++] = data;
+++
+++	dev_info(dev, "has sysmmu %s (total count:%d)\n",
+++		 dev_name(data->dev), client->sysmmu_count);
+++
+++	return ret;
+++}
+++
+++static int samsung_sysmmu_def_domain_type(struct device *dev)
+++{
+++	return durchlass ? IOMMU_DOMAIN_IDENTITY : 0;
+++}
+++
+++static const struct iommu_ops samsung_sysmmu_ops = {
+++	.capable		= samsung_sysmmu_capable,
+++	.identity_domain	= &samsung_sysmmu_identity_domain,
+++	.release_domain		= &samsung_sysmmu_identity_domain,
+++	.domain_alloc_paging	= samsung_sysmmu_domain_alloc_paging,
+++	.probe_device		= samsung_sysmmu_probe_device,
+++	.release_device		= samsung_sysmmu_release_device,
+++	.device_group		= generic_single_device_group,
+++	.of_xlate		= samsung_sysmmu_of_xlate,
+++	.get_resv_regions	= iommu_dma_get_resv_regions,
+++	.def_domain_type	= samsung_sysmmu_def_domain_type,
+++	.default_domain_ops	= &(const struct iommu_domain_ops) {
+++		.attach_dev		= samsung_sysmmu_attach_dev,
+++		.map_pages		= samsung_sysmmu_map_pages,
+++		.unmap_pages		= samsung_sysmmu_unmap_pages,
+++		.flush_iotlb_all	= samsung_sysmmu_flush_iotlb_all,
+++		.iotlb_sync_map		= samsung_sysmmu_iotlb_sync_map,
+++		.iotlb_sync		= samsung_sysmmu_iotlb_sync,
+++		.iova_to_phys		= samsung_sysmmu_iova_to_phys,
+++		.free			= samsung_sysmmu_domain_free,
+++	}
+++};
+++
+++static int sysmmu_get_hw_info(struct sysmmu_drvdata *data)
+++{
+++	data->version = __sysmmu_get_hw_version(data);
+++	data->num_tlb = __sysmmu_get_tlb_num(data);
+++
+++	/* Default value */
+++	data->reg_set = sysmmu_reg_set[REG_IDX_DEFAULT];
+++
+++	if (__sysmmu_get_capa_vcr_enabled(data)) {
+++		data->reg_set = sysmmu_reg_set[REG_IDX_VM];
+++		data->has_vcr = true;
+++	}
+++	if (__sysmmu_get_capa_no_block_mode(data))
+++		data->no_block_mode = true;
+++
+++	return 0;
+++}
+++
+++/* Aus Androids sysmmu_parse_tlb_property(): Einträge über der TLB-Anzahl verwerfen */
+++static void sysmmu_set_tlb_property(struct sysmmu_drvdata *drvdata,
+++				    struct tlb_config *cfg, int cnt)
+++{
+++	struct tlb_props *tlb_props = &drvdata->tlb_props;
+++	int i;
+++
+++	for (i = 0; i < cnt; i++) {
+++		if (cfg[i].index >= drvdata->num_tlb) {
+++			dev_err(drvdata->dev, "invalid index %d is ignored. (max:%d)\n",
+++				cfg[i].index, drvdata->num_tlb);
+++			cfg[i].index = UNUSED_TLB_INDEX;
+++		}
+++	}
+++
+++	tlb_props->id_cnt = cnt;
+++	tlb_props->cfg = cfg;
+++}
+++
+++static int sysmmu_parse_tlb_property(struct device *dev,
+++				     struct sysmmu_drvdata *drvdata)
+++{
+++	const char *default_props_name = "sysmmu,default_tlb";
+++	const char *props_name = "sysmmu,tlb_property";
+++	struct tlb_props *tlb_props = &drvdata->tlb_props;
+++	struct tlb_config *cfg;
+++	int cnt, ret;
+++	size_t readsize;
+++
+++	if (of_property_read_u32(dev->of_node, default_props_name,
+++				 &tlb_props->default_cfg))
+++		tlb_props->default_cfg = DEFAULT_TLB_NONE;
+++
+++	cnt = of_property_count_elems_of_size(dev->of_node, props_name,
+++					      sizeof(*cfg));
+++	if (cnt <= 0)
+++		return 0;
+++
+++	cfg = devm_kcalloc(dev, (unsigned int)cnt, sizeof(*cfg), GFP_KERNEL);
+++	if (!cfg)
+++		return -ENOMEM;
+++
+++	readsize = (unsigned int)cnt * sizeof(*cfg) / sizeof(u32);
+++	ret = of_property_read_variable_u32_array(dev->of_node, props_name,
+++						  (u32 *)cfg,
+++						  readsize, readsize);
+++	if (ret < 0) {
+++		dev_err(dev, "failed to get tlb property, return %d\n", ret);
+++		return ret;
+++	}
+++
+++	sysmmu_set_tlb_property(drvdata, cfg, cnt);
+++
+++	return 0;
+++}
+++
+++static int sysmmu_parse_dt(struct device *sysmmu, struct sysmmu_drvdata *data)
+++{
+++	u32 qos;
+++	int ret;
+++
+++	/* Parsing QoS */
+++	data->qos = DEFAULT_QOS_VALUE;
+++	ret = of_property_read_u32_index(sysmmu->of_node, "qos", 0, &qos);
+++	if (!ret && qos > 15)
+++		dev_err(sysmmu, "Invalid QoS value %d, use default.\n", qos);
+++	else if (!ret)
+++		data->qos = (int)qos;
+++
+++	data->no_s2pf = of_property_read_bool(sysmmu->of_node, "sysmmu,no-s2pf");
+++
+++	/* Kein Secure-IRQ, kein secure_base, keine panic-action (siehe Kopf) */
+++
+++	data->hide_page_fault = of_property_read_bool(sysmmu->of_node,
+++						      "sysmmu,hide-page-fault");
+++	/* use async fault mode */
+++	data->async_fault_mode = of_property_read_bool(sysmmu->of_node,
+++						       "sysmmu,async-fault");
+++
+++	ret = sysmmu_parse_tlb_property(sysmmu, data);
+++	if (ret)
+++		dev_err(sysmmu, "Failed to parse TLB property\n");
+++
+++	return ret;
+++}
+++
+++/* debugfs „lesen“ (Schritt 1): genau ein Register je Befehl */
+++
++ struct sysmmu_reg {
++ 	const char *name;
++ 	u32 offset;
++@@ -51,18 +1131,6 @@ static const struct sysmmu_reg sysmmu_lesbar[] = {
++ 	{ "cfg", REG_MMU_CFG },
++ };
++ 
++-struct sysmmu_drvdata {
++-	struct device *dev;
++-	void __iomem *sfrbase;
++-	struct clk *clk;
++-	struct mutex lock;	/* ein Lesebefehl zur Zeit; schützt letztes* */
++-	const struct sysmmu_reg *letztes;
++-	u32 letzter_wert;
++-	unsigned int gelesen;
++-};
++-
++-static struct dentry *sysmmu_debugfs_root;
++-
++ static int sysmmu_lese_register(struct sysmmu_drvdata *data,
++ 				const struct sysmmu_reg *reg)
++ {
++@@ -70,18 +1138,13 @@ static int sysmmu_lese_register(struct sysmmu_drvdata *data,
++ 	u32 val;
++ 	int ret;
++ 
+++	/* Das Resume schaltet Domäne und Takt ein und schreibt ohne Kunden nichts */
++ 	ret = pm_runtime_resume_and_get(dev);
++ 	if (ret) {
++ 		dev_err(dev, "Runtime-Resume gescheitert: %d\n", ret);
++ 		return ret;
++ 	}
++ 
++-	ret = clk_prepare_enable(data->clk);
++-	if (ret) {
++-		dev_err(dev, "Takt ließ sich nicht einschalten: %d\n", ret);
++-		goto put;
++-	}
++-
++ 	dev_info(dev, "lese %s 0x%03x\n", reg->name, reg->offset);
++ 	val = readl(data->sfrbase + reg->offset);
++ 	dev_info(dev, "%s 0x%03x = 0x%08x\n", reg->name, reg->offset, val);
++@@ -90,10 +1153,8 @@ static int sysmmu_lese_register(struct sysmmu_drvdata *data,
++ 	data->letzter_wert = val;
++ 	data->gelesen++;
++ 
++-	clk_disable_unprepare(data->clk);
++-put:
++ 	pm_runtime_put(dev);
++-	return ret;
+++	return 0;
++ }
++ 
++ static ssize_t sysmmu_lesen_write(struct file *file, const char __user *ubuf,
++@@ -122,11 +1183,11 @@ static ssize_t sysmmu_lesen_write(struct file *file, const char __user *ubuf,
++ 	if (i == ARRAY_SIZE(sysmmu_lesbar))
++ 		return -EINVAL;
++ 
++-	ret = mutex_lock_interruptible(&data->lock);
+++	ret = mutex_lock_interruptible(&data->lesen_lock);
++ 	if (ret)
++ 		return ret;
++ 	ret = sysmmu_lese_register(data, &sysmmu_lesbar[i]);
++-	mutex_unlock(&data->lock);
+++	mutex_unlock(&data->lesen_lock);
++ 
++ 	return ret ? ret : len;
++ }
++@@ -138,7 +1199,7 @@ static int sysmmu_lesen_show(struct seq_file *s, void *unused)
++ 	unsigned int i;
++ 	int ret;
++ 
++-	ret = mutex_lock_interruptible(&data->lock);
+++	ret = mutex_lock_interruptible(&data->lesen_lock);
++ 	if (ret)
++ 		return ret;
++ 
++@@ -154,7 +1215,7 @@ static int sysmmu_lesen_show(struct seq_file *s, void *unused)
++ 	else
++ 		seq_puts(s, "zuletzt: -\n");
++ 
++-	mutex_unlock(&data->lock);
+++	mutex_unlock(&data->lesen_lock);
++ 	return 0;
++ }
++ 
++@@ -172,77 +1233,300 @@ static const struct file_operations sysmmu_lesen_fops = {
++ 	.release = single_release,
++ };
++ 
+++/* debugfs „status“: nur gemerkte Werte, kein Hardwarezugriff */
+++static int sysmmu_status_show(struct seq_file *s, void *unused)
+++{
+++	struct sysmmu_drvdata *data = s->private;
+++	const char *zustand;
+++	unsigned long flags;
+++	int i;
+++
+++	spin_lock_irqsave(&data->lock, flags);
+++
+++	if (!data->attached_count[0])
+++		zustand = "Durchlass (unberührt)";
+++	else if (data->rpm_resume)
+++		zustand = "an";
+++	else
+++		zustand = "aus";
+++
+++	seq_printf(s, "Version: %d.%d.%d\n", MMU_MAJ_VER(data->version),
+++		   MMU_MIN_VER(data->version), MMU_REV_VER(data->version));
+++	seq_printf(s, "VCR: %d\n", data->has_vcr);
+++	seq_printf(s, "Blockmodus: %d\n", !data->no_block_mode);
+++	seq_printf(s, "TLBs: %u\n", data->num_tlb);
+++	seq_printf(s, "QoS: %d\n", data->qos);
+++	seq_printf(s, "Fehlermodus: %s\n",
+++		   data->async_fault_mode ? "async" : "stall");
+++	seq_printf(s, "TLB-Vorgabe: 0x%08x\n", data->tlb_props.default_cfg);
+++	for (i = 0; i < data->tlb_props.id_cnt; i++) {
+++		struct tlb_config *cfg = &data->tlb_props.cfg[i];
+++
+++		if (cfg->index == UNUSED_TLB_INDEX)
+++			seq_puts(s, "TLB -: verworfen\n");
+++		else
+++			seq_printf(s, "TLB %u: cfg 0x%02x match_cfg 0x%03x match_id 0x%08x\n",
+++				   cfg->index, cfg->cfg, cfg->match_cfg,
+++				   cfg->match_id);
+++	}
+++	seq_printf(s, "Takt: %s\n", data->clk ? "gate" : "keiner");
+++	seq_printf(s, "Vorgabe: %s\n", durchlass ? "Durchlass" : "Übersetzung");
+++	seq_printf(s, "Zustand: %s\n", zustand);
+++	seq_printf(s, "Runtime-PM: %s\n", data->rpm_resume ? "aktiv" : "ruht");
+++	seq_printf(s, "angebunden: %d\n", data->attached_count[0]);
+++	seq_printf(s, "Tabelle: %pa\n", &data->pgtable[0]);
+++	seq_printf(s, "Resume: %u\n", data->n_resume);
+++	seq_printf(s, "Suspend: %u\n", data->n_suspend);
+++	seq_printf(s, "Einschaltfolgen: %u\n", data->n_enable);
+++	seq_printf(s, "Abschaltfolgen: %u\n", data->n_disable);
+++	seq_printf(s, "Fehler: %u\n", data->n_fehler);
+++	seq_printf(s, "unerwartete Interrupts: %u%s\n", data->n_irq_unerwartet,
+++		   data->irq_gesperrt ? " (Leitung gesperrt)" : "");
+++
+++	spin_unlock_irqrestore(&data->lock, flags);
+++	return 0;
+++}
+++DEFINE_SHOW_ATTRIBUTE(sysmmu_status);
+++
++ static void sysmmu_debugfs_entfernen(void *dentry)
++ {
++ 	debugfs_remove_recursive(dentry);
++ }
++ 
++-static int samsung_sysmmu_probe(struct platform_device *pdev)
+++static void sysmmu_iommu_entfernen(void *iommu)
+++{
+++	iommu_device_sysfs_remove(iommu);
+++}
+++
+++static int samsung_sysmmu_device_probe(struct platform_device *pdev)
++ {
++-	struct device *dev = &pdev->dev;
++ 	struct sysmmu_drvdata *data;
+++	struct device *dev = &pdev->dev;
++ 	struct dentry *dir;
++-	int ret;
+++	int irq, ret;
++ 
++ 	data = devm_kzalloc(dev, sizeof(*data), GFP_KERNEL);
++ 	if (!data)
++ 		return -ENOMEM;
++ 
++-	data->dev = dev;
++-	ret = devm_mutex_init(dev, &data->lock);
++-	if (ret)
++-		return ret;
++-
++-	/* Nur abbilden – Probe liest und schreibt kein Register. */
++ 	data->sfrbase = devm_platform_ioremap_resource(pdev, 0);
++ 	if (IS_ERR(data->sfrbase))
++ 		return PTR_ERR(data->sfrbase);
++ 
++-	/* Wie Android: Takt „gate“, darf fehlen */
+++	irq = platform_get_irq(pdev, 0);
+++	if (irq < 0)
+++		return irq;
+++	data->irq = irq;
+++
+++	/*
+++	 * Wie Android: Takt „gate“, darf fehlen. Android schaltet ihn nie; hier
+++	 * hält er CMU_DPU wach, solange die SysMMU Runtime-aktiv ist (Schritt 1).
+++	 */
++ 	data->clk = devm_clk_get_optional(dev, "gate");
++ 	if (IS_ERR(data->clk))
++ 		return dev_err_probe(dev, PTR_ERR(data->clk),
++-				     "Takt „gate“ nicht erhalten\n");
+++				     "failed to get clock!\n");
++ 
+++	INIT_LIST_HEAD(&data->list);
+++	spin_lock_init(&data->lock);
+++	ret = devm_mutex_init(dev, &data->lesen_lock);
+++	if (ret)
+++		return ret;
+++	ratelimit_state_init(&data->dump_rs, 10 * HZ, 2);
+++	data->dev = dev;
+++	data->reg_set = sysmmu_reg_set[REG_IDX_DEFAULT];
++ 	platform_set_drvdata(pdev, data);
++ 
++ 	ret = devm_pm_runtime_enable(dev);
++ 	if (ret)
++ 		return ret;
++ 
+++	/*
+++	 * Android liest VERSION und CAPA1 ohne Runtime-PM-Referenz (die Domäne
+++	 * ist dort beim Start an). Hier ausdrücklich mit Referenz; das Resume
+++	 * schreibt nichts, weil keine Domäne angebunden ist.
+++	 */
+++	ret = pm_runtime_resume_and_get(dev);
+++	if (ret)
+++		return dev_err_probe(dev, ret, "Runtime-Resume gescheitert\n");
+++	ret = sysmmu_get_hw_info(data);
+++	pm_runtime_put_sync(dev);
+++	if (ret) {
+++		dev_err(dev, "failed to get h/w info\n");
+++		return ret;
+++	}
+++
+++	ret = sysmmu_parse_dt(data->dev, data);
+++	if (ret)
+++		return ret;
+++
+++	/* Android fordert den IRQ vor dem Lesen an; hier erst mit fertigen Daten */
+++	ret = devm_request_threaded_irq(dev, (unsigned int)irq, samsung_sysmmu_irq,
+++					samsung_sysmmu_irq_thread,
+++					IRQF_ONESHOT, dev_name(dev), data);
+++	if (ret) {
+++		dev_err(dev, "unabled to register handler of irq %d\n", irq);
+++		return ret;
+++	}
+++
+++	ret = iommu_device_sysfs_add(&data->iommu, data->dev,
+++				     NULL, dev_name(dev));
+++	if (ret) {
+++		dev_err(dev, "failed to register iommu in sysfs\n");
+++		return ret;
+++	}
+++	ret = devm_add_action_or_reset(dev, sysmmu_iommu_entfernen, &data->iommu);
+++	if (ret)
+++		return ret;
+++
+++	if (!sysmmu_dma_dev)
+++		sysmmu_dma_dev = dev;
+++
+++	ret = iommu_device_register(&data->iommu, &samsung_sysmmu_ops, dev);
+++	if (ret) {
+++		dev_err(dev, "failed to register iommu\n");
+++		return ret;
+++	}
+++
++ 	dir = debugfs_create_dir(dev_name(dev), sysmmu_debugfs_root);
++ 	debugfs_create_file("lesen", 0600, dir, data, &sysmmu_lesen_fops);
+++	debugfs_create_file("status", 0400, dir, data, &sysmmu_status_fops);
++ 	ret = devm_add_action_or_reset(dev, sysmmu_debugfs_entfernen, dir);
++-	if (ret)
+++	if (ret) {
+++		iommu_device_unregister(&data->iommu);
++ 		return ret;
+++	}
+++
+++	dev_info(dev, "initialized IOMMU. Ver %d.%d.%d, %sgate clock\n",
+++		 MMU_MAJ_VER(data->version),
+++		 MMU_MIN_VER(data->version),
+++		 MMU_REV_VER(data->version),
+++		 data->clk ? "" : "no ");
+++	dev_info(dev, "VCR %d, Blockmodus %d, %u TLBs, Vorgabe %s\n",
+++		 data->has_vcr, !data->no_block_mode, data->num_tlb,
+++		 durchlass ? "Durchlass" : "Übersetzung");
+++	return 0;
+++}
+++
+++static int __maybe_unused samsung_sysmmu_runtime_suspend(struct device *sysmmu)
+++{
+++	unsigned long flags;
+++	struct sysmmu_drvdata *drvdata = dev_get_drvdata(sysmmu);
+++
+++	spin_lock_irqsave(&drvdata->lock, flags);
+++	drvdata->rpm_resume = false;
+++	drvdata->n_suspend++;
+++	if (drvdata->attached_count[0] > 0) {
+++		__sysmmu_disable(drvdata);
+++		drvdata->n_disable++;
+++	}
+++	spin_unlock_irqrestore(&drvdata->lock, flags);
+++
+++	/* Nur im Port: Takt „gate“, siehe Probe */
+++	clk_disable_unprepare(drvdata->clk);
++ 
++-	dev_info(dev, "Gerüst gebunden (nur lesen über debugfs), %s\n",
++-		 data->clk ? "Takt „gate“" : "kein Takt");
++ 	return 0;
++ }
++ 
++-static const struct of_device_id samsung_sysmmu_of_match[] = {
+++static int __maybe_unused samsung_sysmmu_runtime_resume(struct device *sysmmu)
+++{
+++	unsigned long flags;
+++	struct sysmmu_drvdata *drvdata = dev_get_drvdata(sysmmu);
+++	int ret;
+++
+++	/* Nur im Port: Takt „gate“, siehe Probe */
+++	ret = clk_prepare_enable(drvdata->clk);
+++	if (ret) {
+++		dev_err(sysmmu, "Takt ließ sich nicht einschalten: %d\n", ret);
+++		return ret;
+++	}
+++
+++	spin_lock_irqsave(&drvdata->lock, flags);
+++	drvdata->rpm_resume = true;
+++	drvdata->n_resume++;
+++	if (drvdata->attached_count[0] > 0) {
+++		__sysmmu_enable(drvdata);
+++		drvdata->n_enable++;
+++	}
+++	spin_unlock_irqrestore(&drvdata->lock, flags);
+++
+++	return 0;
+++}
+++
+++static int __maybe_unused samsung_sysmmu_suspend(struct device *dev)
+++{
+++	if (pm_runtime_status_suspended(dev))
+++		return 0;
+++
+++	dev->power.must_resume = true;
+++	return samsung_sysmmu_runtime_suspend(dev);
+++}
+++
+++static int __maybe_unused samsung_sysmmu_resume(struct device *dev)
+++{
+++	if (pm_runtime_status_suspended(dev))
+++		return 0;
+++
+++	return samsung_sysmmu_runtime_resume(dev);
+++}
+++
+++static const struct dev_pm_ops samsung_sysmmu_pm_ops = {
+++	SET_RUNTIME_PM_OPS(samsung_sysmmu_runtime_suspend,
+++			   samsung_sysmmu_runtime_resume, NULL)
+++	SET_LATE_SYSTEM_SLEEP_PM_OPS(samsung_sysmmu_suspend,
+++				     samsung_sysmmu_resume)
+++};
+++
+++static const struct of_device_id sysmmu_of_match[] = {
++ 	{ .compatible = "samsung,sysmmu-v8" },
++ 	{ }
++ };
++ 
++ static struct platform_driver samsung_sysmmu_driver = {
++-	.driver = {
++-		.name = "samsung-sysmmu",
++-		.of_match_table = samsung_sysmmu_of_match,
++-		.suppress_bind_attrs = true,
+++	.driver	= {
+++		.name			= "samsung-sysmmu",
+++		.of_match_table		= sysmmu_of_match,
+++		.pm			= &samsung_sysmmu_pm_ops,
+++		.suppress_bind_attrs	= true,
++ 	},
++-	.probe = samsung_sysmmu_probe,
+++	.probe	= samsung_sysmmu_device_probe,
++ };
++ 
+++/* Androids samsung_sysmmu_init_global(), hier vor dem Anmelden des Treibers */
++ static int __init samsung_sysmmu_init(void)
++ {
++ 	int ret;
++ 
+++	flpt_cache = kmem_cache_create("samsung-iommu-lv1table",
+++				       LV1TABLE_SIZE, LV1TABLE_SIZE,
+++				       0, NULL);
+++	if (!flpt_cache)
+++		return -ENOMEM;
+++
+++	slpt_cache = kmem_cache_create("samsung-iommu-lv2table",
+++				       LV2TABLE_SIZE, LV2TABLE_SIZE,
+++				       0, NULL);
+++	if (!slpt_cache) {
+++		ret = -ENOMEM;
+++		goto err_slpt;
+++	}
+++
++ 	sysmmu_debugfs_root = debugfs_create_dir("samsung-iommu", NULL);
++ 	ret = platform_driver_register(&samsung_sysmmu_driver);
++ 	if (ret)
++-		debugfs_remove_recursive(sysmmu_debugfs_root);
+++		goto err_driver;
+++
+++	return 0;
+++
+++err_driver:
+++	debugfs_remove_recursive(sysmmu_debugfs_root);
+++	kmem_cache_destroy(slpt_cache);
+++err_slpt:
+++	kmem_cache_destroy(flpt_cache);
++ 	return ret;
++ }
++ device_initcall(samsung_sysmmu_init);
+++
+++#if IS_ENABLED(CONFIG_SAMSUNG_IOMMU_KUNIT_TEST)
+++#include "samsung-iommu-test.c"
+++#endif
++diff --git a/drivers/iommu/samsung-iommu.h b/drivers/iommu/samsung-iommu.h
++new file mode 100644
++index 000000000..ee4d248cb
++--- /dev/null
+++++ b/drivers/iommu/samsung-iommu.h
++@@ -0,0 +1,246 @@
+++/* SPDX-License-Identifier: GPL-2.0-only */
+++/*
+++ * Copyright (c) 2020 Samsung Electronics Co., Ltd.
+++ *
+++ * SysMMU v8 (Google gs101), portiert aus dem gleichnamigen Kopf von Androids
+++ * Treiber samsung-iommu. Registersätze, Seitentabellenformat und Bitfelder
+++ * unverändert; weggelassen sind Secure-Zugriff, Gruppenknoten und PASID.
+++ */
+++
+++#ifndef __SAMSUNG_IOMMU_H
+++#define __SAMSUNG_IOMMU_H
+++
+++#include <linux/bits.h>
+++#include <linux/clk.h>
+++#include <linux/device.h>
+++#include <linux/interrupt.h>
+++#include <linux/io.h>
+++#include <linux/iommu.h>
+++#include <linux/kernel.h>
+++#include <linux/list.h>
+++#include <linux/ratelimit.h>
+++#include <linux/spinlock.h>
+++
+++#define PT_BASE_SHIFT 12
+++
+++#define MAX_VIDS			8U
+++
+++struct tlb_config {
+++	unsigned int index;
+++	u32 cfg;
+++	u32 match_cfg;
+++	u32 match_id;
+++};
+++
+++struct tlb_props {
+++	int id_cnt;
+++	u32 default_cfg;
+++	struct tlb_config *cfg;
+++};
+++
+++struct sysmmu_reg;
+++
+++struct sysmmu_drvdata {
+++	/* Android: list[MAX_VIDS] an der Gruppe; hier Liste der Domäne */
+++	struct list_head list;
+++	struct iommu_device iommu;
+++	struct device *dev;
+++	/* Android: group; hier Domäne und erster Kunde für Fehlermeldungen */
+++	struct iommu_domain *domain;
+++	struct device *client;
+++	void __iomem *sfrbase;
+++	struct clk *clk;
+++	phys_addr_t pgtable[MAX_VIDS];
+++	spinlock_t lock; /* protect atomic update to H/W status */
+++	u32 version;
+++	unsigned int num_tlb;
+++	int qos;
+++	int attached_count[MAX_VIDS];
+++	const unsigned int *reg_set;
+++	struct tlb_props tlb_props;
+++	bool no_block_mode;
+++	bool has_vcr;
+++	bool no_s2pf;		/* Disable stage 2 prefetch */
+++	bool rpm_resume;	/* true if .runtime_resume() is called */
+++	bool async_fault_mode;
+++	bool hide_page_fault;
+++
+++	/* Ab hier nur im Port */
+++	int irq;
+++	bool irq_gesperrt;	/* nach einem Interrupt ohne Kunden */
+++	struct ratelimit_state dump_rs;
+++	unsigned int n_resume;
+++	unsigned int n_suspend;
+++	unsigned int n_enable;	/* Einschaltfolgen (__sysmmu_enable) */
+++	unsigned int n_disable;	/* Abschaltfolgen (__sysmmu_disable) */
+++	unsigned int n_fehler;
+++	unsigned int n_irq_unerwartet;
+++
+++	/* debugfs „lesen“ (Schritt 1) */
+++	struct mutex lesen_lock;	/* ein Lesebefehl zur Zeit */
+++	const struct sysmmu_reg *letztes;
+++	u32 letzter_wert;
+++	unsigned int gelesen;
+++};
+++
+++struct sysmmu_clientdata {
+++	struct sysmmu_drvdata **sysmmus;
+++	struct device_link **dev_link;
+++	unsigned int sysmmu_count;
+++	/* Im Port: angebundene Übersetzungsdomäne, NULL = Durchlass */
+++	struct iommu_domain *domain;
+++};
+++
+++enum {
+++	REG_IDX_DEFAULT = 0,
+++	REG_IDX_VM,
+++
+++	MAX_SET_IDX,
+++};
+++
+++enum {
+++	IDX_CTRL_VM = 0,
+++	IDX_CFG_VM,
+++	IDX_FLPT_BASE,
+++	IDX_ALL_INV,
+++	IDX_VPN_INV,
+++	IDX_RANGE_INV,
+++	IDX_RANGE_INV_START,
+++	IDX_RANGE_INV_END,
+++	IDX_FAULT_VA,
+++	IDX_FAULT_TRANS_INFO,
+++	IDX_TLB_READ,
+++	IDX_TLB_VPN,
+++	IDX_TLB_PPN,
+++	IDX_TLB_ATTR,
+++	IDX_SBB_READ,
+++	IDX_SBB_VPN,
+++	IDX_SBB_LINK,
+++	IDX_SBB_ATTR,
+++	IDX_SEC_FLPT_BASE,
+++
+++	MAX_REG_IDX,
+++};
+++
+++#define MMU_VM_REG_MULT(idx)		(((idx) == IDX_FAULT_VA || (idx) == IDX_FAULT_TRANS_INFO) \
+++					 ? 0x10 : 0x1000)
+++
+++#define MMU_REG(data, idx)		((data)->sfrbase + (data)->reg_set[idx])
+++#define MMU_VM_REG(data, idx, vmid)	(MMU_REG(data, idx) + (vmid) * MMU_VM_REG_MULT(idx))
+++
+++static inline unsigned int __max_vids(struct sysmmu_drvdata *data)
+++{
+++	if (data->has_vcr)
+++		return MAX_VIDS;
+++	return 1;
+++}
+++
+++typedef u32 sysmmu_iova_t;
+++typedef u32 sysmmu_pte_t;
+++
+++#define SECT_ORDER 20
+++#define LPAGE_ORDER 16
+++#define SPAGE_ORDER 12
+++
+++#define SECT_SIZE  (1UL << SECT_ORDER)
+++#define LPAGE_SIZE (1UL << LPAGE_ORDER)
+++#define SPAGE_SIZE (1UL << SPAGE_ORDER)
+++
+++#define SECT_MASK (~(SECT_SIZE - 1))
+++#define LPAGE_MASK (~(LPAGE_SIZE - 1))
+++#define SPAGE_MASK (~(SPAGE_SIZE - 1))
+++
+++#define SECT_ENT_MASK	(~((SECT_SIZE >> PG_ENT_SHIFT) - 1))
+++#define LPAGE_ENT_MASK	(~((LPAGE_SIZE >> PG_ENT_SHIFT) - 1))
+++#define SPAGE_ENT_MASK	(~((SPAGE_SIZE >> PG_ENT_SHIFT) - 1))
+++
+++#define SPAGES_PER_LPAGE	(LPAGE_SIZE / SPAGE_SIZE)
+++
+++#define NUM_LV1ENTRIES	65536
+++#define NUM_LV2ENTRIES (SECT_SIZE / SPAGE_SIZE)
+++#define LV1TABLE_SIZE (NUM_LV1ENTRIES * sizeof(sysmmu_pte_t))
+++#define LV2TABLE_SIZE (NUM_LV2ENTRIES * sizeof(sysmmu_pte_t))
+++
+++#define lv1ent_offset(iova) ((iova) >> SECT_ORDER)
+++#define lv2ent_offset(iova) (((iova) & ~SECT_MASK) >> SPAGE_ORDER)
+++
+++#define FLPD_FLAG_MASK	7
+++#define SLPD_FLAG_MASK	3
+++
+++#define SECT_FLAG	2
+++#define SLPD_FLAG	1
+++
+++#define LPAGE_FLAG	1
+++#define SPAGE_FLAG	2
+++
+++#define PG_ENT_SHIFT	4
+++#define lv1ent_unmapped(sent)	((*(sent) & 7) == 0)
+++#define lv1ent_page(sent)	((*(sent) & 7) == 1)
+++
+++#define lv1ent_section(sent)	((*(sent) & FLPD_FLAG_MASK) == SECT_FLAG)
+++#define lv2table_base(sent)	((phys_addr_t)(*(sent) & ~0x3FU) << PG_ENT_SHIFT)
+++#define lv2ent_unmapped(pent)	((*(pent) & SLPD_FLAG_MASK) == 0)
+++#define lv2ent_small(pent)	((*(pent) & SLPD_FLAG_MASK) == SPAGE_FLAG)
+++#define lv2ent_large(pent)	((*(pent) & SLPD_FLAG_MASK) == LPAGE_FLAG)
+++
+++#define PGBASE_TO_PHYS(pgent)	((phys_addr_t)(pgent) << PG_ENT_SHIFT)
+++#define ENT_TO_PHYS(ent) ((phys_addr_t)(*(ent)))
+++#define section_phys(sent) PGBASE_TO_PHYS(ENT_TO_PHYS(sent) & SECT_ENT_MASK)
+++#define section_offs(iova) ((iova) & (SECT_SIZE - 1))
+++#define lpage_phys(pent) PGBASE_TO_PHYS(ENT_TO_PHYS(pent) & LPAGE_ENT_MASK)
+++#define lpage_offs(iova) ((iova) & (LPAGE_SIZE - 1))
+++#define spage_phys(pent) PGBASE_TO_PHYS(ENT_TO_PHYS(pent) & SPAGE_ENT_MASK)
+++#define spage_offs(iova) ((iova) & (SPAGE_SIZE - 1))
+++
+++static inline sysmmu_pte_t *page_entry(sysmmu_pte_t *sent, sysmmu_iova_t iova)
+++{
+++	return (sysmmu_pte_t *)(phys_to_virt(lv2table_base(sent))) +
+++				lv2ent_offset(iova);
+++}
+++
+++static inline sysmmu_pte_t *section_entry(sysmmu_pte_t *pgtable,
+++					  sysmmu_iova_t iova)
+++{
+++	return pgtable + lv1ent_offset(iova);
+++}
+++
+++#define REG_MMU_CTRL			0x000
+++#define REG_MMU_CFG			0x004
+++#define REG_MMU_STATUS			0x008
+++#define REG_MMU_FLPT_BASE		0x00C
+++#define REG_MMU_VERSION			0x034
+++#define REG_MMU_CAPA0_V7		0x870
+++#define REG_MMU_CAPA1_V7		0x874
+++
+++#define MMU_CAPA_NUM_TLB_WAY(reg)	((reg) & 0xFF)
+++#define MMU_CAPA_NUM_SBB_ENTRY(reg)	(((reg) >> 12) & 0xF)
+++#define MMU_CAPA1_EXIST(reg)		(((reg) >> 11) & 0x1)
+++#define MMU_CAPA1_TYPE(reg)		(((reg) >> 28) & 0xF)
+++#define MMU_CAPA1_NO_BLOCK_MODE(reg)	(((reg) >> 15) & 0x1)
+++#define MMU_CAPA1_VCR_ENABLED(reg)	(((reg) >> 14) & 0x1)
+++#define MMU_CAPA1_NUM_TLB(reg)		(((reg) >> 4) & 0xFF)
+++#define MMU_CAPA1_NUM_PORT(reg)		((reg) & 0xF)
+++
+++#define MMU_MAJ_VER(val)	((val) >> 11)
+++#define MMU_MIN_VER(val)	(((val) >> 4) & 0x7F)
+++#define MMU_REV_VER(val)	((val) & 0xF)
+++#define MMU_RAW_VER(reg)	(((reg) >> 17) & 0x7FFF)
+++
+++#define CTRL_VID_ENABLE			BIT(0)
+++#define CTRL_MMU_ENABLE			BIT(0)
+++#define CTRL_MMU_BLOCK			BIT(1)
+++#define CTRL_INT_ENABLE			BIT(2)
+++#define CTRL_FAULT_STALL_MODE		BIT(3)
+++
+++#define CFG_MASK_GLOBAL			0x00000F80 /* Bit 11, 10-7 */
+++#define CFG_MASK_VM			0xB00F1004 /* Bit 31, 29, 28, 19-16, 12, 2 */
+++#define CFG_QOS_OVRRIDE			BIT(11)
+++#define CFG_QOS(n)			(((n) & 0xFU) << 7)
+++
+++/* Schalter samsung_iommu.fehler_panik (samsung-iommu.c) */
+++extern bool samsung_iommu_fehler_panik;
+++
+++irqreturn_t samsung_sysmmu_irq_thread(int irq, void *dev_id);
+++irqreturn_t samsung_sysmmu_irq(int irq, void *dev_id);
+++
+++#endif /* __SAMSUNG_IOMMU_H */
++diff --git a/drivers/iommu/samsung-iommu.kunitconfig b/drivers/iommu/samsung-iommu.kunitconfig
++new file mode 100644
++index 000000000..2c6f1fa37
++--- /dev/null
+++++ b/drivers/iommu/samsung-iommu.kunitconfig
++@@ -0,0 +1,7 @@
+++CONFIG_KUNIT=y
+++CONFIG_COMPILE_TEST=y
+++CONFIG_OF=y
+++CONFIG_PM=y
+++CONFIG_IOMMU_SUPPORT=y
+++CONFIG_SAMSUNG_IOMMU=y
+++CONFIG_SAMSUNG_IOMMU_KUNIT_TEST=y
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index b97a19c328..bd437aedd6 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=289
++pkgrel=290
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -204,6 +204,8 @@ source="
+ 	0166-watchdog-gs101-schlaf-wie-android.patch
+ 	0167-max17042-alarm-wartezeit-wie-android.patch
+ 	0168-samsung-iommu-geruest-nur-lesen.patch
++	0169-dt-bindings-samsung-sysmmu-v8.patch
++	0170-samsung-iommu-vollstaendiger-treiber-ohne-kunden.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -420,6 +422,8 @@ a22192dbdf7f41418bd5a9f5118bfcc51ded4dc6968cd6e76840e835ad1971296dd302f3b68d75de
+ e34367ce5ceaafe97d8a47e5f8d6de8ba1e2ffd7dff3dab8706b7c185f362831b3b7f1b661a6263c9b602fbded57a99fe4053f8636482bf66f7849c2a9ecdb35  0166-watchdog-gs101-schlaf-wie-android.patch
+ 62e6f965c5c34fae5aba11e340f0e2906556ebea2627b34f5217278c2fc2f4c37e8a1a20c75c336ce26d4cf9c379a9453242db143e8cdb50c4bed3d122be73c8  0167-max17042-alarm-wartezeit-wie-android.patch
+ 1cb056df6b5dd90401eb5695af8c3a403a53ec3fa1aebdac6b2397cd1a922984e4f63d60e2c6b1421fe020a84e9d613a65d6495c5c8ca7a61783e6e40fd6e436  0168-samsung-iommu-geruest-nur-lesen.patch
++96daab39dc37969af232f93d4839d4788c52a63301851d5876fb63a935e54a463f1ec00abd53fac5308f235417228a0b5d4a86c964e73d0d3f6f62f9c2f92da4  0169-dt-bindings-samsung-sysmmu-v8.patch
++773940bd2eb30038180e2cbf3a103e5ba81837c5b096b49f52c86feab391597ca36f95bfa7393936d85f0f919305777d101f669e7731c06684187e9c72a76f0f  0170-samsung-iommu-vollstaendiger-treiber-ohne-kunden.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

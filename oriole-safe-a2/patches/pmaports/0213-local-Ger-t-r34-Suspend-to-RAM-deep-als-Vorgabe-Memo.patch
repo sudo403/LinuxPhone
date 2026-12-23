@@ -1,0 +1,92 @@
+From 959ebc96ab6ad1ee949eacbebb6b3bb16e2654bf Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 00:00:00 +0000
+Subject: [PATCH 213/262] =?UTF-8?q?local:=20Ger=C3=A4t=20r34=20=E2=80=93?=
+ =?UTF-8?q?=20Suspend-to-RAM=20=E2=80=9Edeep=E2=80=9C=20als=20Vorgabe=20(M?=
+ =?UTF-8?q?emorySleepMode=3Ddeep,=20exynos=5Fpmu.gs101=5Fdeep=3D1)=20?=
+ =?UTF-8?q?=E2=80=93=20erst=20nach=20Power-Taste-Test=20installieren?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+deep 15–17 mA gegen ~130 mA s2idle (S.2.3, Kernel ab r264). Notschalter:
+Drop-in MemorySleepMode=s2idle und Kernel-Zeile exynos_pmu.gs101_deep=0.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../90-google-oriole-suspend.conf                     | 11 ++++++-----
+ device/testing/device-google-oriole/APKBUILD          |  6 +++---
+ .../testing/device-google-oriole/kernel-cmdline.conf  |  6 ++++--
+ 3 files changed, 13 insertions(+), 10 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/90-google-oriole-suspend.conf b/device/testing/device-google-oriole/90-google-oriole-suspend.conf
+index 8658c6313b..bb57ba360c 100644
+--- a/device/testing/device-google-oriole/90-google-oriole-suspend.conf
++++ b/device/testing/device-google-oriole/90-google-oriole-suspend.conf
+@@ -1,12 +1,13 @@
+-# Pixel 6 (S.1): Suspend nur als s2idle – deep hängt beim CPU-Hotplug (Spike 2026-10-16).
+-# Notschalter: /etc/systemd/sleep.conf.d/99-kein-suspend.conf mit [Sleep] AllowSuspend=no
++# Pixel 6: Suspend-to-RAM „deep“ (Androids SYS_SLEEP) als Vorgabe (r34, 2026-11-25; S.2.3:
++# deep 15–17 mA gegen ~130 mA s2idle). Bis r33 nur s2idle (deep hing anfangs beim CPU-Hotplug).
++# Notschalter: /etc/systemd/sleep.conf.d/99-s2idle.conf mit [Sleep] MemorySleepMode=s2idle
++# (und Kernel-Zeile exynos_pmu.gs101_deep=0); ganz ohne Suspend: AllowSuspend=no.
+ # SuspendState=mem: scheitert ein Versuch (z. B. deep abgebrochen), nicht still auf
+-# s2idle („freeze“) ausweichen; oriole-einschlafen versucht es erneut. Mit
+-# MemorySleepMode=s2idle schläft „mem“ weiter als s2idle.
++# s2idle („freeze“) ausweichen; oriole-einschlafen versucht es erneut.
+ [Sleep]
+ AllowSuspend=yes
+ SuspendState=mem
+-MemorySleepMode=s2idle
++MemorySleepMode=deep
+ AllowHibernation=no
+ AllowHybridSleep=no
+ AllowSuspendThenHibernate=no
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 58bb5dce01..8769cbaa93 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=33
++pkgrel=34
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -111,11 +111,11 @@ package() {
+ 
+ sha512sums="
+ 7f52c3a5d477d648dca32d4aad61e62fb625598f15a1fb254975ac5f15fe94a99783517952ddf416427e494c012e466c7033245f958656ee5e27b7117f5dc8d7  deviceinfo
+-0757c66ec7bd13a18b0a6cef0ff245083f3ae5c787340dc2d7a9f6eaeb39026ec352884a797d9f601635890fed357cde3ed4ec1761dc8747e42f89b6275fe3e4  kernel-cmdline.conf
++6ae29b1f58fc184f505a5eed98ec518d2dc7da5504222eb8ad283576a66e638bdc0ece8ffad3d4ff06033874f77ad9a8d63edb5b4c98dad58fd85796c1972e63  kernel-cmdline.conf
+ a5171dc7a4221a5a63c02820bac1e372c557cee72db9f777099f67eb272595fad6019f876cb47dd1bf455eeb3a45a74f215f2e8c44a6e1bf7cf3d7d9f49d98ad  modules-initfs
+ cdfa963f52c21dc4defbce6186b1a5444a825b546226596450d25325e64d84586603b0ac800567cfef29559345eff08cf21679c35cd8acfcd23575de7ab5b9f8  phoc.ini
+ 72b86434432b8107594d88ccb24fa22a53233ef81d25983f267f506c646f27d2ae6c0f7f52110395d8775da1e890ef1dcc6d75642e9b9b0b713a785f3b36eb27  90_google-oriole.gschema.override
+-d6d4177b4f93335d89ea1710ecdb55b19d224ef6c13fb1709e0a45ce90299404846a7dfbcd2639c2c32ca71ad99e795eaee7bc6e0b5998fc99e7e67b2f1b4a04  90-google-oriole-suspend.conf
++f5d6570ddeb3c0e3879ec3d16bba30e1456e8a958c7f0cd7cb15e3d5dd53004466cc7667e52b812e0de7680300b865faebf88d2acffb7d4a694292019dcd5e83  90-google-oriole-suspend.conf
+ a131db05ae5d65f9cd68dcb4d809136a9af62fb5634dd936547f50ef324495aa8a5811652ef5775d221319a4b4d04665213b0fba38ae5e16d04f741b2b1874f1  90-oriole-wakeup.rules
+ 1a0da65244353dad516406885f288c176843387ab4460ca16c2574c36c42119a48c8503e807942dcd50075c618768291bf613c6be2b543f8ef61d6c5daee568b  71-oriole-haptik.rules
+ 7dc7349d28e2c699f9e4b88c11b50ad676c2254af92cf5d1c6e4aee484caf97fb3928eccc32863763ffb1d5f10191499f3ff26dda37e4d55a6a8a01b91076c87  oriole-s2idle.sleep
+diff --git a/device/testing/device-google-oriole/kernel-cmdline.conf b/device/testing/device-google-oriole/kernel-cmdline.conf
+index aebb9a1b88..cbd930be55 100644
+--- a/device/testing/device-google-oriole/kernel-cmdline.conf
++++ b/device/testing/device-google-oriole/kernel-cmdline.conf
+@@ -2,8 +2,10 @@
+ # kosteten Akku, Display bleibt dank simple-framebuffer-Versorgungen an.
+ # Bildpuffer der gs101-Anzeige kommen aus dem CMA-Bereich (Phase 5a)
+ cma=128M
+-# S.1: deep hängt (CPU-Hotplug), nur s2idle
+-mem_sleep_default=s2idle
++# S.2.3 (r34): Suspend-to-RAM „deep“ als Vorgabe; der Kernel führt deep nur mit
++# exynos_pmu.gs101_deep=1 aus (sonst -EPERM). Notschalter: beide Zeilen auf s2idle bzw. 0.
++mem_sleep_default=deep
++exynos_pmu.gs101_deep=1
+ # C.2 (r31): ASPM am WLAN-PCIe-Link schaltet wie bei Android allein der RC-Treiber
+ # (pcie_gs101.l1ss, exynos_pcie_rc_l1ss_ctrl); der ASPM-Kern des Kernels bleibt still,
+ # sonst schaltet er L0s/L1 schon vor dem Firmware-Download ein.
+-- 
+2.56.1
+

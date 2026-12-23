@@ -1,0 +1,8 @@
+[Unit]
+Description=Pixel 6: powered off on the cable, charging display only
+Requires=basic.target
+After=basic.target
+# SSH over USB and the rescue services as in a normal start; report the start as successful (A/B marker)
+Wants=oriole-charging.service systemd-user-sessions.service sshd.service unudhcpd@usb0.service
+Conflicts=rescue.service rescue.target
+AllowIsolate=yes

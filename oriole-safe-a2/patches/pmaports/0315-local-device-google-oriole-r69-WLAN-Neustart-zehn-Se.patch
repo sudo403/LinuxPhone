@@ -1,0 +1,127 @@
+From edfedb5e8c3ecb37d6ef850d82267b71b7f28b30 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH 315/316] local: device-google-oriole r69: WLAN-Neustart zehn
+ Sekunden schneller (erst herunterfahren, dann abgeben)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/device-google-oriole/APKBUILD  |  4 +-
+ .../device-google-oriole/oriole-wlan-heilung  | 38 +++++++++++--------
+ 2 files changed, 24 insertions(+), 18 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index e6ba2acdb0..387a014738 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=68
++pkgrel=69
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -283,6 +283,6 @@ abef3e850b66e38fc3bc9bc319472f11a783c9519e2af148e49a802fdc33a58e593fa7515682e754
+ 6357a4c342bf69fb9506aeb31f4c75f17b78bb06d1b61ab6d2e6c7443ee7fd53dc24a8a07aa42d800d7eb7689a1511d83d64f906e44777ceef47d00e64339a9b  tuned-ppd-oriole.conf
+ 3735cd3b6db07754f176e01047be66626de7b8d595e0c223a9a0b64c80f26c2b55850ab94328cf75795251b34085cfac310cf6c7e770e6032acc9e9ba373530c  tuned-ppd.conf
+ 8d32d3bda54ec7c3926d8376eb5411a0ace515582c25e69b21c9cc37a5471afa407a129b9e1de63a0784adb60afbd4879b6987b17cd1534126da4c28a8ce7652  oriole-sparsam.conf
+-e5d0da22becb9d8740d2116fe6cec33a799a6bf120ae823ee7d81feaa5396f22e9156c72362fe69d57a64a58192ba5b5881ac697caca34d20742c0153a9b01d9  oriole-wlan-heilung
++83178e79846c4abababbcdc1f716a4af4c1e9fd2436036316e214cfe332ce97e5a9b4beb3b8259ae6b00021b8a30b9d72762562f5cfa83ed0797e897e9059bef  oriole-wlan-heilung
+ 813c06fba0a1ea92c1214ab9109964cc5ab53b47399b12b660357b67d8cec8a3b95918ed6116cd6c05ff9c65f18cd69bf6f3fda4df6ec94f0fd9a08d026fe2c5  oriole-wlan-heilung.service
+ "
+diff --git a/device/testing/device-google-oriole/oriole-wlan-heilung b/device/testing/device-google-oriole/oriole-wlan-heilung
+index a8c277a9db..c6898fd295 100755
+--- a/device/testing/device-google-oriole/oriole-wlan-heilung
++++ b/device/testing/device-google-oriole/oriole-wlan-heilung
+@@ -17,7 +17,7 @@
+ # (dhd_stop) und wieder auf (dhd_open), ohne den WLAN-Schalter des Nutzers anzufassen.
+ #
+ # Proben am Gerät, WLAN ist danach einige Sekunden weg:
+-#   oriole-wlan-heilung probe	nur die Meldung, die Firmware läuft weiter
++#   oriole-wlan-heilung probe	der Treiber hält den Bus für tot, die Firmware läuft weiter
+ #   oriole-wlan-heilung absturz	die Firmware stürzt wirklich ab
+ # Notschalter: systemctl disable --now oriole-wlan-heilung
+ import ctypes
+@@ -35,7 +35,6 @@ WARTEN = 2			# s zwischen aus und an
+ STARTVERSUCHE_JE_STUNDE = 2
+ FEHLERGRENZE = 7
+ SPERRE_NEUES_NETZ = 2 * 3600
+-FRIST_AUS = 10
+ FRIST_AN = 30			# dhd_open lädt die Firmware und wiederholt selbst bis zu fünfmal
+ 
+ # NMDeviceState, NMDeviceStateReason
+@@ -173,8 +172,8 @@ def herunterfahren():
+ 		fcntl.ioctl(s, SIOCSIFFLAGS, struct.pack('16sH14x', name, flags & ~1))
+ 
+ 
+-# Googles Testbefehle mit HANG_REASON_DONGLE_TRAP
+-PROBEN = {'probe': b'TEST_FORCE_HANG 0x8002', 'absturz': b'MAKE_HANG 0x8002'}
++# Googles Testbefehl mit HANG_REASON_BUS_DOWN (wirkt beim nächsten Paket) und HANG_REASON_DONGLE_TRAP
++PROBEN = {'probe': b'MAKE_HANG 0x8004', 'absturz': b'MAKE_HANG 0x8002'}
+ 
+ 
+ def privatbefehl(befehl):
+@@ -183,6 +182,9 @@ def privatbefehl(befehl):
+ 	priv = ctypes.create_string_buffer(struct.pack('=Qii', ctypes.addressof(puffer), len(befehl) + 1, 64), 16)
+ 	with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+ 		fcntl.ioctl(s, 0x89F1, struct.pack('16sQ16x', WLAN.encode(), ctypes.addressof(priv)))
++		s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, WLAN.encode())
++		s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
++		s.sendto(b'', ('255.255.255.255', 9))
+ 
+ 
+ # --- Androids WifiLastResortWatchdog -------------------------------------------------------------------------------
+@@ -348,13 +350,13 @@ class Dienst:
+ 			if stromlos:
+ 				chip_aus_vormerken()
+ 			open(MARKE, 'w').close()
+-			try:
+-				self.verwaltet(False)
+-				yield from self.warte_auf(False, FRIST_AUS)
+-				if oben():
+-					herunterfahren()
+-			except (self.GLib.Error, OSError) as e:	# trotzdem weiter: sonst bliebe das WLAN abgegeben
+-				melde(f'Ausschalten: {e}')
++			# Erst selbst herunterfahren: Beim Abgeben setzt NetworkManager die MAC-Adresse zurück und führe eine noch
++			# laufende Schnittstelle dafür wieder hoch (2026-12-17 am Gerät gesehen).
++			self.versuche(herunterfahren)
++			self.versuche(lambda: self.verwaltet(False))
++			yield 0.5
++			if oben():
++				self.versuche(herunterfahren)
+ 			yield WARTEN
+ 			self.hang = False
+ 			try:
+@@ -362,7 +364,9 @@ class Dienst:
+ 			except self.GLib.Error as e:
+ 				melde(f'Einschalten: {e.message}')
+ 			os.unlink(MARKE)
+-			yield from self.warte_auf(True, FRIST_AN)
++			beginn = time.monotonic()
++			while not oben() and time.monotonic() - beginn < FRIST_AN:
++				yield 0.2
+ 			if oben() and not self.hang:
+ 				melde('WLAN läuft wieder')
+ 				return
+@@ -375,10 +379,12 @@ class Dienst:
+ 			melde('WLAN startet nicht, neuer Versuch')
+ 			stromlos = True
+ 
+-	def warte_auf(self, soll, frist):
+-		beginn = time.monotonic()
+-		while oben() != soll and time.monotonic() - beginn < frist:
+-			yield 0.2
++	def versuche(self, schritt):
++		"""Nach einem Fehler geht es trotzdem weiter: Sonst bliebe das WLAN abgegeben"""
++		try:
++			schritt()
++		except (self.GLib.Error, OSError) as e:
++			melde(f'Ausschalten: {e}')
+ 
+ 	def schlafsperre(self, an):
+ 		if self.sperre is not None:
+-- 
+2.56.1
+

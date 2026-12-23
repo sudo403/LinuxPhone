@@ -1,0 +1,229 @@
+From af3dc0fad91f7c6081452299aa6960e50c7d1687 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 13 Oct 2026 00:00:00 +0000
+Subject: [PATCH 021/262] local: linux-postmarketos-gs101: simpledrm gecacht +
+ Cache-Invalidierung je Damage-Zeile statt WC, pkgrel 6
+
+---
+ .../0002-drm-simpledrm-write-combine.patch    |  39 ------
+ .../0002-drm-sysfb-cache-sync.patch           | 132 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   6 +-
+ 3 files changed, 135 insertions(+), 42 deletions(-)
+ delete mode 100644 device/testing/linux-postmarketos-gs101/0002-drm-simpledrm-write-combine.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0002-drm-sysfb-cache-sync.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0002-drm-simpledrm-write-combine.patch b/device/testing/linux-postmarketos-gs101/0002-drm-simpledrm-write-combine.patch
+deleted file mode 100644
+index c4591bf451..0000000000
+--- a/device/testing/linux-postmarketos-gs101/0002-drm-simpledrm-write-combine.patch
++++ /dev/null
+@@ -1,39 +0,0 @@
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+-Subject: [PATCH] drm/simpledrm: Puffer write-combined abbilden (lokal)
+-
+-Lokal für das Pixel 6, nicht für upstream.
+-
+-diff --git a/drivers/gpu/drm/sysfb/simpledrm.c b/drivers/gpu/drm/sysfb/simpledrm.c
+-index 21ddf4502..04b65f09a 100644
+---- a/drivers/gpu/drm/sysfb/simpledrm.c
+-+++ b/drivers/gpu/drm/sysfb/simpledrm.c
+-@@ -887,8 +887,29 @@ static struct simpledrm_device *simpledrm_device_create(struct drm_driver *drv,
+- 
+- DEFINE_DRM_GEM_FOPS(simpledrm_fops);
+- 
+-+/*
+-+ * Lokal (Pixel 6): Puffer write-combined abbilden. Mesa (kmsro) legt die
+-+ * Scanout-Puffer hier an und lässt eine nicht-kohärente GPU (panfrost)
+-+ * hineinrendern; die gecachte CPU-Abbildung liefert sonst veraltete
+-+ * Cache-Zeilen beim Kopieren in den Framebuffer (Streifen).
+-+ */
+-+static struct drm_gem_object *simpledrm_gem_create_object(struct drm_device *dev,
+-+							  size_t size)
+-+{
+-+	struct drm_gem_shmem_object *obj;
+-+
+-+	obj = kzalloc(sizeof(*obj), GFP_KERNEL);
+-+	if (!obj)
+-+		return ERR_PTR(-ENOMEM);
+-+
+-+	obj->map_wc = true;
+-+
+-+	return &obj->base;
+-+}
+-+
+- static struct drm_driver simpledrm_driver = {
+- 	DRM_GEM_SHMEM_DRIVER_OPS,
+-+	.gem_create_object	= simpledrm_gem_create_object,
+- 	DRM_FBDEV_SHMEM_DRIVER_OPS,
+- 	.name			= DRIVER_NAME,
+- 	.desc			= DRIVER_DESC,
+diff --git a/device/testing/linux-postmarketos-gs101/0002-drm-sysfb-cache-sync.patch b/device/testing/linux-postmarketos-gs101/0002-drm-sysfb-cache-sync.patch
+new file mode 100644
+index 0000000000..f7cc56da29
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0002-drm-sysfb-cache-sync.patch
+@@ -0,0 +1,132 @@
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Subject: [PATCH] drm/sysfb: Cache vor dem Kopieren gezielt invalidieren (lokal)
++
++Lokal für das Pixel 6, nicht für upstream. Ersetzt die write-combined
++Abbildung: gecacht lesen, vorher nur die Damage-Zeilen per
++dma_sync_single_range_for_cpu invalidieren.
++
++diff --git a/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c b/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
++index d2de29c..7dcb1d2 100644
++--- a/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
+++++ b/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
++@@ -1,5 +1,6 @@
++ // SPDX-License-Identifier: GPL-2.0-only
++ 
+++#include <linux/dma-mapping.h>
++ #include <linux/export.h>
++ #include <linux/slab.h>
++ 
++@@ -12,6 +13,7 @@
++ #include <drm/drm_fourcc.h>
++ #include <drm/drm_framebuffer.h>
++ #include <drm/drm_gem_framebuffer_helper.h>
+++#include <drm/drm_gem_shmem_helper.h>
++ #include <drm/drm_panic.h>
++ #include <drm/drm_print.h>
++ #include <drm/drm_probe_helper.h>
++@@ -238,6 +240,57 @@ static drm_sysfb_blit_func drm_sysfb_get_blit_func(u32 dst_format, u32 src_forma
++ 	return NULL;
++ }
++ 
+++/*
+++ * Lokal (Pixel 6): Eine nicht-kohärente GPU (panfrost) rendert in die hier
+++ * angelegten Scanout-Puffer. Vor dem Kopieren in den Framebuffer die
+++ * CPU-Cache-Zeilen der gelesenen Zeilen verwerfen, sonst liest die gecachte
+++ * Abbildung veraltete Daten (Streifen). Die DMA-Abbildung dafür entsteht in
+++ * begin_fb_access (dort ist die Reservierungssperre ohnehin üblich).
+++ */
+++static void drm_sysfb_prepare_sync(struct drm_device *dev, struct drm_gem_object *obj)
+++{
+++	struct sg_table *sgt;
+++
+++	if (!obj || drm_gem_is_imported(obj))
+++		return;
+++
+++	sgt = drm_gem_shmem_get_pages_sgt(to_drm_gem_shmem_obj(obj));
+++	if (IS_ERR(sgt))
+++		drm_warn_once(dev, "sysfb: kein sg_table für Cache-Sync (%ld)\n", PTR_ERR(sgt));
+++}
+++
+++static void drm_sysfb_sync_for_cpu(struct drm_device *dev, struct drm_gem_object *obj,
+++				   size_t start, size_t end)
+++{
+++	struct sg_table *sgt;
+++	struct scatterlist *sg;
+++	size_t pos = 0;
+++	unsigned int i;
+++
+++	if (!obj || drm_gem_is_imported(obj))
+++		return;
+++
+++	sgt = to_drm_gem_shmem_obj(obj)->sgt;
+++	if (!sgt)
+++		return;
+++
+++	end = min(end, obj->size);
+++	for_each_sgtable_dma_sg(sgt, sg, i) {
+++		size_t len = sg_dma_len(sg);
+++
+++		if (pos >= end)
+++			break;
+++		if (pos + len > start) {
+++			size_t s = max(start, pos);
+++			size_t e = min(end, pos + len);
+++
+++			dma_sync_single_range_for_cpu(dev->dev, sg_dma_address(sg),
+++						      s - pos, e - s, DMA_FROM_DEVICE);
+++		}
+++		pos += len;
+++	}
+++}
+++
++ int drm_sysfb_plane_helper_begin_fb_access(struct drm_plane *plane,
++ 					   struct drm_plane_state *plane_state)
++ {
++@@ -274,6 +327,8 @@ int drm_sysfb_plane_helper_begin_fb_access(struct drm_plane *plane,
++ 	}
++ 	sysfb_plane_state->blit_to_crtc = blit_to_crtc;
++ 
+++	drm_sysfb_prepare_sync(dev, fb->obj[0]);
+++
++ 	return 0;
++ 
++ err_drm_gem_end_shadow_fb_access:
++@@ -359,6 +414,10 @@ void drm_sysfb_plane_helper_atomic_update(struct drm_plane *plane, struct drm_at
++ 		if (!drm_rect_intersect(&dst_clip, &damage))
++ 			continue;
++ 
+++		drm_sysfb_sync_for_cpu(dev, fb->obj[0],
+++				       fb->offsets[0] + damage.y1 * fb->pitches[0],
+++				       fb->offsets[0] + damage.y2 * fb->pitches[0]);
+++
++ 		iosys_map_incr(&dst, drm_fb_clip_offset(dst_pitch, dst_format, &dst_clip));
++ 		blit_to_crtc(&dst, &dst_pitch, shadow_plane_state->data, fb, &damage,
++ 			     &shadow_plane_state->fmtcnv_state);
++diff --git a/drivers/gpu/drm/sysfb/simpledrm.c b/drivers/gpu/drm/sysfb/simpledrm.c
++index 21ddf45..ae23b6d 100644
++--- a/drivers/gpu/drm/sysfb/simpledrm.c
+++++ b/drivers/gpu/drm/sysfb/simpledrm.c
++@@ -2,6 +2,7 @@
++ 
++ #include <linux/aperture.h>
++ #include <linux/clk.h>
+++#include <linux/dma-mapping.h>
++ #include <linux/minmax.h>
++ #include <linux/of_address.h>
++ #include <linux/of_clk.h>
++@@ -933,6 +934,15 @@ static int simpledrm_probe(struct platform_device *pdev)
++ 	sysfb = &sdev->sysfb;
++ 	dev = &sysfb->dev;
++ 
+++	/*
+++	 * Lokal (Pixel 6): Die Puffer werden nur für den Cache-Sync per DMA-API
+++	 * abgebildet. Mit der 32-Bit-Standardmaske landeten Seiten über 4 GiB in
+++	 * swiotlb-Bounce-Puffern, deren Rückkopie die GPU-Daten überschriebe.
+++	 */
+++	ret = dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(64));
+++	if (ret)
+++		drm_warn(dev, "64-Bit-DMA-Maske nicht gesetzt (%d)\n", ret);
+++
++ 	ret = drm_dev_register(dev, 0);
++ 	if (ret)
++ 		return ret;
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 1802926fcb..3d6fec3609 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=5
++pkgrel=6
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -34,7 +34,7 @@ source="
+ 	$pkgname-$_commit.tar.gz::https://gitlab.postmarketos.org/soc/tensor-exynos/linux/-/archive/$_commit/linux-$_commit.tar.gz
+ 	$_config
+ 	0001-drm-panfrost-add-Mali-G78.patch
+-	0002-drm-simpledrm-write-combine.patch
++	0002-drm-sysfb-cache-sync.patch
+ "
+ builddir="$srcdir/linux-$_commit"
+ _outdir=".output"
+@@ -74,5 +74,5 @@ sha512sums="
+ 10dde8872a1d917254bd713ac3aba7fd288cb4d6ae0c2475b7eb33a055826e67dbe9939e0c38822118d6a62a1761e2b40fcf13a83afd25bde1a58ffd3c772320  linux-postmarketos-gs101-e8f42849a581ea8e915ad0f10c25951e696dc6b5.tar.gz
+ f668b4eaeca4ae4ff67755686cfb81f97b1c276a631d889c940402eefeb3d5e6bf4caa62f50e0d0a2c91c39f065f5f1415f32785cb5b16d80cd7686c22e3bc6c  config-postmarketos-gs101.aarch64
+ 638480308b5bd515a216218b6d034ad4fc834a645e8ca0c834cde6364315a0c0dd594092e71b13b799d4cfd754d9ff4ae80fce548d7d48e1a9108140f4b6298d  0001-drm-panfrost-add-Mali-G78.patch
+-99e89b9db5f1e8eab1344bb00ba0dc97e6ddaca795a090539388d4d67fa121d41b56ec044396da222a829ade227825a20cbb001e0a034d329b63a19a3f006d14  0002-drm-simpledrm-write-combine.patch
++7e702ddee63ef84508e3ba039c9cff838be8d05fa41cf6335572ff09dd7842762a7085b65ebfc6b0e9518e03cfc8b20cb731a5c97a44971192894eff1d0c3625  0002-drm-sysfb-cache-sync.patch
+ "
+-- 
+2.56.1
+

@@ -1,0 +1,182 @@
+From b01e68c1f1f37c37a4e5b6ff3c4c82be2554a83b Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 13 Oct 2026 00:00:00 +0000
+Subject: [PATCH 027/262] =?UTF-8?q?local:=20device-google-oriole:=20clk/re?=
+ =?UTF-8?q?gulator=5Fignore=5Funused=20entfernt,=20pkgrel=206;=20linux-pos?=
+ =?UTF-8?q?tmarketos-gs101:=20Akkukapazit=C3=A4t=20aus=20monitored-battery?=
+ =?UTF-8?q?,=20pkgrel=2012?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ device/testing/device-google-oriole/APKBUILD  |  4 +-
+ .../device-google-oriole/kernel-cmdline.conf  |  4 +-
+ .../0005-max17042-kapazitaet-oriole.patch     | 96 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 4 files changed, 103 insertions(+), 5 deletions(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0005-max17042-kapazitaet-oriole.patch
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index ebb7e967f7..753d8d159f 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=5
++pkgrel=6
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -38,7 +38,7 @@ package() {
+ 
+ sha512sums="
+ 7f52c3a5d477d648dca32d4aad61e62fb625598f15a1fb254975ac5f15fe94a99783517952ddf416427e494c012e466c7033245f958656ee5e27b7117f5dc8d7  deviceinfo
+-9ed1246237067259c1e533bbbda28de56836a8ebe2fe9dc079f038552062be6b7daf9e2f46261d293d7eb58fa2d3d52d516f98c309f6adcd01d910a0e436cfcf  kernel-cmdline.conf
++8a1197c2ef11f492ef2609d97be8d1f7d96fcf5e0cd07ceef1e5b723f99fd1be1461d81eb710b2a8ad9c86769d92f777c3dffa02f29d0a855c8c4c4a2bb2b784  kernel-cmdline.conf
+ a5171dc7a4221a5a63c02820bac1e372c557cee72db9f777099f67eb272595fad6019f876cb47dd1bf455eeb3a45a74f215f2e8c44a6e1bf7cf3d7d9f49d98ad  modules-initfs
+ 1af55ca370540704a918777215dfbd43b6ea2d01cded42a287a908e1b13e4b28ea6cbfdf6a28b2fc4eeb43fc61608649f4123c326b6cad56c899e1b196f9e9e6  phoc.ini
+ 72b86434432b8107594d88ccb24fa22a53233ef81d25983f267f506c646f27d2ae6c0f7f52110395d8775da1e890ef1dcc6d75642e9b9b0b713a785f3b36eb27  90_google-oriole.gschema.override
+diff --git a/device/testing/device-google-oriole/kernel-cmdline.conf b/device/testing/device-google-oriole/kernel-cmdline.conf
+index 0bf29df240..29f6e020f6 100644
+--- a/device/testing/device-google-oriole/kernel-cmdline.conf
++++ b/device/testing/device-google-oriole/kernel-cmdline.conf
+@@ -1,2 +1,2 @@
+-clk_ignore_unused
+-regulator_ignore_unused
++# clk_ignore_unused und regulator_ignore_unused entfernt (2026-10-13):
++# kosteten Akku, Display bleibt dank simple-framebuffer-Versorgungen an.
+diff --git a/device/testing/linux-postmarketos-gs101/0005-max17042-kapazitaet-oriole.patch b/device/testing/linux-postmarketos-gs101/0005-max17042-kapazitaet-oriole.patch
+new file mode 100644
+index 0000000000..fcb4e57fe4
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0005-max17042-kapazitaet-oriole.patch
+@@ -0,0 +1,96 @@
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Subject: [PATCH] power: max17042: Kapazität aus monitored-battery (Pixel 6) (lokal)
++
++Lokal für das Pixel 6, nicht für upstream.
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
++index ca38ccc..6df7203 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
++@@ -14,6 +14,18 @@
++ / {
++ 	model = "Oriole";
++ 	compatible = "google,gs101-oriole", "google,gs101";
+++
+++	/* Lokal (Pixel 6): Nennkapazität für den Fuel Gauge */
+++	oriole_battery: battery {
+++		compatible = "simple-battery";
+++		charge-full-design-microamp-hours = <4524000>;
+++	};
+++};
+++
+++&hsi2c_12 {
+++	fuel-gauge@36 {
+++		monitored-battery = <&oriole_battery>;
+++	};
++ };
++ 
++ &acpm_ipc {
++diff --git a/drivers/power/supply/max17042_battery.c b/drivers/power/supply/max17042_battery.c
++index cbf3ac9..9fd2de3 100644
++--- a/drivers/power/supply/max17042_battery.c
+++++ b/drivers/power/supply/max17042_battery.c
++@@ -1429,6 +1429,54 @@ static const struct power_supply_desc max17042_no_current_sense_psy_desc = {
++ 	.num_properties	= ARRAY_SIZE(max17042_battery_props) - 2,
++ };
++ 
+++/*
+++ * Lokal (Pixel 6): Kapazität aus "monitored-battery" übernehmen. Bootloader
+++ * bzw. Android hinterlassen im MAX77759-Gauge rund 3000 mAh, der Akku hat
+++ * ~4500 mAh; die Prozentanzeige fällt sonst ~1,5x zu schnell. Nur wenn der
+++ * Chipwert >10 % abweicht (praktisch einmalig, die Register bleiben erhalten,
+++ * solange der Akku angeschlossen ist). Init nach Maxim-m5-Schema:
+++ * dQacc = DesignCap/32, dPacc = 44138/32; Ladestand neu aus VFSOC.
+++ */
+++static void max17042_apply_battery_capacity(struct max17042_chip *chip,
+++					    struct device *dev)
+++{
+++	struct power_supply_battery_info *info;
+++	struct regmap *map = chip->regmap;
+++	unsigned int design, vfsoc, rep;
+++	u64 raw;
+++
+++	if (power_supply_get_battery_info(chip->battery, &info) ||
+++	    info->charge_full_design_uah <= 0)
+++		return;
+++
+++	/* uAh -> Registereinheit (Umkehrung von CHARGE_FULL_DESIGN) */
+++	raw = (u64)info->charge_full_design_uah * chip->r_sns *
+++	      MAX17042_DEFAULT_TASK_PERIOD;
+++	do_div(raw, MAX17042_CAPACITY_LSB);
+++	do_div(raw, chip->task_period);
+++	if (!raw || raw > U16_MAX)
+++		return;
+++
+++	if (regmap_read(map, MAX17042_DesignCap, &design) ||
+++	    regmap_read(map, MAX17042_VFSOC, &vfsoc))
+++		return;
+++	if (design * 10 >= raw * 9 && design * 10 <= raw * 11)
+++		return;
+++
+++	rep = div_u64(raw * vfsoc, 100 * 256);
+++	regmap_write(map, MAX17042_DesignCap, raw);
+++	regmap_write(map, MAX17042_FullCAPNom, raw);
+++	regmap_write(map, MAX17042_FullCAP, raw);
+++	regmap_write(map, MAX17042_FullCAP0, raw);
+++	regmap_write(map, MAX17042_dQacc, raw / 32);
+++	regmap_write(map, MAX17042_dPacc, MAX17055_DPACC_FACTOR / 32);
+++	regmap_write(map, MAX17042_RepCap, rep);
+++	regmap_write(map, 0x0f /* MixCap */, rep);
+++
+++	dev_info(dev, "Kapazität %u -> %llu (Register), Ladestand aus VFSOC %u %%\n",
+++		 design, raw, vfsoc / 256);
+++}
+++
++ static int max17042_probe(struct i2c_client *client, struct device *dev, int irq,
++ 			  enum max170xx_chip_type chip_type)
++ {
++@@ -1509,6 +1557,8 @@ static int max17042_probe(struct i2c_client *client, struct device *dev, int irq
++ 		return dev_err_probe(dev, PTR_ERR(chip->battery),
++ 				     "failed: power supply register\n");
++ 
+++	max17042_apply_battery_capacity(chip, dev);
+++
++ 	/*
++ 	 * Some firmwares do not set FullSOCThr, Enable End-of-Charge Detection
++ 	 * when the voltage FG reports 95%, as recommended in the datasheet.
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 2e8317e55a..52bf2d4fae 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=11
++pkgrel=12
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -37,6 +37,7 @@ source="
+ 	0002-drm-sysfb-cache-sync.patch
+ 	0003-dts-gs101-gpu-acpm-takt.patch
+ 	0004-panfrost-devfreq-gs101.patch
++	0005-max17042-kapazitaet-oriole.patch
+ "
+ builddir="$srcdir/linux-$_commit"
+ _outdir=".output"
+@@ -79,4 +80,5 @@ f668b4eaeca4ae4ff67755686cfb81f97b1c276a631d889c940402eefeb3d5e6bf4caa62f50e0d0a
+ 6b5aad02af7f041d992708f2d87f1b77f0bd36302f9f2bafc3ab9140ab8905fc1454f932d521a25decf3c15ef3912712a25a4af8f6ca56b967fb46e85668a9d8  0002-drm-sysfb-cache-sync.patch
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+ 1cd119ecb7ac5591076e34467be3db3551662e377c6c204be5d43d51864449dfb753f2416372668f04d12ecd303525a1dfdbd9eae8c742ae169cfe1e65b684fd  0004-panfrost-devfreq-gs101.patch
++ae06db8a08157986870ec96dcbb72c4f60c96fd2dfbaf2b9ff8c9f4b0dcce2728773e0182b514a4ce95830afc282cdeed561192e71467ed567bebb1ed8ff46cc  0005-max17042-kapazitaet-oriole.patch
+ "
+-- 
+2.56.1
+

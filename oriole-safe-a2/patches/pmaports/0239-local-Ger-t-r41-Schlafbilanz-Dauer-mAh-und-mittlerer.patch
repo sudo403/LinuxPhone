@@ -1,0 +1,162 @@
+From 055c2119e23c293ba6639b7f3f26bc161ede46d7 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 00:00:00 +0000
+Subject: [PATCH 239/262] =?UTF-8?q?local:=20Ger=C3=A4t=20r41=20(Schlafbila?=
+ =?UTF-8?q?nz:=20Dauer,=20mAh=20und=20mittlerer=20Strom=20je=20Schlafphase?=
+ =?UTF-8?q?=20im=20Journal)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ device/testing/device-google-oriole/APKBUILD  |  6 ++--
+ .../testing/device-google-oriole/einschlafen  | 34 +++++++++++++++++--
+ .../device-google-oriole/oriole-s2idle.sleep  | 19 +++++++++++
+ 3 files changed, 54 insertions(+), 5 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index a92d9f7031..596a8f23df 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=40
++pkgrel=41
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -118,10 +118,10 @@ cdfa963f52c21dc4defbce6186b1a5444a825b546226596450d25325e64d84586603b0ac800567cf
+ f5d6570ddeb3c0e3879ec3d16bba30e1456e8a958c7f0cd7cb15e3d5dd53004466cc7667e52b812e0de7680300b865faebf88d2acffb7d4a694292019dcd5e83  90-google-oriole-suspend.conf
+ a131db05ae5d65f9cd68dcb4d809136a9af62fb5634dd936547f50ef324495aa8a5811652ef5775d221319a4b4d04665213b0fba38ae5e16d04f741b2b1874f1  90-oriole-wakeup.rules
+ 1a0da65244353dad516406885f288c176843387ab4460ca16c2574c36c42119a48c8503e807942dcd50075c618768291bf613c6be2b543f8ef61d6c5daee568b  71-oriole-haptik.rules
+-548c40253bcdf738ce47463ccbcab2d315e8f4f15e21422609f218caa9303e4809985c4aa0aa65619db51ddfe6296ddae48746cbbeb6112e060dbbd77a186585  oriole-s2idle.sleep
++dccd9facec5d583388f27585abd2aad37c480357a3f9bb76e09c6148591dbe0f9e15b6245b7f7c5bc443b7ad94381fa7703636b3d311baa9f4988843d6068a1c  oriole-s2idle.sleep
+ 72896263a087cbdd940b552628ac21df87419261fec61be847bc08d78a063db74dbdf57a957446a5643e3c5a4c1047c0ed7ad9f4fa1fbb92a9f86eae20af222d  oriole-s2idle.conf
+ 92ba55bcbc394f5a2de166849a791df26fb02c7f9fee49c7ae44be9e9b1a4155ff892674f71daf24a438e72478cd6725006b405c6861a50d8f24da24e9cc2d23  wlan-schlafmodus
+-b8bd61ca1bc2ad2226b84abda22ad1d5200a6bd566a7c293a1cb1727762d8c18db201af3daf08da6253b27742934de7b9a6af1910bed311195bc36631fe4518b  einschlafen
++01832a7524deeacd56263539cd05dea3a342e70c14a854a67b531817ff0603d00ca32619f8e7505fda1e149205819f7e51d2ee33084ba57ef61d5020134d1a2a  einschlafen
+ 8119d55475330c9c1685cca4d57b8cb89e1be2f3ab2a4a36f2fab9f48d2622d368f2d8c1fc0b3d897b95495989696fc27889eb5b7c7bcff3eddcb19afbe30c38  oriole-einschlafen.service
+ e0dd4bb2afa043d6695e19cc14dac3b7288675872284aa444ecce87e81c63098f98bc3468b811172e0a86cae70fe9535ce07ef98b2299e93f9a4d9fc5e0f73d7  oriole-mark-boot-successful
+ b202857bc330e79f45e80ec06f4c3779369e2bcb58061c8e2452a457a6179afffab2f1ff3107603c803ec9f1e90332260f3db03f0ddee2b69ce01a4a1092d90d  oriole-mark-boot-successful.service
+diff --git a/device/testing/device-google-oriole/einschlafen b/device/testing/device-google-oriole/einschlafen
+index dc56a7c738..80113ca54e 100644
+--- a/device/testing/device-google-oriole/einschlafen
++++ b/device/testing/device-google-oriole/einschlafen
+@@ -21,6 +21,11 @@
+ # Einstellungen in /etc/oriole-s2idle.conf (0 = aus), Notschalter:
+ #   systemctl mask --now oriole-einschlafen.service
+ #
++# Schlafbilanz (Gerät r41, nur Protokoll, ähnlich Androids batterystats): die Zeile
++# „aufgewacht“ nennt Dauer, mAh und mittleren Strom der Schlafphase (Coulomb-Zähler des
++# Gauge, vom Schlaf-Hook bei pre/post gelesen); Auswertung über Zeiträume samt Wachzeit:
++# scripts/schlafbilanz.sh im Projekt.
++#
+ # DHCP-Lease (Gerät r40) wie Androids DhcpClient.scheduleLeaseTimers: Wecker zum Erneuern
+ # bei 1/2, zum Rebind bei 7/8 und zum Ende der Lease (WakeupMessage = AlarmManager
+ # ELAPSED_REALTIME_WAKEUP). NetworkManager rechnet mit CLOCK_BOOTTIME, weckt aber nicht;
+@@ -48,6 +53,9 @@ KONF = '/etc/oriole-s2idle.conf'
+ # besteht von pre bis post, „aufgewacht“ wird bei post neu geschrieben
+ SCHLAEFT = '/run/oriole-schlaeft'
+ SCHLAFMODUS = '/usr/lib/oriole/wlan-schlafmodus'
++# Gerät r41: Werte des Schlaf-Hooks bei pre und post („Zeit Zähler Kabel“ je Zeile-Hälfte)
++BILANZ = '/run/oriole-schlafbilanz'
++BILANZ_STROM_AB = 600	# s; kürzere Phasen nur mit mAh (1 mAh Auflösung)
+ SIOCGIFADDR = 0x8915
+ AUFGEWACHT = '/run/oriole-aufgewacht'
+ TAKT = 2
+@@ -256,6 +264,28 @@ def wachmarke():
+ 		return 0
+ 
+ 
++def schlafbilanz():
++	# Gerät r41: Dauer, Verbrauch (Coulomb-Zähler des Gauge) und mittlerer Strom der
++	# letzten Schlafphase, gemessen vom Schlaf-Hook zwischen pre und post. Am Ende die
++	# Rohwerte (Zeit seit Start in s, Zählerstand in mAh) für scripts/schlafbilanz.sh,
++	# das daraus auch die Wachzeiten dazwischen rechnet. Leer bei unvollständigen Werten.
++	try:
++		with open(BILANZ) as f:
++			t0, q0, k0, t1, q1, k1 = f.read().split()
++		t0, t1, q0, q1 = float(t0), float(t1), int(q0) // 1000, int(q1) // 1000
++	except (OSError, ValueError):
++		return ''
++	dauer, mah = t1 - t0, q0 - q1
++	text = f', {dauer / 3600:.2f} h' if dauer >= BILANZ_STROM_AB else f', {dauer:.0f} s'
++	text += f', {mah} mAh'
++	if k0 != '0' or k1 != '0':
++		text += ', am Kabel'
++	elif dauer >= BILANZ_STROM_AB:
++		text += f', Ø {mah * 3600 / dauer:.1f} mA'
++	text = text.replace('.', ',')
++	return text + f' [Bilanz {t0:.0f} {q0} {k0} {t1:.0f} {q1} {k1}]'
++
++
+ def schlafversuche():
+ 	# Nur fürs Protokoll: gelungene/gescheiterte Schlafversuche. (Auf gs101 läuft
+ 	# CLOCK_MONOTONIC im s2idle weiter – kein Leerlaufzustand mit enter_s2idle,
+@@ -285,8 +315,8 @@ def main():
+ 		if wachmarke() != marke:
+ 			marke = wachmarke()
+ 			neu = schlafversuche()
+-			print(f'aufgewacht (Schlaf +{neu[0] - versuche[0]}, gescheitert +{neu[1] - versuche[1]})',
+-			      flush=True)
++			print(f'aufgewacht (Schlaf +{neu[0] - versuche[0]}, gescheitert +{neu[1] - versuche[1]}'
++			      f'{schlafbilanz()})', flush=True)
+ 			versuche = neu
+ 			angefordert = None
+ 			aus_seit, frist, grenze = jetzt, konf['SCHLAF_NACH_WECKEN'], konf['SPAETESTENS_NACH_WECKEN']
+diff --git a/device/testing/device-google-oriole/oriole-s2idle.sleep b/device/testing/device-google-oriole/oriole-s2idle.sleep
+index b66ae598ed..2bccfa8e9b 100644
+--- a/device/testing/device-google-oriole/oriole-s2idle.sleep
++++ b/device/testing/device-google-oriole/oriole-s2idle.sleep
+@@ -19,6 +19,10 @@
+ #    herunterfahren, danach wieder hoch.
+ # 3. Marken für oriole-einschlafen (S.1c): /run/oriole-schlaeft von pre bis post,
+ #    /run/oriole-aufgewacht bei post neu (Dienst erkennt so das Aufwachen).
++# 4. Schlafbilanz (Gerät r41): /run/oriole-schlafbilanz bekommt bei pre und post je
++#    Zeit seit Start einschließlich Schlaf (/proc/uptime = CLOCK_BOOTTIME), den
++#    Coulomb-Zähler des Gauge (charge_counter, µAh, 1 mAh Auflösung) und 0/1 für
++#    „Kabel steckt“; oriole-einschlafen meldet daraus Dauer, mAh und mittleren Strom.
+ # $1 = pre|post, $2 = suspend|hibernate|…
+ WLAN_IM_SCHLAF=an
+ C2_IM_SCHLAF=an
+@@ -33,6 +37,19 @@ wlan_oben() {
+ 	ip link show wlan0 2>/dev/null | grep -qE "<([^>]*,)?UP[,>]"
+ }
+ 
++bilanzdatei=/run/oriole-schlafbilanz
++bilanz() {
++	# „Zeit Zähler Kabel“; Kabel wie oriole-einschlafen (am_kabel): eine USB-/Netzquelle online
++	k=0
++	for q in /sys/class/power_supply/*; do
++		case "$(cat "$q/type" 2>/dev/null)" in
++		USB|Mains) [ "$(cat "$q/online" 2>/dev/null)" = 1 ] && k=1 ;;
++		esac
++	done
++	printf '%s %s %s' "$(cut -d' ' -f1 /proc/uptime)" \
++		"$(cat /sys/class/power_supply/max170xx_battery/charge_counter 2>/dev/null || echo -)" "$k"
++}
++
+ [ "$2" = suspend ] || exit 0
+ case "$1" in
+ pre)
+@@ -61,6 +78,7 @@ pre)
+ 	if n=$(timeout 4 cat /sys/power/wakeup_count 2>/dev/null); then
+ 		echo "$n" > /sys/power/wakeup_count 2>/dev/null
+ 	fi
++	bilanz > "$bilanzdatei"
+ 	;;
+ post)
+ 	if [ -s "$c2merker" ]; then
+@@ -81,6 +99,7 @@ post)
+ 		systemctl is-active --quiet oriole-einschlafen.service ||
+ 			python3 "$schlafmodus" 0 >/dev/null 2>&1
+ 	fi
++	[ -s "$bilanzdatei" ] && printf ' %s\n' "$(bilanz)" >> "$bilanzdatei"
+ 	touch /run/oriole-aufgewacht
+ 	rm -f /run/oriole-schlaeft
+ 	;;
+-- 
+2.56.1
+

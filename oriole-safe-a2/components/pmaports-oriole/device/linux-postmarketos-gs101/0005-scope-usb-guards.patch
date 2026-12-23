@@ -1,0 +1,22 @@
+--- a/drivers/phy/samsung/phy-exynos5-usbdrd.c
++++ b/drivers/phy/samsung/phy-exynos5-usbdrd.c
+@@ -1811,15 +1811,17 @@
+ 	 * From here on the orientation switch writes by itself again; the
+ 	 * UTMI init restores the VBUS forcing from the remembered value.
+ 	 */
+-	if (inst->phy_cfg->id == EXYNOS5_DRDPHY_UTMI)
++	if (inst->phy_cfg->id == EXYNOS5_DRDPHY_UTMI) {
+ 		scoped_guard(mutex, &phy_drd->phy_mutex)
+ 			phy_drd->utmi_aus = false;
++	}
+ 
+ 	ret = exynos850_usbdrd_phy_init(phy);
+ 	if (ret) {
+-		if (inst->phy_cfg->id == EXYNOS5_DRDPHY_UTMI)
++		if (inst->phy_cfg->id == EXYNOS5_DRDPHY_UTMI) {
+ 			scoped_guard(mutex, &phy_drd->phy_mutex)
+ 				phy_drd->utmi_aus = true;
++		}
+ 		exynos5_usbdrd_phy_isol(inst, true);
+ 		if (inst->phy_cfg->id == EXYNOS5_DRDPHY_UTMI)
+ 			regulator_bulk_disable(phy_drd->drv_data->n_regulators,

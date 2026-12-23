@@ -1,0 +1,125 @@
+From a97316514bc61636637f80425a88e87bb4916e08 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 00:00:00 +0000
+Subject: [PATCH 186/262] =?UTF-8?q?local:=20Kernel=20r242=20(=3D=20r241=20?=
+ =?UTF-8?q?+=20debugfs=20exynos-pd/hsi0=20mit=20aktuellen=20Registerwerten?=
+ =?UTF-8?q?)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...130-pmdomain-gs101-hsi0-debugfs-live.patch | 69 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 72 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0130-pmdomain-gs101-hsi0-debugfs-live.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0130-pmdomain-gs101-hsi0-debugfs-live.patch b/device/testing/linux-postmarketos-gs101/0130-pmdomain-gs101-hsi0-debugfs-live.patch
+new file mode 100644
+index 0000000000..dd14a6c68c
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0130-pmdomain-gs101-hsi0-debugfs-live.patch
+@@ -0,0 +1,69 @@
++From 0637831e8a46675da3ec4fc0ab51aa8771950129 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 23 Nov 2026 19:31:28 +0100
++Subject: [PATCH] =?UTF-8?q?pmdomain:=20gs101:=20debugfs=20exynos-pd/hsi0?=
++ =?UTF-8?q?=20zeigt=20bei=20eingeschalteter=20Dom=C3=A4ne=20auch=20die=20a?=
++ =?UTF-8?q?ktuellen=20Registerwerte=20(lokal)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Lokal für das Pixel 6, nicht für upstream. Fehlersuche PLL_USB nach dem
++Wiedereinschalten von HSI0.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++---
++ drivers/pmdomain/samsung/exynos-pm-domains.c | 31 ++++++++++++++++----
++ 1 file changed, 25 insertions(+), 6 deletions(-)
++
++diff --git a/drivers/pmdomain/samsung/exynos-pm-domains.c b/drivers/pmdomain/samsung/exynos-pm-domains.c
++index 5238dc6e9..0c00d1ac6 100644
++--- a/drivers/pmdomain/samsung/exynos-pm-domains.c
+++++ b/drivers/pmdomain/samsung/exynos-pm-domains.c
++@@ -183,18 +183,37 @@ static int exynos_pd_cal_map(struct exynos_pm_domain *pd, u32 pa)
++ static int exynos_pd_cal_show(struct seq_file *s, void *unused)
++ {
++ 	struct exynos_pm_domain *pd = s->private;
++-	unsigned int i;
+++	unsigned int i, status = 0;
+++	bool live = false;
++ 
++ 	if (pd->hsi0)
++ 		seq_printf(s, "# hsi0: Aus im Systemschlaf %u× übersprungen\n",
++ 			   pd->hsi0_uebersprungen);
++ 	seq_printf(s, "# %s: %u× zurückgeschrieben\n", pd->pd.name,
++ 		   pd->cal_restores);
++-	for (i = 0; i < pd->cal->num_save; i++)
++-		if (pd->cal->save[i].type == GS101_CAL_SAVE_RESTORE)
++-			seq_printf(s, "%08x: %08x%s\n", pd->cal->save[i].pa,
++-				   pd->cal_saved[i],
++-				   pd->cal_need_restore[i] ? "" : " (alt)");
+++	/*
+++	 * Nur HSI0: ist die Domäne an, zusätzlich den aktuellen Registerwert
+++	 * lesen (Fehlersuche PLL_USB nach dem Wiedereinschalten). Bei den
+++	 * übrigen Domänen bleibt es ohne Hardwarezugriff.
+++	 */
+++	if (pd->hsi0) {
+++		regmap_read(pd->regmap, pd->status_reg, &status);
+++		live = (status & pd->cfg->local_pwr_cfg) == pd->cfg->local_pwr_cfg &&
+++		       !pd->hsi0_aus_uebersprungen;
+++		seq_printf(s, "# hsi0: STATUS 0x%x, %s\n", status,
+++			   live ? "Spalte 3 = jetzt gelesen" : "aus, nichts gelesen");
+++	}
+++	for (i = 0; i < pd->cal->num_save; i++) {
+++		if (pd->cal->save[i].type != GS101_CAL_SAVE_RESTORE)
+++			continue;
+++		seq_printf(s, "%08x: %08x%s", pd->cal->save[i].pa,
+++			   pd->cal_saved[i],
+++			   pd->cal_need_restore[i] ? "" : " (alt)");
+++		if (live)
+++			seq_printf(s, " %08x",
+++				   readl(exynos_pd_cal_va(pd, pd->cal->save[i].pa)));
+++		seq_putc(s, '\n');
+++	}
++ 	return 0;
++ }
++ DEFINE_SHOW_ATTRIBUTE(exynos_pd_cal);
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 38ef67c5f8..d23c011336 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=241
++pkgrel=242
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -165,6 +165,7 @@ source="
+ 	0127-usb-dwc3-gs101-glue-runtime-pm.patch
+ 	0128-usb-dwc3-gs101-glue-gesperrt-bis-kern-gebunden.patch
+ 	0129-pmdomain-gs101-hsi0-schalten.patch
++	0130-pmdomain-gs101-hsi0-debugfs-live.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -342,6 +343,7 @@ f006cbc9d48c01b79dde105e543ec8b85cdcfd40931e6985abfc5d7df1860613103b137803b75e1e
+ 762c2f5ac4e2d40a1ea3b9e1868bd97e9751c250244907e56e21bb4796c5b8fe66a4fa17583f44f35431d4d20700531183fa60d5bdbbe577c9e34864f848aee7  0127-usb-dwc3-gs101-glue-runtime-pm.patch
+ 92c68e672ccdbfd5f6bb458df3f6fe1258a87b88d278095c3c8d28a0d128e7614f4f07bc769e6197cd2df1ca7948d81eeacf42cea86b22ba0db2466be38d9739  0128-usb-dwc3-gs101-glue-gesperrt-bis-kern-gebunden.patch
+ b529853235afcf59f5eaf36f56bd0ad2258ead4a7af83f9defe9fa8d48fabb6f9275c2d9694dcd51cccf6a025dc73c5d185a85073f2af5e9da6321167d20c8fa  0129-pmdomain-gs101-hsi0-schalten.patch
++c451ff5a1e02427627010252a767073d76f7415910453ea651d9d22b474db74dd98ddba3c8d050db31273afd59efc32900bfe6e650c2e99bb69679255bb005a3  0130-pmdomain-gs101-hsi0-debugfs-live.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

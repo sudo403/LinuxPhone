@@ -1,0 +1,162 @@
+From f135d5d4d30f733e7e32aaf89d881668a3947ab7 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 16 Oct 2026 00:00:00 +0000
+Subject: [PATCH 075/262] local: device-google-oriole: Suspend mit s2idle
+ (C2/WLAN-Hook), Touch weckt nicht, pkgrel 13
+
+---
+ .../90-google-oriole-kein-suspend.conf        |  7 ----
+ .../90-google-oriole-suspend.conf             |  8 +++++
+ .../90-oriole-wakeup.rules                    |  2 ++
+ device/testing/device-google-oriole/APKBUILD  | 21 ++++++++----
+ .../device-google-oriole/kernel-cmdline.conf  |  2 ++
+ .../device-google-oriole/oriole-s2idle.sleep  | 33 +++++++++++++++++++
+ 6 files changed, 60 insertions(+), 13 deletions(-)
+ delete mode 100644 device/testing/device-google-oriole/90-google-oriole-kein-suspend.conf
+ create mode 100644 device/testing/device-google-oriole/90-google-oriole-suspend.conf
+ create mode 100644 device/testing/device-google-oriole/90-oriole-wakeup.rules
+ create mode 100644 device/testing/device-google-oriole/oriole-s2idle.sleep
+
+diff --git a/device/testing/device-google-oriole/90-google-oriole-kein-suspend.conf b/device/testing/device-google-oriole/90-google-oriole-kein-suspend.conf
+deleted file mode 100644
+index 110b319acc..0000000000
+--- a/device/testing/device-google-oriole/90-google-oriole-kein-suspend.conf
++++ /dev/null
+@@ -1,7 +0,0 @@
+-# Suspend-to-RAM kommt auf gs101 (Kernel 7.3) nicht zurück – Gerät wirkt tot.
+-# Erst wieder erlauben, wenn Aufwachen nachgewiesen ist (siehe logbuch.md 2026-10-12).
+-[Sleep]
+-AllowSuspend=no
+-AllowHibernation=no
+-AllowHybridSleep=no
+-AllowSuspendThenHibernate=no
+diff --git a/device/testing/device-google-oriole/90-google-oriole-suspend.conf b/device/testing/device-google-oriole/90-google-oriole-suspend.conf
+new file mode 100644
+index 0000000000..318975faf0
+--- /dev/null
++++ b/device/testing/device-google-oriole/90-google-oriole-suspend.conf
+@@ -0,0 +1,8 @@
++# Pixel 6 (S.1): Suspend nur als s2idle – deep hängt beim CPU-Hotplug (Spike 2026-10-16).
++# Notschalter: /etc/systemd/sleep.conf.d/99-kein-suspend.conf mit [Sleep] AllowSuspend=no
++[Sleep]
++AllowSuspend=yes
++MemorySleepMode=s2idle
++AllowHibernation=no
++AllowHybridSleep=no
++AllowSuspendThenHibernate=no
+diff --git a/device/testing/device-google-oriole/90-oriole-wakeup.rules b/device/testing/device-google-oriole/90-oriole-wakeup.rules
+new file mode 100644
+index 0000000000..7271eee52a
+--- /dev/null
++++ b/device/testing/device-google-oriole/90-oriole-wakeup.rules
+@@ -0,0 +1,2 @@
++# Pixel 6 (S.1): Touch (fts) weckt nicht aus s2idle (sonst Aufwachen in der Tasche)
++ACTION=="add|change", SUBSYSTEM=="spi", DRIVER=="fts", ATTR{power/wakeup}="disabled"
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 80e7399b44..73fe86e232 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=12
++pkgrel=13
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -24,7 +24,9 @@ source="
+ 	modules-initfs
+ 	phoc.ini
+ 	90_google-oriole.gschema.override
+-	90-google-oriole-kein-suspend.conf
++	90-google-oriole-suspend.conf
++	90-oriole-wakeup.rules
++	oriole-s2idle.sleep
+ 	oriole-mark-boot-successful
+ 	oriole-mark-boot-successful.service
+ 	90-oriole-wlan.conf
+@@ -39,8 +41,13 @@ package() {
+ 	install -Dm644 "$srcdir"/phoc.ini "$pkgdir"/etc/phosh/phoc.ini
+ 	install -Dm644 "$srcdir"/90_google-oriole.gschema.override \
+ 		"$pkgdir"/usr/share/glib-2.0/schemas/90_google-oriole.gschema.override
+-	install -Dm644 "$srcdir"/90-google-oriole-kein-suspend.conf \
+-		"$pkgdir"/usr/lib/systemd/sleep.conf.d/90-google-oriole-kein-suspend.conf
++	# Suspend (Phase S.1): nur s2idle, Touch weckt nicht
++	install -Dm644 "$srcdir"/90-google-oriole-suspend.conf \
++		"$pkgdir"/usr/lib/systemd/sleep.conf.d/90-google-oriole-suspend.conf
++	install -Dm644 "$srcdir"/90-oriole-wakeup.rules \
++		"$pkgdir"/usr/lib/udev/rules.d/90-oriole-wakeup.rules
++	install -Dm755 "$srcdir"/oriole-s2idle.sleep \
++		"$pkgdir"/usr/lib/systemd/system-sleep/oriole-s2idle
+ 	# A/B-Slot nach dem Start als erfolgreich markieren (wie Android), fest aktiviert
+ 	install -Dm755 "$srcdir"/oriole-mark-boot-successful \
+ 		"$pkgdir"/usr/libexec/oriole-mark-boot-successful
+@@ -57,11 +64,13 @@ package() {
+ 
+ sha512sums="
+ 7f52c3a5d477d648dca32d4aad61e62fb625598f15a1fb254975ac5f15fe94a99783517952ddf416427e494c012e466c7033245f958656ee5e27b7117f5dc8d7  deviceinfo
+-423908972388b63a1033d9941404ea10347c8aa92a0ff26b0e5255de66e0751885196084b193cd50f843c28a630cbad1862686dc9831e703a9a979aaef4e6879  kernel-cmdline.conf
++5b03f71f6cced2a0fca23f20d207027738c7f486fdb9f337f6468e1b9d2b01f7266f673a35b104ec03a8a7092422366b37669f472c5174074a21069c6c29e251  kernel-cmdline.conf
+ a5171dc7a4221a5a63c02820bac1e372c557cee72db9f777099f67eb272595fad6019f876cb47dd1bf455eeb3a45a74f215f2e8c44a6e1bf7cf3d7d9f49d98ad  modules-initfs
+ cdfa963f52c21dc4defbce6186b1a5444a825b546226596450d25325e64d84586603b0ac800567cfef29559345eff08cf21679c35cd8acfcd23575de7ab5b9f8  phoc.ini
+ 72b86434432b8107594d88ccb24fa22a53233ef81d25983f267f506c646f27d2ae6c0f7f52110395d8775da1e890ef1dcc6d75642e9b9b0b713a785f3b36eb27  90_google-oriole.gschema.override
+-e2900aa61b399696e159758ba9aa7d2c483a9c7e282d2f4e4ad14324f75a8e2e8d1a29e4b2dfb9df9696dfdc096dcf6c6e83724db45238e0e09fc58646a53d17  90-google-oriole-kein-suspend.conf
++a46641895f5a89f56cf603fcb8020fca5b9ddb0e404710bfe6bc33c18c6810d42eed6d41417b91c909211b68c418c06574a9e6dd30dd438eebd1db42535702de  90-google-oriole-suspend.conf
++eb7c409eaebb2ec0d10827f28b13004e187a695046768351c2d37979e4a3c68eb99db4f13e053358df3df526389dd597d6cf889272a6c5c362753082153b4f54  90-oriole-wakeup.rules
++7bdc03e9e4a2eec07cf789a782fc076336db1ff05bc1e328b4e779b30a6d749ac0c490d0bc8e30df202d229927699d1fc878942826437c36656cd3ec4f7b8a1f  oriole-s2idle.sleep
+ e0dd4bb2afa043d6695e19cc14dac3b7288675872284aa444ecce87e81c63098f98bc3468b811172e0a86cae70fe9535ce07ef98b2299e93f9a4d9fc5e0f73d7  oriole-mark-boot-successful
+ b202857bc330e79f45e80ec06f4c3779369e2bcb58061c8e2452a457a6179afffab2f1ff3107603c803ec9f1e90332260f3db03f0ddee2b69ce01a4a1092d90d  oriole-mark-boot-successful.service
+ 0f8390e5e2ec9f21ff09dc2b78d6f0236f67d25757ef9f4a65db6fac5f78fa4e839ba156a0cc37096696e4a04fe5c58f00f8c8014683bf1fb57d11545c23eb2b  90-oriole-wlan.conf
+diff --git a/device/testing/device-google-oriole/kernel-cmdline.conf b/device/testing/device-google-oriole/kernel-cmdline.conf
+index c33fad8988..d3b6315b2b 100644
+--- a/device/testing/device-google-oriole/kernel-cmdline.conf
++++ b/device/testing/device-google-oriole/kernel-cmdline.conf
+@@ -2,3 +2,5 @@
+ # kosteten Akku, Display bleibt dank simple-framebuffer-Versorgungen an.
+ # Bildpuffer der gs101-Anzeige kommen aus dem CMA-Bereich (Phase 5a)
+ cma=128M
++# S.1: deep hängt (CPU-Hotplug), nur s2idle
++mem_sleep_default=s2idle
+diff --git a/device/testing/device-google-oriole/oriole-s2idle.sleep b/device/testing/device-google-oriole/oriole-s2idle.sleep
+new file mode 100644
+index 0000000000..8209d3628a
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-s2idle.sleep
+@@ -0,0 +1,33 @@
++#!/bin/sh
++# Pixel 6 (Phase S.1): s2idle sicher machen – läuft über systemd-sleep
++# (systemctl suspend, Phosh-Leerlauf), nicht bei direktem rtcwake/echo.
++# 1. CPU-Leerlauf C2 im s2idle: zufälliger Hänger beim Aufwachen (~1 von 10,
++#    auch mit dem exynos-pmu-Fix) → für die Dauer des Schlafs nur WFI.
++# 2. WLAN-Firmware trappt nach >30 s im D3 → wlan0 vorher herunterfahren,
++#    danach wieder hoch (NetworkManager verbindet neu).
++# $1 = pre|post, $2 = suspend|hibernate|…
++merker=/run/oriole-s2idle-wlan
++
++c2() {
++	for d in /sys/devices/system/cpu/cpu*/cpuidle/state1/disable; do
++		echo "$1" > "$d"
++	done
++}
++
++[ "$2" = suspend ] || exit 0
++case "$1" in
++pre)
++	c2 1
++	if ip link show wlan0 2>/dev/null | grep -qE "<([^>]*,)?UP[,>]"; then
++		ip link set wlan0 down && touch "$merker"
++	fi
++	;;
++post)
++	c2 0
++	if [ -e "$merker" ]; then
++		rm -f "$merker"
++		ip link set wlan0 up
++	fi
++	;;
++esac
++exit 0
+-- 
+2.56.1
+

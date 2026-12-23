@@ -1,0 +1,57 @@
+From 06a772cd5098522546e0a61a5a226ef53b7a00bc Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 00:00:00 +0000
+Subject: [PATCH 248/262] local: device-google-oriole: r43 Anzeige-Hibernation
+ als Vorgabe (gs101_drm.hibernation=1, wie Android)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Der Treiber hat den Modulparameter hibernation (Vorgabe 0). RAM-Abnahme seit
+Kernel r281, Bild und Touch vom Nutzer am 2026-12-13 geprüft. Spart bei
+Display an etwa 20–60 mA. Notschalter zur Laufzeit:
+/sys/module/gs101_drm/parameters/hibernation auf 0.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ device/testing/device-google-oriole/APKBUILD            | 4 ++--
+ device/testing/device-google-oriole/kernel-cmdline.conf | 4 ++++
+ 2 files changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 483b8bd83a..9f2fbe4230 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=42
++pkgrel=43
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -115,7 +115,7 @@ package() {
+ 
+ sha512sums="
+ 7f52c3a5d477d648dca32d4aad61e62fb625598f15a1fb254975ac5f15fe94a99783517952ddf416427e494c012e466c7033245f958656ee5e27b7117f5dc8d7  deviceinfo
+-3d70eea76a9f97a4475e976ec3309a1ddb19dcf62f05357315dc49d9036225d262d0d2dc6e26cfa20d12573a114a0d783e38e94b09bae5d077e9cf0ccd8251cf  kernel-cmdline.conf
++9e30e44f02da819ba08e2bd737c329bfc8d168189157dec85d3fbf60c5193dc804fa7cac56240ff1122422fff988827bfe332914f6069196b61dbaf03ede77fa  kernel-cmdline.conf
+ a5171dc7a4221a5a63c02820bac1e372c557cee72db9f777099f67eb272595fad6019f876cb47dd1bf455eeb3a45a74f215f2e8c44a6e1bf7cf3d7d9f49d98ad  modules-initfs
+ cdfa963f52c21dc4defbce6186b1a5444a825b546226596450d25325e64d84586603b0ac800567cfef29559345eff08cf21679c35cd8acfcd23575de7ab5b9f8  phoc.ini
+ 72b86434432b8107594d88ccb24fa22a53233ef81d25983f267f506c646f27d2ae6c0f7f52110395d8775da1e890ef1dcc6d75642e9b9b0b713a785f3b36eb27  90_google-oriole.gschema.override
+diff --git a/device/testing/device-google-oriole/kernel-cmdline.conf b/device/testing/device-google-oriole/kernel-cmdline.conf
+index 825411f58c..eeb0e09571 100644
+--- a/device/testing/device-google-oriole/kernel-cmdline.conf
++++ b/device/testing/device-google-oriole/kernel-cmdline.conf
+@@ -21,3 +21,7 @@ pcie_gs101.l1ss=1
+ # gs101_cpd_betrieb auf 0 in /sys/module/exynos_pmu/parameters/.
+ exynos_pmu.gs101_cpd_betrieb=6
+ exynos_pmu.gs101_sicd_betrieb=1
++# 5 (r43): Anzeige-Hibernation wie Android als Vorgabe (Modulparameter, Vorgabe im Treiber 0;
++# RAM-Abnahme ab Kernel r281; spart bei Display an ~20–60 mA). Notschalter: diese Zeile entfernen
++# bzw. zur Laufzeit 0 in /sys/module/gs101_drm/parameters/hibernation.
++gs101_drm.hibernation=1
+-- 
+2.56.1
+

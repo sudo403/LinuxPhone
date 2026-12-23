@@ -1,0 +1,1033 @@
+From 4df7e5d206de63ed2519ebe6a737cfadf4dd9a44 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20modem-google-oriole=20r4:=20Anrufe=20?=
+ =?UTF-8?q?=C3=BCber=20IMS=20mit=20Ton?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ device/testing/modem-google-oriole/APKBUILD   |  30 +-
+ .../testing/modem-google-oriole/gespraech.py  | 263 ++++++++++++++++++
+ device/testing/modem-google-oriole/ims.py     | 164 +++++++++++
+ .../org.mobian_project.CallAudio.service      |   3 +
+ .../org.oriole.Gespraech.conf                 |   5 +
+ .../modem-google-oriole/oriole-callaudio      |  50 ++++
+ .../oriole-gespraech.service                  |  22 ++
+ .../testing/modem-google-oriole/oriole-modem  | 256 +++++++++++++++--
+ 8 files changed, 768 insertions(+), 25 deletions(-)
+ create mode 100644 device/testing/modem-google-oriole/gespraech.py
+ create mode 100644 device/testing/modem-google-oriole/ims.py
+ create mode 100644 device/testing/modem-google-oriole/org.mobian_project.CallAudio.service
+ create mode 100644 device/testing/modem-google-oriole/org.oriole.Gespraech.conf
+ create mode 100644 device/testing/modem-google-oriole/oriole-callaudio
+ create mode 100644 device/testing/modem-google-oriole/oriole-gespraech.service
+
+diff --git a/device/testing/modem-google-oriole/APKBUILD b/device/testing/modem-google-oriole/APKBUILD
+index ad1699b250..55460cc85f 100644
+--- a/device/testing/modem-google-oriole/APKBUILD
++++ b/device/testing/modem-google-oriole/APKBUILD
+@@ -3,18 +3,23 @@
+ # Quelle: tools/modem/ und scripts/export-modem.sh im Pixel6-Repo.
+ pkgname=modem-google-oriole
+ pkgver=1
+-pkgrel=3
+-pkgdesc="Modem des Pixel 6: Telefonnetz, mobiles Internet und SMS (privat)"
++pkgrel=4
++pkgdesc="Modem des Pixel 6: Telefonnetz, mobiles Internet, SMS und Anrufe (privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+ license="proprietary"
+ # modemmanager bleibt installiert (D-Bus-Regeln, polkit, XML der Schnittstelle), sein Dienst ist maskiert
+-depends="python3 py3-gobject3 modemmanager mobile-broadband-provider-info iproute2 nftables setpriv lpac"
++depends="python3 py3-gobject3 modemmanager mobile-broadband-provider-info iproute2 nftables setpriv lpac alsa-utils callaudiod"
++# eigene Fassung von org.mobian_project.CallAudio.service
++replaces="callaudiod"
+ options="!check !strip !archcheck !tracedeps pmb:cross-native"
+ source="
+ 	android-modem-root.tar.gz
+ 	props.vorgabe
+ 	oriole-modem
++	oriole-callaudio
++	gespraech.py
++	ims.py
+ 	sit.py
+ 	sms.py
+ 	esim.py
+@@ -24,6 +29,9 @@ source="
+ 	logdw.py
+ 	oriole-modem-firmware.service
+ 	oriole-modem.service
++	oriole-gespraech.service
++	org.oriole.Gespraech.conf
++	org.mobian_project.CallAudio.service
+ 	02_rmnet.nft
+ "
+ 
+@@ -33,13 +41,17 @@ package() {
+ 	tar -xzf "$srcdir"/android-modem-root.tar.gz -C "$l" --no-same-owner
+ 	install -Dm755 "$srcdir"/oriole-modem "$l"/oriole-modem
+ 	install -Dm755 "$srcdir"/modem-umgebung "$l"/modem-umgebung
+-	for f in sit.py sms.py esim.py cpctl.py at.py logdw.py props.vorgabe; do
++	install -Dm755 "$srcdir"/oriole-callaudio "$l"/oriole-callaudio
++	for f in gespraech.py ims.py sit.py sms.py esim.py cpctl.py at.py logdw.py props.vorgabe; do
+ 		install -Dm644 "$srcdir"/$f "$l"/$f
+ 	done
+-	for u in oriole-modem-firmware.service oriole-modem.service; do
++	for u in oriole-modem-firmware.service oriole-modem.service oriole-gespraech.service; do
+ 		install -Dm644 "$srcdir"/$u "$s"/$u
+ 		ln -s ../$u "$s"/multi-user.target.wants/$u
+ 	done
++	install -Dm644 "$srcdir"/org.oriole.Gespraech.conf "$pkgdir"/usr/share/dbus-1/system.d/org.oriole.Gespraech.conf
++	install -Dm644 "$srcdir"/org.mobian_project.CallAudio.service \
++		"$pkgdir"/usr/share/dbus-1/services/org.mobian_project.CallAudio.service
+ 	ln -s /dev/null "$pkgdir"/etc/systemd/system/ModemManager.service
+ 	install -Dm644 "$srcdir"/02_rmnet.nft "$pkgdir"/etc/nftables.d/02_rmnet.nft
+ }
+@@ -47,7 +59,10 @@ package() {
+ sha512sums="
+ 124e2f5b73dc87d0b6e9d1476911217d8e6e1bb129b422c33bcfbf58277e8c1684ab242b07fdba8f605711a06fbf120c758057d38663cfb4e2166a44e5e12d98  android-modem-root.tar.gz
+ eea7716f6c442e6313eeaa8ecb99f3d8755b95895c4e1b10ca6c4734962e27bed85ecd2a8d7832f9196c21624bd21ea0d302adf770fb6ab159a82ce9273ac029  props.vorgabe
+-6fd02aee3d7e422cc1363fbac3545d44f813c2eefd9ef61d927ba2749d88d5a98e2b071a94e9e4493e687541c96e20f4bd2761654c639bff88cac710caa871fb  oriole-modem
++6afbada392f46be70cea8228d0ccaf2e719be95ac9276c7602f9c7c509aff641b97160cc9aa32761250d9000af713be19f6c6e9a10117f7440f8b2c1914b9963  oriole-modem
++f0f4310bf17f60b7b64aa613689340e4e66d387e78144bd26cc3f8e0b497f2647f0bc0931c2ba70e9b910a5cced95f2e446713aa30614743333ff253aba06da9  oriole-callaudio
++528d192eadab4fd9d2654b4cae51f2b48c0d13eec963a7651d246246986fe4e9b8be2e0ca78b0b3d810ee2845fb16e1c1534cc62c68c8cb5cb98013d67bf2475  gespraech.py
++c4b41a6639dcf7668080d1282e6ed5822912eec892bc4d5005269272f8b4b5d3d0eccf46537f635e10dd7edfad8795c76bd90c1015586ef31442c8e3bb38e1e5  ims.py
+ b8bd92dc86825e332c1bb871f89c06332c5f2338c64fa5384d36fae2d3eea3e4702c0c32655bd30c293b1a3f70cfad59585daec6e974417b1c9f7d5d17719d64  sit.py
+ ee5abed173ec277a025ee09d6860ddf78c218f566dc6b74568aad4027557c85c0687c71a8badaaee0fe8d5397f938fecac2871a5248eca9b02ca3dafcd656ce4  sms.py
+ 602fdcd6c792f2d6d7001e6ec54c8e6466f5f41d30c0c3812e22c62aaaf5841c718995083f955b4d20cd79b9b3910fba211d95aa35cf9b4e95033afed4374966  esim.py
+@@ -57,5 +72,8 @@ dd8b2f62de3026d45cda62e023b21ac214a518aa4cf9d52ed1abe74e4f1961b728a592a936429bcb
+ 5d35afe4ebc06f7842220c375b4b5550009227853ef1e316bebdd92ff5cfcf3760fa183dc9cf3c5f2b3d88be9de2907edecb3a3f60383cc6fe77268116624ea8  logdw.py
+ d2360545b88142af554655aed838b51ed2eadfb80dbbeffaf543ec8eee80aba824456376cf5b71896f25da8de7518913a2ff2ffab0c74fd8cc12526fa737e3cc  oriole-modem-firmware.service
+ 735949caa5bdadbcfcddbb4be149ea607993dbc1b4f52aee16ed16aac2fc59204e2aec9253a9096cbd6db8b8e723d9f39fb5a6724cf1b60f28168198f3e9291c  oriole-modem.service
++fda13e4237643229e3c979955c2738d2b44fa3f4c21323fd21b35c901f60668066715479d16292603d480212cb709e4e8cd71ca216aabea04580d54867b22134  oriole-gespraech.service
++dccd47b8f1046dcccbfbb184ca4edf1c490d3c2cc3f60252687b1bb05265e7b5924caeca58b37e7323f46ccd0bebe93a90b1ea1926516c858f9dd953f7d57e43  org.oriole.Gespraech.conf
++7bed7ed4723bc1c30dc723e8d8de6c2773c197e54298f8a6bf38e9ee5079567561ccc6cec5c5ac4df39dc94e8d74ba5e812685f2ca40ac156be4e1f87ccddbfe  org.mobian_project.CallAudio.service
+ 4b08710ce50b147ab60468405ccd7446c0af8a08c01d1db0419f1ed98f08a7e7cf7312c315d113f8ddd2a1cdc1dd10c2a808accca8710f7ce8e0d236c929a79a  02_rmnet.nft
+ "
+diff --git a/device/testing/modem-google-oriole/gespraech.py b/device/testing/modem-google-oriole/gespraech.py
+new file mode 100644
+index 0000000000..612dbc8849
+--- /dev/null
++++ b/device/testing/modem-google-oriole/gespraech.py
+@@ -0,0 +1,263 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""Ton im Gespräch: Wege im AoC schalten und die Sprachkanäle offen halten (Pixel 6, als root).
++
++  gespraech.py dienst                                 Gespräche von ModemManager verfolgen (oriole-gespraech.service)
++  gespraech.py probe [hoerer|lautsprecher] SEKUNDEN   von Hand einschalten
++
++Der Ton läuft nicht über Linux: Modem ↔ AoC ↔ Verstärker und Mikrofone. Offen ist der Weg aber nur, solange die Kanäle EP5
++(Wiedergabe, Gerät 4) und EP4 (Aufnahme, Gerät 11) vorbereitet und gestartet sind; Daten fließen dort keine. Das macht unter
++Android der Audio-HAL, hier diese Datei (Vorbild: aoc-voiced von TheNoswad, GPL-3.0-or-later). Schalterstellungen aus Androids
++mixer_paths.xml: voice-callP/C, voice-handset(-mic), voice-speaker(-mic).
++"""
++import ctypes
++import json
++import os
++import signal
++import subprocess
++import sys
++import time
++
++KARTE = "0"
++WIEDERGABE, AUFNAHME = 4, 11
++# während des Gesprächs, unabhängig vom Ausgang
++GESPRAECH = {"AoC Modem Downlink ASRC Mode": "ASP_ON", "Voice Call Mic Source": "Builtin_MIC", "MIC DC Blocker": "1",
++             "BUILDIN MIC ID CAPTURE LIST": "0,1,2,-1", "MIC HW Gain At High Power Mode (cB)": "130", "Incall Sink Mute": "0",
++             "Incall Mic Mute": "0", "Voice Call Mic Mute": "0", "Voice Call Audio Enable": "1", "TDM_0_RX Mixer EP5": "1",
++             "EP4 TX Mixer INTERNAL_MIC_TX": "1"}
++# Hörer wie voice-handset: oben an ASP (am Lautsprecher-DSP vorbei) mit Verstärkung 6 statt 17, unten stumm. Die Verstärkung
++# steht zuerst, damit es am Ohr nie laut wird. Lautsprecher wie voice-speaker: nur unten; Sprache liegt einkanalig in Slot 0.
++WEGE = {"hoerer": {"L Analog PCM Volume": "6", "L PCM Source": "ASP", "L DSP RX1 Source": "ASPRX1", "L DSP RX2 Source": "ASPRX1",
++                   "R DSP RX1 Source": "Zero", "R DSP RX2 Source": "Zero"},
++        "lautsprecher": {"L DSP RX1 Source": "Zero", "L DSP RX2 Source": "Zero", "L PCM Source": "DSP",
++                         "R DSP RX1 Source": "ASPRX1", "R DSP RX2 Source": "ASPRX2"}}
++VORHER = "/run/oriole-gespraech/vorher.json"     # Mixerstand vor dem Gespräch, falls der Dienst mittendrin endet
++MM = "org.freedesktop.ModemManager1"
++NAME, PFAD = "org.oriole.Gespraech", "/org/oriole/Gespraech"
++XML = """<node><interface name="org.oriole.Gespraech">
++  <method name="Lautsprecher"><arg type="b" direction="in"/></method>
++  <method name="Stumm"><arg type="b" direction="in"/></method>
++  <method name="Stand"><arg type="b" direction="out"/><arg type="b" direction="out"/><arg type="b" direction="out"/></method>
++  <signal name="Geaendert"><arg type="b" name="gespraech"/><arg type="b" name="lautsprecher"/><arg type="b" name="stumm"/></signal>
++</interface></node>"""
++A = None
++
++
++def mixer(name, wert=None):
++    """setzen oder lesen; → Wert vorher (Aufzählungen als Zahl)"""
++    r = subprocess.run(["amixer", "-c", KARTE, "cget", "name=" + name], capture_output=True, text=True)
++    alt = next((z.split("values=")[1] for z in r.stdout.splitlines() if ": values=" in z), None)
++    if wert is not None and alt is not None:
++        w = subprocess.run(["amixer", "-q", "-c", KARTE, "cset", "name=" + name, str(wert)], capture_output=True, text=True)
++        if w.returncode:
++            print("Mixer %s = %s: %s" % (name, wert, w.stderr.strip()[:80]), flush=True)
++    return alt
++
++
++def alsa():
++    global A
++    if not A:
++        A = ctypes.CDLL("libasound.so.2")
++        A.snd_strerror.restype = ctypes.c_char_p
++        for f in ("boundary",):
++            getattr(A, "snd_pcm_sw_params_get_" + f).argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
++        A.snd_pcm_sw_params_set_stop_threshold.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong]
++    return A
++
++
++class Kanal:
++    """hostless-PCM: öffnen, vorbereiten, starten, sonst nichts"""
++
++    def __init__(self, geraet, aufnahme):
++        a, self.p = alsa(), ctypes.c_void_p()
++        self.ok(a.snd_pcm_open(ctypes.byref(self.p), b"hw:%s,%d" % (KARTE.encode(), geraet), int(aufnahme), 0), "öffnen")
++        try:
++            # S16_LE, verschachtelt, 48 kHz, 80 ms
++            self.ok(a.snd_pcm_set_params(self.p, 2, 3, 1 if aufnahme else 2, 48000, 0, 80000), "einstellen")
++            sw = ctypes.c_void_p()
++            a.snd_pcm_sw_params_malloc(ctypes.byref(sw))
++            a.snd_pcm_sw_params_current(self.p, sw)
++            g = ctypes.c_ulong()
++            a.snd_pcm_sw_params_get_boundary(sw, ctypes.byref(g))
++            a.snd_pcm_sw_params_set_stop_threshold(self.p, sw, g)   # nie wegen fehlender Daten anhalten
++            self.ok(a.snd_pcm_sw_params(self.p, sw), "Schwelle")
++            a.snd_pcm_sw_params_free(sw)
++            self.ok(a.snd_pcm_prepare(self.p), "vorbereiten")
++            self.ok(a.snd_pcm_start(self.p), "starten")
++        except OSError:
++            self.zu()
++            raise
++
++    def ok(self, e, was):
++        if e < 0:
++            raise OSError(-e, "%s: %s" % (was, A.snd_strerror(e).decode()))
++
++    def zu(self):
++        if self.p:
++            A.snd_pcm_drop(self.p)
++            A.snd_pcm_close(self.p)
++            self.p = None
++
++
++class Gespraech:
++    def __init__(self):
++        self.vorher, self.kanaele, self.weg = {}, [], "hoerer"
++
++    def setzen(self, werte):
++        for n, w in werte.items():
++            alt = mixer(n, w)
++            self.vorher.setdefault(n, alt)
++        if os.path.isdir(os.path.dirname(VORHER)):
++            with open(VORHER, "w") as f:
++                json.dump(self.vorher, f)
++
++    def an(self, weg="hoerer"):
++        if self.kanaele:
++            self.umschalten(weg)
++            return
++        self.setzen(GESPRAECH)
++        self.umschalten(weg)
++        try:
++            self.kanaele = [Kanal(WIEDERGABE, False), Kanal(AUFNAHME, True)]
++        except OSError:
++            self.aus()
++            raise
++
++    def umschalten(self, weg):
++        self.weg = weg
++        self.setzen(WEGE[weg])
++
++    def stumm(self, ja):
++        mixer("Voice Call Mic Mute", int(ja))
++
++    def aus(self):
++        for k in self.kanaele:
++            k.zu()
++        self.kanaele = []
++        for n, w in reversed(list(self.vorher.items())):
++            if w is not None:
++                mixer(n, w)
++        self.vorher = {}
++        if os.path.exists(VORHER):
++            os.unlink(VORHER)
++
++
++class Dienst:
++    """verfolgt die Anrufe; Ton ab dem Wählen bzw. Annehmen, wach ab dem Klingeln"""
++
++    def __init__(self, v):
++        self.v, self.g, self.anrufe = v, Gespraech(), {}
++        self.laut = self.still = self.ton = False
++        self.sperre = None
++        if os.path.exists(VORHER):      # beim letzten Mal mittendrin beendet
++            with open(VORHER) as f:
++                self.g.vorher = json.load(f)
++            self.g.aus()
++        self.v.register_object(PFAD, Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0], self.aufruf, None, None)
++        v.signal_subscribe(MM, MM + ".Call", "StateChanged", None, None, 0, lambda c, s, p, i, n, a: self.stand(p, a.unpack()[1]))
++        v.signal_subscribe(MM, MM + ".Modem.Voice", "CallDeleted", None, None, 0, lambda c, s, p, i, n, a: self.stand(a.unpack()[0], 7))
++        Gio.bus_watch_name_on_connection(v, MM, 0, lambda *_: self.suchen(), lambda *_: self.weg())
++
++    def suchen(self):
++        def da(q, erg):
++            try:
++                alle = q.call_finish(erg).unpack()[0]
++            except GLib.Error:
++                return
++            for o in alle.values():
++                for p in o.get(MM + ".Modem.Voice", {}).get("Calls", []):
++                    self.v.call(MM, p, "org.freedesktop.DBus.Properties", "Get", GLib.Variant("(ss)", (MM + ".Call", "State")),
++                                None, 0, -1, None, lambda q, e, p=p: self.gelesen(q, e, p))
++        self.v.call(MM, "/org/freedesktop/ModemManager1", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", None, None,
++                    0, -1, None, da)
++
++    def gelesen(self, q, erg, p):
++        try:
++            self.stand(p, q.call_finish(erg).unpack()[0])
++        except GLib.Error:
++            pass
++
++    def weg(self):
++        self.anrufe.clear()
++        self.stellen()
++
++    def stand(self, p, z):
++        if z in (0, 7):
++            self.anrufe.pop(p, None)
++        else:
++            self.anrufe[p] = z
++        self.stellen()
++
++    def wach(self, an):
++        """Schlaf verhindern, solange es klingelt oder gesprochen wird"""
++        if not an and self.sperre is not None:
++            os.close(self.sperre)
++            self.sperre = None
++        elif an and self.sperre is None:
++            try:
++                _, fds = self.v.call_with_unix_fd_list_sync(
++                    "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "Inhibit",
++                    GLib.Variant("(ssss)", ("sleep", "Telefon", "Gespräch", "block")), None, 0, 2000, None, None)
++                self.sperre = fds.get(0)
++            except GLib.Error as e:
++                print("Schlafsperre:", e.message, flush=True)
++
++    def stellen(self):
++        self.wach(bool(self.anrufe))
++        ton = any(z in (1, 2, 4, 5) for z in self.anrufe.values())
++        if ton and not self.ton:
++            try:
++                self.g.an("lautsprecher" if self.laut else "hoerer")
++                self.g.stumm(self.still)
++                self.ton = True
++                print("Ton an", flush=True)
++            except OSError as e:
++                print("Ton geht nicht:", e, flush=True)
++        elif self.ton and not ton:
++            self.g.aus()
++            self.ton = False
++            print("Ton aus", flush=True)
++        if not self.anrufe:
++            self.laut = self.still = False      # nächstes Gespräch beginnt am Hörer mit offenem Mikrofon
++        self.v.emit_signal(None, PFAD, NAME, "Geaendert", GLib.Variant("(bbb)", (self.ton, self.laut, self.still)))
++
++    def aufruf(self, v, sender, pfad, iface, methode, args, auftrag):
++        if methode == "Lautsprecher":
++            self.laut = args.unpack()[0]
++            if self.ton:
++                self.g.umschalten("lautsprecher" if self.laut else "hoerer")
++        elif methode == "Stumm":
++            self.still = args.unpack()[0]
++            if self.ton:
++                self.g.stumm(self.still)
++        s = GLib.Variant("(bbb)", (self.ton, self.laut, self.still))
++        auftrag.return_value(s if methode == "Stand" else None)
++        if methode != "Stand":
++            v.emit_signal(None, PFAD, NAME, "Geaendert", s)
++
++
++def dienst():
++    global Gio, GLib
++    from gi.repository import Gio, GLib, GLibUnix
++    v = Gio.bus_get_sync(Gio.BusType.SYSTEM)
++    schleife = GLib.MainLoop()
++    d = Dienst(v)
++    Gio.bus_own_name_on_connection(v, NAME, 0, None, lambda *_: schleife.quit())
++    for s in (signal.SIGTERM, signal.SIGINT):
++        GLibUnix.signal_add(GLib.PRIORITY_HIGH, s, schleife.quit)
++    schleife.run()
++    d.weg()
++
++
++if __name__ == "__main__":
++    if sys.argv[1:] == ["dienst"]:
++        sys.exit(dienst())
++    if len(sys.argv) < 3 or sys.argv[1] != "probe":
++        sys.exit(__doc__)
++    g = Gespraech()
++    try:
++        g.an(sys.argv[2] if len(sys.argv) > 3 else "hoerer")
++        print("Sprachkanäle offen", flush=True)
++        time.sleep(float(sys.argv[-1]))
++    finally:
++        g.aus()
+diff --git a/device/testing/modem-google-oriole/ims.py b/device/testing/modem-google-oriole/ims.py
+new file mode 100644
+index 0000000000..6d9b0da4fd
+--- /dev/null
++++ b/device/testing/modem-google-oriole/ims.py
+@@ -0,0 +1,164 @@
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""IMS (VoLTE) am Samsung Shannon 5123: Nachrichten und Ablauf der Anmeldung.
++
++Ablauf und Aufbau der AIMS-Nachrichten stammen aus dem ModemManager-Plugin „shannon“ von TheNoswad
++(https://github.com/TheNoswad/pixel6-mainline-nura, temp/modemmanager/0003-plugin-shannon.patch, mm-shannon-ims.c,
++GPL-3.0-or-later), dort aus Androids App ShannonIms gelesen. Hier neu in Python geschrieben.
++
++Das Modem spricht SIP und RTP selbst. Der AP baut nur die IMS-Datenverbindung auf (APN „ims“, cid 2), nennt dem Modem
++Adressen und P-CSCF und bekommt Anmeldung und Anrufe als Meldungen.
++"""
++import struct
++
++CID = 2
++SETUP, DEACT, LISTE = 0x600, 0x601, 0x602
++VOICE_OP = 0x91A
++DIAL, RING, ANSWER, HANGUP, STATUS, REGISTRIERT = 0xD00, 0xD01, 0xD02, 0xD03, 0xD04, 0xD05
++HIDDEN_MENU, ADD_PDN, DTMF = 0xD07, 0xD08, 0xD0A
++SMS_SENDEN, SMS_SENDEN_MEHR, SMS_OK, SMS_NEU, SMS_BERICHT = 0xD1B, 0xD1C, 0xD1D, 0xD1E, 0xD20
++DEL_PDN, STACK_START, STACK_STOP = 0xD38, 0xD39, 0xD3A
++AUDIO_TAKT, AUDIO_WEG, STUMM = 0xA0A, 0xA05, 0xA00
++# Zustand des Modems → MMCallState (1 wählt, 2 klingelt dort, 3 klingelt hier, 4 spricht, 5 gehalten, 6 klopft an, 7 Ende)
++ZUSTAND = {0: 4, 1: 5, 2: 1, 3: 2, 4: 3, 5: 6, 6: 7, 7: 5, 8: 5}
++
++
++def datenruf(cid, apn, pdp=3, art=0, pcscf=0, nutzer="", kennwort="", auth=0):
++    """0x0600 in der zweiten Fassung (0x27E Byte). Die kurze lehnen Betreiberpakete mit URSP-Regeln für jeden anderen
++    APN als den der Anmeldung mit Grund 2253 (MATCH_ALL_RULE_NOT_ALLOWED) ab."""
++    d = bytearray(0x27E)  # Versatz wie in der ganzen Nachricht
++    d[0x0C], d[0x0D], d[0x0E], d[0x0F] = cid, 14, 1 if art else 0, art
++    a = apn.encode()[:100]
++    d[0x10:0x10 + len(a)] = a
++    for v, w in ((0x75, nutzer), (0xA7, kennwort)):
++        w = w.encode()[:49]
++        d[v:v + len(w)] = w
++    d[0xD9], d[0xDA], d[0xDB] = auth, pdp, pcscf
++    d[0xF5] = 1
++    d[0xFC:0x100] = d[0x101:0x105] = b"\xff" * 4   # keine Netzscheibe
++    d[0x105], d[0x106] = 1, 2                       # matchAllRuleAllowed, Verkehr nach DNN
++    d[0x10A:0x10A + len(a)] = a
++    return bytes(d[12:])
++
++
++def eintrag(liste, cid):
++    """Eintrag einer Datenverbindung aus 0x0602"""
++    if not liste or not liste[0]:
++        return None
++    n = (len(liste) - 1) // liste[0]
++    for i in range(liste[0]):
++        e = liste[1 + i * n:1 + (i + 1) * n]
++        if len(e) >= 0x7F and e[2] == cid and e[3]:
++            return e
++    return None
++
++
++def pdn(e):
++    """Adressen aus einem Eintrag; None ohne Adresse oder ohne P-CSCF"""
++    v4, v6 = e[5:9], e[9:25]
++    p4 = [e[0x43 + 4 * i:0x47 + 4 * i] for i in range(3)]
++    p6 = [e[0x4F + 16 * i:0x5F + 16 * i] for i in range(3)]
++    r = {"v4": v4, "v6": v6, "p4": [x for x in p4 if any(x)], "p6": [x for x in p6 if any(x)],
++         "dns": [(e[0x1A:0x1E], e[0x1E:0x2E]), (e[0x2E:0x32], e[0x32:0x42])]}
++    return r if (any(v4) or any(v6)) and (r["p4"] or r["p6"]) else None
++
++
++def menue(hersteller, modell, stand, geraet, version, kennung):
++    """HIDDEN_MENU, zwei Teile: Zeiten und Gerätekennung; Video (keins)"""
++    def zahl(t, v):
++        return struct.pack("<Hi", t, v)
++
++    def text(t, v):
++        return struct.pack("<H", t) + v.encode() + b"##"
++    d = b"".join(zahl(t, 30) for t in (523, 527, 529, 531, 533))
++    d += text(772, hersteller) + text(773, modell) + text(774, stand) + text(775, geraet) + text(776, version) + text(519, kennung)
++    d += b"".join(zahl(t, v) for t, v in ((1044, 1), (1045, 1), (1080, 0), (1081, 0), (1082, 0), (1084, 0)))
++    m = bytes([3, 3, 0]) + bytes(15)
++    return struct.pack("<BH", 1, len(d)) + d, struct.pack("<BH", 0, len(m)) + m
++
++
++def add_pdn(p):
++    h4, h6 = any(p["v4"]), any(p["v6"])
++    b = bytes([2, 3 if h4 and h6 else 2 if h6 else 1]) + p["v4"] + p["v6"]
++    b += bytes([17, 0, 0, 1, 0, 0]) + struct.pack("<H", 0x23) + bytes([0, 0, 1]) + bytes(6)
++    b += bytes([len(p["p4"])]) + b"".join(p["p4"]) + bytes([len(p["p6"])]) + b"".join(p["p6"])
++    b += b"".join(a + c for a, c in p["dns"])
++    b += bytes(23) + bytes(4) + bytes(10) + bytes(4) + bytes(2) + bytes(4) + bytes(33)
++    s = bytes([1, 0, 8, 0]) + bytes(8)
++    return b + struct.pack("<H", len(s)) + s
++
++
++def nummer(b):
++    """„<sip:+49…@host;user=phone>“ → „+49…“"""
++    t = b.split(b"\0")[0].decode("latin1").strip().lstrip("<")
++    if t[:4].lower() in ("sip:", "tel:"):
++        t = t[4:]
++    for c in "@;>":
++        t = t.split(c)[0]
++    return t
++
++
++def waehlen(n):
++    b = n.encode()[:513]
++    return (struct.pack("<HBH", 1, 0, len(b)) + b).ljust(679, b"\0")
++
++
++def annehmen():
++    return struct.pack("<HHH", 1, 1, 0)
++
++
++def auflegen(nr, ablehnen=False):
++    return bytes([nr, 1, 2 if ablehnen else 0])
++
++
++def ton(nr, zeichen):
++    return bytes([nr, 0, ord(zeichen)])
++
++
++def klingelt(d):
++    """0x0d01 → (Nummer des Anrufs, Rufnummer)"""
++    if len(d) < 5:
++        return None
++    n = struct.unpack_from("<H", d, 3)[0]
++    return d[2], nummer(d[5:5 + n])
++
++
++def status(d):
++    """0x0d04 → dict(nr, zustand wie MMCallState, grund, gegenstelle)"""
++    o = [0]
++
++    def u8():
++        o[0] += 1
++        return d[o[0] - 1]
++
++    def u16():
++        o[0] += 2
++        return d[o[0] - 2] | d[o[0] - 1] << 8
++
++    def feld():
++        n = u16()
++        o[0] += n
++        if o[0] > len(d):
++            raise IndexError
++        return d[o[0] - n:o[0]]
++    try:
++        u16()
++        r = {"nr": u8(), "zustand": ZUSTAND.get(u8(), 0), "grund": 0, "gegenstelle": ""}
++        mehrere, n = u8(), u8()
++        if mehrere:
++            for _ in range(n):
++                u8(), u8(), feld()
++        u8()
++        r["grund"] = u8()
++        u8()
++        feld()
++        u16()
++        a = feld()
++        u16()
++        u8()
++        b = feld()
++        r["gegenstelle"] = nummer(b) or nummer(a)
++        r["verbunden"] = nummer(a)
++    except IndexError:
++        if o[0] < 4:
++            return None
++    return r
+diff --git a/device/testing/modem-google-oriole/org.mobian_project.CallAudio.service b/device/testing/modem-google-oriole/org.mobian_project.CallAudio.service
+new file mode 100644
+index 0000000000..9ebe96b28b
+--- /dev/null
++++ b/device/testing/modem-google-oriole/org.mobian_project.CallAudio.service
+@@ -0,0 +1,3 @@
++[D-BUS Service]
++Name=org.mobian_project.CallAudio
++Exec=/usr/lib/oriole/modem/oriole-callaudio
+diff --git a/device/testing/modem-google-oriole/org.oriole.Gespraech.conf b/device/testing/modem-google-oriole/org.oriole.Gespraech.conf
+new file mode 100644
+index 0000000000..4803df7fd2
+--- /dev/null
++++ b/device/testing/modem-google-oriole/org.oriole.Gespraech.conf
+@@ -0,0 +1,5 @@
++<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
++<busconfig>
++  <policy user="root"><allow own="org.oriole.Gespraech"/><allow send_destination="org.oriole.Gespraech"/></policy>
++  <policy group="audio"><allow send_destination="org.oriole.Gespraech"/></policy>
++</busconfig>
+diff --git a/device/testing/modem-google-oriole/oriole-callaudio b/device/testing/modem-google-oriole/oriole-callaudio
+new file mode 100644
+index 0000000000..ec61c24029
+--- /dev/null
++++ b/device/testing/modem-google-oriole/oriole-callaudio
+@@ -0,0 +1,50 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""Knöpfe „Lautsprecher“ und „Stumm“ im Gespräch: Schnittstelle von callaudiod in der Sitzung, weitergereicht an oriole-gespraech.
++
++callaudiod schaltet PulseAudio-Profile um. Beim Pixel 6 läuft Sprache nicht über PulseAudio, sondern im AoC.
++"""
++from gi.repository import Gio, GLib
++
++NAME, PFAD = "org.mobian_project.CallAudio", "/org/mobian_project/CallAudio"
++ZIEL, ZIELPFAD = "org.oriole.Gespraech", "/org/oriole/Gespraech"
++INFO = Gio.DBusNodeInfo.new_for_xml(open("/usr/share/dbus-1/interfaces/" + NAME + ".xml").read()).interfaces[0]
++W = {"AudioMode": 0, "SpeakerState": 0, "MicState": 1}
++
++
++def setzen(**neu):
++    neu = {n: w for n, w in neu.items() if W[n] != w}
++    W.update(neu)
++    if neu:
++        sitzung.emit_signal(None, PFAD, "org.freedesktop.DBus.Properties", "PropertiesChanged",
++                            GLib.Variant("(sa{sv}as)", (NAME, {n: GLib.Variant("u", w) for n, w in neu.items()}, [])))
++
++
++def aufruf(v, sender, pfad, iface, methode, args, auftrag):
++    wert = args.unpack()[0]
++    if methode == "SelectMode":     # den Ton schaltet oriole-gespraech nach dem Anruf selbst
++        setzen(AudioMode=wert)
++        auftrag.return_value(GLib.Variant("(b)", (True,)))
++        return
++
++    def fertig(q, erg):
++        try:
++            q.call_finish(erg)
++            ok = True
++        except GLib.Error as e:
++            print(methode, e.message, flush=True)
++            ok = False
++        if ok:
++            setzen(**({"SpeakerState": int(wert)} if methode == "EnableSpeaker" else {"MicState": int(not wert)}))
++        auftrag.return_value(GLib.Variant("(b)", (ok,)))
++    system.call(ZIEL, ZIELPFAD, ZIEL, {"EnableSpeaker": "Lautsprecher", "MuteMic": "Stumm"}[methode], GLib.Variant("(b)", (wert,)),
++                None, 0, 5000, None, fertig)
++
++
++sitzung, system = Gio.bus_get_sync(Gio.BusType.SESSION), Gio.bus_get_sync(Gio.BusType.SYSTEM)
++schleife = GLib.MainLoop()
++sitzung.register_object(PFAD, INFO, aufruf, lambda v, s, p, i, n: GLib.Variant("u", W[n]), None)
++system.signal_subscribe(ZIEL, ZIEL, "Geaendert", ZIELPFAD, None, 0, lambda c, s, p, i, n, a: setzen(
++    SpeakerState=int(a.unpack()[1]), MicState=int(not a.unpack()[2])))
++Gio.bus_own_name_on_connection(sitzung, NAME, 0, None, lambda *_: schleife.quit())
++schleife.run()
+diff --git a/device/testing/modem-google-oriole/oriole-gespraech.service b/device/testing/modem-google-oriole/oriole-gespraech.service
+new file mode 100644
+index 0000000000..23762ea3fe
+--- /dev/null
++++ b/device/testing/modem-google-oriole/oriole-gespraech.service
+@@ -0,0 +1,22 @@
++[Unit]
++Description=Pixel 6: Ton im Gespräch
++After=multi-user.target dbus.socket oriole-audio.service
++
++[Service]
++Type=dbus
++BusName=org.oriole.Gespraech
++ExecStart=/usr/bin/python3 /usr/lib/oriole/modem/gespraech.py dienst
++Restart=on-failure
++RestartSec=5
++RuntimeDirectory=oriole-gespraech
++RuntimeDirectoryPreserve=restart
++ProtectSystem=strict
++ProtectHome=true
++PrivateTmp=true
++PrivateNetwork=true
++NoNewPrivileges=true
++CapabilityBoundingSet=CAP_DAC_OVERRIDE
++RestrictAddressFamilies=AF_UNIX
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/device/testing/modem-google-oriole/oriole-modem b/device/testing/modem-google-oriole/oriole-modem
+index 5b8794c8ff..e63e1e4d7f 100644
+--- a/device/testing/modem-google-oriole/oriole-modem
++++ b/device/testing/modem-google-oriole/oriole-modem
+@@ -10,7 +10,9 @@ Voraussetzung: oriole-modem-firmware.service hat das Modem gestartet (cbd, rfsd
+ SMS liegen in /var/lib/modem/sms, bis eine App sie löscht; sie werden erst nach dem Sichern bestätigt. Gelöschte kommen
+ für 30 Tage nach /var/lib/modem/sms/archiv. Nummern, Inhalte, IMEI, ICCID und IMSI stehen nie im Protokoll.
+ 
+-Nicht enthalten: Anrufe (Voice), PIN-Eingabe, Netzwahl von Hand, 5G.
++Anrufe laufen über IMS (ims.py), der Ton über oriole-gespraech. Notrufe sind nicht erprobt.
++
++Nicht enthalten: Anrufe ohne IMS (2G), PIN-Eingabe, Netzwahl von Hand, 5G.
+ """
+ import glob
+ import ipaddress
+@@ -26,6 +28,7 @@ import time
+ import xml.etree.ElementTree as ET
+ 
+ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
++import ims  # noqa: E402
+ import sit  # noqa: E402
+ import sms  # noqa: E402
+ from gi.repository import Gio, GLib, GLibUnix  # noqa: E402
+@@ -55,11 +58,14 @@ TECHNIK = {1: 1 << 3, 2: 1 << 4, 3: 1 << 5, 9: 1 << 6, 10: 1 << 7, 11: 1 << 8, 1
+            19: 1 << 14, 20: 1 << 15}
+ # 0x0928, Bits wie Androids IndicationFilter: Signalstärke, Netzzustand, Ruhe der Verbindung, Durchsatz, Kanal …
+ FILTER_WACH, FILTER_SCHLAF = 0x7F, 0
++BAU = "CP3A.261005.002.A1"     # Stand der Stock-Firmware, Teil der Gerätekennung bei IMS
+ RECHTE = {  # Methode → polkit-Aktion; alles andere darf jeder, den die D-Bus-Regel durchlässt
+     "Messaging": ("List", "Create", "Delete", "SetDefaultStorage"), "Sms": ("Send", "Store"),
+     "Modem": ("Enable", "CreateBearer", "DeleteBearer", "SetPowerState", "SetCurrentModes", "SetPrimarySimSlot"),
++    "Voice": ("CreateCall", "DeleteCall", "HoldAndAccept", "HangupAndAccept", "HangupAll", "Transfer"),
++    "Call": ("Start", "Accept", "Deflect", "JoinMultiparty", "LeaveMultiparty", "Hangup", "SendDtmf"),
+     "Simple": ("Connect", "Disconnect"), "Bearer": ("Connect", "Disconnect")}
+-AKTION = {"Messaging": "Messaging", "Sms": "Messaging", "Modem": "Device.Control", "Simple": "Device.Control",
++AKTION = {"Voice": "Voice", "Call": "Voice", "Messaging": "Messaging", "Sms": "Messaging", "Modem": "Device.Control", "Simple": "Device.Control",
+           "Bearer": "Device.Control"}
+ 
+ 
+@@ -376,9 +382,12 @@ class Dienst:
+         self.bearer = {}        # Pfad → dict(cid, eigenschaften)
+         self.sms = {}           # Pfad → dict(dateien, …)
+         self.teile = {}         # (Absender, Nummer, Anzahl) → {Teil: (Datei, Inhalt)}
+-        self.zaehler = {"Bearer": 0, "SMS": 0}
++        self.anrufe = {}        # Pfad → dict(nr = Nummer beim Modem oder None, ims = über IMS)
++        self.ton_an = False
++        self.zaehler = {"Bearer": 0, "SMS": 0, "Call": 0}
+         self.netz_geplant = self.beschaeftigt = False
+         self.tpid = []
++        self.ims_stand, self.ims_lauf, self.ims_pause = "aus", 0, 0
+         try:
+             with open(MERKER) as f:
+                 self.merker = json.load(f)
+@@ -464,7 +473,13 @@ class Dienst:
+         for p in list(self.sms):
+             self.bus.weg(p)
+         self.sms.clear()
++        for p in list(self.anrufe):
++            self.anruf_stand(p, 7, 6)
++            self.bus.weg(p)
++        self.anrufe.clear()
+         self.angaben, self.paket_da, self.eps, self.reg = {}, False, None, (0, 0)
++        self.ims_stand = "aus"
++        self.ims_lauf += 1
+ 
+     def start(self):
+         k = self.kanal
+@@ -562,15 +577,16 @@ class Dienst:
+                 "InitialEpsBearerSettings": leer, "PacketServiceState": 0, "Nr5gRegistrationSettings": leer},
+             "Modem.Simple": {},
+             "Modem.Messaging": {"Messages": [], "SupportedStorages": [2], "DefaultStorage": 2},
++            "Modem.Voice": {"Calls": [], "EmergencyOnly": False},
+             "Modem.Signal": {"Rate": 0, "RssiThreshold": 0, "ErrorRateThreshold": False, "Cdma": leer, "Evdo": leer,
+                              "Gsm": leer, "Umts": leer, "Lte": leer, "Nr5g": leer}})
+ 
+     # ---- Meldungen des Modems ----
+     def gemeldet(self, mid, b):
+-        if mid in (0x10C, 0x10D) and len(b) >= 10:
++        if mid in (0x10C, 0x10D, ims.SMS_NEU, ims.SMS_BERICHT) and len(b) >= 10:
+             pfad = sit.sichern("sms", b)
+-            meldung("SMS-Meldung gesichert, %d Byte" % len(b))
+-            self.tpid.append(b[8])
++            meldung("SMS-Meldung%s gesichert, %d Byte" % (" (IMS)" if mid >> 8 == 0xD else "", len(b)))
++            self.tpid.append((ims.SMS_OK if mid >> 8 == 0xD else 0x102, b[8]))
+             ablauf(self.bestaetigen())
+             self.sms_datei(pfad)
+         elif mid >> 8 == 1:
+@@ -587,6 +603,16 @@ class Dienst:
+             self.netz_planen()
+         elif mid == 0x604:
+             self.verbindungen(b)
++        elif mid == ims.REGISTRIERT:
++            self.ims_gemeldet(b[8:])
++        elif mid == ims.RING:
++            r = ims.klingelt(b[8:])
++            if r:
++                self.anruf_gemeldet(r[0], 3, r[1])
++        elif mid == ims.STATUS:
++            r = ims.status(b[8:])
++            if r and r["zustand"]:
++                self.anruf_gemeldet(r["nr"], r["zustand"], r["gegenstelle"], r["grund"])
+         if os.environ.get("MODEM_SPUR"):
+             meldung("%s Meldung 0x%04x, %d Byte" % (time.strftime("%H:%M:%S"), mid, len(b)))
+ 
+@@ -682,6 +708,73 @@ class Dienst:
+         self.bus.setzen(MODEM, "Modem", AccessTechnologies=self.reg[1], SignalQuality=q)
+         self.bus.setzen(MODEM, "Modem.Signal", Lte=lte, Gsm=gsm)
+         self.zustand_rechnen()
++        if self.ims_stand == "aus" and best in (1, 5) and self.reg[1] == 1 << 14 and self.merker.get("ims", True):
++            ablauf(self.ims_start(), lambda w, f: self.ims_fehler(str(f)) if f else None)
++
++    # ---- IMS ----
++    def ims_start(self):
++        """Datenverbindung → Stapel → Sprachbetrieb → Gerätekennung → Adressen; danach meldet sich das Modem selbst an"""
++        self.ims_lauf += 1
++        lauf_nr, k, self.ims_stand = self.ims_lauf, self.kanal, "startet"
++
++        def frage(was, mid, daten=b"", sek=15):
++            e, r = yield k.frage(mid, daten, sek)
++            if lauf_nr != self.ims_lauf:
++                raise Fehler("Core.Aborted", "überholt")
++            if e != 0:
++                raise Fehler("Core.Failed", "%s: Fehler %s" % (was, e))
++            return r
++        # einen Rest vom vorigen Lauf abräumen, sonst kommt keine neue Anmeldemeldung
++        yield k.frage(ims.DEL_PDN, bytes([1, 2, 0]), 10)
++        yield k.frage(ims.STACK_STOP, bytes([1, 1]), 10)
++        e = ims.eintrag((yield from frage("Liste", ims.LISTE)), ims.CID)
++        if not e:
++            r = yield from frage("IMS-Verbindung", ims.SETUP, ims.datenruf(ims.CID, "ims", 3, 1, 3), 60)
++            if len(r) >= 2 and struct.unpack_from("<H", r)[0]:
++                raise Fehler("Core.Failed", "IMS-Verbindung abgelehnt, Grund %d" % struct.unpack_from("<H", r)[0])
++            e = ims.eintrag((yield from frage("Liste", ims.LISTE)), ims.CID)
++        p = ims.pdn(e) if e else None
++        if not p:
++            raise Fehler("Core.Failed", "IMS-Verbindung ohne Adresse oder P-CSCF")
++        meldung("IMS: Datenverbindung steht, P-CSCF %d+%d" % (len(p["p4"]), len(p["p6"])))
++        yield from frage("STACK_START", ims.STACK_START, bytes([1, 1]))
++        yield from frage("Sprachbetrieb", ims.VOICE_OP, struct.pack("<I", 1))
++        for i, m in enumerate(ims.menue("Google", "Pixel 6", BAU, "oriole", "17", "Google/Pixel 6 " + BAU)):
++            yield from frage("Gerätekennung %d" % (i + 1), ims.HIDDEN_MENU, m)
++        yield from frage("ADD_PDN", ims.ADD_PDN, ims.add_pdn(p), 20)
++        for _ in range(60):
++            if self.ims_stand == "an" or lauf_nr != self.ims_lauf:
++                return
++            yield warten(1)
++        raise Fehler("Core.Failed", "keine Anmeldung nach 60 s")
++
++    def ims_fehler(self, text):
++        if text == "überholt" or not self.kanal:
++            return
++        self.ims_lauf += 1
++        self.ims_pause = min(600, self.ims_pause * 2 or 30)
++        self.ims_stand = "wartet"
++        meldung("IMS: %s; neuer Versuch in %d s" % (text, self.ims_pause))
++        nr = self.ims_lauf
++
++        def nochmal():
++            if nr == self.ims_lauf and self.ims_stand == "wartet":
++                self.ims_stand = "aus"
++                self.netz_planen()
++            return False
++        GLib.timeout_add_seconds(self.ims_pause, nochmal)
++
++    def ims_gemeldet(self, d):
++        """u8 Stand (1 abgemeldet, 2 angemeldet, 3 eingeschränkt), u8 Fähigkeiten, u32 Maske, u16 SIP-Status …"""
++        if len(d) < 8:
++            return
++        status = struct.unpack_from("<H", d, 6)[0]
++        if d[0] in (2, 3):
++            if self.ims_stand != "an":
++                meldung("IMS: angemeldet%s, Fähigkeiten %d" % (" (eingeschränkt)" if d[0] == 3 else "", d[1]))
++            self.ims_stand, self.ims_pause = "an", 0
++        elif d[0] == 1 and (self.ims_stand == "an" or (self.ims_stand == "startet" and status)):
++            self.ims_fehler("%s, Status %d" % ("abgemeldet" if self.ims_stand == "an" else "Anmeldung abgelehnt", status))
+ 
+     def funk(self, an):
+         e, _ = yield self.kanal.frage(0x800, struct.pack("<IBB", 2 if an else 1, 0, 0), 40)
+@@ -692,6 +785,8 @@ class Dienst:
+         self.bus.setzen(MODEM, "Modem", PowerState=3 if an else 2)
+         if not an:
+             self.reg = (0, 0)
++            self.ims_stand = "aus"
++            self.ims_lauf += 1
+             for p in list(self.bearer):
+                 self.getrennt(p)
+         self.zustand_rechnen()
+@@ -707,9 +802,9 @@ class Dienst:
+     def bearer_neu(self, e):
+         apn = e.get("apn", "")
+         art = {1: "IP", 2: "IPV6", 4: "IPV4V6", 3: "IPV4V6"}.get(e.get("ip-type", 4), "IPV4V6")
+-        # cid 1 gehört zum Anmelde-APN; mit einem anderen APN lehnt das Modem dort ab (Grund 2253)
++        # cid 1 gehört zum Anmelde-APN, cid 2 zu IMS
+         belegt = {x["cid"] for x in self.bearer.values()}
+-        cid = 1 if apn == self.eps and 1 not in belegt else next(c for c in range(2, 6) if c not in belegt)
++        cid = 1 if apn == self.eps and 1 not in belegt else next(c for c in range(3, 8) if c not in belegt)
+         self.zaehler["Bearer"] += 1
+         p = "%s/Bearer/%d" % (WURZEL, self.zaehler["Bearer"] - 1)
+         self.bearer[p] = {"cid": cid, "apn": apn, "art": art, "nutzer": e.get("user", ""), "kennwort": e.get("password", ""),
+@@ -730,11 +825,9 @@ class Dienst:
+         b["baut"] = True
+         self.zustand_rechnen()
+         try:
+-            d = bytearray(0xF6)
+-            a = sit.apn([b["apn"], b["art"], b["nutzer"], b["kennwort"]])
+-            d[12:220] = a[:208]
+-            d[12] = b["cid"]
+-            e, r = yield self.kanal.frage(0x600, bytes(d[12:]), 60)
++            e, r = yield self.kanal.frage(0x600, ims.datenruf(
++                b["cid"], b["apn"], {"IP": 1, "IPV6": 2, "IPV4V6": 3}[b["art"]], nutzer=b["nutzer"], kennwort=b["kennwort"],
++                auth=3 if b["nutzer"] else 0), 60)
+             if e != 0 or len(r) < 0x84:
+                 raise Fehler("MobileEquipment.Unknown", "Verbindung abgelehnt (Fehler %s)" % e)
+             v = verbindung_lesen(r)
+@@ -799,13 +892,130 @@ class Dienst:
+         for p, x in list(self.bearer.items()):
+             if x["an"] and x["cid"] not in aktiv:
+                 self.getrennt(p)
++        if self.ims_stand == "an" and ims.CID not in aktiv:
++            self.ims_fehler("Datenverbindung abgebaut")
+         self.zustand_rechnen()
+ 
++    # ---- Anrufe (über IMS) ----
++    def anruf_neu(self, nummer, richtung, nr=None):
++        self.zaehler["Call"] += 1
++        p = "%s/Call/%d" % (WURZEL, self.zaehler["Call"] - 1)
++        self.anrufe[p] = {"nr": nr}
++        self.bus.neu(p, {"Call": {"State": 0, "StateReason": 0, "Direction": richtung, "Number": nummer, "Multiparty": False,
++                                  "AudioPort": "", "AudioFormat": {}, "DtmfToneDuration": 100}})
++        self.bus.setzen(MODEM, "Modem.Voice", Calls=list(self.anrufe))
++        return p
++
++    def anruf_stand(self, p, neu, grund=0):
++        alt = self.bus.get(p, "Call", "State")
++        if alt != neu:
++            self.bus.setzen(p, "Call", State=neu, StateReason=grund)
++            self.bus.signal(p, "Call", "StateChanged", "(iiu)", alt, neu, grund)
++            meldung("Anruf %s: %d → %d" % (p.rsplit("/", 1)[1], alt, neu))
++
++    def anruf_gemeldet(self, nr, zustand, gegenstelle="", ende=0):
++        """Meldung des Modems: 1 wählt, 2 klingelt dort, 3 klingelt hier, 4 spricht, 5 gehalten, 6 klopft an, 7 beendet"""
++        p = next((p for p, x in self.anrufe.items() if x["nr"] == nr), None)
++        if not p and zustand not in (3, 6):     # eben gewählter Anruf, dessen Nummer wir noch nicht kennen
++            p = next((p for p, x in self.anrufe.items() if x["nr"] is None and self.bus.get(p, "Call", "State") == 1), None)
++            if p:
++                self.anrufe[p]["nr"] = nr
++        if not p:
++            if zustand == 7:
++                return
++            p = self.anruf_neu(gegenstelle, 1 if zustand in (3, 6) else 2, nr)
++            self.anruf_stand(p, zustand, 2 if zustand in (3, 6) else 1)
++            self.bus.signal(MODEM, "Modem.Voice", "CallAdded", "(o)", p)
++        elif gegenstelle and not self.bus.get(p, "Call", "Number"):
++            self.bus.setzen(p, "Call", Number=gegenstelle)
++        # Gründe wie MMCallStateReason: 1 gewählt, 2 neuer Anruf, 3 angenommen, 4 beendet, 5 abgelehnt oder besetzt
++        self.anruf_stand(p, zustand, {1: 1, 2: 1, 3: 2, 4: 3, 6: 2, 7: 4}.get(zustand, 0))
++        if zustand == 7:
++            meldung("Anruf beendet, Grund %d" % ende)
++            self.anrufe[p]["nr"] = -1
++        self.ton_stellen()
++
++    def ton_stellen(self):
++        """Modemseite des Tons, solange gewählt oder gesprochen wird; die Seite des Telefons stellt gespraech.py (oriole-gespraech)"""
++        an = any(self.bus.get(p, "Call", "State") in (1, 2, 4, 5) for p in self.anrufe)
++        if an != self.ton_an and self.kanal:
++            self.ton_an = an
++
++            def los():
++                yield self.kanal.frage(ims.AUDIO_TAKT, bytes([an]), 10)
++                if an:
++                    yield self.kanal.frage(ims.AUDIO_WEG, struct.pack("<I", 1), 10)
++                    yield self.kanal.frage(ims.STUMM, struct.pack("<I", 0), 10)
++            ablauf(los())
++
++    def m_Voice_ListCalls(self, pfad):
++        return list(self.anrufe)
++
++    def m_Voice_CreateCall(self, pfad, e):
++        n = re.sub(r"[\s()/.-]", "", e.get("number", ""))
++        if not re.fullmatch(r"\+?[0-9*#]{1,40}", n):
++            raise Fehler("Core.InvalidArgs", "Rufnummer")
++        return self.anruf_neu(n, 2)
++
++    def m_Voice_DeleteCall(self, pfad, p):
++        if p not in self.anrufe:
++            raise Fehler("Core.NotFound", "unbekannt")
++        if self.bus.get(p, "Call", "State") in (1, 2, 3, 4, 5, 6):
++            yield from self.m_Call_Hangup(p)
++        self.anrufe.pop(p, None)
++        self.bus.weg(p)
++        self.bus.setzen(MODEM, "Modem.Voice", Calls=list(self.anrufe))
++        self.bus.signal(MODEM, "Modem.Voice", "CallDeleted", "(o)", p)
++        self.ton_stellen()
++
++    def m_Voice_HangupAll(self, pfad):
++        for p in list(self.anrufe):
++            if self.bus.get(p, "Call", "State") in (1, 2, 3, 4, 5, 6):
++                yield from self.m_Call_Hangup(p)
++
++    def m_Call_Start(self, p):
++        self.braucht_sim()
++        if self.bus.get(p, "Call", "State") != 0:
++            raise Fehler("Core.WrongState", "schon begonnen")
++        if self.ims_stand != "an":
++            raise Fehler("Core.Retry", "noch nicht für Anrufe angemeldet (IMS)")
++        self.anruf_stand(p, 1, 1)
++        self.ton_stellen()
++        e, _ = yield self.kanal.frage(ims.DIAL, ims.waehlen(self.bus.get(p, "Call", "Number")), 60)
++        if e != 0:
++            self.anruf_stand(p, 7, 6)
++            self.ton_stellen()
++            raise Fehler("Core.Failed", "Wählen: Fehler %s" % e)
++
++    def m_Call_Accept(self, p):
++        if self.bus.get(p, "Call", "State") not in (3, 6):
++            raise Fehler("Core.WrongState", "klingelt nicht")
++        e, _ = yield self.kanal.frage(ims.ANSWER, ims.annehmen(), 15)
++        if e != 0:
++            raise Fehler("Core.Failed", "Annehmen: Fehler %s" % e)
++
++    def m_Call_Hangup(self, p):
++        z, nr = self.bus.get(p, "Call", "State"), self.anrufe[p]["nr"]
++        if z in (0, 7):
++            return
++        e, _ = yield self.kanal.frage(ims.HANGUP, ims.auflegen(nr or 0, z in (3, 6)), 15)
++        if e != 0:
++            raise Fehler("Core.Failed", "Auflegen: Fehler %s" % e)
++
++    def m_Call_SendDtmf(self, p, ziffern):
++        if self.bus.get(p, "Call", "State") != 4:
++            raise Fehler("Core.WrongState", "kein Gespräch")
++        for z in ziffern:
++            if z not in "0123456789*#ABCD":
++                raise Fehler("Core.InvalidArgs", "Ton")
++            yield self.kanal.frage(ims.DTMF, ims.ton(self.anrufe[p]["nr"] or 0, z), 10)
++            yield warten(0.15)
++
+     # ---- SMS ----
+     def bestaetigen(self):
+         while self.tpid:
+-            t = self.tpid.pop(0)
+-            e, _ = yield self.kanal.frage(0x102, struct.pack("<IBI", 1, t, 0), 10)
++            nr, t = self.tpid.pop(0)
++            e, _ = yield self.kanal.frage(nr, struct.pack("<IBI", 1, t, 0), 10)
+             meldung("SMS bestätigt: Fehler %s" % e)
+ 
+     def sms_laden(self):
+@@ -1043,11 +1253,18 @@ class Dienst:
+                 d[13:14 + z[0]] = z[:1 + z[0]]
+                 d[26] = len(p)
+                 d[27:27 + len(p)] = p
+-                e, r = yield self.kanal.frage(0x100, bytes(d[12:]), 60)
++                e = None
++                if self.ims_stand == "an":      # wie Android: über IMS, solange wir dort angemeldet sind
++                    e, r = yield self.kanal.frage(ims.SMS_SENDEN, bytes(d[13:]) + b"\0\0", 60)
++                    if e == 0 and len(r) >= 253 and struct.unpack_from("<I", r, 249)[0]:
++                        meldung("SMS über IMS abgelehnt (Grund %d)" % struct.unpack_from("<I", r, 249)[0])
++                        e = None
++                if e != 0:
++                    e, r = yield self.kanal.frage(0x100, bytes(d[12:]), 60)
+                 if e != 0:
+                     raise Fehler("MobileEquipment.Unknown", "SMS nicht gesendet (Fehler %s)" % e)
+-                self.sms[pfad]["ref"] = r[0]
+-                self.bus.setzen(pfad, "Sms", MessageReference=r[0])
++                self.sms[pfad]["ref"] = r[0] if r else 0
++                self.bus.setzen(pfad, "Sms", MessageReference=self.sms[pfad]["ref"])
+             self.bus.setzen(pfad, "Sms", State=5)
+             meldung("SMS gesendet")
+         except Exception:
+@@ -1060,7 +1277,8 @@ def haupt():
+     sit.ORDNER = ORDNER
+     v = Gio.bus_get_sync(Gio.BusType.SESSION if TESTBUS else Gio.BusType.SYSTEM)
+     schleife = GLib.MainLoop()
+-    d = Dienst(v)
++    global D
++    d = D = Dienst(v)
+     if not TESTBUS:
+         d.schlaf_anmelden(v)
+ 
+-- 
+2.56.1
+

@@ -1,0 +1,129 @@
+From 4087d9f3db6c8bd5c0d3e269fbca90564c8034b8 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 12 Nov 2026 00:00:00 +0000
+Subject: [PATCH 161/262] =?UTF-8?q?local:=20Kernel=20r206=20(=3D=20r205=20?=
+ =?UTF-8?q?+=20GPU-Stufen=20bis=20848=20MHz=20wie=20Android)=20=E2=80=93?=
+ =?UTF-8?q?=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0104-dts-gs101-gpu-848mhz.patch           | 73 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 76 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0104-dts-gs101-gpu-848mhz.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0104-dts-gs101-gpu-848mhz.patch b/device/testing/linux-postmarketos-gs101/0104-dts-gs101-gpu-848mhz.patch
+new file mode 100644
+index 0000000000..336e15bb3f
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0104-dts-gs101-gpu-848mhz.patch
+@@ -0,0 +1,73 @@
++From 7b92f9779dc5ab4ca6449563568ff3b1ae994f4c Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 12 Nov 2026 22:37:46 +0100
++Subject: [PATCH] arm64: dts: gs101: GPU-Stufen 701/762/848 MHz wie Androids
++ gpu_dvfs_table_v2 (lokal)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Bisher bei 572 MHz gedeckelt, weil es keine Temperaturüberwachung gab.
++Mit der Zone g3d-thermal (passive 90 °C, hardlimit 98 °C) die oberen drei
++Stufen freigeben; höchste Drosselstufe der GPU ist damit 11.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ arch/arm64/boot/dts/exynos/google/gs101.dtsi | 19 ++++++++++++++++---
++ 1 file changed, 16 insertions(+), 3 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++index 5aa91ab10..0cbc123e2 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++@@ -518,7 +518,7 @@ tmu: tmu {
++ 	 * Linux drosselt ab der passiven Schwelle schrittweise. Dazu Androids
++ 	 * „hardlimit“ (BIG 103, MID/G3D 98 °C, Freigabe 5 °C darunter): die
++ 	 * höchste Drosselstufe (Zahl = max_state des Kühlgeräts: cpu6 16,
++-	 * cpu4 13, GPU 8 – bei geänderten OPP-Tabellen anpassen). Androids
+++	 * cpu4 13, GPU 11 – bei geänderten OPP-Tabellen anpassen). Androids
++ 	 * Abschalten der Kerne bei 108 °C („pause“) ist nicht umgesetzt.
++ 	 * Die passive Schwelle hat 15 °C Hysterese: step_wise hält die
++ 	 * Drosselstufe, bis die Zone 15 °C unter der Schwelle liegt. Mit
++@@ -704,7 +704,7 @@ map0 {
++ 				/* Androids hardlimit: sofort die höchste Drosselstufe */
++ 				map1 {
++ 					trip = <&g3d_hardlimit>;
++-					cooling-device = <&gpu 8 8>;
+++					cooling-device = <&gpu 11 11>;
++ 				};
++ 			};
++ 		};
++@@ -2554,7 +2554,7 @@ gpu: gpu@1c500000 {
++ 				     <GIC_SPI 421 IRQ_TYPE_LEVEL_HIGH 0>,
++ 				     <GIC_SPI 419 IRQ_TYPE_LEVEL_HIGH 0>;
++ 
++-			/* Stufen aus Androids gpu_dvfs_table_v2, vorerst bis 572 MHz */
+++			/* Stufen aus Androids gpu_dvfs_table_v2 (151–848 MHz) */
++ 			gpu_opp_table: opp-table {
++ 				compatible = "operating-points-v2";
++ 
++@@ -2594,6 +2594,19 @@ opp-510000000 {
++ 				opp-572000000 {
++ 					opp-hz = /bits/ 64 <572000000>;
++ 				};
+++
+++				/* ab r206: mit Temperaturüberwachung (hardlimit 98 °C) */
+++				opp-701000000 {
+++					opp-hz = /bits/ 64 <701000000>;
+++				};
+++
+++				opp-762000000 {
+++					opp-hz = /bits/ 64 <762000000>;
+++				};
+++
+++				opp-848000000 {
+++					opp-hz = /bits/ 64 <848000000>;
+++				};
++ 			};
++ 		};
++ 	};
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 18b7027555..263d613ec6 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=205
++pkgrel=206
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -139,6 +139,7 @@ source="
+ 	0101-leds-lm3644-taschenlampe.patch
+ 	0102-thermal-gs101-acpm-tmu.patch
+ 	0103-dts-gs101-thermal-einschaltschwelle.patch
++	0104-dts-gs101-gpu-848mhz.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -290,6 +291,7 @@ a83fb00a072b1838aec322e6acdff7839ee5918a010f37e182ff290aab8cea009542af8da0c53f9c
+ c730ab54d2d3dd1d40f3e51b2bf2388412f4054aa8b0756bfe1f5060892be54ca1543913d696de849f57b7758be7b5906506ec473bed2b55396e711778409b81  0101-leds-lm3644-taschenlampe.patch
+ 9794a34a1eb1df77395191828d23dc278e06439b04f9cf3fb0879d4d8543f7acb4310a092a0c8d2f89889a766bbce590ab9095fa2e5e0fa6f47836a15c3f7f7b  0102-thermal-gs101-acpm-tmu.patch
+ ada281ca8263280870ee86947e8cac3f990a917ac5a515242a43085e9c14a9fb7b453855822d5c255371f9d8ee7392a0be8aa21e9b15252f7a16bf71c863d7be  0103-dts-gs101-thermal-einschaltschwelle.patch
++cc758f1f957c29e8633ca9665c3041bdb7b91bcf9bc8ad4fd2e17798f134c68db52c72c91de36f819966199a55053f3aa640e3f13718ffbf01a0b61a77107b66  0104-dts-gs101-gpu-848mhz.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

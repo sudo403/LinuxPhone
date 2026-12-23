@@ -1,0 +1,133 @@
+From 7b0ae11afa55d13bebb94a4025e63232dd1b76b3 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 00:00:00 +0000
+Subject: [PATCH 244/262] =?UTF-8?q?local:=20Kernel=20r286=20(PHY=20gs101:?=
+ =?UTF-8?q?=20Kalibrier-Warteschritt=20ohne=20Fehler=20wie=20Android=20?=
+ =?UTF-8?q?=E2=80=93=20nach=20abgebrochenem=20Schlaf=20liefen=20die=20PHY-?=
+ =?UTF-8?q?Z=C3=A4hler=20auseinander)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ ...y-gs101-ufs-kalibrierung-wie-android.patch | 78 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 81 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0165-phy-gs101-ufs-kalibrierung-wie-android.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0165-phy-gs101-ufs-kalibrierung-wie-android.patch b/device/testing/linux-postmarketos-gs101/0165-phy-gs101-ufs-kalibrierung-wie-android.patch
+new file mode 100644
+index 0000000000..25b95f4b79
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0165-phy-gs101-ufs-kalibrierung-wie-android.patch
+@@ -0,0 +1,78 @@
++From cd7800405faae8b9e70f7f8d8b89790a573cce71 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 3 Dec 2026 00:54:46 +0100
++Subject: [PATCH] phy: samsung-ufs: gs101: Kalibrier-Warteschritt ohne Fehler
++ wie Android
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Androids ufs30_cal_done_wait (PHY_EMB_CAL_WAIT) wartet höchstens
++100 × 40 µs auf LN0_MON_RX_CAL_DONE und meldet danach immer
++UFS_CAL_NO_ERROR. Mainline wartete 40 ms und gab -ETIMEDOUT zurück.
++
++Seit die PHY in Hibern8 die PLL abschaltet (Hibern8-Werte vor dem
++Takt-Stopp), kommt „cal done“ nach jedem vorzeitig abgebrochenen
++Systemschlaf und nach s2idle nicht: die PHY war nicht stromlos.
++phy_power_on() scheiterte, power_count blieb 0 (Takt-Freigabe um eins
++erhöht), exynos_ufs_phy_init() übersprang deshalb phy_exit(), und
++init_count wuchs. Ab da lief samsung_ufs_phy_init() nicht mehr, der
++Zustand blieb nach dem Aufwachen auf POST_INIT, und vor jedem weiteren
++Verbindungsaufbau fehlte die PRE_INIT-Kalibrierung nach dem
++Isolations-Wechsel.
++
++Lokal, nicht upstream.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ drivers/phy/samsung/phy-gs101-ufs.c | 23 +++++++++++++++++------
++ 1 file changed, 17 insertions(+), 6 deletions(-)
++
++diff --git a/drivers/phy/samsung/phy-gs101-ufs.c b/drivers/phy/samsung/phy-gs101-ufs.c
++index a15e1f453..ce902f3fe 100644
++--- a/drivers/phy/samsung/phy-gs101-ufs.c
+++++ b/drivers/phy/samsung/phy-gs101-ufs.c
++@@ -145,10 +145,21 @@ static const char * const tensor_gs101_ufs_phy_clks[] = {
++ 	"ref_clk",
++ };
++ 
+++/*
+++ * Lokal (Pixel 6, S.2.3): wie Androids ufs30_cal_done_wait (PHY_EMB_CAL_WAIT,
+++ * gs101/ufs-cal-if.c) höchstens 100 × 40 µs warten und danach ohne Fehler
+++ * weitermachen. Nach einem vorzeitig abgebrochenen Systemschlaf ist die PHY
+++ * nicht stromlos und steht noch im Hibern8-Zustand (PLL aus), die Meldung
+++ * „cal done“ kommt dann nicht. Mainline gab -ETIMEDOUT zurück: phy_power_on
+++ * scheiterte, power_count blieb 0, der Takt-Freigabezähler um eins erhöht,
+++ * und weil exynos_ufs_phy_init() dann phy_exit() übersprang, wuchs init_count –
+++ * ab da lief samsung_ufs_phy_init() nicht mehr und die PRE_INIT-Kalibrierung
+++ * fehlte vor jedem weiteren Verbindungsaufbau.
+++ */
++ static int gs101_phy_wait_for_calibration(struct phy *phy, u8 lane)
++ {
++ 	struct samsung_ufs_phy *ufs_phy = get_samsung_ufs_phy(phy);
++-	const unsigned int timeout_us = 40000;
+++	const unsigned int timeout_us = 100 * 40;
++ 	const unsigned int sleep_us = 40;
++ 	u32 val;
++ 	u32 off;
++@@ -160,12 +171,12 @@ static int gs101_phy_wait_for_calibration(struct phy *phy, u8 lane)
++ 				 val, (val & LN0_MON_RX_CAL_DONE),
++ 				 sleep_us, timeout_us);
++ 
++-	if (err) {
++-		dev_err(ufs_phy->dev,
++-			"failed to get phy cal done %d\n", err);
++-	}
+++	if (err)
+++		dev_info(ufs_phy->dev,
+++			 "Kalibrierung Spur %u nicht fertig, weiter wie Android\n",
+++			 lane);
++ 
++-	return err;
+++	return 0;
++ }
++ 
++ #define DELAY_IN_US	40
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index e84f1efa07..1f69cfbb07 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=285
++pkgrel=286
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -200,6 +200,7 @@ source="
+ 	0162-gs101-drm-hibernation.patch
+ 	0163-ufs-exynos-h8-phy-vor-taktstopp.patch
+ 	0164-ufs-exynos-clkstop-freigaben.patch
++	0165-phy-gs101-ufs-kalibrierung-wie-android.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -412,6 +413,7 @@ b66552481771fa44670f08ae9e7aa4341ded56a3dac475e6c3c0312ffb3c70751a83c15ce3bfd6ae
+ 75d9447bb94d29ba4fa5e1b768f63387f5ee4c17b8ac25cf917a19a23854397ee28de38bb6d55a665b4f1ed4bff33aff532a15cbfe0d04a8b340b7ba233236c4  0162-gs101-drm-hibernation.patch
+ a22192dbdf7f41418bd5a9f5118bfcc51ded4dc6968cd6e76840e835ad1971296dd302f3b68d75de6b9d323bc797333c1d7222dcfb36dcbd4abad0a751b3cc26  0163-ufs-exynos-h8-phy-vor-taktstopp.patch
+ 9348f9d357fdaebee0a7dac83d29b1061cd39addb38ea47272a90ce2c10940a9a6cc096b545aca830114db3c589a8ee5f96d4bea5e5f546f3fd8d6c1998642b4  0164-ufs-exynos-clkstop-freigaben.patch
++302a61c588787d63c36dfdcb4b5d33b0b44fec69111b75b280e97e5d16c5926db8ac98b8916dbd5227db00ff82d91afe5077254cd1a6c92450801bfbb8ceb88e  0165-phy-gs101-ufs-kalibrierung-wie-android.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

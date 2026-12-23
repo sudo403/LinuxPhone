@@ -1,0 +1,1338 @@
+From b45226e9552765ce9706ef5fea132ba874e2e009 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 20 Oct 2026 00:00:00 +0000
+Subject: [PATCH 106/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20Ka?=
+ =?UTF-8?q?mera=20K.2=20=E2=80=93=20gs101-csis=20Streamen,=20Link=204,=20S?=
+ =?UTF-8?q?uspend=20(Patches=200038=E2=80=930043),=20pkgrel=20120?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../0038-gs101-csis-stream.patch              | 680 ++++++++++++++++++
+ .../0039-gs101-csis-int-gs101.patch           | 198 +++++
+ .../0040-gs101-csis-lp11.patch                |  68 ++
+ .../0041-gs101-csis-regw.patch                | 132 ++++
+ .../0042-gs101-csis-sturm-fsfe.patch          |  43 ++
+ .../0043-gs101-csis-link4-suspend.patch       | 112 +++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  15 +-
+ 7 files changed, 1247 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0038-gs101-csis-stream.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0039-gs101-csis-int-gs101.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0040-gs101-csis-lp11.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0041-gs101-csis-regw.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0042-gs101-csis-sturm-fsfe.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0043-gs101-csis-link4-suspend.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0038-gs101-csis-stream.patch b/device/testing/linux-postmarketos-gs101/0038-gs101-csis-stream.patch
+new file mode 100644
+index 0000000000..56393f30a9
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0038-gs101-csis-stream.patch
+@@ -0,0 +1,680 @@
++From 8c509433635ae4e9c09e1beb3f1bf40ae55bafb7 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 09:31:13 +0200
++Subject: [PATCH] =?UTF-8?q?media:=20gs101-csis:=20Streamen,=20Interrupt-Z?=
++ =?UTF-8?q?=C3=A4hler,=20Link-Suche=20(Kamera=20K.2=20Task=203)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Async-Notifier bindet den Sensor über den DT-Graph (imx355_ep <-> csis_in),
++Media-Gerät + Subdev-Knoten. debugfs stream (1/0) startet: Domäne an,
++PMU-Isolation aus, PHY-Reset frei (Paar bei 4 Lanes auf 2/4/6), DC-PHY-
++Ablauf, SW-Reset, ISP_CONFIG/RESOL CH0 (RAW10), Interrupts, PHY_CMN_CTRL,
++CMN_CTRL + UPD_SDW, IRQ, Sensor s_stream(1). Interrupt zählt FS/FE und
++jedes Bit von INT_SRC0/1, schaltet bei > 10000 IRQ/s die Fehlermasken ab.
++Modulparameter link (zur Laufzeit), settle, lanes; debugfs counters,
++reset_counters.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../exynos/google/gs101-oriole-camera.dtsi    |  11 +
++ .../platform/samsung/gs101-csis/Makefile      |   2 +-
++ .../platform/samsung/gs101-csis/gs101_csis.h  |  39 ++-
++ .../samsung/gs101-csis/gs101_csis_drv.c       | 182 ++++++++++-
++ .../samsung/gs101-csis/gs101_csis_stream.c    | 305 ++++++++++++++++++
++ 5 files changed, 534 insertions(+), 5 deletions(-)
++ create mode 100644 drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index e8ec880f8..668c9a931 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -147,5 +147,16 @@ csis: csis@1a440000 {
++ 		clocks = <&cmu_top CLK_GOUT_CMU_CSIS_BUS>;
++ 		clock-names = "bus";
++ 		samsung,pmu-syscon = <&pmu_system_controller>;
+++
+++		port {
+++			csis_in: endpoint {
+++				remote-endpoint = <&imx355_ep>;
+++				data-lanes = <1 2 3 4>;
+++			};
+++		};
++ 	};
++ };
+++
+++&imx355_ep {
+++	remote-endpoint = <&csis_in>;
+++};
++diff --git a/drivers/media/platform/samsung/gs101-csis/Makefile b/drivers/media/platform/samsung/gs101-csis/Makefile
++index ffabc09cc..6fa2ced81 100644
++--- a/drivers/media/platform/samsung/gs101-csis/Makefile
+++++ b/drivers/media/platform/samsung/gs101-csis/Makefile
++@@ -1,4 +1,4 @@
++ # SPDX-License-Identifier: GPL-2.0-only
++-gs101-csis-y := gs101_csis_drv.o gs101_csis_hw.o
+++gs101-csis-y := gs101_csis_drv.o gs101_csis_hw.o gs101_csis_stream.o
++ gs101-csis-$(CONFIG_VIDEO_GS101_CSIS_KUNIT_TEST) += gs101_csis_hw_test.o
++ obj-$(CONFIG_VIDEO_GS101_CSIS) += gs101-csis.o
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++index 2cd97838b..6cb8a9fce 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++@@ -8,7 +8,12 @@
++ #define __GS101_CSIS_H__
++ 
++ #include <linux/mutex.h>
+++#include <linux/spinlock.h>
++ #include <linux/types.h>
+++#include <media/media-device.h>
+++#include <media/v4l2-async.h>
+++#include <media/v4l2-device.h>
+++#include <media/v4l2-subdev.h>
++ 
++ #include "gs101_csis_regs.h"
++ 
++@@ -16,6 +21,7 @@ struct clk;
++ struct dentry;
++ struct device;
++ struct regmap;
+++struct seq_file;
++ 
++ struct gs101_csis {
++ 	struct device *dev;
++@@ -27,13 +33,44 @@ struct gs101_csis {
++ 	int irq[GS101_CSIS_LINKS];
++ 	unsigned int link_id;			/* benutzter Link */
++ 
++-	struct mutex lock;			/* Domäne, debugfs */
+++	struct mutex lock;			/* Domäne, Stream, debugfs */
++ 	unsigned int pwr_refs;			/* > 0: Domäne an, Register zugänglich */
++ 	bool dbg_power;				/* Referenz von debugfs „power" */
++ 	struct dentry *dbg;
+++
+++	/* V4L2/Media (Task 3) */
+++	struct media_device mdev;
+++	struct v4l2_device v4l2_dev;
+++	struct v4l2_subdev sd;
+++	struct media_pad pad;			/* Senke vom Sensor */
+++	struct v4l2_async_notifier notifier;
+++	struct v4l2_subdev *sensor;		/* NULL: kein Sensor gebunden */
+++	unsigned int dt_lanes;			/* data-lanes aus dem DT, 0 = unbekannt */
+++
+++	/* Stream (Task 3) */
+++	bool streaming;
+++	unsigned int stream_link;
+++	unsigned int stream_lanes;
+++	u32 stream_mbps, stream_settle;
+++
+++	/* Zähler, im Interrupt geschrieben */
+++	spinlock_t cnt_lock;
+++	u64 fs, fe, irqs;
+++	u64 src0_bits[32], src1_bits[32];
+++	unsigned long win_start;		/* Sturmerkennung: Fenster 1 s */
+++	u32 win_irqs;
+++	bool storm;
++ };
++ 
++ int gs101_csis_power(struct gs101_csis *c, bool on);
++ bool gs101_csis_powered(struct gs101_csis *c);
++ 
+++/* Modulparameter „link“ (gs101_csis_drv.c), zur Laufzeit änderbar */
+++extern unsigned int gs101_csis_link_param;
+++
+++/* gs101_csis_stream.c */
+++int gs101_csis_stream(struct gs101_csis *c, bool on);	/* nimmt c->lock */
+++void gs101_csis_reset_counters(struct gs101_csis *c);
+++void gs101_csis_show_counters(struct gs101_csis *c, struct seq_file *s);
+++
++ #endif /* __GS101_CSIS_H__ */
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++index c0cb92c2a..37a11406f 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++@@ -21,11 +21,13 @@
++ #include <linux/regmap.h>
++ #include <linux/seq_file.h>
++ #include <linux/soc/samsung/exynos-pmu.h>
+++#include <media/v4l2-fwnode.h>
+++#include <media/v4l2-mc.h>
++ 
++ #include "gs101_csis.h"
++ 
++-static unsigned int link = UINT_MAX;
++-module_param(link, uint, 0644);
+++unsigned int gs101_csis_link_param = UINT_MAX;
+++module_param_named(link, gs101_csis_link_param, uint, 0644);
++ MODULE_PARM_DESC(link, "benutzter CSIS-Link 0..7 (Vorgabe: DT google,csis-link, sonst 0)");
++ 
++ /* Aufrufer hält c->lock. Referenzgezählt: jedes „an" braucht ein „aus". */
++@@ -123,6 +125,169 @@ static const struct file_operations gs101_csis_power_fops = {
++ 	.llseek = noop_llseek,
++ };
++ 
+++static ssize_t gs101_csis_stream_write(struct file *f, const char __user *buf,
+++				       size_t len, loff_t *ppos)
+++{
+++	struct gs101_csis *c = f->private_data;
+++	bool on;
+++	int ret;
+++
+++	ret = kstrtobool_from_user(buf, len, &on);
+++	if (ret)
+++		return ret;
+++	ret = gs101_csis_stream(c, on);
+++	return ret ?: len;
+++}
+++
+++static const struct file_operations gs101_csis_stream_fops = {
+++	.owner = THIS_MODULE,
+++	.open = simple_open,
+++	.write = gs101_csis_stream_write,
+++	.llseek = noop_llseek,
+++};
+++
+++static ssize_t gs101_csis_reset_write(struct file *f, const char __user *buf,
+++				      size_t len, loff_t *ppos)
+++{
+++	gs101_csis_reset_counters(f->private_data);
+++	return len;
+++}
+++
+++static const struct file_operations gs101_csis_reset_fops = {
+++	.owner = THIS_MODULE,
+++	.open = simple_open,
+++	.write = gs101_csis_reset_write,
+++	.llseek = noop_llseek,
+++};
+++
+++static int gs101_csis_counters_show(struct seq_file *s, void *data)
+++{
+++	gs101_csis_show_counters(s->private, s);
+++	return 0;
+++}
+++DEFINE_SHOW_ATTRIBUTE(gs101_csis_counters);
+++
+++static const struct v4l2_subdev_ops gs101_csis_sd_ops = {};
+++
+++static int gs101_csis_bound(struct v4l2_async_notifier *nf, struct v4l2_subdev *sd,
+++			    struct v4l2_async_connection *asc)
+++{
+++	struct gs101_csis *c = container_of(nf, struct gs101_csis, notifier);
+++
+++	c->sensor = sd;
+++	dev_info(c->dev, "Sensor %s gebunden\n", sd->name);
+++	return v4l2_create_fwnode_links_to_pad(sd, &c->pad, MEDIA_LNK_FL_ENABLED |
+++					       MEDIA_LNK_FL_IMMUTABLE);
+++}
+++
+++static void gs101_csis_unbind(struct v4l2_async_notifier *nf, struct v4l2_subdev *sd,
+++			      struct v4l2_async_connection *asc)
+++{
+++	struct gs101_csis *c = container_of(nf, struct gs101_csis, notifier);
+++
+++	gs101_csis_stream(c, false);
+++	c->sensor = NULL;
+++}
+++
+++static int gs101_csis_complete(struct v4l2_async_notifier *nf)
+++{
+++	struct gs101_csis *c = container_of(nf, struct gs101_csis, notifier);
+++
+++	return v4l2_device_register_subdev_nodes(&c->v4l2_dev);
+++}
+++
+++static const struct v4l2_async_notifier_operations gs101_csis_nf_ops = {
+++	.bound = gs101_csis_bound,
+++	.unbind = gs101_csis_unbind,
+++	.complete = gs101_csis_complete,
+++};
+++
+++/* Sensor über den DT-Graph (port@0) anbinden; ohne Endpoint kein Sensor */
+++static int gs101_csis_async(struct gs101_csis *c)
+++{
+++	struct v4l2_fwnode_endpoint vep = { .bus_type = V4L2_MBUS_CSI2_DPHY };
+++	struct v4l2_async_connection *asc;
+++	struct fwnode_handle *ep;
+++	int ret;
+++
+++	v4l2_async_nf_init(&c->notifier, &c->v4l2_dev);
+++	ep = fwnode_graph_get_endpoint_by_id(dev_fwnode(c->dev), 0, 0, 0);
+++	if (!ep) {
+++		dev_info(c->dev, "kein Sensor im DT-Graph\n");
+++		return 0;
+++	}
+++	if (!v4l2_fwnode_endpoint_parse(ep, &vep))
+++		c->dt_lanes = vep.bus.mipi_csi2.num_data_lanes;
+++	asc = v4l2_async_nf_add_fwnode_remote(&c->notifier, ep,
+++					      struct v4l2_async_connection);
+++	fwnode_handle_put(ep);
+++	if (IS_ERR(asc))
+++		return PTR_ERR(asc);
+++	c->notifier.ops = &gs101_csis_nf_ops;
+++	ret = v4l2_async_nf_register(&c->notifier);
+++	if (ret)
+++		v4l2_async_nf_cleanup(&c->notifier);
+++	return ret;
+++}
+++
+++static int gs101_csis_media_init(struct gs101_csis *c)
+++{
+++	int ret;
+++
+++	c->mdev.dev = c->dev;
+++	strscpy(c->mdev.model, "gs101-csis", sizeof(c->mdev.model));
+++	media_device_init(&c->mdev);
+++	c->v4l2_dev.mdev = &c->mdev;
+++	ret = v4l2_device_register(c->dev, &c->v4l2_dev);
+++	if (ret)
+++		goto err_media;
+++
+++	v4l2_subdev_init(&c->sd, &gs101_csis_sd_ops);
+++	c->sd.owner = THIS_MODULE;
+++	c->sd.dev = c->dev;
+++	strscpy(c->sd.name, "gs101-csis", sizeof(c->sd.name));
+++	c->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
+++	c->sd.entity.function = MEDIA_ENT_F_VID_IF_BRIDGE;
+++	c->pad.flags = MEDIA_PAD_FL_SINK;
+++	ret = media_entity_pads_init(&c->sd.entity, 1, &c->pad);
+++	if (ret)
+++		goto err_v4l2;
+++	ret = v4l2_device_register_subdev(&c->v4l2_dev, &c->sd);
+++	if (ret)
+++		goto err_entity;
+++	ret = gs101_csis_async(c);
+++	if (ret)
+++		goto err_sd;
+++	ret = media_device_register(&c->mdev);
+++	if (ret)
+++		goto err_nf;
+++	return 0;
+++
+++err_nf:
+++	v4l2_async_nf_unregister(&c->notifier);
+++	v4l2_async_nf_cleanup(&c->notifier);
+++err_sd:
+++	v4l2_device_unregister_subdev(&c->sd);
+++err_entity:
+++	media_entity_cleanup(&c->sd.entity);
+++err_v4l2:
+++	v4l2_device_unregister(&c->v4l2_dev);
+++err_media:
+++	media_device_cleanup(&c->mdev);
+++	return ret;
+++}
+++
+++static void gs101_csis_media_cleanup(struct gs101_csis *c)
+++{
+++	media_device_unregister(&c->mdev);
+++	v4l2_async_nf_unregister(&c->notifier);
+++	v4l2_async_nf_cleanup(&c->notifier);
+++	v4l2_device_unregister_subdev(&c->sd);
+++	media_entity_cleanup(&c->sd.entity);
+++	v4l2_device_unregister(&c->v4l2_dev);
+++	media_device_cleanup(&c->mdev);
+++}
+++
++ static int gs101_csis_probe(struct platform_device *pdev)
++ {
++ 	struct device *dev = &pdev->dev;
++@@ -140,6 +305,7 @@ static int gs101_csis_probe(struct platform_device *pdev)
++ 	ret = devm_mutex_init(dev, &c->lock);
++ 	if (ret)
++ 		return ret;
+++	spin_lock_init(&c->cnt_lock);
++ 
++ 	for (n = 0; n < GS101_CSIS_LINKS; n++) {
++ 		snprintf(name, sizeof(name), "link%u", n);
++@@ -165,7 +331,8 @@ static int gs101_csis_probe(struct platform_device *pdev)
++ 		return dev_err_probe(dev, PTR_ERR(c->pmu), "PMU\n");
++ 
++ 	of_property_read_u32(dev->of_node, "google,csis-link", &dt_link);
++-	c->link_id = link < GS101_CSIS_LINKS ? link : dt_link;
+++	c->link_id = gs101_csis_link_param < GS101_CSIS_LINKS ?
+++		     gs101_csis_link_param : dt_link;
++ 	if (c->link_id >= GS101_CSIS_LINKS)
++ 		return dev_err_probe(dev, -EINVAL, "Link %u gibt es nicht\n", c->link_id);
++ 
++@@ -173,9 +340,16 @@ static int gs101_csis_probe(struct platform_device *pdev)
++ 	if (ret)
++ 		return ret;
++ 
+++	ret = gs101_csis_media_init(c);
+++	if (ret)
+++		return dev_err_probe(dev, ret, "V4L2/Media\n");
+++
++ 	c->dbg = debugfs_create_dir("gs101-csis", NULL);
++ 	debugfs_create_file("status", 0400, c->dbg, c, &gs101_csis_status_fops);
++ 	debugfs_create_file("power", 0200, c->dbg, c, &gs101_csis_power_fops);
+++	debugfs_create_file("stream", 0200, c->dbg, c, &gs101_csis_stream_fops);
+++	debugfs_create_file("counters", 0400, c->dbg, c, &gs101_csis_counters_fops);
+++	debugfs_create_file("reset_counters", 0200, c->dbg, c, &gs101_csis_reset_fops);
++ 
++ 	dev_info(dev, "CSIS: 8 Links, benutzt Link %u (IRQ %d), Domäne aus\n",
++ 		 c->link_id, c->irq[c->link_id]);
++@@ -186,7 +360,9 @@ static void gs101_csis_remove(struct platform_device *pdev)
++ {
++ 	struct gs101_csis *c = platform_get_drvdata(pdev);
++ 
+++	gs101_csis_stream(c, false);
++ 	debugfs_remove_recursive(c->dbg);
+++	gs101_csis_media_cleanup(c);
++ 	mutex_lock(&c->lock);
++ 	if (c->dbg_power) {
++ 		gs101_csis_power(c, false);
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++new file mode 100644
++index 000000000..81f859f4e
++--- /dev/null
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++@@ -0,0 +1,305 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * Streamen über einen CSIS-Link (Kamera K.2 Task 3): Domäne an, DC-PHY
+++ * aus der Isolation holen und konfigurieren, CSIS-Link einrichten,
+++ * Interrupts zählen, Sensor starten. Stopp in umgekehrter Reihenfolge.
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++
+++#include <linux/bitfield.h>
+++#include <linux/bitops.h>
+++#include <linux/delay.h>
+++#include <linux/interrupt.h>
+++#include <linux/io.h>
+++#include <linux/jiffies.h>
+++#include <linux/math64.h>
+++#include <linux/module.h>
+++#include <linux/regmap.h>
+++#include <linux/seq_file.h>
+++#include <media/v4l2-common.h>
+++
+++#include "gs101_csis.h"
+++#include "gs101_csis_hw.h"
+++
+++static unsigned int settle;
+++module_param(settle, uint, 0644);
+++MODULE_PARM_DESC(settle, "Settle der DC-PHY (0 = aus der Tabelle)");
+++
+++static unsigned int lanes;
+++module_param(lanes, uint, 0644);
+++MODULE_PARM_DESC(lanes, "MIPI-Lanes (0 = aus dem DT, sonst 4)");
+++
+++#define GS101_CSIS_STORM_IRQS	10000	/* je Sekunde */
+++
+++/* PHY-Fenster je Link im CSIS-PHY-Block (HAL m1_dphy_sNc_gnr_con0) */
+++static const u16 gs101_csis_phy_off[GS101_CSIS_LINKS] = {
+++	0x1300, 0x1b00, 0x2300, 0x2600, 0x2b00, 0x3000, 0x3300, 0x3800,
+++};
+++#define GS101_CSIS_BIAS_OFF	0x1000
+++
+++static void gs101_csis_apply(struct gs101_csis *c, unsigned int link,
+++			     const struct gs101_csis_wr *w, int n)
+++{
+++	void __iomem *phy = c->phy + gs101_csis_phy_off[link];
+++	void __iomem *bias = c->phy + GS101_CSIS_BIAS_OFF;
+++	void __iomem *reg;
+++	int i;
+++
+++	for (i = 0; i < n; i++) {
+++		if (w[i].region == GS101_CSIS_RG_PAUSE) {
+++			usleep_range(200, 201);
+++			continue;
+++		}
+++		reg = (w[i].region == GS101_CSIS_RG_BIAS ? bias : phy) + w[i].off;
+++		if (w[i].mask)
+++			writel((readl(reg) & ~w[i].mask) | (w[i].val & w[i].mask), reg);
+++		else
+++			writel(w[i].val, reg);
+++	}
+++}
+++
+++/* Reset-Bits der benutzten PHY-Hälften: 4 Lanes auf 2/4/6 belegen das Paar */
+++static u32 gs101_csis_reset_bits(unsigned int link, unsigned int nlanes)
+++{
+++	u32 bits = BIT(link);
+++
+++	if (nlanes > 2 && link >= 2 && !(link & 1))
+++		bits |= BIT(link + 1);
+++	return bits;
+++}
+++
+++static irqreturn_t gs101_csis_irq(int irq, void *data)
+++{
+++	struct gs101_csis *c = data;
+++	void __iomem *base = c->link[c->stream_link];
+++	unsigned long bits;
+++	u32 src0, src1;
+++	unsigned int b;
+++
+++	src0 = readl(base + CSIS_INT_SRC0);
+++	src1 = readl(base + CSIS_INT_SRC1);
+++	if (!src0 && !src1)
+++		return IRQ_NONE;
+++	writel(src0, base + CSIS_INT_SRC0);		/* W1C wie v5.2 */
+++	writel(src1, base + CSIS_INT_SRC1);
+++
+++	spin_lock(&c->cnt_lock);
+++	c->irqs++;
+++	c->fs += hweight32(src0 & CSIS_INT0_FRAMESTART);
+++	c->fe += hweight32(src0 & CSIS_INT0_FRAMEEND);
+++	bits = src0;
+++	for_each_set_bit(b, &bits, 32)
+++		c->src0_bits[b]++;
+++	bits = src1;
+++	for_each_set_bit(b, &bits, 32)
+++		c->src1_bits[b]++;
+++	if (time_after(jiffies, c->win_start + HZ)) {
+++		c->win_start = jiffies;
+++		c->win_irqs = 0;
+++	}
+++	if (++c->win_irqs > GS101_CSIS_STORM_IRQS && !c->storm) {
+++		/* Fehlerflut: nur noch Bildanfang/-ende melden */
+++		c->storm = true;
+++		writel(CSIS_INT0_FRAMESTART | CSIS_INT0_FRAMEEND, base + CSIS_INT_MSK0);
+++		writel(0, base + CSIS_INT_MSK1);
+++	}
+++	spin_unlock(&c->cnt_lock);
+++
+++	if (c->storm)
+++		dev_warn_ratelimited(c->dev, "Interrupt-Sturm auf Link %u: Fehlermasken aus\n",
+++				     c->stream_link);
+++	return IRQ_HANDLED;
+++}
+++
+++void gs101_csis_reset_counters(struct gs101_csis *c)
+++{
+++	unsigned long flags;
+++
+++	spin_lock_irqsave(&c->cnt_lock, flags);
+++	c->fs = c->fe = c->irqs = 0;
+++	memset(c->src0_bits, 0, sizeof(c->src0_bits));
+++	memset(c->src1_bits, 0, sizeof(c->src1_bits));
+++	c->win_irqs = 0;
+++	c->storm = false;
+++	spin_unlock_irqrestore(&c->cnt_lock, flags);
+++}
+++
+++void gs101_csis_show_counters(struct gs101_csis *c, struct seq_file *s)
+++{
+++	void __iomem *base;
+++	unsigned long flags;
+++	unsigned int b;
+++
+++	mutex_lock(&c->lock);
+++	seq_printf(s, "Stream %s, Link %u, Lanes %u, %u Mbit/s je Lane, Settle %u, Sensor %s\n",
+++		   c->streaming ? "an" : "aus", c->stream_link, c->stream_lanes,
+++		   c->stream_mbps, c->stream_settle, c->sensor ? c->sensor->name : "-");
+++	spin_lock_irqsave(&c->cnt_lock, flags);
+++	seq_printf(s, "FS %llu FE %llu IRQs %llu%s\n", c->fs, c->fe, c->irqs,
+++		   c->storm ? " (Sturm: Fehlermasken aus)" : "");
+++	for (b = 0; b < 32; b++)
+++		if (c->src0_bits[b])
+++			seq_printf(s, "INT_SRC0 Bit %2u: %llu\n", b, c->src0_bits[b]);
+++	for (b = 0; b < 32; b++)
+++		if (c->src1_bits[b])
+++			seq_printf(s, "INT_SRC1 Bit %2u: %llu\n", b, c->src1_bits[b]);
+++	spin_unlock_irqrestore(&c->cnt_lock, flags);
+++	if (gs101_csis_powered(c)) {
+++		base = c->link[c->stream_link];
+++		seq_printf(s, "FRM_CNT_CH0 %u PHY_STATUS 0x%08x CMN_CTRL 0x%08x PHY_CMN_CTRL 0x%08x\n",
+++			   readl(base + CSIS_FRM_CNT_CH0), readl(base + CSIS_PHY_STATUS),
+++			   readl(base + CSIS_CMN_CTRL), readl(base + CSIS_PHY_CMN_CTRL));
+++	} else {
+++		seq_puts(s, "Domäne aus – keine Registerzugriffe\n");
+++	}
+++	mutex_unlock(&c->lock);
+++}
+++
+++static int gs101_csis_sw_reset(void __iomem *base)
+++{
+++	int i;
+++
+++	writel(readl(base + CSIS_CMN_CTRL) | CSIS_CMN_CTRL_SW_RESET, base + CSIS_CMN_CTRL);
+++	for (i = 0; i < 10; i++) {
+++		udelay(10);
+++		if (!(readl(base + CSIS_CMN_CTRL) & CSIS_CMN_CTRL_SW_RESET))
+++			return 0;
+++	}
+++	return -ETIMEDOUT;
+++}
+++
+++static void gs101_csis_hw_stop(struct gs101_csis *c)
+++{
+++	void __iomem *base = c->link[c->stream_link];
+++	u32 rst = gs101_csis_reset_bits(c->stream_link, c->stream_lanes);
+++
+++	writel(gs101_csis_cmn_ctrl(readl(base + CSIS_CMN_CTRL), c->stream_lanes, false),
+++	       base + CSIS_CMN_CTRL);
+++	writel(gs101_csis_phy_cmn_ctrl(c->stream_lanes, false), base + CSIS_PHY_CMN_CTRL);
+++	writel(0, base + CSIS_INT_MSK0);
+++	writel(0, base + CSIS_INT_MSK1);
+++	writel(readl(c->sysreg + SYSREG_CSIS_PHY_RESET) & ~rst,
+++	       c->sysreg + SYSREG_CSIS_PHY_RESET);
+++	regmap_update_bits(c->pmu, GS101_PMU_PHY_CTRL_MIPI_CSIS,
+++			   GS101_PMU_MIPI_PHY_ISO_BYPASS, 0);
+++}
+++
+++static int gs101_csis_stream_on(struct gs101_csis *c)
+++{
+++	struct gs101_csis_wr seq[GS101_CSIS_DCPHY_MAX_WR];
+++	struct v4l2_subdev_format fmt = {
+++		.which = V4L2_SUBDEV_FORMAT_ACTIVE,
+++	};
+++	void __iomem *base;
+++	struct media_pad *src;
+++	s64 freq;
+++	int n, ret;
+++
+++	if (!c->sensor)
+++		return -ENODEV;
+++
+++	c->stream_link = gs101_csis_link_param < GS101_CSIS_LINKS ?
+++			 gs101_csis_link_param : c->link_id;
+++	c->stream_lanes = lanes ?: (c->dt_lanes ?: 4);
+++	if (c->stream_lanes != 4 && c->stream_lanes != 2)
+++		return -EINVAL;
+++
+++	src = media_pad_remote_pad_first(&c->pad);
+++	if (!src)
+++		return -ENOLINK;
+++	ret = v4l2_subdev_call_state_active(c->sensor, pad, get_fmt, &fmt);
+++	if (ret)
+++		return ret;
+++	freq = v4l2_get_link_freq(src, 10, 2 * c->stream_lanes);
+++	if (freq <= 0)
+++		return freq ? freq : -EINVAL;
+++	c->stream_mbps = div_u64(2 * freq, 1000000);
+++	c->stream_settle = gs101_csis_settle(c->stream_mbps, settle);
+++
+++	n = gs101_csis_dcphy_seq(seq, ARRAY_SIZE(seq), c->stream_lanes,
+++				 c->stream_mbps, c->stream_settle);
+++	if (n < 0)
+++		return n;
+++
+++	ret = gs101_csis_power(c, true);
+++	if (ret)
+++		return ret;
+++	base = c->link[c->stream_link];
+++
+++	ret = regmap_update_bits(c->pmu, GS101_PMU_PHY_CTRL_MIPI_CSIS,
+++				 GS101_PMU_MIPI_PHY_ISO_BYPASS,
+++				 GS101_PMU_MIPI_PHY_ISO_BYPASS);
+++	if (ret)
+++		goto err_power;
+++	writel(readl(c->sysreg + SYSREG_CSIS_PHY_RESET) |
+++	       gs101_csis_reset_bits(c->stream_link, c->stream_lanes),
+++	       c->sysreg + SYSREG_CSIS_PHY_RESET);
+++	gs101_csis_apply(c, c->stream_link, seq, n);
+++
+++	ret = gs101_csis_sw_reset(base);
+++	if (ret) {
+++		dev_err(c->dev, "Link %u: SW-Reset hängt\n", c->stream_link);
+++		goto err_hw;
+++	}
+++	writel(gs101_csis_isp_config(readl(base + CSIS_ISP_CONFIG_CH(0)), 0,
+++				     CSIS_DATAFORMAT_RAW10), base + CSIS_ISP_CONFIG_CH(0));
+++	writel(gs101_csis_isp_resol(fmt.format.width, fmt.format.height),
+++	       base + CSIS_ISP_RESOL_CH(0));
+++	writel(~0u, base + CSIS_INT_MSK0);
+++	writel(~0u, base + CSIS_INT_MSK1);
+++	writel(gs101_csis_phy_cmn_ctrl(c->stream_lanes, true), base + CSIS_PHY_CMN_CTRL);
+++	writel(gs101_csis_cmn_ctrl(readl(base + CSIS_CMN_CTRL), c->stream_lanes, true),
+++	       base + CSIS_CMN_CTRL);
+++	writel(0xf, base + CSIS_UPD_SDW);
+++
+++	gs101_csis_reset_counters(c);
+++	c->win_start = jiffies;
+++	ret = request_irq(c->irq[c->stream_link], gs101_csis_irq, 0,
+++			  dev_name(c->dev), c);
+++	if (ret)
+++		goto err_hw;
+++
+++	ret = v4l2_subdev_call(c->sensor, video, s_stream, 1);
+++	if (ret) {
+++		dev_err(c->dev, "Sensor startet nicht: %d\n", ret);
+++		goto err_irq;
+++	}
+++	c->streaming = true;
+++	dev_info(c->dev, "Stream an: Link %u, %u Lanes, %ux%u, %u Mbit/s je Lane, Settle %u\n",
+++		 c->stream_link, c->stream_lanes, fmt.format.width, fmt.format.height,
+++		 c->stream_mbps, c->stream_settle);
+++	return 0;
+++
+++err_irq:
+++	free_irq(c->irq[c->stream_link], c);
+++err_hw:
+++	gs101_csis_hw_stop(c);
+++err_power:
+++	gs101_csis_power(c, false);
+++	return ret;
+++}
+++
+++static void gs101_csis_stream_off(struct gs101_csis *c)
+++{
+++	if (c->sensor)
+++		v4l2_subdev_call(c->sensor, video, s_stream, 0);
+++	free_irq(c->irq[c->stream_link], c);
+++	gs101_csis_hw_stop(c);
+++	gs101_csis_power(c, false);
+++	c->streaming = false;
+++	dev_info(c->dev, "Stream aus: FS %llu FE %llu IRQs %llu\n", c->fs, c->fe, c->irqs);
+++}
+++
+++int gs101_csis_stream(struct gs101_csis *c, bool on)
+++{
+++	int ret = 0;
+++
+++	mutex_lock(&c->lock);
+++	if (on && !c->streaming)
+++		ret = gs101_csis_stream_on(c);
+++	else if (!on && c->streaming)
+++		gs101_csis_stream_off(c);
+++	mutex_unlock(&c->lock);
+++	return ret;
+++}
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0039-gs101-csis-int-gs101.patch b/device/testing/linux-postmarketos-gs101/0039-gs101-csis-int-gs101.patch
+new file mode 100644
+index 0000000000..3fdc4683cb
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0039-gs101-csis-int-gs101.patch
+@@ -0,0 +1,198 @@
++From 8360d38335d4bf8d298e376214a3ce655b448485 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 09:54:24 +0200
++Subject: [PATCH] media: gs101-csis: Interrupt-Bitlage von gs101 (CSIS v5.4),
++ Versuchsschalter (Kamera K.2 Task 3)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Erster Gerätetest: Link 4 empfängt den IMX355 (FRM_CNT_CH0 62 in 2 s).
++Die Interrupt-Bits weichen von v5.2 ab; maßgeblich sind Androids DT
++(csi-event-info) und Googles csi.h: INT0 0x14 = Fehler (ID, CRC, ECC,
++Konfig, Überlauf, je Lane SOT/Invalid-Code), INT1 0x1c = Line-/Frame-
++Ende/-Start, Lost-FS/FE, H/V-Auflösung falsch; eigene Register für
++Frame-Start (0x24/0x20) und Frame-Ende (0x2c/0x28). Handler zählt FS/FE
++dort, zeigt Fehler mit Namen. Modulparameter pixel_mode, hresol, vresol
++für die Fehlersuche.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../samsung/gs101-csis/gs101_csis_regs.h      | 20 ++++--
++ .../samsung/gs101-csis/gs101_csis_stream.c    | 68 +++++++++++++++----
++ 2 files changed, 70 insertions(+), 18 deletions(-)
++
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++index 89036b205..6a6e3ff98 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++@@ -24,12 +24,24 @@
++ #define  CSIS_CMN_CTRL_UPDATE_SHADOW	GENMASK(19, 16)
++ #define  CSIS_CMN_CTRL_PHY_SEL		BIT(21)		/* 0 = D-PHY */
++ #define CSIS_UPD_SDW			0x000c		/* gs101, nicht in v5.2 */
++-#define CSIS_INT_MSK0			0x0010		/* v5.2; in der HAL nicht gelistet */
++-#define CSIS_INT_SRC0			0x0014
++-#define  CSIS_INT0_FRAMESTART		GENMASK(27, 24)	/* v5.2, je Kanal ein Bit */
++-#define  CSIS_INT0_FRAMEEND		GENMASK(23, 20)
+++/*
+++ * Interrupts (gs101, CSIS v5.4): Bitlage aus Androids DT (csi-event-info,
+++ * vendor_boot) und Googles dt-bindings/lwis/platform/gs101/csi.h – weicht
+++ * von v5.2 ab. Quelle W1C, Maske 1 = Interrupt an.
+++ */
+++#define CSIS_INT_MSK0			0x0010
+++#define CSIS_INT_SRC0			0x0014		/* Fehler: Bits siehe gs101_csis_int0_name */
+++#define  CSIS_INT0_ERRORS		(GENMASK(6, 0) | GENMASK(23, 12))
++ #define CSIS_INT_MSK1			0x0018
++ #define CSIS_INT_SRC1			0x001c
+++#define  CSIS_INT1_LINE_END		BIT(0)
+++#define  CSIS_INT1_FRAME_END		BIT(1)
+++#define  CSIS_INT1_FRAME_START		BIT(2)
+++#define  CSIS_INT1_ERRORS		GENMASK(6, 3)	/* LOST_FE/FS, H/VRESOL_MISMATCH */
+++#define CSIS_FS_INT_MSK			0x0020		/* Bit n = Frame-Start Kanal n */
+++#define CSIS_FS_INT_SRC			0x0024
+++#define CSIS_FE_INT_MSK			0x0028		/* Bit n = Frame-Ende Kanal n */
+++#define CSIS_FE_INT_SRC			0x002c
++ #define CSIS_ISP_CONFIG_CH(n)		(0x0040 + (n) * 0x10)
++ #define  CSIS_ISP_CONFIG_VC		GENMASK(1, 0)
++ #define  CSIS_ISP_CONFIG_DATAFORMAT	GENMASK(7, 2)
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++index 81f859f4e..a060e42a4 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++@@ -30,8 +30,35 @@ static unsigned int lanes;
++ module_param(lanes, uint, 0644);
++ MODULE_PARM_DESC(lanes, "MIPI-Lanes (0 = aus dem DT, sonst 4)");
++ 
+++/* Versuchsschalter für die Fehlersuche (K.2), Vorgabe = Normalbetrieb */
+++static unsigned int pixel_mode = CSIS_PIXEL_MODE_DUAL;
+++module_param(pixel_mode, uint, 0644);
+++MODULE_PARM_DESC(pixel_mode, "ISP_CONFIG PIXEL_MODE (0 einfach, 1 dual, 2 quad)");
+++static unsigned int hresol, vresol;
+++module_param(hresol, uint, 0644);
+++MODULE_PARM_DESC(hresol, "ISP_RESOL Breite (0 = Sensorformat)");
+++module_param(vresol, uint, 0644);
+++MODULE_PARM_DESC(vresol, "ISP_RESOL Höhe (0 = Sensorformat)");
+++
++ #define GS101_CSIS_STORM_IRQS	10000	/* je Sekunde */
++ 
+++/* Bitnamen nach Googles csi.h (gs101) */
+++static const char * const gs101_csis_int0_name[32] = {
+++	[0] = "ERR_ID", [1] = "ERR_CRC", [2] = "ERR_ECC", [3] = "ERR_WRONG_CONFIG",
+++	[4] = "ERR_OVER", [5] = "ERR_CRC_PH", [6] = "MAL_CRC",
+++	[12] = "RX_INVALID_CODE_HS_LANE0", [13] = "RX_INVALID_CODE_HS_LANE1",
+++	[14] = "RX_INVALID_CODE_HS_LANE2", [15] = "RX_INVALID_CODE_HS_LANE3",
+++	[16] = "ERR_SOT_HS_LANE0", [17] = "ERR_SOT_HS_LANE1",
+++	[18] = "ERR_SOT_HS_LANE2", [19] = "ERR_SOT_HS_LANE3",
+++	[20] = "ERR_SOT_SYNC_HS_LANE0", [21] = "ERR_SOT_SYNC_HS_LANE1",
+++	[22] = "ERR_SOT_SYNC_HS_LANE2", [23] = "ERR_SOT_SYNC_HS_LANE3",
+++};
+++
+++static const char * const gs101_csis_int1_name[32] = {
+++	[0] = "LINE_END", [1] = "FRAME_END", [2] = "FRAME_START", [3] = "ERR_LOST_FE",
+++	[4] = "ERR_LOST_FS", [5] = "HRESOL_MISMATCH", [6] = "VRESOL_MISMATCH",
+++};
+++
++ /* PHY-Fenster je Link im CSIS-PHY-Block (HAL m1_dphy_sNc_gnr_con0) */
++ static const u16 gs101_csis_phy_off[GS101_CSIS_LINKS] = {
++ 	0x1300, 0x1b00, 0x2300, 0x2600, 0x2b00, 0x3000, 0x3300, 0x3800,
++@@ -73,21 +100,25 @@ static irqreturn_t gs101_csis_irq(int irq, void *data)
++ {
++ 	struct gs101_csis *c = data;
++ 	void __iomem *base = c->link[c->stream_link];
+++	u32 src0, src1, fs, fe;
++ 	unsigned long bits;
++-	u32 src0, src1;
++ 	unsigned int b;
++ 
++ 	src0 = readl(base + CSIS_INT_SRC0);
++ 	src1 = readl(base + CSIS_INT_SRC1);
++-	if (!src0 && !src1)
+++	fs = readl(base + CSIS_FS_INT_SRC);
+++	fe = readl(base + CSIS_FE_INT_SRC);
+++	if (!src0 && !src1 && !fs && !fe)
++ 		return IRQ_NONE;
++-	writel(src0, base + CSIS_INT_SRC0);		/* W1C wie v5.2 */
+++	writel(src0, base + CSIS_INT_SRC0);		/* W1C */
++ 	writel(src1, base + CSIS_INT_SRC1);
+++	writel(fs, base + CSIS_FS_INT_SRC);
+++	writel(fe, base + CSIS_FE_INT_SRC);
++ 
++ 	spin_lock(&c->cnt_lock);
++ 	c->irqs++;
++-	c->fs += hweight32(src0 & CSIS_INT0_FRAMESTART);
++-	c->fe += hweight32(src0 & CSIS_INT0_FRAMEEND);
+++	c->fs += fs & BIT(0);				/* Kanal 0 */
+++	c->fe += fe & BIT(0);
++ 	bits = src0;
++ 	for_each_set_bit(b, &bits, 32)
++ 		c->src0_bits[b]++;
++@@ -99,9 +130,9 @@ static irqreturn_t gs101_csis_irq(int irq, void *data)
++ 		c->win_irqs = 0;
++ 	}
++ 	if (++c->win_irqs > GS101_CSIS_STORM_IRQS && !c->storm) {
++-		/* Fehlerflut: nur noch Bildanfang/-ende melden */
+++		/* Fehlerflut: nur noch Bildanfang/-ende (eigene Register) melden */
++ 		c->storm = true;
++-		writel(CSIS_INT0_FRAMESTART | CSIS_INT0_FRAMEEND, base + CSIS_INT_MSK0);
+++		writel(0, base + CSIS_INT_MSK0);
++ 		writel(0, base + CSIS_INT_MSK1);
++ 	}
++ 	spin_unlock(&c->cnt_lock);
++@@ -140,10 +171,10 @@ void gs101_csis_show_counters(struct gs101_csis *c, struct seq_file *s)
++ 		   c->storm ? " (Sturm: Fehlermasken aus)" : "");
++ 	for (b = 0; b < 32; b++)
++ 		if (c->src0_bits[b])
++-			seq_printf(s, "INT_SRC0 Bit %2u: %llu\n", b, c->src0_bits[b]);
+++			seq_printf(s, "INT0 %-26s %llu\n", gs101_csis_int0_name[b] ?: "?", c->src0_bits[b]);
++ 	for (b = 0; b < 32; b++)
++ 		if (c->src1_bits[b])
++-			seq_printf(s, "INT_SRC1 Bit %2u: %llu\n", b, c->src1_bits[b]);
+++			seq_printf(s, "INT1 %-26s %llu\n", gs101_csis_int1_name[b] ?: "?", c->src1_bits[b]);
++ 	spin_unlock_irqrestore(&c->cnt_lock, flags);
++ 	if (gs101_csis_powered(c)) {
++ 		base = c->link[c->stream_link];
++@@ -179,6 +210,8 @@ static void gs101_csis_hw_stop(struct gs101_csis *c)
++ 	writel(gs101_csis_phy_cmn_ctrl(c->stream_lanes, false), base + CSIS_PHY_CMN_CTRL);
++ 	writel(0, base + CSIS_INT_MSK0);
++ 	writel(0, base + CSIS_INT_MSK1);
+++	writel(0, base + CSIS_FS_INT_MSK);
+++	writel(0, base + CSIS_FE_INT_MSK);
++ 	writel(readl(c->sysreg + SYSREG_CSIS_PHY_RESET) & ~rst,
++ 	       c->sysreg + SYSREG_CSIS_PHY_RESET);
++ 	regmap_update_bits(c->pmu, GS101_PMU_PHY_CTRL_MIPI_CSIS,
++@@ -194,6 +227,7 @@ static int gs101_csis_stream_on(struct gs101_csis *c)
++ 	void __iomem *base;
++ 	struct media_pad *src;
++ 	s64 freq;
+++	u32 cfg;
++ 	int n, ret;
++ 
++ 	if (!c->sensor)
++@@ -242,12 +276,18 @@ static int gs101_csis_stream_on(struct gs101_csis *c)
++ 		dev_err(c->dev, "Link %u: SW-Reset hängt\n", c->stream_link);
++ 		goto err_hw;
++ 	}
++-	writel(gs101_csis_isp_config(readl(base + CSIS_ISP_CONFIG_CH(0)), 0,
++-				     CSIS_DATAFORMAT_RAW10), base + CSIS_ISP_CONFIG_CH(0));
++-	writel(gs101_csis_isp_resol(fmt.format.width, fmt.format.height),
+++	cfg = gs101_csis_isp_config(readl(base + CSIS_ISP_CONFIG_CH(0)), 0,
+++				    CSIS_DATAFORMAT_RAW10);
+++	cfg = (cfg & ~CSIS_ISP_CONFIG_PIXEL_MODE) |
+++	      FIELD_PREP(CSIS_ISP_CONFIG_PIXEL_MODE, pixel_mode);
+++	writel(cfg, base + CSIS_ISP_CONFIG_CH(0));
+++	writel(gs101_csis_isp_resol(hresol ?: fmt.format.width, vresol ?: fmt.format.height),
++ 	       base + CSIS_ISP_RESOL_CH(0));
++-	writel(~0u, base + CSIS_INT_MSK0);
++-	writel(~0u, base + CSIS_INT_MSK1);
+++	writel(CSIS_INT0_ERRORS, base + CSIS_INT_MSK0);
+++	writel(CSIS_INT1_ERRORS | CSIS_INT1_FRAME_START | CSIS_INT1_FRAME_END,
+++	       base + CSIS_INT_MSK1);
+++	writel(BIT(0), base + CSIS_FS_INT_MSK);
+++	writel(BIT(0), base + CSIS_FE_INT_MSK);
++ 	writel(gs101_csis_phy_cmn_ctrl(c->stream_lanes, true), base + CSIS_PHY_CMN_CTRL);
++ 	writel(gs101_csis_cmn_ctrl(readl(base + CSIS_CMN_CTRL), c->stream_lanes, true),
++ 	       base + CSIS_CMN_CTRL);
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0040-gs101-csis-lp11.patch b/device/testing/linux-postmarketos-gs101/0040-gs101-csis-lp11.patch
+new file mode 100644
+index 0000000000..34cd741995
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0040-gs101-csis-lp11.patch
+@@ -0,0 +1,68 @@
++From 650ccbf2f78a0cf4e9d2f3b9af5fd7325da523ce Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 10:01:17 +0200
++Subject: [PATCH] media: gs101-csis: nach dem Sensor-Stopp auf LP-11 warten
++ (Kamera K.2 Task 3)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Gerätetest: Start direkt nach einem Stopp scheiterte meist (PHY_STATUS
++blieb im Stop-State, obwohl der Sensor laut MODE_SELECT/Bildzähler
++sendete); mit 0,3 s Pause 5/5. Der Sensor beendet nach dem Stopp das
++laufende Bild in HS; ein Empfänger-Neustart in diesem Fenster verpasst
++den SoT. Stopp wartet daher bis zu 200 ms auf Stop-State aller Lanes.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../samsung/gs101-csis/gs101_csis_stream.c    | 22 +++++++++++++++++++
++ 1 file changed, 22 insertions(+)
++
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++index a060e42a4..2dfc0491e 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++@@ -12,6 +12,7 @@
++ #include <linux/delay.h>
++ #include <linux/interrupt.h>
++ #include <linux/io.h>
+++#include <linux/iopoll.h>
++ #include <linux/jiffies.h>
++ #include <linux/math64.h>
++ #include <linux/module.h>
++@@ -320,10 +321,31 @@ static int gs101_csis_stream_on(struct gs101_csis *c)
++ 	return ret;
++ }
++ 
+++/*
+++ * Der Sensor beendet nach dem Stopp noch das laufende Bild und bleibt so
+++ * lange in HS. Startet der Empfänger in diesem Fenster neu, verpasst er
+++ * den LP-11 -> HS-Übergang und synchronisiert nie (Gerätetest K.2: ohne
+++ * Pause scheiterte fast jeder zweite Start). Daher warten, bis Takt und
+++ * alle benutzten Datenlanes im Stop-State sind.
+++ */
+++static void gs101_csis_wait_lp11(struct gs101_csis *c)
+++{
+++	void __iomem *base = c->link[c->stream_link];
+++	u32 want = CSIS_PHY_STATUS_STOP_CLK |
+++		   FIELD_PREP(CSIS_PHY_STATUS_STOP_DAT, (1 << c->stream_lanes) - 1);
+++	u32 st;
+++
+++	if (readl_poll_timeout(base + CSIS_PHY_STATUS, st, (st & want) == want,
+++			       1000, 200000))
+++		dev_warn(c->dev, "Link %u: Sensor nicht in LP-11 (PHY_STATUS 0x%08x)\n",
+++			 c->stream_link, st);
+++}
+++
++ static void gs101_csis_stream_off(struct gs101_csis *c)
++ {
++ 	if (c->sensor)
++ 		v4l2_subdev_call(c->sensor, video, s_stream, 0);
+++	gs101_csis_wait_lp11(c);
++ 	free_irq(c->irq[c->stream_link], c);
++ 	gs101_csis_hw_stop(c);
++ 	gs101_csis_power(c, false);
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0041-gs101-csis-regw.patch b/device/testing/linux-postmarketos-gs101/0041-gs101-csis-regw.patch
+new file mode 100644
+index 0000000000..76f5edc66b
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0041-gs101-csis-regw.patch
+@@ -0,0 +1,132 @@
++From cad4da9cab859b228dbcf67e682576937f488cdb Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 10:05:49 +0200
++Subject: [PATCH] =?UTF-8?q?media:=20gs101-csis:=20debugfs=20regw=20+=20Kan?=
++ =?UTF-8?q?alanzeige=20f=C3=BCr=20die=20Fehlersuche=20(Kamera=20K.2=20Task?=
++ =?UTF-8?q?=203)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Settle-Durchlauf (r118): Settle < 16 tausende CRC-Fehler, 16..55 CRC ~0
++bei voller Bildrate; Standard 37 liegt im guten Fenster. Verbleibende
++Fehler (zeilenweise LOST_FS/H/VRESOL_MISMATCH) sind unabhängig vom PHY.
++regw ("<off> <wert>") schreibt Link-Register bei eingeschalteter Domäne;
++counters zeigt ISP_CONFIG/RESOL aller 4 Kanäle.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../platform/samsung/gs101-csis/gs101_csis.h  |  1 +
++ .../samsung/gs101-csis/gs101_csis_drv.c       | 28 +++++++++++++++++++
++ .../samsung/gs101-csis/gs101_csis_stream.c    | 23 +++++++++++++++
++ 3 files changed, 52 insertions(+)
++
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++index 6cb8a9fce..f04e7d27b 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++@@ -72,5 +72,6 @@ extern unsigned int gs101_csis_link_param;
++ int gs101_csis_stream(struct gs101_csis *c, bool on);	/* nimmt c->lock */
++ void gs101_csis_reset_counters(struct gs101_csis *c);
++ void gs101_csis_show_counters(struct gs101_csis *c, struct seq_file *s);
+++int gs101_csis_reg_write(struct gs101_csis *c, u32 off, u32 val);
++ 
++ #endif /* __GS101_CSIS_H__ */
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++index 37a11406f..90faf5afe 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++@@ -20,6 +20,7 @@
++ #include <linux/pm_runtime.h>
++ #include <linux/regmap.h>
++ #include <linux/seq_file.h>
+++#include <linux/uaccess.h>
++ #include <linux/soc/samsung/exynos-pmu.h>
++ #include <media/v4l2-fwnode.h>
++ #include <media/v4l2-mc.h>
++@@ -160,6 +161,31 @@ static const struct file_operations gs101_csis_reset_fops = {
++ 	.llseek = noop_llseek,
++ };
++ 
+++static ssize_t gs101_csis_regw_write(struct file *f, const char __user *ubuf,
+++				     size_t len, loff_t *ppos)
+++{
+++	char buf[32];
+++	u32 off, val;
+++	int ret;
+++
+++	if (len >= sizeof(buf))
+++		return -EINVAL;
+++	if (copy_from_user(buf, ubuf, len))
+++		return -EFAULT;
+++	buf[len] = 0;
+++	if (sscanf(buf, "%x %x", &off, &val) != 2)
+++		return -EINVAL;
+++	ret = gs101_csis_reg_write(f->private_data, off, val);
+++	return ret ?: len;
+++}
+++
+++static const struct file_operations gs101_csis_regw_fops = {
+++	.owner = THIS_MODULE,
+++	.open = simple_open,
+++	.write = gs101_csis_regw_write,
+++	.llseek = noop_llseek,
+++};
+++
++ static int gs101_csis_counters_show(struct seq_file *s, void *data)
++ {
++ 	gs101_csis_show_counters(s->private, s);
++@@ -350,6 +376,8 @@ static int gs101_csis_probe(struct platform_device *pdev)
++ 	debugfs_create_file("stream", 0200, c->dbg, c, &gs101_csis_stream_fops);
++ 	debugfs_create_file("counters", 0400, c->dbg, c, &gs101_csis_counters_fops);
++ 	debugfs_create_file("reset_counters", 0200, c->dbg, c, &gs101_csis_reset_fops);
+++	/* Versuchszugang: "<offset> <wert>" hexadezimal, Link-Register */
+++	debugfs_create_file("regw", 0200, c->dbg, c, &gs101_csis_regw_fops);
++ 
++ 	dev_info(dev, "CSIS: 8 Links, benutzt Link %u (IRQ %d), Domäne aus\n",
++ 		 c->link_id, c->irq[c->link_id]);
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++index 2dfc0491e..d9ca2d9f7 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++@@ -182,6 +182,10 @@ void gs101_csis_show_counters(struct gs101_csis *c, struct seq_file *s)
++ 		seq_printf(s, "FRM_CNT_CH0 %u PHY_STATUS 0x%08x CMN_CTRL 0x%08x PHY_CMN_CTRL 0x%08x\n",
++ 			   readl(base + CSIS_FRM_CNT_CH0), readl(base + CSIS_PHY_STATUS),
++ 			   readl(base + CSIS_CMN_CTRL), readl(base + CSIS_PHY_CMN_CTRL));
+++		for (b = 0; b < 4; b++)
+++			seq_printf(s, "CH%u ISP_CONFIG 0x%08x ISP_RESOL 0x%08x\n", b,
+++				   readl(base + CSIS_ISP_CONFIG_CH(b)),
+++				   readl(base + CSIS_ISP_RESOL_CH(b)));
++ 	} else {
++ 		seq_puts(s, "Domäne aus – keine Registerzugriffe\n");
++ 	}
++@@ -353,6 +357,25 @@ static void gs101_csis_stream_off(struct gs101_csis *c)
++ 	dev_info(c->dev, "Stream aus: FS %llu FE %llu IRQs %llu\n", c->fs, c->fe, c->irqs);
++ }
++ 
+++/*
+++ * Versuchszugang (K.2): Register des benutzten Links schreiben, nur bei
+++ * eingeschalteter Domäne, ausgerichtet und innerhalb des 4-KiB-Fensters.
+++ */
+++int gs101_csis_reg_write(struct gs101_csis *c, u32 off, u32 val)
+++{
+++	int ret = 0;
+++
+++	if (off >= 0x1000 || off & 3)
+++		return -EINVAL;
+++	mutex_lock(&c->lock);
+++	if (!gs101_csis_powered(c))
+++		ret = -EIO;
+++	else
+++		writel(val, c->link[c->streaming ? c->stream_link : c->link_id] + off);
+++	mutex_unlock(&c->lock);
+++	return ret;
+++}
+++
++ int gs101_csis_stream(struct gs101_csis *c, bool on)
++ {
++ 	int ret = 0;
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0042-gs101-csis-sturm-fsfe.patch b/device/testing/linux-postmarketos-gs101/0042-gs101-csis-sturm-fsfe.patch
+new file mode 100644
+index 0000000000..6ea8e660b0
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0042-gs101-csis-sturm-fsfe.patch
+@@ -0,0 +1,43 @@
++From 9854f0501edf2196ad2e3a93f9ae8db8e242c34f Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 10:12:16 +0200
++Subject: [PATCH] =?UTF-8?q?media:=20gs101-csis:=20Sturmschutz=20l=C3=A4sst?=
++ =?UTF-8?q?=20Frame-Start/-Ende=20an=20(Kamera=20K.2=20Task=203)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Gerätetest r119: Mit INT_MSK1 = 0 lösen auch die FS/FE-Register keinen
++Interrupt mehr aus; mit FRAME_START|FRAME_END zählen sie weiter. Der
++Sturmschutz schaltet daher nur die Fehlerbits ab.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../media/platform/samsung/gs101-csis/gs101_csis_stream.c | 8 ++++++--
++ 1 file changed, 6 insertions(+), 2 deletions(-)
++
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++index d9ca2d9f7..018204156 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++@@ -131,10 +131,14 @@ static irqreturn_t gs101_csis_irq(int irq, void *data)
++ 		c->win_irqs = 0;
++ 	}
++ 	if (++c->win_irqs > GS101_CSIS_STORM_IRQS && !c->storm) {
++-		/* Fehlerflut: nur noch Bildanfang/-ende (eigene Register) melden */
+++		/*
+++		 * Fehlerflut: Fehler aus, Bildanfang/-ende bleiben. Die FS/FE-
+++		 * Register lösen nur mit diesen INT1-Bits einen Interrupt aus
+++		 * (Gerätetest r119).
+++		 */
++ 		c->storm = true;
++ 		writel(0, base + CSIS_INT_MSK0);
++-		writel(0, base + CSIS_INT_MSK1);
+++		writel(CSIS_INT1_FRAME_START | CSIS_INT1_FRAME_END, base + CSIS_INT_MSK1);
++ 	}
++ 	spin_unlock(&c->cnt_lock);
++ 
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0043-gs101-csis-link4-suspend.patch b/device/testing/linux-postmarketos-gs101/0043-gs101-csis-link4-suspend.patch
+new file mode 100644
+index 0000000000..90ea44d26c
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0043-gs101-csis-link4-suspend.patch
+@@ -0,0 +1,112 @@
++From 43cef0aaf4866fd841ebe8a45d14efac7ccb3b2e Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 10:12:47 +0200
++Subject: [PATCH] media: gs101-csis: Link 4 fest im DT, Stream vor Suspend
++ stoppen (Kamera K.2 Task 4)
++
++Link-Suche: der Frontsensor IMX355 liegt auf CSIS-Link 4
++(google,csis-link = <4>). Ein PM-Notifier beendet einen laufenden Stream
++bei PM_SUSPEND_PREPARE, solange der Sensor noch ansprechbar ist.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../exynos/google/gs101-oriole-camera.dtsi    |  2 ++
++ .../platform/samsung/gs101-csis/gs101_csis.h  |  3 +++
++ .../samsung/gs101-csis/gs101_csis_drv.c       | 25 +++++++++++++++++++
++ 3 files changed, 30 insertions(+)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index 668c9a931..d306513ec 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -147,6 +147,8 @@ csis: csis@1a440000 {
++ 		clocks = <&cmu_top CLK_GOUT_CMU_CSIS_BUS>;
++ 		clock-names = "bus";
++ 		samsung,pmu-syscon = <&pmu_system_controller>;
+++		/* Frontsensor IMX355 hängt an Link 4 (Link-Suche K.2, 2026-10-20) */
+++		google,csis-link = <4>;
++ 
++ 		port {
++ 			csis_in: endpoint {
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++index f04e7d27b..a0a609c7c 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++@@ -8,6 +8,7 @@
++ #define __GS101_CSIS_H__
++ 
++ #include <linux/mutex.h>
+++#include <linux/notifier.h>
++ #include <linux/spinlock.h>
++ #include <linux/types.h>
++ #include <media/media-device.h>
++@@ -60,6 +61,8 @@ struct gs101_csis {
++ 	unsigned long win_start;		/* Sturmerkennung: Fenster 1 s */
++ 	u32 win_irqs;
++ 	bool storm;
+++
+++	struct notifier_block pm_nb;		/* Stream vor System-Suspend stoppen */
++ };
++ 
++ int gs101_csis_power(struct gs101_csis *c, bool on);
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++index 90faf5afe..d04dbb61b 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++@@ -17,6 +17,7 @@
++ #include <linux/module.h>
++ #include <linux/of.h>
++ #include <linux/platform_device.h>
+++#include <linux/suspend.h>
++ #include <linux/pm_runtime.h>
++ #include <linux/regmap.h>
++ #include <linux/seq_file.h>
++@@ -314,6 +315,22 @@ static void gs101_csis_media_cleanup(struct gs101_csis *c)
++ 	media_device_cleanup(&c->mdev);
++ }
++ 
+++/*
+++ * Vor dem System-Suspend den Stream beenden: PM_SUSPEND_PREPARE kommt vor
+++ * dem Einfrieren und vor allen Geräte-Suspends, der Sensor ist dann noch
+++ * ansprechbar (Muster wie der GPS-PM-Notifier). Kein automatisches
+++ * Wiederaufnehmen in K.2.
+++ */
+++static int gs101_csis_pm_notify(struct notifier_block *nb, unsigned long action,
+++				void *data)
+++{
+++	struct gs101_csis *c = container_of(nb, struct gs101_csis, pm_nb);
+++
+++	if (action == PM_SUSPEND_PREPARE || action == PM_HIBERNATION_PREPARE)
+++		gs101_csis_stream(c, false);
+++	return NOTIFY_DONE;
+++}
+++
++ static int gs101_csis_probe(struct platform_device *pdev)
++ {
++ 	struct device *dev = &pdev->dev;
++@@ -370,6 +387,13 @@ static int gs101_csis_probe(struct platform_device *pdev)
++ 	if (ret)
++ 		return dev_err_probe(dev, ret, "V4L2/Media\n");
++ 
+++	c->pm_nb.notifier_call = gs101_csis_pm_notify;
+++	ret = register_pm_notifier(&c->pm_nb);
+++	if (ret) {
+++		gs101_csis_media_cleanup(c);
+++		return dev_err_probe(dev, ret, "PM-Notifier\n");
+++	}
+++
++ 	c->dbg = debugfs_create_dir("gs101-csis", NULL);
++ 	debugfs_create_file("status", 0400, c->dbg, c, &gs101_csis_status_fops);
++ 	debugfs_create_file("power", 0200, c->dbg, c, &gs101_csis_power_fops);
++@@ -388,6 +412,7 @@ static void gs101_csis_remove(struct platform_device *pdev)
++ {
++ 	struct gs101_csis *c = platform_get_drvdata(pdev);
++ 
+++	unregister_pm_notifier(&c->pm_nb);
++ 	gs101_csis_stream(c, false);
++ 	debugfs_remove_recursive(c->dbg);
++ 	gs101_csis_media_cleanup(c);
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 0f36c57ff5..d23378c9ee 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=115
++pkgrel=120
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -73,6 +73,12 @@ source="
+ 	0035-nfc-ldo31m-always-on.patch
+ 	0036-gs101-csis-geruest.patch
+ 	0037-gs101-csis-hw-kunit.patch
++	0038-gs101-csis-stream.patch
++	0039-gs101-csis-int-gs101.patch
++	0040-gs101-csis-lp11.patch
++	0041-gs101-csis-regw.patch
++	0042-gs101-csis-sturm-fsfe.patch
++	0043-gs101-csis-link4-suspend.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -157,6 +163,13 @@ f4bed816e01ba3526bba0d103b1fb58d24d0140d298ea514558c503feca17a6317f6ab13a77c9bff
+ c6be5b426053efc7dd5094fbed459828309173f87df5f3bfe97888dcb967af925bbb040caa233b9638d8c6437a2eba9074101149efdb476a296717d0afe791c2  0033-slg51000-ldo-dummy-bit7.patch
+ ef10469c084dfc531dc71f53d6f36ac50584537431339b14c1bdb15584ab4818cea1930fbd87964ebdfc89f9d5f66d3887487e5cf4d3a7a493af47a89ab0b6ce  0035-nfc-ldo31m-always-on.patch
+ fae65fe4f56caa08052de38646f042b9390c1c626458590aaf591cda4572236661fd269bbeb4a37552a947c95b8f54e81c24a581603456f7a694aae32ea7ec41  0036-gs101-csis-geruest.patch
++bc985e928b0ca3c1375dbed0bb6ca87015315e88631f58b7651d596cfb54e96c86ac84a6dd7a6a6d43e18560e2e8769ba6b10fbc1368bff24d0cc707860f37ba  0037-gs101-csis-hw-kunit.patch
++0294cb597b61ce31c3f6d448fbb02e91d3117386fe97d4ef3a25d7630bdd94e8fe0a38675309b879beb6c7d141c40400fde2ce2b0613dc0e92e86880b1bfb556  0038-gs101-csis-stream.patch
++2c45899f0bba14d95be35a37716e5536e30143d2c0d6f1dfbf655b01ee7ab8882f9baa8c8d8d5880bb58a3dec96261f41d2b5ffb161491823ef4360385175fff  0039-gs101-csis-int-gs101.patch
++5e995dc12f320989b6db128f90b283b0afff1ba31a681fac3f78527e8dac9f2a4688f46ddf049648e49201911d5a75357c7cc9b69788fdafdb69a43713a4521b  0040-gs101-csis-lp11.patch
++0cc7a3a3d50b0179dec0c01840af388d31e2f9b7b2a1e89c69a11cdbeca994370dcb99d6c6d198d9493228fc5e33cf6a52b17b7813e61e1899b26ac00cd6b493  0041-gs101-csis-regw.patch
++c133266834e131d19c347f16bc77eff248349663c3b12c8b617d57e1b0bfbc96e4d594f7bc9a8d63aa02a07611a24e641f0f2963cdf4b3be47e1029d75e2a988  0042-gs101-csis-sturm-fsfe.patch
++aaedf35655b6c16f320a89d588c9fe8d0d181d2850e3af7150759363bba2322ae6c57301ccb1a30e6120215bac7136a0e09ad0da102756a8c7ccf98ee778355f  0043-gs101-csis-link4-suspend.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

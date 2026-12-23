@@ -1,0 +1,127 @@
+From 4dc949d30e8c94762413ab673a7e7cabe8105e0a Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 11 Nov 2026 00:00:00 +0000
+Subject: [PATCH] DIAGNOSE (nicht flashen): exynos-pd protokolliert An/Aus mit
+ PMU- und Taktzustand, CONTROLLER_OPTION vom Bootloader (S.3)
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ drivers/clk/samsung/clk-exynos-arm64.c       |  2 +
+ drivers/pmdomain/samsung/exynos-pm-domains.c | 62 ++++++++++++++++++++
+ 2 files changed, 64 insertions(+)
+
+diff --git a/drivers/clk/samsung/clk-exynos-arm64.c b/drivers/clk/samsung/clk-exynos-arm64.c
+index 35d4de233..03e1aee2f 100644
+--- a/drivers/clk/samsung/clk-exynos-arm64.c
++++ b/drivers/clk/samsung/clk-exynos-arm64.c
+@@ -107,6 +107,8 @@ static void __init exynos_arm64_init_clocks(struct device_node *np,
+ 		 * This overrides the individual HWACG bits in each of the
+ 		 * individual gate, mux and qch registers.
+ 		 */
++		pr_info("exynos-pd-diag: %pOF CONTROLLER_OPTION vom Bootloader 0x%08x\n",
++			np, readl(reg_base + cmu->option_offset));
+ 		writel(CMU_OPT_GLOBAL_EN_AUTO_GATING,
+ 		       reg_base + cmu->option_offset);
+ 	}
+diff --git a/drivers/pmdomain/samsung/exynos-pm-domains.c b/drivers/pmdomain/samsung/exynos-pm-domains.c
+index 8d4e7a42e..1fa0ee5d0 100644
+--- a/drivers/pmdomain/samsung/exynos-pm-domains.c
++++ b/drivers/pmdomain/samsung/exynos-pm-domains.c
+@@ -146,6 +146,8 @@ static int exynos_pd_cal_map(struct exynos_pm_domain *pd, u32 pa)
+ }
+ 
+ /* debugfs exynos-pd/<Domäne>: zuletzt gesicherte Werte, ohne Hardwarezugriff */
++static bool exynos_pd_cal_probe(struct exynos_pm_domain *pd, const char *wann);
++
+ static int exynos_pd_cal_show(struct seq_file *s, void *unused)
+ {
+ 	struct exynos_pm_domain *pd = s->private;
+@@ -153,6 +155,7 @@ static int exynos_pd_cal_show(struct seq_file *s, void *unused)
+ 
+ 	seq_printf(s, "# %s: %u× zurückgeschrieben\n", pd->pd.name,
+ 		   pd->cal_restores);
++	exynos_pd_cal_probe(pd, "debugfs");
+ 	for (i = 0; i < pd->cal->num_save; i++)
+ 		if (pd->cal->save[i].type == GS101_CAL_SAVE_RESTORE)
+ 			seq_printf(s, "%08x: %08x%s\n", pd->cal->save[i].pa,
+@@ -224,6 +227,57 @@ static u32 exynos_pd_cal_lpm(u32 pa, u32 val)
+ 	return val;
+ }
+ 
++/*
++ * DIAGNOSE (S.3, nur RAM): Vor jedem Zugriff den Zustand der Bustakte in
++ * CMU_TOP lesen (Gate-Debugregister, Bits 6:4 == 3 heißt „idle“; dieselben
++ * Register liest clk_summary). Fehlt der Takt der eigenen Domäne, bis zu
++ * 2 ms warten und dann ohne Zugriff auf die Domäne abbrechen.
++ */
++static void __iomem *exynos_pd_diag_top;	/* 0x1e086000 */
++
++static const struct { const char *name; u32 off; } exynos_pd_diag_gates[] = {
++	{ "csis", 0x06c }, { "disp", 0x070 }, { "dpu", 0x078 },
++	{ "itp", 0x0d4 }, { "pdp", 0x0f0 },
++};
++
++static bool exynos_pd_cal_probe(struct exynos_pm_domain *pd, const char *wann)
++{
++	const struct gs101_pd_cal *cal = pd->cal;
++	unsigned int status = 0, states = 0, cfgv = 0, i, wart = 0;
++	u32 v = 0, bus1 = 0, own = 0, g[ARRAY_SIZE(exynos_pd_diag_gates)] = {};
++	int idx = -1;
++	bool ok;
++
++	if (!cal || !cal->num_save)
++		return true;
++	if (!exynos_pd_diag_top)
++		exynos_pd_diag_top = ioremap(0x1e086000, PAGE_SIZE);
++	regmap_read(pd->regmap, pd->configuration_reg, &cfgv);
++	regmap_read(pd->regmap, pd->status_reg, &status);
++	regmap_read(pd->regmap, pd->status_reg + 4, &states);
++	if (exynos_pd_diag_top) {
++		bus1 = readl(exynos_pd_diag_top + 0x02c);
++		for (i = 0; i < ARRAY_SIZE(g); i++) {
++			g[i] = readl(exynos_pd_diag_top + exynos_pd_diag_gates[i].off);
++			if (!strcmp(pd->pd.name, exynos_pd_diag_gates[i].name))
++				idx = i;
++		}
++	}
++	ok = (status & pd->cfg->local_pwr_cfg) == pd->cfg->local_pwr_cfg;
++	if (ok && idx >= 0) {
++		own = g[idx];
++	}
++	if (ok) {
++		v = readl(exynos_pd_cal_va(pd, cal->save[0].pa));
++		ok = !(v & 0xff000000);
++	}
++	pr_info("exynos-pd-diag: %s %s: cfg %x st %x states %x | top bus1 %08x csis %08x disp %08x dpu %08x itp %08x pdp %08x | eigen %08x nach %u us | reg0 %08x %s cpu %d %s\n",
++		pd->pd.name, wann, cfgv, status, states, bus1, g[0], g[1], g[2],
++		g[3], g[4], own, wart, v, ok ? "ok" : "TOT",
++		raw_smp_processor_id(), current->comm);
++	return ok;
++}
++
+ /* Vor dem Aus (Domäne an): wie pmucal_rae_save_seq() */
+ static void exynos_pd_cal_save(struct exynos_pm_domain *pd)
+ {
+@@ -320,6 +374,9 @@ static int exynos_pd_power(struct generic_pm_domain *domain, bool power_on)
+ 	int err, ret;
+ 
+ 	if (!power_on) {
++		if (!exynos_pd_cal_probe(pd, "vor-aus")) {
++			return -EBUSY;
++		}
+ 		exynos_pd_cal_save(pd);
+ 		err = exynos_pd_access_controller_power(pd, power_on);
+ 		if (err) {
+@@ -361,6 +418,11 @@ static int exynos_pd_power(struct generic_pm_domain *domain, bool power_on)
+ 				domain->name, power_on ? "en" : "dis", err);
+ 			return err;
+ 		}
++		if (!exynos_pd_cal_probe(pd, "an-vor-restore")) {
++			dev_err(pd->dev, "DIAGNOSE: %s nach dem An nicht ansprechbar, Restore ausgelassen\n",
++				domain->name);
++			return 0;
++		}
+ 		ret = exynos_pd_cal_restore(pd);
+ 		if (ret)
+ 			return ret;

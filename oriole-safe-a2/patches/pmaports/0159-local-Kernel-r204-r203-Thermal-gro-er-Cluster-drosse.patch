@@ -1,0 +1,111 @@
+From 43336b836d808dff31de2d9e6c756afe4f391e39 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 12 Nov 2026 00:00:00 +0000
+Subject: [PATCH 159/262] =?UTF-8?q?local:=20Kernel=20r204=20(=3D=20r203=20?=
+ =?UTF-8?q?+=20Thermal:=20gro=C3=9Fer=20Cluster=20drosselt=20ab=2090=20?=
+ =?UTF-8?q?=C2=B0C=20mindestens=20auf=20Stufe=208)=20=E2=80=93=20erst=20RA?=
+ =?UTF-8?q?M-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...-dts-gs101-thermal-einschaltschwelle.patch | 30 ++++++++++++++-----
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +--
+ 2 files changed, 25 insertions(+), 9 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0103-dts-gs101-thermal-einschaltschwelle.patch b/device/testing/linux-postmarketos-gs101/0103-dts-gs101-thermal-einschaltschwelle.patch
+index b8ecdfdec4..e281bbe50f 100644
+--- a/device/testing/linux-postmarketos-gs101/0103-dts-gs101-thermal-einschaltschwelle.patch
++++ b/device/testing/linux-postmarketos-gs101/0103-dts-gs101-thermal-einschaltschwelle.patch
+@@ -1,4 +1,4 @@
+-From 2231144d673b7fa1abc24fd8aedcc11da67052cb Mon Sep 17 00:00:00 2001
++From a563d2c5f7c3a73d600a6ddf18697bb4f45bdb38 Mon Sep 17 00:00:00 2001
+ From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Thu, 12 Nov 2026 22:14:04 +0100
+ Subject: [PATCH] =?UTF-8?q?arm64:=20dts:=20gs101:=20Thermal-Zonen=20mit=20?=
+@@ -15,11 +15,11 @@ Schwelle ohne Kühlgerät schaltet früh auf die schnelle Abfrage (50 ms).
+ Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+ Claude-Session: (entfernt)
+ ---
+- arch/arm64/boot/dts/exynos/google/gs101.dtsi | 36 +++++++++++++++++---
+- 1 file changed, 32 insertions(+), 4 deletions(-)
++ arch/arm64/boot/dts/exynos/google/gs101.dtsi | 45 +++++++++++++++++---
++ 1 file changed, 39 insertions(+), 6 deletions(-)
+ 
+ diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+-index c9d95d2b8..febfa672b 100644
++index c9d95d2b8..c99aa7b7b 100644
+ --- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+ +++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+ @@ -527,10 +527,17 @@ tmu: tmu {
+@@ -41,7 +41,23 @@ index c9d95d2b8..febfa672b 100644
+  				big_passive: passive {
+  					temperature = <90000>;
+  					hysteresis = <15000>;
+-@@ -568,10 +575,17 @@ map1 {
++@@ -553,8 +560,13 @@ hot {
++ 			cooling-maps {
++ 				map0 {
++ 					trip = <&big_passive>;
++-					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
++-							 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+++					/*
+++					 * Ab Stufe 8 von 16: der große Cluster heizt
+++					 * schneller, als step_wise von 0 hochzählt
+++					 * (Dauerlast pendelt bei Stufe 12–13 ein).
+++					 */
+++					cooling-device = <&cpu6 8 THERMAL_NO_LIMIT>,
+++							 <&cpu7 8 THERMAL_NO_LIMIT>;
++ 				};
++ 
++ 				/* Androids hardlimit: sofort die höchste Drosselstufe */
++@@ -568,10 +580,17 @@ map1 {
+  
+  		mid-thermal {
+  			polling-delay-passive = <50>;
+@@ -60,7 +76,7 @@ index c9d95d2b8..febfa672b 100644
+  				mid_passive: passive {
+  					temperature = <90000>;
+  					hysteresis = <15000>;
+-@@ -609,10 +623,17 @@ map1 {
++@@ -609,10 +628,17 @@ map1 {
+  
+  		little-thermal {
+  			polling-delay-passive = <50>;
+@@ -79,7 +95,7 @@ index c9d95d2b8..febfa672b 100644
+  				little_passive: passive {
+  					temperature = <95000>;
+  					hysteresis = <15000>;
+-@@ -639,10 +660,17 @@ map0 {
++@@ -639,10 +665,17 @@ map0 {
+  
+  		g3d-thermal {
+  			polling-delay-passive = <50>;
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index b076aeeb78..59cb290aa0 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=203
++pkgrel=204
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -289,7 +289,7 @@ a83fb00a072b1838aec322e6acdff7839ee5918a010f37e182ff290aab8cea009542af8da0c53f9c
+ 68b5177123bb595e1bbf7e67d9582266c7a95bf3fc800cc31c4f196bc5affe912ba899507740b0bcedffef78d9a60c8bc5a5dbbb7a4077849a4094ddb01c17d6  0100-clk-gs101-shared1-div4-eltern.patch
+ c730ab54d2d3dd1d40f3e51b2bf2388412f4054aa8b0756bfe1f5060892be54ca1543913d696de849f57b7758be7b5906506ec473bed2b55396e711778409b81  0101-leds-lm3644-taschenlampe.patch
+ 9794a34a1eb1df77395191828d23dc278e06439b04f9cf3fb0879d4d8543f7acb4310a092a0c8d2f89889a766bbce590ab9095fa2e5e0fa6f47836a15c3f7f7b  0102-thermal-gs101-acpm-tmu.patch
+-2d29eecc46c8721902079d4892bb6bc37deab313102dec1e5afa844d6bbffe7d234b0f9d5b66877f383c4f999012614b924c04d6af90e3d2f190df30910f85b2  0103-dts-gs101-thermal-einschaltschwelle.patch
++334e752839c3c3074d3d6542ace00c4706420487b7ec61b9583b1959ef00e79f64261a865ebd65c053356f9dd3ca5d69727e807829be4d9ba7775ce5a2e0e652  0103-dts-gs101-thermal-einschaltschwelle.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

@@ -1,0 +1,88 @@
+From 27dc0fbcc75117b5a50b919a4ff0c410382f25dc Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20device-google-oriole=20r66:=20Zur?=
+ =?UTF-8?q?=C3=BCck-Geste=20gibt=20die=20R=C3=A4nder=20frei,=20solange=20d?=
+ =?UTF-8?q?ie=20Bildschirmtastatur=20offen=20ist?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/device-google-oriole/APKBUILD |  4 +--
+ device/testing/device-google-oriole/zurueck  | 32 ++++++++++++++++++++
+ 2 files changed, 34 insertions(+), 2 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 59e0f2feeb..d70f42644a 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=65
++pkgrel=66
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -255,7 +255,7 @@ e1abae18e72936dd49dbcf6f66c3aee27d88faf0d73d60303a04af716715f0b524c099f661e75597
+ 3eed3b8c3ac40019ae6451d5c4254e924ce435a6d0d026ad6fb8fd27067b4341531868b23bcf0d885be3a43172f7d9a9e1b9be74d17ecbdd072224acb88ad5b7  google-oriole-aoc.conf
+ 4390792e05ef84cd0b1337bfc0533d2452a968774d2dc7f9065dc0c1450c0b94894eb974b396bbea43de3939b99a6fd0782fb1ff93330bb0ac6df1e2443d97b8  91-oriole-pulse.rules
+ cbeddd7a1c4ef01e8337645873dd800588232ad0a579db45ac7f8f30544f250f8fee5f4b451042acb2c21ef890e86ebccd8d9515a3e0693125e80a61a1e7699c  90-oriole-48k.conf
+-4d5b24e7d3ea30cb3426ed5a0ad5ab64254d0b2f1d0164a1958cbc99c34fdeabe2dac89ef97668bb7026ee5b2f88c29fe4f28686daebc78caa49342f38f1e6f2  zurueck
++d8b1cd810b2907568fb6949bee38e3bf37ddefe2ae56f1bc1160257124d3134698c22952c88d216ee77aea53c4cb016840c95c66a35abac3f09d6907351e0f98  zurueck
+ 5e928ea5bace27ba6384b4eb3e3b6d88a8db5895830013132c12c3802a4a1e9f6d41e1499307db52269a606751d02a3b0e684e42d1d30b5f11cd9924515f6411  oriole-zurueck.service
+ 14b6bb4f87c60cd32cd425a9de17e0fff261441175d7bf3b6e7df3d0d50c9c7c51d24db6a5008595711af1363fb67e1df8b43e828657476b2321208ce74ea5a7  72-oriole-zurueck.rules
+ 85b46377cb14645c92e930bde3fe30beda1e6682dc89fd55de2d6dc4696314ea9e867e8bf479f0950ed78d93e6512d29a4845d5928fee1b0ea9a84575145f89a  zurueck-kwin-metadata.json
+diff --git a/device/testing/device-google-oriole/zurueck b/device/testing/device-google-oriole/zurueck
+index fdabc578c9..0a0bf6052e 100755
+--- a/device/testing/device-google-oriole/zurueck
++++ b/device/testing/device-google-oriole/zurueck
+@@ -453,10 +453,42 @@ def kwin_einrichten():
+ 	return skala, ziel
+ 
+ 
++def tastatur_beachten():
++	# KWin verschluckt in der Randzone auch einfaches Tippen. Bei Android kommt es an, nur der Wisch wird
++	# abgefangen. Solange die Bildschirmtastatur offen ist, die Ränder deshalb freigeben (KWin-Skript
++	# entladen) – sonst treffen Finger die äußeren Tasten nicht. Die Geste erkennt der Dienst trotzdem.
++	NAME, PFAD = 'oriole-zurueck', '/usr/share/kwin/scripts/oriole-zurueck/contents/code/main.js'
++	SKRIPTE = ('org.kde.KWin', '/Scripting', 'org.kde.kwin.Scripting')
++	bus = Gio.bus_get_sync(Gio.BusType.SESSION)
++
++	def ruf(methode, typ, *werte):
++		return bus.call_sync(*SKRIPTE, methode, GLib.Variant(typ, werte) if typ else None, None,
++				     Gio.DBusCallFlags.NONE, 2000, None)
++
++	def geaendert(*_a):
++		try:
++			offen = bus.call_sync('org.kde.KWin', '/VirtualKeyboard', 'org.freedesktop.DBus.Properties', 'Get',
++					      GLib.Variant('(ss)', ('org.kde.kwin.VirtualKeyboard', 'visible')), None,
++					      Gio.DBusCallFlags.NONE, 2000, None).unpack()[0]
++			geladen = ruf('isScriptLoaded', '(s)', NAME).unpack()[0]
++			if offen and geladen:
++				ruf('unloadScript', '(s)', NAME)
++			elif not offen and not geladen:
++				ruf('loadScript', '(ss)', PFAD, NAME)
++				ruf('start', None)
++		except GLib.Error as fehler:
++			print(f'Randzone: {fehler.message}', flush=True)
++
++	bus.signal_subscribe('org.kde.KWin', 'org.kde.kwin.VirtualKeyboard', 'visibleChanged', '/VirtualKeyboard', None,
++			     Gio.DBusSignalFlags.NONE, geaendert)
++	geaendert()
++
++
+ def start(app):
+ 	skala, ziel = kwin_einrichten()
+ 	print(f'Skalierung {skala:.2f}: KWin-Randzone {ziel} logische px, Ecken {ECKE} px', flush=True)
+ 	geste = Geste(app)
++	tastatur_beachten()
+ 	app.hold()
+ 	threading.Thread(target=touch_faden, args=(geste,), daemon=True).start()
+ 	print(f'bereit: Rand {RAND:.0f} px, Tick {TICK}, Rücknahme {TICK_ZURUECK}', flush=True)
+-- 
+2.56.1
+

@@ -1,0 +1,48 @@
+#!/bin/sh
+# gnss-oriole-lto - downloads the Broadcom LTO file (orbit prediction, valid for 4 days).
+# Only over HTTPS with certificate verification (python3/ssl, ca-certificates): the file
+# goes to the root gpsd (proprietary parser); busybox wget does not verify certificates.
+#
+# Like Android's GnssLocationProvider.handleDownloadPsdsData: the download runs under a
+# sleep inhibitor (wakelock replacement, logind "sleep"/block; the suspend service waits
+# for it), for at most 60 s (DOWNLOAD_PSDS_DATA_TIMEOUT_MS). After waking from deep sleep
+# the network is often not ready yet (new DHCP lease, DNS "Try again") - retry within the
+# 60 s. If it fails, systemd repeats the service without the inhibitor after 5 min,
+# with the delay doubling up to 4 h (mPsdsBackOff, gnss-oriole-lto.service).
+if [ -z "$GNSS_ORIOLE_LTO_LOCK" ]; then
+	export GNSS_ORIOLE_LTO_LOCK=1
+	exec systemd-inhibit --what=sleep --mode=block --who=gnss-oriole-lto \
+		--why="GPS: downloading LTO orbit data" timeout 60 "$0" "$@"
+fi
+D=${GNSS_ORIOLE_DATA:-/var/lib/gnss-oriole}
+URL=https://gllto2.glpals.com/4day/v5/latest/lto2.dat
+rm -f "$D/lto2.dat.new"
+python3 - "$URL" "$D/lto2.dat.new" <<'PY' || { rm -f "$D/lto2.dat.new"; echo "gnss-oriole-lto: download failed" >&2; exit 1; }
+import shutil, ssl, sys, time, urllib.error, urllib.request
+# The server rejects Python's default User-Agent (403)
+request = urllib.request.Request(sys.argv[1], headers={'User-Agent': 'gnss-oriole-lto/1'})
+deadline = time.monotonic() + 55	# within the 60 s of timeout(1)
+while True:
+    try:
+        with urllib.request.urlopen(request, context=ssl.create_default_context(),
+                                    timeout=max(5, deadline - time.monotonic())) as r, \
+                open(sys.argv[2], 'wb') as f:
+            shutil.copyfileobj(r, f)
+        break
+    except urllib.error.HTTPError as err:
+        sys.exit('gnss-oriole-lto: %s' % err)	# server answers: not a network problem
+    except Exception as err:
+        # network (not yet) ready: name resolution, connection, timeout
+        if time.monotonic() + 3 > deadline:
+            sys.exit('gnss-oriole-lto: %s' % err)
+        print('gnss-oriole-lto: %s, retrying in 3 s' % err, file=sys.stderr)
+        time.sleep(3)
+PY
+SIZE=$(stat -c %s "$D/lto2.dat.new")
+if [ "$SIZE" -le 50000 ]; then
+	rm -f "$D/lto2.dat.new"
+	echo "gnss-oriole-lto: file too small ($SIZE bytes)" >&2
+	exit 1
+fi
+mv "$D/lto2.dat.new" "$D/lto2.dat"
+echo "gnss-oriole-lto: lto2.dat updated ($SIZE bytes)"

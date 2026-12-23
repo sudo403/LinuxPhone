@@ -1,0 +1,1234 @@
+From beea97f5eda20b28a14efed300ec280673d9107d Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 00:00:00 +0000
+Subject: [PATCH 140/262] local: libcamera r50 + gcam-google-oriole r3
+ (Phasen-Autofokus der GN1 mit libgoog_pdaf2_core.so) (K.6e)
+
+---
+ device/testing/gcam-google-oriole/APKBUILD    |   13 +-
+ .../gcam-google-oriole/gcam-oriole.tar.gz     |  Bin 3297803 -> 10504828 bytes
+ .../testing/gcam-google-oriole/pdaf.service   |   23 +
+ device/testing/gcam-google-oriole/pdaf.socket |   10 +
+ ...ase-detection-of-the-GN1-through-the.patch | 1084 +++++++++++++++++
+ temp/libcamera/APKBUILD                       |    6 +-
+ temp/libcamera/s5kgn1.yaml                    |   20 +
+ 7 files changed, 1151 insertions(+), 5 deletions(-)
+ create mode 100644 device/testing/gcam-google-oriole/pdaf.service
+ create mode 100644 device/testing/gcam-google-oriole/pdaf.socket
+ create mode 100644 temp/libcamera/0046-ipa-simple-af-Phase-detection-of-the-GN1-through-the.patch
+
+diff --git a/device/testing/gcam-google-oriole/APKBUILD b/device/testing/gcam-google-oriole/APKBUILD
+index 88502d3a3d..6b2790860d 100644
+--- a/device/testing/gcam-google-oriole/APKBUILD
++++ b/device/testing/gcam-google-oriole/APKBUILD
+@@ -2,8 +2,8 @@
+ # Quellen erzeugt scripts/export-gcam.sh im Projekt-Repo.
+ pkgname=gcam-google-oriole
+ pkgver=1
+-pkgrel=2
+-pkgdesc="Googles Belichtungsregelung (gcam AE) der Pixel-6-Kamera für libcamera (privat)"
++pkgrel=3
++pkgdesc="Googles Belichtungsregelung (gcam AE) und Phasen-Autofokus (PDAF) der Pixel-6-Kamera für libcamera (privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+ license="proprietary"
+@@ -13,6 +13,8 @@ source="
+ 	gcam-oriole.tar.gz
+ 	gcam-ae.socket
+ 	gcam-ae.service
++	pdaf.socket
++	pdaf.service
+ "
+ 
+ package() {
+@@ -21,11 +23,16 @@ package() {
+ 	tar -xzf "$srcdir"/gcam-oriole.tar.gz -C "$l" --no-same-owner
+ 	install -Dm644 "$srcdir"/gcam-ae.socket "$s"/gcam-ae.socket
+ 	install -Dm644 "$srcdir"/gcam-ae.service "$s"/gcam-ae.service
++	install -Dm644 "$srcdir"/pdaf.socket "$s"/pdaf.socket
++	install -Dm644 "$srcdir"/pdaf.service "$s"/pdaf.service
+ 	mkdir -p "$s"/sockets.target.wants
+ 	ln -s ../gcam-ae.socket "$s"/sockets.target.wants/gcam-ae.socket
++	ln -s ../pdaf.socket "$s"/sockets.target.wants/pdaf.socket
+ }
+ sha512sums="
+-0d5e5827fd8ce3a1f885476b53be7df463fe3b3311ce92013944814ce20492c52eee6b13b3447af48fbae8d6f6c82ea84842b9a8a7887159b771d9fba3dce338  gcam-oriole.tar.gz
++333d0a361210592480cc581e58ab06c03bf85a8d8a2144e1b03e3a756d2aeaf538691c3c5084c1bb8040c3136c35db9c24d775a1ab93f0542156218ae476ef78  gcam-oriole.tar.gz
+ f31c3dd89b5a9e6baa259aa5b01a3c66f3a1fe01d1c1d700a092c08fa7983ee8bbb9be8f3973f33d765fc53f7ff6a8048146474fe1546d4a0e1ecd904dbe95d2  gcam-ae.socket
+ c9a572701581f4a3f31e85fb7a95c0068ddf39a45b16de76c16a2691788453591af098ae302092df3a4daa992dde2da36b66a621f9c41693dc8bbf18f29f5f0f  gcam-ae.service
++fa53ddd743746d8cf634d24ad1c6443a5cec0b973fc7799e79a4afde96cdcf7913dc4ed56ad397ea2c1970d0f047390b44b9b2cebddf17c2869f8ebcefee3a0e  pdaf.socket
++1792c5507b80092b37b0deb852ddf5585a0e4bd6d0519f27f19f912c516479c6a30e7e26a584af5e4a31cffaaf3e007b68025a4b7595546357b52a38b01b4fa2  pdaf.service
+ "
+diff --git a/device/testing/gcam-google-oriole/pdaf.service b/device/testing/gcam-google-oriole/pdaf.service
+new file mode 100644
+index 0000000000..4b652fd6a9
+--- /dev/null
++++ b/device/testing/gcam-google-oriole/pdaf.service
+@@ -0,0 +1,23 @@
++# Führt Googles libgoog_pdaf2_core.so (Pixel-6-Kamera-HAL) für libcamera aus (Simple-IPA, Af).
++# Bionic über den Linker der GPS-Umgebung (gnss-google-oriole), Attrappen für EGL/GLES/
++# nativewindow/sync (im PDAF-Pfad der GN1 unbenutzt). Lokal für das Pixel 6 (K.6e).
++[Unit]
++Description=Googles Phasen-Autofokus (PDAF) für libcamera
++Requires=pdaf.socket
++After=pdaf.socket
++
++[Service]
++Environment=LD_LIBRARY_PATH=/usr/lib/gnss-oriole/root/system/lib64:/usr/lib/gnss-oriole/root/apex/com.android.runtime/lib64/bionic:/usr/lib/gnss-oriole/root/vendor/lib64:/usr/lib/gcam-oriole/pdaf-attrappen:/usr/lib/gcam-oriole
++ExecStart=/usr/lib/gnss-oriole/root/apex/com.android.runtime/bin/linker64 /usr/lib/gcam-oriole/pdaf-dienst /usr/lib/gcam-oriole/libgoog_pdaf2_core.so
++DynamicUser=yes
++NoNewPrivileges=yes
++ProtectSystem=strict
++ProtectHome=yes
++PrivateTmp=yes
++PrivateDevices=yes
++PrivateNetwork=yes
++RestrictAddressFamilies=AF_UNIX
++ProtectKernelTunables=yes
++ProtectKernelModules=yes
++ProtectControlGroups=yes
++CapabilityBoundingSet=
+diff --git a/device/testing/gcam-google-oriole/pdaf.socket b/device/testing/gcam-google-oriole/pdaf.socket
+new file mode 100644
+index 0000000000..18afaecbc3
+--- /dev/null
++++ b/device/testing/gcam-google-oriole/pdaf.socket
+@@ -0,0 +1,10 @@
++[Unit]
++Description=Googles Phasen-Autofokus (PDAF) für die Hauptkamera, bei Bedarf
++
++[Socket]
++ListenStream=/run/pdaf.sock
++SocketMode=0660
++SocketGroup=video
++
++[Install]
++WantedBy=sockets.target
+diff --git a/temp/libcamera/0046-ipa-simple-af-Phase-detection-of-the-GN1-through-the.patch b/temp/libcamera/0046-ipa-simple-af-Phase-detection-of-the-GN1-through-the.patch
+new file mode 100644
+index 0000000000..a3f771fe36
+--- /dev/null
++++ b/temp/libcamera/0046-ipa-simple-af-Phase-detection-of-the-GN1-through-the.patch
+@@ -0,0 +1,1084 @@
++From d8c965f878f3a9c307552cf2675c546968aa443e Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 20:32:27 +0100
++Subject: [PATCH] ipa: simple: af: Phase detection of the GN1 through the PDAF
++ library of the HAL (local)
++
++The gs101 CSIS driver writes the dual pixel lines of the GN1 behind the
++image. The pipeline passes the frame size, the CPU statistics copy the
++PD lines into shared memory on statistics frames, and the IPA gets it
++with the configuration.
++
++PdafClient sends the lines to a service running libgoog_pdaf2_core.so
++of the Pixel 6 camera HAL (PdafFrameToDefocus) with the DCC maps of the
++module and takes the median defocus of the confident tiles. The Af
++algorithm starts a search with phase detection: jump to the predicted
++target, then a short fine search with the contrast. Without a confident
++estimate the contrast search runs as before.
++---
++ .../internal/software_isp/swisp_stats.h       |  23 ++
++ .../internal/software_isp/swstats_cpu.h       |   7 +
++ include/libcamera/ipa/soft.mojom              |   4 +
++ src/ipa/simple/algorithms/af.cpp              | 151 ++++++++-
++ src/ipa/simple/algorithms/af.h                |  23 ++
++ src/ipa/simple/algorithms/meson.build         |   1 +
++ src/ipa/simple/algorithms/pdaf_client.cpp     | 311 ++++++++++++++++++
++ src/ipa/simple/algorithms/pdaf_client.h       |  91 +++++
++ src/ipa/simple/algorithms/pdaf_protokoll.h    |  71 ++++
++ src/libcamera/pipeline/simple/simple.cpp      |   1 +
++ src/libcamera/software_isp/debayer.cpp        |   7 +
++ src/libcamera/software_isp/debayer.h          |   1 +
++ src/libcamera/software_isp/debayer_cpu.h      |   1 +
++ src/libcamera/software_isp/debayer_egl.h      |   1 +
++ src/libcamera/software_isp/software_isp.cpp   |  13 +-
++ src/libcamera/software_isp/swstats_cpu.cpp    |  55 +++-
++ 16 files changed, 756 insertions(+), 5 deletions(-)
++ create mode 100644 src/ipa/simple/algorithms/pdaf_client.cpp
++ create mode 100644 src/ipa/simple/algorithms/pdaf_client.h
++ create mode 100644 src/ipa/simple/algorithms/pdaf_protokoll.h
++
++diff --git a/include/libcamera/internal/software_isp/swisp_stats.h b/include/libcamera/internal/software_isp/swisp_stats.h
++index f7dec09..c324abc 100644
++--- a/include/libcamera/internal/software_isp/swisp_stats.h
+++++ b/include/libcamera/internal/software_isp/swisp_stats.h
++@@ -110,4 +110,27 @@ struct SwIspStats {
++ 	bool aeValid;
++ };
++ 
+++/**
+++ * \brief Phase detection lines of the sensor (Pixel 6 GN1, local)
+++ *
+++ * The GN1 sends its dual pixel lines on virtual channel 1. The gs101 CSIS
+++ * driver writes them behind the image into the same buffer: the frame size
+++ * of the capture is larger than stride x height. On statistics frames the
+++ * CPU statistics copy them here for the AF algorithm of the IPA.
+++ */
+++struct SwIspPd {
+++	/** \brief Largest PD frame: 4064 x 768 packed RAW10 */
+++	static constexpr size_t kMaxBytes = 4064 * 768 * 5 / 4;
+++
+++	/* Leave the data uninitialised: the pages stay unused without PD */
+++	SwIspPd() {}
+++
+++	/** \brief Frame number of the data, valid only with bytes > 0 */
+++	uint32_t frame = 0;
+++	/** \brief Bytes of PD data in data */
+++	uint32_t bytes = 0;
+++	/** \brief The PD lines, densely packed RAW10 */
+++	uint8_t data[kMaxBytes];
+++};
+++
++ } /* namespace libcamera */
++diff --git a/include/libcamera/internal/software_isp/swstats_cpu.h b/include/libcamera/internal/software_isp/swstats_cpu.h
++index a634e5e..661c6e4 100644
++--- a/include/libcamera/internal/software_isp/swstats_cpu.h
+++++ b/include/libcamera/internal/software_isp/swstats_cpu.h
++@@ -50,10 +50,13 @@ public:
++ 	bool isValid() const { return sharedStats_.fd().isValid(); }
++ 
++ 	const SharedFD &getStatsFD() { return sharedStats_.fd(); }
+++	const SharedFD &getPdFD() { return sharedPd_.fd(); }
++ 
++ 	const Size &patternSize() { return patternSize_; }
++ 
++ 	int configure(const StreamConfiguration &inputCfg, unsigned int statsBufferCount = 1);
+++	static bool pdGeometry(const StreamConfiguration &inputCfg, unsigned int *offset,
+++			       unsigned int *bytes, Size *size);
++ 	void setWindow(const Rectangle &window);
++ 	void startFrame(uint32_t frame);
++ 	void finishFrame(uint32_t frame, uint32_t bufferId);
++@@ -150,6 +153,10 @@ private:
++ 
++ 	std::vector<SwIspStats> stats_;
++ 	SharedMemObject<SwIspStats> sharedStats_;
+++	/* PD lines behind the image (Pixel 6 GN1, local) */
+++	SharedMemObject<SwIspPd> sharedPd_;
+++	unsigned int pdOffset_ = 0;
+++	unsigned int pdBytes_ = 0;
++ 	Benchmark bench_;
++ };
++ 
++diff --git a/include/libcamera/ipa/soft.mojom b/include/libcamera/ipa/soft.mojom
++index 4f38ee9..d985c82 100644
++--- a/include/libcamera/ipa/soft.mojom
+++++ b/include/libcamera/ipa/soft.mojom
++@@ -12,6 +12,10 @@ struct IPAConfigInfo {
++ 	libcamera.ControlInfoMap sensorControls;
++ 	libcamera.IPACameraSensorInfo sensorInfo;
++ 	libcamera.ControlInfoMap lensControls;
+++	/* Phase detection lines behind the image (Pixel 6 GN1, local) */
+++	libcamera.SharedFD pdFd;
+++	uint32 pdWidth;
+++	uint32 pdHeight;
++ };
++ 
++ interface IPASoftInterface {
++diff --git a/src/ipa/simple/algorithms/af.cpp b/src/ipa/simple/algorithms/af.cpp
++index 9e0cb96..d9e16eb 100644
++--- a/src/ipa/simple/algorithms/af.cpp
+++++ b/src/ipa/simple/algorithms/af.cpp
++@@ -24,6 +24,21 @@
++  * (> 20 % over five statistics) the new search waits until the focus value is
++  * stable again (< 15 % over four statistics, trigger_algo).
++  *
+++ * With the PD lines of the GN1 (PdafClient, libgoog_pdaf2_core.so of the HAL)
+++ * a search starts with phase detection: the defocus of the window predicts the
+++ * lens target, the lens jumps there (at most pdMaxJumps), and a short fine
+++ * search with the contrast finishes, like gAF's PD followed by a fine scan. A
+++ * very confident estimate ends the search at the PD target without the fine
+++ * scan (skip_fine_scan_threshold).
+++ * Without a confident estimate the contrast search runs as before. When
+++ * focused, a confident defocus beyond pdRefocus in two statistics starts a new
+++ * search. The first statistics after the start are skipped while the lens
+++ * powers up and settles (frame_wait_coarse_scan_start), and after a jump the
+++ * defocus has to move with the lens, else the search falls back to the
+++ * contrast. Not Android: the thresholds in DAC steps are own values, the gAF
+++ * PD logic (focus_rate_table, confidence per gain, skip_fine_scan_threshold)
+++ * still needs reverse engineering.
+++ *
++  * Not Android: no phase detection (the PD data of the GN1 would force the
++  * CSIS to 8 bits without the PDP behind it), no face/gyro logic.
++  *
++@@ -68,6 +83,18 @@ int Af::init(IPAContext &context, const ValueNode &tuningData)
++ 	centre_ = tuningData["centre"].get<int>(centre_);
++ 	fineStep_ = tuningData["fineStep"].get<int>(fineStep_);
++ 
+++	if (tuningData.contains("pdaf")) {
+++		const ValueNode &pd = tuningData["pdaf"];
+++		if (pdaf_.init(pd))
+++			return -EINVAL;
+++		pdInFocus_ = pd["inFocus"].get<double>(pdInFocus_);
+++		pdRefocus_ = pd["refocus"].get<double>(pdRefocus_);
+++		pdMaxJumps_ = pd["maxJumps"].get<unsigned int>(pdMaxJumps_);
+++		startFrames_ = pd["startFrames"].get<unsigned int>(startFrames_);
+++		pdSkipFine_ = pd["skipFineConfidence"].get<double>(pdSkipFine_);
+++		pdSkipTiles_ = pd["skipFineTiles"].get<unsigned int>(pdSkipTiles_);
+++	}
+++
++ 	std::vector<int> from = tuningData["coarseFrom"].get<std::vector<int>>()
++ 					.value_or(std::vector<int>{ 0, 156, 226, 259, 282 });
++ 	std::vector<int> step = tuningData["coarseStep"].get<std::vector<int>>()
++@@ -86,12 +113,15 @@ int Af::init(IPAContext &context, const ValueNode &tuningData)
++ 	return 0;
++ }
++ 
++-int Af::configure(IPAContext &context, [[maybe_unused]] const IPAConfigInfo &configInfo)
+++int Af::configure(IPAContext &context, const IPAConfigInfo &configInfo)
++ {
++ 	enabled_ = context.configuration.lens.present;
++ 	if (!enabled_)
++ 		return 0;
++ 
+++	pdaf_.configure(configInfo);
+++	settle_ = startFrames_;
+++
++ 	mode_ = controls::AfModeContinuous;
++ 	state_ = controls::AfStateIdle;
++ 	phase_ = Phase::Idle;
++@@ -226,6 +256,23 @@ int Af::peak(const std::vector<Sample> &samples)
++ }
++ 
++ void Af::startSearch(IPAContext &context)
+++{
+++	changed_ = 0;
+++	pdOff_ = 0;
+++	if (!pdaf_.available()) {
+++		startCoarse(context);
+++		return;
+++	}
+++
+++	/* Phase detection first, from the current position */
+++	pdMisses_ = 0;
+++	pdJumps_ = 0;
+++	phase_ = Phase::Pd;
+++	state_ = controls::AfStateScanning;
+++	moveTo(context, position_);
+++}
+++
+++void Af::startCoarse(IPAContext &context)
++ {
++ 	samples_.clear();
++ 	origin_ = std::clamp(position_, searchMin_, searchMax_);
++@@ -244,8 +291,13 @@ void Af::startSearch(IPAContext &context)
++ void Af::startFine(IPAContext &context)
++ {
++ 	const int centre = peak(samples_);
++-	const int span = coarseStep(centre);
++ 
+++	startFineAt(context, centre, coarseStep(centre));
+++}
+++
+++void Af::startFineAt(IPAContext &context, int centre, int span)
+++{
+++	aeRef_ = false;
++ 	samples_.clear();
++ 	fineSum_ = 0.0;
++ 	fineCount_ = 0;
++@@ -254,6 +306,33 @@ void Af::startFine(IPAContext &context)
++ 	moveTo(context, std::max(centre - span, searchMin_));
++ }
++ 
+++/* Logical position of an actuator code, the inverse of dac() */
+++int Af::logical(double code) const
+++{
+++	const double slope = static_cast<double>(infinityLogical_ - macroLogical_) /
+++			     (infinityDac_ - macroDac_);
+++	return std::lround(macroLogical_ + (code - macroDac_) * slope);
+++}
+++
+++PdafClient::Estimate Af::pdEstimate(IPAContext &context, uint32_t frame,
+++				    const IPAFrameContext &frameContext)
+++{
+++	const auto &agc = context.configuration.agc;
+++	const double lineNs = agc.lineDuration.get<std::nano>();
+++	PdafClient::FrameInfo info;
+++
+++	info.fps = 30;
+++	if (agc.vblankDefault && lineNs > 0.0) {
+++		const int32_t height = agc.frameLengthDefault - *agc.vblankDefault;
+++		info.fps = std::lround(1e9 / (lineNs * (height + frameContext.sensor.vblank)));
+++	}
+++	info.lensLogical = position_;
+++	info.gain = frameContext.sensor.gain * frameContext.sensor.dgain;
+++	info.exposureNs = lineNs * frameContext.sensor.exposure;
+++
+++	return pdaf_.estimate(frame, info);
+++}
+++
++ void Af::endSearch(IPAContext &context, int position, int32_t state)
++ {
++ 	moveTo(context, position);
++@@ -262,7 +341,7 @@ void Af::endSearch(IPAContext &context, int position, int32_t state)
++ 	state_ = state;
++ }
++ 
++-void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
+++void Af::process(IPAContext &context, const uint32_t frame,
++ 		 IPAFrameContext &frameContext,
++ 		 const SwIspStats *stats, ControlList &metadata)
++ {
++@@ -275,6 +354,12 @@ void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
++ 	if (!stats->valid || !stats->aeValid || phase_ == Phase::Idle)
++ 		return;
++ 
+++	/* Lens powering up and settling after the start */
+++	if (settle_) {
+++		settle_--;
+++		return;
+++	}
+++
++ 	double luma;
++ 	const double fv = measure(stats, &luma);
++ 
++@@ -392,6 +477,54 @@ void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
++ 		break;
++ 	}
++ 
+++	case Phase::Pd: {
+++		/*
+++		 * The statistics right after a jump may come from a frame taken
+++		 * before the lens moved (the IPA can lag behind the sensor).
+++		 */
+++		if (pdWait_) {
+++			pdWait_--;
+++			break;
+++		}
+++		const PdafClient::Estimate e = pdEstimate(context, frame, frameContext);
+++		if (!e.valid) {
+++			if (++pdMisses_ >= 2) {
+++				LOG(IPASoftAf, Debug) << "No phase detection, contrast search";
+++				startCoarse(context);
+++			}
+++			break;
+++		}
+++		pdMisses_ = 0;
+++		LOG(IPASoftAf, Debug) << "PD at " << position_ << " (DAC " << dac(position_)
+++				      << "): defocus " << e.defocus << ", " << e.tiles << " tiles";
+++		/* The defocus has to follow the lens, else the estimate is not usable */
+++		if (pdJumps_ && std::abs(e.defocus - (pdLastDefocus_ + pdLastJump_)) >
+++				0.5 * std::abs(pdLastJump_) + pdInFocus_) {
+++			LOG(IPASoftAf, Debug) << "PD did not follow the lens, contrast search";
+++			startCoarse(context);
+++			break;
+++		}
+++		if (std::abs(e.defocus) <= pdInFocus_ && e.confidence >= pdSkipFine_ &&
+++		    e.tiles >= pdSkipTiles_) {
+++			endSearch(context, std::clamp(logical(dac(position_) - e.defocus),
+++						      searchMin_, searchMax_),
+++				  controls::AfStateFocused);
+++		} else if (std::abs(e.defocus) <= pdInFocus_) {
+++			startFineAt(context, position_, 2 * fineStep_);
+++		} else if (pdJumps_ < pdMaxJumps_) {
+++			/* The defocus is the current code minus the one in focus */
+++			const int32_t from = dac(position_);
+++			pdJumps_++;
+++			moveTo(context, std::clamp(logical(from - e.defocus), searchMin_, searchMax_));
+++			pdLastDefocus_ = e.defocus;
+++			pdLastJump_ = dac(position_) - from;
+++			pdWait_ = 1;
+++		} else {
+++			startCoarse(context);
+++		}
+++		break;
+++	}
+++
++ 	case Phase::Focused:
++ 		/* The first measurement at the final position is the reference */
++ 		if (focusedFv_ == 0.0) {
++@@ -405,6 +538,18 @@ void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
++ 		}
++ 		if (mode_ != controls::AfModeContinuous)
++ 			break;
+++		if (pdaf_.available()) {
+++			const PdafClient::Estimate e = pdEstimate(context, frame, frameContext);
+++			if (e.valid && std::abs(e.defocus) > pdRefocus_)
+++				pdOff_++;
+++			else if (e.valid)
+++				pdOff_ = 0;
+++			if (pdOff_ >= 2) {
+++				LOG(IPASoftAf, Debug) << "PD out of focus: defocus " << e.defocus;
+++				startSearch(context);
+++				break;
+++			}
+++		}
++ 		if (std::abs(fv - focusedFv_) > sceneChange_ * focusedFv_ ||
++ 		    std::abs(luma - focusedLuma_) > lumaChange_ * std::max(focusedLuma_, 1.0))
++ 			changed_++;
++diff --git a/src/ipa/simple/algorithms/af.h b/src/ipa/simple/algorithms/af.h
++index adfa43e..cf66e20 100644
++--- a/src/ipa/simple/algorithms/af.h
+++++ b/src/ipa/simple/algorithms/af.h
++@@ -9,6 +9,7 @@
++ #include <vector>
++ 
++ #include "algorithm.h"
+++#include "pdaf_client.h"
++ 
++ namespace libcamera {
++ 
++@@ -36,6 +37,7 @@ private:
++ 		Fine,		/* small steps around the coarse peak */
++ 		Focused,	/* watch the scene, search again when it changes */
++ 		Changed,	/* scene changed, wait until it is stable again */
+++		Pd,		/* phase detection: measure, jump, measure again */
++ 	};
++ 
++ 	struct Sample {
++@@ -48,6 +50,11 @@ private:
++ 	void startSearch(IPAContext &context);
++ 	void startFine(IPAContext &context);
++ 	void endSearch(IPAContext &context, int position, int32_t state);
+++	void startCoarse(IPAContext &context);
+++	void startFineAt(IPAContext &context, int centre, int span);
+++	int logical(double dac) const;
+++	PdafClient::Estimate pdEstimate(IPAContext &context, uint32_t frame,
+++					const IPAFrameContext &frameContext);
++ 	void moveTo(IPAContext &context, int position);
++ 	int32_t dac(int position) const;
++ 	float dioptres(int position) const;
++@@ -84,6 +91,22 @@ private:
++ 	double gainRatio_ = 1.12;		/* restart the search when the gain ... */
++ 	double exposureRatio_ = 1.2;		/* ... or the exposure changes more */
++ 	unsigned int fineSamples_ = 2;		/* statistics per fine position */
+++
+++	/* Phase detection (PdafClient), thresholds in actuator DAC steps */
+++	PdafClient pdaf_;
+++	double pdInFocus_ = 80.0;		/* fine search from here */
+++	double pdRefocus_ = 200.0;		/* search again when focused */
+++	unsigned int pdMaxJumps_ = 3;
+++	double pdSkipFine_ = 0.95;		/* confidence to end without fine search */
+++	unsigned int pdSkipTiles_ = 8;
+++	unsigned int pdMisses_ = 0;		/* statistics without a PD estimate */
+++	unsigned int pdJumps_ = 0;
+++	unsigned int pdOff_ = 0;		/* focused: estimates beyond pdRefocus_ */
+++	double pdLastDefocus_ = 0.0;		/* before the last jump ... */
+++	double pdLastJump_ = 0.0;		/* ... and its size, DAC steps */
+++	unsigned int settle_ = 0;		/* statistics to skip at the start */
+++	unsigned int pdWait_ = 0;		/* statistics to skip after a jump */
+++	unsigned int startFrames_ = 3;
++ 	double lumaChange_ = 0.3;
++ 
++ 	/* State */
++diff --git a/src/ipa/simple/algorithms/meson.build b/src/ipa/simple/algorithms/meson.build
++index 4da17ef..d9d7feb 100644
++--- a/src/ipa/simple/algorithms/meson.build
+++++ b/src/ipa/simple/algorithms/meson.build
++@@ -13,4 +13,5 @@ soft_simple_ipa_algorithms = files([
++     'look.cpp',
++     'ltm.cpp',
++     'lsc.cpp',
+++    'pdaf_client.cpp',
++ ])
++diff --git a/src/ipa/simple/algorithms/pdaf_client.cpp b/src/ipa/simple/algorithms/pdaf_client.cpp
++new file mode 100644
++index 0000000..1a430d8
++--- /dev/null
+++++ b/src/ipa/simple/algorithms/pdaf_client.cpp
++@@ -0,0 +1,311 @@
+++/* SPDX-License-Identifier: LGPL-2.1-or-later */
+++/*
+++ * Phase detection through the PDAF library of the Pixel 6 camera HAL
+++ * (Pixel 6 port, local)
+++ */
+++
+++#include "pdaf_client.h"
+++
+++#include <algorithm>
+++#include <errno.h>
+++#include <string.h>
+++#include <sys/mman.h>
+++#include <sys/socket.h>
+++#include <sys/un.h>
+++#include <unistd.h>
+++
+++#include <libcamera/base/log.h>
+++
+++#include <libcamera/ipa/soft_ipa_interface.h>
+++
+++#include "libcamera/internal/value_node.h"
+++
+++#include "simple/ipa_context.h"
+++
+++namespace libcamera {
+++
+++using namespace std::literals::chrono_literals;
+++
+++LOG_DEFINE_CATEGORY(IPASoftPdaf)
+++
+++namespace ipa::soft::algorithms {
+++
+++/*
+++ * The Pixel 6 camera HAL computes the defocus of the main camera (GN1) from
+++ * the raw dual pixel lines with libgoog_pdaf2_core.so (PdafFrameToDefocus,
+++ * docs/kamera/k6/2026-10-25-k6e-pdaf-abi.md). That library is an Android
+++ * (bionic) library: a small service runs it and answers over a Unix socket
+++ * (protocol in pdaf_protokoll.h). The calibration of the module (DCC maps of
+++ * the LC898128 flash) comes with the tuning:
+++ *
+++ *   pdaf:
+++ *     socket: /run/pdaf.sock
+++ *     infinity: 416            # infinity/macro_lens_position_physical
+++ *     macro: 3443
+++ *     sensorPd: [ 2032, 768 ]  # full frame PD pairs per line, lines
+++ *     dccSize: [ 8, 6 ]
+++ *     dccSlope: [ ... ]        # 48 values
+++ *     dccOffset: [ ... ]       # 48 values, optional
+++ *     grid: 4                  # n x n tiles over the window
+++ *     window: [ 0.3125, 0.3333, 0.6875, 0.6667 ]
+++ *     minConfidence: 0.8
+++ *     minTiles: 4
+++ */
+++int PdafClient::init(const ValueNode &tuningData)
+++{
+++	socketPath_ = tuningData["socket"].get<std::string>("/run/pdaf.sock");
+++	timeoutMs_ = tuningData["timeout"].get<int>(200);
+++	infinityDac_ = tuningData["infinity"].get<int>(0);
+++	macroDac_ = tuningData["macro"].get<int>(0);
+++	grid_ = tuningData["grid"].get<unsigned int>(4);
+++	minConfidence_ = tuningData["minConfidence"].get<double>(0.8);
+++	minTiles_ = tuningData["minTiles"].get<unsigned int>(4);
+++
+++	std::vector<unsigned int> sensorPd =
+++		tuningData["sensorPd"].get<std::vector<unsigned int>>().value_or(std::vector<unsigned int>{});
+++	std::vector<unsigned int> dccSize =
+++		tuningData["dccSize"].get<std::vector<unsigned int>>().value_or(std::vector<unsigned int>{});
+++	std::vector<float> slope =
+++		tuningData["dccSlope"].get<std::vector<float>>().value_or(std::vector<float>{});
+++	std::vector<float> offset =
+++		tuningData["dccOffset"].get<std::vector<float>>().value_or(std::vector<float>{});
+++	std::vector<float> window =
+++		tuningData["window"].get<std::vector<float>>().value_or(
+++			std::vector<float>{ 0.3125f, 1.0f / 3, 0.6875f, 2.0f / 3 });
+++
+++	if (sensorPd.size() != 2 || dccSize.size() != 2 || window.size() != 4 ||
+++	    !grid_ || grid_ * grid_ > PDAF_MAX_KACHELN) {
+++		LOG(IPASoftPdaf, Error) << "Invalid 'pdaf' tuning";
+++		return -EINVAL;
+++	}
+++	sensorPdWidth_ = sensorPd[0];
+++	sensorPdHeight_ = sensorPd[1];
+++	dccWidth_ = dccSize[0];
+++	dccHeight_ = dccSize[1];
+++	const size_t fields = dccWidth_ * dccHeight_;
+++	if (!fields || fields > PDAF_MAX_DCC || slope.size() != fields ||
+++	    (!offset.empty() && offset.size() != fields)) {
+++		LOG(IPASoftPdaf, Error) << "Invalid DCC maps, expected " << fields << " values";
+++		return -EINVAL;
+++	}
+++	dcc_ = slope;
+++	dccOffset_ = !offset.empty();
+++	dcc_.insert(dcc_.end(), offset.begin(), offset.end());
+++	std::copy(window.begin(), window.end(), window_);
+++
+++	enabled_ = true;
+++	return 0;
+++}
+++
+++PdafClient::~PdafClient()
+++{
+++	stop();
+++}
+++
+++void PdafClient::stop()
+++{
+++	disconnectService();
+++	if (pd_)
+++		munmap(const_cast<SwIspPd *>(pd_), sizeof(SwIspPd));
+++	pd_ = nullptr;
+++}
+++
+++void PdafClient::configure(const IPAConfigInfo &configInfo)
+++{
+++	stop();
+++	if (!enabled_ || !configInfo.pdFd.isValid() || !configInfo.pdWidth || !configInfo.pdHeight)
+++		return;
+++
+++	void *mem = mmap(nullptr, sizeof(SwIspPd), PROT_READ, MAP_SHARED,
+++			 configInfo.pdFd.get(), 0);
+++	if (mem == MAP_FAILED) {
+++		LOG(IPASoftPdaf, Error) << "Unable to map the PD lines: " << strerror(errno);
+++		return;
+++	}
+++	pd_ = static_cast<const SwIspPd *>(mem);
+++	pdWidth_ = configInfo.pdWidth;
+++	pdHeight_ = configInfo.pdHeight;
+++	LOG(IPASoftPdaf, Debug) << "PD lines " << pdWidth_ << "x" << pdHeight_;
+++}
+++
+++bool PdafClient::connectService()
+++{
+++	if (fd_ >= 0)
+++		return true;
+++
+++	auto now = utils::clock::now();
+++	if (now < nextConnect_)
+++		return false;
+++	nextConnect_ = now + 1s;
+++
+++	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+++	if (fd < 0)
+++		return false;
+++
+++	struct timeval tv = { timeoutMs_ / 1000, (timeoutMs_ % 1000) * 1000 };
+++	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+++	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+++
+++	sockaddr_un addr = {};
+++	addr.sun_family = AF_UNIX;
+++	memcpy(addr.sun_path, socketPath_.c_str(),
+++	       std::min(socketPath_.size() + 1, sizeof(addr.sun_path) - 1));
+++	if (::connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0) {
+++		LOG(IPASoftPdaf, Warning)
+++			<< "No PDAF service at " << socketPath_ << ": " << strerror(errno);
+++		close(fd);
+++		return false;
+++	}
+++
+++	fd_ = fd;
+++	started_ = false;
+++	LOG(IPASoftPdaf, Debug) << "Connected to " << socketPath_;
+++	return true;
+++}
+++
+++void PdafClient::disconnectService()
+++{
+++	if (fd_ >= 0)
+++		close(fd_);
+++	fd_ = -1;
+++	started_ = false;
+++}
+++
+++bool PdafClient::sendAll(const void *data, size_t size)
+++{
+++	const uint8_t *p = static_cast<const uint8_t *>(data);
+++	while (size) {
+++		ssize_t r = send(fd_, p, size, MSG_NOSIGNAL);
+++		if (r < 0 && errno == EINTR)
+++			continue;
+++		if (r <= 0)
+++			return false;
+++		p += r;
+++		size -= r;
+++	}
+++	return true;
+++}
+++
+++bool PdafClient::recvAll(void *data, size_t size)
+++{
+++	uint8_t *p = static_cast<uint8_t *>(data);
+++	while (size) {
+++		ssize_t r = recv(fd_, p, size, 0);
+++		if (r < 0 && errno == EINTR)
+++			continue;
+++		if (r <= 0)
+++			return false;
+++		p += r;
+++		size -= r;
+++	}
+++	return true;
+++}
+++
+++/* An instance of the library for the PD lines of this configuration */
+++bool PdafClient::start()
+++{
+++	pdaf_anfrage request = {};
+++	request.magie = PDAF_MAGIE;
+++	request.art = PDAF_START;
+++	request.pd_breite = pdWidth_ / 2;
+++	request.pd_hoehe = pdHeight_;
+++	request.pd_sensor_breite = sensorPdWidth_;
+++	request.pd_sensor_hoehe = sensorPdHeight_;
+++	request.downsample = std::max(1u, (sensorPdWidth_ + pdWidth_ / 4) / (pdWidth_ / 2));
+++	request.unendlich_dac = infinityDac_;
+++	request.makro_dac = macroDac_;
+++	request.dcc_breite = dccWidth_;
+++	request.dcc_hoehe = dccHeight_;
+++	request.dcc_versatz = dccOffset_;
+++
+++	pdaf_antwort answer;
+++	if (!sendAll(&request, sizeof(request)) ||
+++	    !sendAll(dcc_.data(), dcc_.size() * sizeof(float)) ||
+++	    !recvAll(&answer, sizeof(answer)) || answer.magie != PDAF_MAGIE || answer.rc) {
+++		LOG(IPASoftPdaf, Warning) << "PDAF service did not start";
+++		disconnectService();
+++		return false;
+++	}
+++
+++	started_ = true;
+++	LOG(IPASoftPdaf, Debug) << "PDAF started, downsample " << request.downsample;
+++	return true;
+++}
+++
+++/*
+++ * Defocus of the window for the statistics frame: median of the tiles with a
+++ * confidence of at least minConfidence, if there are at least minTiles.
+++ */
+++PdafClient::Estimate PdafClient::estimate(uint32_t frame, const FrameInfo &info)
+++{
+++	Estimate e;
+++	const size_t bytes = static_cast<size_t>(pdWidth_) * pdHeight_ * 5 / 4;
+++
+++	if (!available() || pd_->frame != frame || pd_->bytes != bytes)
+++		return e;
+++	if (!connectService() || (!started_ && !start()))
+++		return e;
+++
+++	pdaf_anfrage request = {};
+++	request.magie = PDAF_MAGIE;
+++	request.art = PDAF_BILD;
+++	request.kacheln = grid_;
+++	request.links = window_[0];
+++	request.oben = window_[1];
+++	request.rechts = window_[2];
+++	request.unten = window_[3];
+++	request.fps = info.fps;
+++	request.linse_logisch = info.lensLogical;
+++	request.verstaerkung = info.gain;
+++	request.belichtung_ns = info.exposureNs;
+++	request.helligkeit_bv = 0.0f;
+++
+++	pdaf_antwort answer;
+++	if (!sendAll(&request, sizeof(request)) || !sendAll(pd_->data, bytes) ||
+++	    !recvAll(&answer, sizeof(answer)) || answer.magie != PDAF_MAGIE ||
+++	    answer.kacheln > PDAF_MAX_KACHELN) {
+++		LOG(IPASoftPdaf, Warning) << "No answer from the PDAF service";
+++		disconnectService();
+++		return e;
+++	}
+++
+++	std::vector<float> values(answer.kacheln * 3);
+++	if (!recvAll(values.data(), values.size() * sizeof(float))) {
+++		disconnectService();
+++		return e;
+++	}
+++	if (answer.rc || !answer.kacheln)
+++		return e;
+++
+++	/* The PD data was not overwritten by a newer statistics frame meanwhile */
+++	if (pd_->frame != frame)
+++		return e;
+++
+++	std::vector<std::pair<float, float>> good;	/* defocus, confidence */
+++	for (unsigned int i = 0; i < answer.kacheln; i++) {
+++		const float confidence = values[3 * i + 1];
+++		if (confidence >= minConfidence_)
+++			good.emplace_back(values[3 * i + 2], confidence);
+++	}
+++	e.tiles = good.size();
+++	if (e.tiles < minTiles_)
+++		return e;
+++
+++	std::sort(good.begin(), good.end());
+++	e.defocus = good[good.size() / 2].first;
+++	std::vector<float> conf;
+++	for (const auto &g : good)
+++		conf.push_back(g.second);
+++	std::sort(conf.begin(), conf.end());
+++	e.confidence = conf[conf.size() / 2];
+++	e.valid = true;
+++
+++	LOG(IPASoftPdaf, Debug) << "Frame " << frame << ": defocus " << e.defocus
+++				<< ", " << e.tiles << " tiles, confidence " << e.confidence
+++				<< ", " << answer.dauer_ms << " ms";
+++	return e;
+++}
+++
+++} /* namespace ipa::soft::algorithms */
+++
+++} /* namespace libcamera */
++diff --git a/src/ipa/simple/algorithms/pdaf_client.h b/src/ipa/simple/algorithms/pdaf_client.h
++new file mode 100644
++index 0000000..99a25cc
++--- /dev/null
+++++ b/src/ipa/simple/algorithms/pdaf_client.h
++@@ -0,0 +1,91 @@
+++/* SPDX-License-Identifier: LGPL-2.1-or-later */
+++/*
+++ * Phase detection through the PDAF library of the Pixel 6 camera HAL
+++ * (Pixel 6 port, local)
+++ */
+++
+++#pragma once
+++
+++#include <chrono>
+++#include <stdint.h>
+++#include <string>
+++#include <vector>
+++
+++#include <libcamera/base/utils.h>
+++
+++#include "libcamera/internal/software_isp/swisp_stats.h"
+++
+++#include "pdaf_protokoll.h"
+++
+++namespace libcamera {
+++
+++class ValueNode;
+++
+++namespace ipa::soft {
+++
+++struct IPAConfigInfo;
+++
+++namespace algorithms {
+++
+++class PdafClient
+++{
+++public:
+++	struct Estimate {
+++		bool valid = false;
+++		double defocus = 0.0;		/* actuator DAC steps, target = current - defocus */
+++		unsigned int tiles = 0;		/* confident tiles */
+++		double confidence = 0.0;	/* median of the confident tiles */
+++	};
+++
+++	struct FrameInfo {
+++		int fps;
+++		int lensLogical;
+++		double gain;
+++		double exposureNs;
+++	};
+++
+++	~PdafClient();
+++
+++	int init(const ValueNode &tuningData);
+++	void configure(const IPAConfigInfo &configInfo);
+++	void stop();
+++
+++	bool available() const { return pd_ && enabled_; }
+++	Estimate estimate(uint32_t frame, const FrameInfo &info);
+++
+++private:
+++	bool connectService();
+++	void disconnectService();
+++	bool sendAll(const void *data, size_t size);
+++	bool recvAll(void *data, size_t size);
+++	bool start();
+++
+++	bool enabled_ = false;
+++	std::string socketPath_;
+++	int timeoutMs_ = 200;
+++	std::vector<float> dcc_;		/* slope, then offset */
+++	unsigned int dccWidth_ = 0;
+++	unsigned int dccHeight_ = 0;
+++	bool dccOffset_ = false;
+++	int infinityDac_ = 0;
+++	int macroDac_ = 0;
+++	unsigned int sensorPdWidth_ = 0;	/* full frame PD pairs per line */
+++	unsigned int sensorPdHeight_ = 0;
+++	unsigned int grid_ = 4;
+++	float window_[4] = {};			/* left, top, right, bottom */
+++	double minConfidence_ = 0.8;
+++	unsigned int minTiles_ = 4;
+++
+++	const SwIspPd *pd_ = nullptr;
+++	unsigned int pdWidth_ = 0;		/* pixels per line, left and right */
+++	unsigned int pdHeight_ = 0;
+++	int fd_ = -1;
+++	bool started_ = false;
+++	utils::time_point nextConnect_;
+++};
+++
+++} /* namespace algorithms */
+++
+++} /* namespace ipa::soft */
+++
+++} /* namespace libcamera */
++diff --git a/src/ipa/simple/algorithms/pdaf_protokoll.h b/src/ipa/simple/algorithms/pdaf_protokoll.h
++new file mode 100644
++index 0000000..317c52f
++--- /dev/null
+++++ b/src/ipa/simple/algorithms/pdaf_protokoll.h
++@@ -0,0 +1,71 @@
+++/* SPDX-License-Identifier: LGPL-2.1-or-later */
+++/*
+++ * Protokoll zwischen libcamera (Simple-IPA, Algorithmus Af) und dem
+++ * PDAF-Dienst, der Googles libgoog_pdaf2_core.so (Pixel-6-Kamera-HAL) für die
+++ * Hauptkamera GN1 ausführt. Lokal für das Pixel 6 (Kamera K.6e), nicht für
+++ * upstream.
+++ *
+++ * Unix-Stream-Socket, je Anfrage eine Antwort, Bytefolge des Handys.
+++ *  - PDAF_START: Anfrage, danach dcc_breite · dcc_hoehe float Steigung und
+++ *    ebenso viele float Versatz (Versatz entfällt bei dcc_versatz = 0). Der
+++ *    Dienst legt für die Verbindung eine Instanz an (PdafInitialize).
+++ *  - PDAF_BILD: Anfrage, danach die PD-Zeilen dicht gepackt (RAW10, links und
+++ *    rechts pixelweise abwechselnd): pd_hoehe · 2 · pd_breite · 5 / 4 Byte.
+++ * Antwort: Kopf, bei PDAF_BILD danach kacheln · {Disparität, Konfidenz,
+++ * Defokus} float (Defokus in Aktor-DAC-Schritten, Ziel = aktuell − Defokus).
+++ */
+++
+++#ifndef PDAF_PROTOKOLL_H
+++#define PDAF_PROTOKOLL_H
+++
+++#include <stdint.h>
+++
+++#define PDAF_MAGIE 0x31464450u		/* "PDF1" */
+++#define PDAF_START 0
+++#define PDAF_BILD 1
+++#define PDAF_MAX_DCC 256		/* Felder je Karte */
+++#define PDAF_MAX_KACHELN 64		/* n · n */
+++#define PDAF_MAX_PD (4064 * 768 * 5 / 4)
+++
+++struct pdaf_anfrage {				/* 88 Byte */
+++	uint32_t magie;
+++	uint32_t art;
+++
+++	/* PDAF_START */
+++	uint32_t pd_breite;		/* Paare je Zeile (pd_frame_width) */
+++	uint32_t pd_hoehe;
+++	uint32_t pd_sensor_breite;	/* Voll-PD in Paaren, pd_sensor_width */
+++	uint32_t pd_sensor_hoehe;
+++	uint32_t downsample;		/* sensor_downsample_factor */
+++	int32_t unendlich_dac;		/* infinity/macro_lens_position_physical */
+++	int32_t makro_dac;
+++	uint32_t dcc_breite;
+++	uint32_t dcc_hoehe;
+++	uint32_t dcc_versatz;		/* 1: Versatzkarte folgt */
+++
+++	/* PDAF_BILD */
+++	uint32_t kacheln;		/* n, Gitter n x n */
+++	float links, oben, rechts, unten;	/* ROI, normiert */
+++	int32_t fps;
+++	int32_t linse_logisch;
+++	float verstaerkung;
+++	float belichtung_ns;
+++	float helligkeit_bv;
+++};
+++
+++struct pdaf_antwort {				/* 16 Byte */
+++	uint32_t magie;
+++	int32_t rc;			/* 0 = ok */
+++	uint32_t kacheln;		/* Anzahl Werte-Tripel, die folgen */
+++	float dauer_ms;
+++};
+++
+++#ifdef __cplusplus
+++static_assert(sizeof(struct pdaf_anfrage) == 88, "Layout der Anfrage");
+++static_assert(sizeof(struct pdaf_antwort) == 16, "Layout der Antwort");
+++#else
+++_Static_assert(sizeof(struct pdaf_anfrage) == 88, "Layout der Anfrage");
+++_Static_assert(sizeof(struct pdaf_antwort) == 16, "Layout der Antwort");
+++#endif
+++
+++#endif /* PDAF_PROTOKOLL_H */
++diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
++index 95e3a89..9730a6e 100644
++--- a/src/libcamera/pipeline/simple/simple.cpp
+++++ b/src/libcamera/pipeline/simple/simple.cpp
++@@ -1624,6 +1624,7 @@ int SimplePipelineHandler::configure(Camera *camera, CameraConfiguration *c)
++ 	inputCfg.pixelFormat = videoFormat.toPixelFormat();
++ 	inputCfg.size = pipeConfig->captureSize;
++ 	inputCfg.stride = captureFormat.planes[0].bpl;
+++	inputCfg.frameSize = captureFormat.planes[0].size;
++ 	inputCfg.bufferCount = kNumInternalBuffers;
++ 
++ 	if (data->converter_) {
++diff --git a/src/libcamera/software_isp/debayer.cpp b/src/libcamera/software_isp/debayer.cpp
++index c815885..8f51a45 100644
++--- a/src/libcamera/software_isp/debayer.cpp
+++++ b/src/libcamera/software_isp/debayer.cpp
++@@ -174,6 +174,13 @@ void Debayer::preferHighCapacity()
++  * \return The valid size ranges or an empty range if there are none
++  */
++ 
+++/**
+++ * \fn const SharedFD &Debayer::getPdFD()
+++ * \brief Get the file descriptor for the phase detection lines (local)
+++ *
+++ * \return The file descriptor of the shared SwIspPd
+++ */
+++
++ /**
++  * \fn const SharedFD &Debayer::getStatsFD()
++  * \brief Get the file descriptor for the statistics
++diff --git a/src/libcamera/software_isp/debayer.h b/src/libcamera/software_isp/debayer.h
++index 60703ae..dca0fad 100644
++--- a/src/libcamera/software_isp/debayer.h
+++++ b/src/libcamera/software_isp/debayer.h
++@@ -57,6 +57,7 @@ public:
++ 	virtual SizeRange sizes(PixelFormat inputFormat, const Size &inputSize) = 0;
++ 
++ 	virtual const SharedFD &getStatsFD() = 0;
+++	virtual const SharedFD &getPdFD() = 0;
++ 
++ 	unsigned int frameSize() { return outputConfig_.frameSize; }
++ 
++diff --git a/src/libcamera/software_isp/debayer_cpu.h b/src/libcamera/software_isp/debayer_cpu.h
++index 5281c65..c540ad1 100644
++--- a/src/libcamera/software_isp/debayer_cpu.h
+++++ b/src/libcamera/software_isp/debayer_cpu.h
++@@ -47,6 +47,7 @@ public:
++ 	void stop() override;
++ 	SizeRange sizes(PixelFormat inputFormat, const Size &inputSize) override;
++ 	const SharedFD &getStatsFD() override { return stats_->getStatsFD(); }
+++	const SharedFD &getPdFD() override { return stats_->getPdFD(); }
++ 
++ private:
++ 	friend class DebayerCpuThread;
++diff --git a/src/libcamera/software_isp/debayer_egl.h b/src/libcamera/software_isp/debayer_egl.h
++index 59729cd..c8d0cdb 100644
++--- a/src/libcamera/software_isp/debayer_egl.h
+++++ b/src/libcamera/software_isp/debayer_egl.h
++@@ -60,6 +60,7 @@ public:
++ 	void stop() override;
++ 
++ 	const SharedFD &getStatsFD() override { return stats_->getStatsFD(); }
+++	const SharedFD &getPdFD() override { return stats_->getPdFD(); }
++ 
++ 	SizeRange sizes(PixelFormat inputFormat, const Size &inputSize) override;
++ 
++diff --git a/src/libcamera/software_isp/software_isp.cpp b/src/libcamera/software_isp/software_isp.cpp
++index 6b5caf2..edc6860 100644
++--- a/src/libcamera/software_isp/software_isp.cpp
+++++ b/src/libcamera/software_isp/software_isp.cpp
++@@ -297,7 +297,18 @@ int SoftwareIsp::configure(const StreamConfiguration &inputCfg,
++ {
++ 	ASSERT(ipa_ && debayer_);
++ 
++-	int ret = ipa_->configure(configInfo);
+++	/* PD lines behind the image for the AF of the IPA (Pixel 6 GN1, local) */
+++	ipa::soft::IPAConfigInfo info = configInfo;
+++	unsigned int pdOffset, pdBytes;
+++	Size pdSize;
+++	if (SwStatsCpu::pdGeometry(inputCfg, &pdOffset, &pdBytes, &pdSize)) {
+++		info.pdFd = debayer_->getPdFD();
+++		info.pdWidth = pdSize.width;
+++		info.pdHeight = pdSize.height;
+++		LOG(SoftwareIsp, Info) << "Phase detection " << pdSize << " at " << pdOffset;
+++	}
+++
+++	int ret = ipa_->configure(info);
++ 	if (ret < 0)
++ 		return ret;
++ 
++diff --git a/src/libcamera/software_isp/swstats_cpu.cpp b/src/libcamera/software_isp/swstats_cpu.cpp
++index 74555a4..7cf8e6a 100644
++--- a/src/libcamera/software_isp/swstats_cpu.cpp
+++++ b/src/libcamera/software_isp/swstats_cpu.cpp
++@@ -11,6 +11,8 @@
++ 
++ #include "libcamera/internal/software_isp/swstats_cpu.h"
++ 
+++#include <string.h>
+++
++ #include <libcamera/base/log.h>
++ 
++ #include <libcamera/stream.h>
++@@ -161,7 +163,8 @@ namespace libcamera {
++ LOG_DEFINE_CATEGORY(SwStatsCpu)
++ 
++ SwStatsCpu::SwStatsCpu(const CameraManager &cm, bool quadBayer)
++-	: quadBayer_(quadBayer), sharedStats_("softIsp_stats"), bench_(cm, "CPU stats")
+++	: quadBayer_(quadBayer), sharedStats_("softIsp_stats"), sharedPd_("softIsp_pd"),
+++	  bench_(cm, "CPU stats")
++ {
++ 	if (!sharedStats_)
++ 		LOG(SwStatsCpu, Error)
++@@ -578,8 +581,50 @@ int SwStatsCpu::setupStandardBayerOrder(BayerFormat::Order order)
++  *
++  * \return 0 on success, a negative errno value on failure
++  */
+++/**
+++ * \brief Find the phase detection lines behind the image (Pixel 6 GN1, local)
+++ * \param[in] inputCfg The input format, frameSize as reported by the driver
+++ * \param[out] offset Byte offset of the PD lines in the buffer
+++ * \param[out] bytes Size of the PD lines
+++ * \param[out] size PD pixels per line (left and right) and lines
+++ *
+++ * The gs101 CSIS driver writes the PD lines of the GN1 (a quarter of the image
+++ * lines, densely packed RAW10) from the next multiple of 256 bytes after the
+++ * image, the frame size covers both.
+++ *
+++ * \return True if the buffer carries PD lines
+++ */
+++bool SwStatsCpu::pdGeometry(const StreamConfiguration &inputCfg, unsigned int *offset,
+++			    unsigned int *bytes, Size *size)
+++{
+++	const BayerFormat bayer = BayerFormat::fromPixelFormat(inputCfg.pixelFormat);
+++	const unsigned int image = inputCfg.stride * inputCfg.size.height;
+++	const unsigned int lines = inputCfg.size.height / 4;
+++	const unsigned int start = (image + 255) & ~255u;
+++
+++	if (bayer.bitDepth != 10 || bayer.packing != BayerFormat::Packing::CSI2 ||
+++	    !lines || inputCfg.frameSize <= start)
+++		return false;
+++
+++	const unsigned int pd = inputCfg.frameSize - start;
+++	const unsigned int stride = pd / lines;
+++	if (pd % lines || stride % 5 || pd > SwIspPd::kMaxBytes)
+++		return false;
+++
+++	*offset = start;
+++	*bytes = pd;
+++	*size = Size(stride / 5 * 4, lines);
+++	return true;
+++}
+++
++ int SwStatsCpu::configure(const StreamConfiguration &inputCfg, unsigned int statsBufferCount)
++ {
+++	Size pdSize;
+++	if (!sharedPd_ || !pdGeometry(inputCfg, &pdOffset_, &pdBytes_, &pdSize))
+++		pdBytes_ = 0;
+++	if (sharedPd_)
+++		sharedPd_->bytes = 0;
+++
++ 	stride_ = inputCfg.stride;
++ 	stats_.resize(statsBufferCount);
++ 
++@@ -896,6 +941,14 @@ void SwStatsCpu::processFrame(uint32_t frame, uint32_t bufferId, MappedFrameBuff
++ 	bench_.startFrame();
++ 	startFrame(frame);
++ 	(this->*processFrame_)(input);
+++
+++	/* PD lines for the AF of the IPA (Pixel 6 GN1, local) */
+++	if (pdBytes_ && input.planes()[0].size() >= pdOffset_ + pdBytes_) {
+++		memcpy(sharedPd_->data, input.planes()[0].data() + pdOffset_, pdBytes_);
+++		sharedPd_->frame = frame;
+++		sharedPd_->bytes = pdBytes_;
+++	}
+++
++ 	finishFrame(frame, bufferId);
++ 	bench_.finishFrame();
++ }
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/APKBUILD b/temp/libcamera/APKBUILD
+index df4f123cf1..3e8ffedb2c 100644
+--- a/temp/libcamera/APKBUILD
++++ b/temp/libcamera/APKBUILD
+@@ -3,7 +3,7 @@ maintainer="Robert Mader <robert.mader@collabora.com>"
+ pkgname=libcamera
+ _pkgver=0.7.2
+ pkgver=9999$_pkgver
+-pkgrel=46
++pkgrel=50
+ pkgdesc="Linux camera framework"
+ url="https://libcamera.org/"
+ arch="all"
+@@ -105,6 +105,7 @@ source="https://gitlab.freedesktop.org/camera/libcamera/-/archive/v$_pkgver/libc
+ 	0043-software_isp-Sample-every-fourth-line-pair-of-large-.patch
+ 	0044-software_isp-Prefer-the-high-capacity-CPUs-for-the-w.patch
+ 	0045-ipa-simple-denoise-Take-the-noise-from-Android-s-HQD.patch
++	0046-ipa-simple-af-Phase-detection-of-the-GN1-through-the.patch
+ 	qcam.desktop
+ 	$_tuning_files
+ 	"
+@@ -264,11 +265,12 @@ aced7b34490ff810cc5bbd567de0213f2f7cb39cdefde82a4ce1e9ee7262d5f1884b4bac642eb275
+ 0c8a3500b663a7299798172f9afbb89d3971ce3d9d656b98565aa6415e06b058c486af5c1d17ae704d7d34810c39a6e70996d2c114352f12d5760535ead2ee3f  0043-software_isp-Sample-every-fourth-line-pair-of-large-.patch
+ ad4e18225e2bc2378d06dfc10398674e4a97a5084c97a622f80fe5497075ad244fc2e1ead0523484a8776b4ccf9e0e5e36c6e7c790799a6c7882a39a9946f460  0044-software_isp-Prefer-the-high-capacity-CPUs-for-the-w.patch
+ db0c99500f467ba20b1a29513e273dc8025bd267bc036cdf1dd1924598250563fbbd132dfe674c14ae86f263c0b92a2f74f23daeca89784b8a985ac117e3d997  0045-ipa-simple-denoise-Take-the-noise-from-Android-s-HQD.patch
++c91061f8d88feb7cb0f59160ac73f1aaa72e3b6c0df725ae803a08a1bdbf9032cda472fbe3db97d32533e14c1026c419274b2fe40764bb340eec9af02c0542c6  0046-ipa-simple-af-Phase-detection-of-the-GN1-through-the.patch
+ 22167a4eceb6d1b40b0b7c45fdf116c71684f5340de7f767535cb8e160ad9d2ae0f00cb3d461f73a344520a48a4641cf46226841d78bee06bfbfd2a91337f754  qcam.desktop
+ 2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+ 183a61fca9b8fbc7c009c89536b5d6bf8c118ce5596d1ef7e433a699c62ed1fac327f4548d2d7f5248ff342f33d61f0c52c83128839bd68c2992be55c4e28944  imx355.yaml
+ 51e26eb49c368b0b58085850c2f033b4c4eeb2286c259bdf517dbe12f2cd0527a239d93813cc9ad36884ebffcd265bbda82036175475d5e617827f5c28d6b4df  imx386.yaml
+-f1e20777b759d0d12460dfe63f28f10ad81ec6359d31d4947d129f84059c0217dea436f36df99284a8f34b7f62e763d5ed2af1f5963c39748c1e96871166a45c  s5kgn1.yaml
++fd7a623b9626d7d9af26d1fdd0fb8563d30b382223d957cc2ac6284b5fe98c34155bb7b0e510140dd606ef2dc4477b58fee57da447a76222110ad7c22893c50d  s5kgn1.yaml
+ 285c6d0d712df341c0117c3762ddc139f53f44e6be36c3388d1a62696429175e2916f392163131e21f410c3676f02f5d125f375171f45f8d82ad278aa5076c62  imx363.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx371.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx376.yaml
+-- 
+2.56.1
+

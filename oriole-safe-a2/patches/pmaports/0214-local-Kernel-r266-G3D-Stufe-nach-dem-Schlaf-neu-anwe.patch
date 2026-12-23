@@ -1,0 +1,167 @@
+From abb82095041d2cc44ffb769888776603099a75e1 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 00:00:00 +0000
+Subject: [PATCH 214/262] =?UTF-8?q?local:=20Kernel=20r266=20(G3D-Stufe=20n?=
+ =?UTF-8?q?ach=20dem=20Schlaf=20neu=20anwenden)=20=E2=80=93=20erst=20RAM-T?=
+ =?UTF-8?q?est?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...panfrost-gs101-g3d-stufe-nach-schlaf.patch | 111 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 114 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0152-panfrost-gs101-g3d-stufe-nach-schlaf.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0152-panfrost-gs101-g3d-stufe-nach-schlaf.patch b/device/testing/linux-postmarketos-gs101/0152-panfrost-gs101-g3d-stufe-nach-schlaf.patch
+new file mode 100644
+index 0000000000..4b28af90a2
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0152-panfrost-gs101-g3d-stufe-nach-schlaf.patch
+@@ -0,0 +1,111 @@
++From a50d64742fb9e9465f4f09849ab41a40fdfd9e27 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Wed, 25 Nov 2026 10:40:06 +0100
++Subject: [PATCH] drm/panfrost: gs101: G3D-Stufe nach einem Systemschlaf neu
++ anwenden lassen
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Nach SYS_SLEEP stehen die G3D-Glieder der ACPM-Firmware in CMU_TOP
++(CLKCMU_G3D_BUSD Mux/Teiler) auf 0/0 = ~1066 MHz, die Firmware führt aber
++die alte Stufe; bei gleichbleibender Stufe (z. B. 151 MHz) schreibt sie die
++Glieder nie neu (gemessen 2026-11-25), BUSD läuft dann weit über der
++Tabelle auf der L11-Spannung. Firmware und Takt-Kern überspringen eine
++gleiche Stufe; Android hat dieselbe Lücke bis zum ersten Stufenwechsel.
++Abhilfe: nach einem Systemschlaf beim ersten Einschalten der GPU einmal
++über die Nachbarstufe 202 MHz auf 151 MHz und dann auf die eigentliche
++Stufe – nur bei eingeschalteter G3D-Domäne, unter devfreq->lock.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/gpu/drm/panfrost/panfrost_devfreq.c | 33 +++++++++++++++++++++
++ drivers/gpu/drm/panfrost/panfrost_devfreq.h |  2 ++
++ drivers/gpu/drm/panfrost/panfrost_device.c  |  6 ++++
++ 3 files changed, 41 insertions(+)
++
++diff --git a/drivers/gpu/drm/panfrost/panfrost_devfreq.c b/drivers/gpu/drm/panfrost/panfrost_devfreq.c
++index 567cb5eac..5329c0cab 100644
++--- a/drivers/gpu/drm/panfrost/panfrost_devfreq.c
+++++ b/drivers/gpu/drm/panfrost/panfrost_devfreq.c
++@@ -319,6 +319,35 @@ void panfrost_devfreq_fini(struct panfrost_device *pfdev)
++ 	}
++ }
++ 
+++/*
+++ * Lokal (Pixel 6): Nach SYS_SLEEP („deep“) stehen die G3D-Glieder der Firmware
+++ * in CMU_TOP (CLKCMU_G3D_BUSD Mux/Teiler) auf 0/0 = ~1066 MHz statt auf dem
+++ * Tabellenwert der Stufe (151 MHz: 5/4 = ~124 MHz), die Firmware führt aber
+++ * die alte Stufe. Gleiche Stufe erneut anfordern wirkt nicht (Firmware und
+++ * Takt-Kern überspringen sie); erst ein Stufenwechsel schreibt die Glieder.
+++ * Darum nach einem Systemschlaf beim ersten Einschalten einmal über die
+++ * Nachbarstufe 202 MHz auf 151 MHz und dann auf die eigentliche Stufe
+++ * (gemessen 2026-11-25: BUSD blieb sonst bei gleichbleibender Stufe 0/0).
+++ * Nur bei eingeschalteter G3D-Domäne (sonst Reset, siehe gs101_an).
+++ */
+++#define GS101_G3D_TIEF_HZ	151000000
+++#define GS101_G3D_NACHBAR_HZ	202000000
+++
+++static void panfrost_devfreq_gs101_auffrischen(struct panfrost_device *pfdev)
+++{
+++	unsigned long ziel = pfdev->pfdevfreq.current_frequency;
+++	struct device *dev = pfdev->base.dev;
+++
+++	if (clk_set_rate(pfdev->clock, GS101_G3D_NACHBAR_HZ) ||
+++	    clk_set_rate(pfdev->clock, GS101_G3D_TIEF_HZ)) {
+++		dev_warn(dev, "gs101: G3D-Stufe nach dem Schlaf nicht aufgefrischt\n");
+++		return;
+++	}
+++	if (ziel && ziel != GS101_G3D_TIEF_HZ && clk_set_rate(pfdev->clock, ziel))
+++		dev_warn(dev, "gs101: G3D-Stufe %lu Hz nicht wieder gesetzt\n", ziel);
+++	dev_dbg(dev, "gs101: G3D-Stufe nach dem Schlaf aufgefrischt (%lu Hz)\n", ziel);
+++}
+++
++ void panfrost_devfreq_resume(struct panfrost_device *pfdev)
++ {
++ 	struct panfrost_devfreq *pfdevfreq = &pfdev->pfdevfreq;
++@@ -331,6 +360,10 @@ void panfrost_devfreq_resume(struct panfrost_device *pfdev)
++ 	/* Lokal (Pixel 6): im Ruhezustand aufgeschobene Stufe nachholen */
++ 	mutex_lock(&pfdevfreq->devfreq->lock);
++ 	pfdevfreq->gs101_an = true;
+++	if (pfdevfreq->gs101_l2_clk && READ_ONCE(pfdevfreq->gs101_nach_schlaf)) {
+++		WRITE_ONCE(pfdevfreq->gs101_nach_schlaf, false);
+++		panfrost_devfreq_gs101_auffrischen(pfdev);
+++	}
++ 	if (pfdevfreq->gs101_offen) {
++ 		panfrost_devfreq_apply(pfdev, pfdev->base.dev,
++ 				       pfdevfreq->gs101_offen);
++diff --git a/drivers/gpu/drm/panfrost/panfrost_devfreq.h b/drivers/gpu/drm/panfrost/panfrost_devfreq.h
++index 9a3186577..aad0b0b5f 100644
++--- a/drivers/gpu/drm/panfrost/panfrost_devfreq.h
+++++ b/drivers/gpu/drm/panfrost/panfrost_devfreq.h
++@@ -29,6 +29,8 @@ struct panfrost_devfreq {
++ 	unsigned long gs101_offen;
++ 	/* GPU (und damit CMU_G3D) eingeschaltet; unter devfreq->lock */
++ 	bool gs101_an;
+++	/* Systemschlaf seit dem letzten Einschalten: Stufe neu anwenden lassen */
+++	bool gs101_nach_schlaf;
++ 
++ 	ktime_t busy_time;
++ 	ktime_t idle_time;
++diff --git a/drivers/gpu/drm/panfrost/panfrost_device.c b/drivers/gpu/drm/panfrost/panfrost_device.c
++index d0a23c51b..6b841a53f 100644
++--- a/drivers/gpu/drm/panfrost/panfrost_device.c
+++++ b/drivers/gpu/drm/panfrost/panfrost_device.c
++@@ -519,6 +519,12 @@ static int panfrost_device_resume(struct device *dev)
++ 		}
++ 	}
++ 
+++	/*
+++	 * Lokal (Pixel 6, gs101): nach einem Systemschlaf die G3D-Stufe beim
+++	 * nächsten Einschalten der GPU neu anwenden lassen (panfrost_devfreq.c).
+++	 */
+++	WRITE_ONCE(pfdev->pfdevfreq.gs101_nach_schlaf, true);
+++
++ 	ret = pm_runtime_force_resume(dev);
++ 	if (ret)
++ 		goto err_resume;
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index a875e74058..5ecc11671f 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=265
++pkgrel=266
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -187,6 +187,7 @@ source="
+ 	0149-fts-panel-folger-nachtraeglich.patch
+ 	0150-gs101-sleep-ufs-teiler.patch
+ 	0151-exynos-pmu-cpd-betrieb.patch
++	0152-panfrost-gs101-g3d-stufe-nach-schlaf.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -386,6 +387,7 @@ a49a1a7a19af90225d68f57af261d36d24c80a4c5d881220e6e1c7fdea4748ca351340fc233ced3f
+ 32c787507c92f9b249f139a88b38ef869134c4b82ea502c8fc0b6f96f4f515f5af93a78d4ff77570ad1a98f68d8c9b4a7274076ab511ccdefafd13e03afef558  0149-fts-panel-folger-nachtraeglich.patch
+ 153adae82c86eb2c1561a01a6679f71b2129cff7f4d50aa439db1a22b40fcb0aea3ae697b1871c581f40d506da5da98e10f4c7dad5ea6f0f6e6e95f9c8144fc2  0150-gs101-sleep-ufs-teiler.patch
+ 364c55cc5f493f7fe9be6f3b542bf99e3a3dce1df72d206d5dc95db1860747d22313445b51328596437727cb05346321913da908fd909c5b3e375b74d2c93e28  0151-exynos-pmu-cpd-betrieb.patch
++9f5624990fedc42e4482b5f310c716fa3c33c200ba15520c23247a3a4cb1f2218665f2b464652e4b9b6e648e622bfaf8e3cc310a7f74dfc160175e721bb30ef7  0152-panfrost-gs101-g3d-stufe-nach-schlaf.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ e2dce1f43e7f81e80c618ac6bf5ec8efd269acdd87efaea4ed3d889e0f4e9243d80ebcb58603d72e47bb646d39fa15d0d2f642a460725d79c0d6302752fae8fa  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

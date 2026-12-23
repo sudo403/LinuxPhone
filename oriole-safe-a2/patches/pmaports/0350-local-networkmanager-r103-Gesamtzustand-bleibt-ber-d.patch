@@ -1,0 +1,122 @@
+From 11e48a15d0c418c9c96be196d70c531355d7ca82 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20networkmanager=20r103=20(Gesamtzustand?=
+ =?UTF-8?q?=20bleibt=20=C3=BCber=20den=20Schlaf,=20solange=20ein=20Ger?=
+ =?UTF-8?q?=C3=A4t=20verbunden=20bleibt)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ extra-repos/systemd/networkmanager/APKBUILD   |  4 +-
+ .../networkmanager/keep-on-suspend.patch      | 53 +++++++++++++++++--
+ 2 files changed, 50 insertions(+), 7 deletions(-)
+
+diff --git a/extra-repos/systemd/networkmanager/APKBUILD b/extra-repos/systemd/networkmanager/APKBUILD
+index 272e7362b9..d09892453b 100644
+--- a/extra-repos/systemd/networkmanager/APKBUILD
++++ b/extra-repos/systemd/networkmanager/APKBUILD
+@@ -6,7 +6,7 @@ maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=networkmanager
+ _pkgver=1.58.0
+ pkgver=9999$_pkgver
+-pkgrel=102
++pkgrel=103
+ pkgdesc="Network Management daemon"
+ url="https://wiki.gnome.org/Projects/NetworkManager"
+ # armhf: pmb#2618
+@@ -251,5 +251,5 @@ sha512sums="
+ 0f79016bf717dea43830962f524deae8d1cedc274376e40bd912ebe63208c5b1c3b7a5aa14379da19020c587dbd5588df2f0066ca1540070a226983a43e4159b  networkmanager.conf
+ 9820ed2ead0af689644842de57657bb10330a1eaff0e85b21ae9913f55e399e47d8b41b0a12956f30de80272b4424c6e55f33acbc88e156879003a260bf576f6  networkmanager.rules
+ cea8057ffec270eb25a37f00c142c76f69da062a8ab5fb40691ed14f85056c0d0b4a45adf900ddac25b518cb7e2a60c5c990c5860d9a8743d02713eee6facf28  2469.patch
+-2ef63fee076f9e9f796b028125839da23e8fce987094eb0724e93a1051ea23a6f3bdc08a3c7b2fb527a7bb86b695c90097c868da37b9e94b533312c03f503cef  keep-on-suspend.patch
++731270f0052ab6cd3ff11f367e2c368a1fa9217fdda42c9a5d88946629fe18a1242e641f5dfbdce884e4afaf95b78e90e2efa9306cd92bdd58773e6f44726e64  keep-on-suspend.patch
+ "
+diff --git a/extra-repos/systemd/networkmanager/keep-on-suspend.patch b/extra-repos/systemd/networkmanager/keep-on-suspend.patch
+index 9d782de542..d39582b210 100644
+--- a/extra-repos/systemd/networkmanager/keep-on-suspend.patch
++++ b/extra-repos/systemd/networkmanager/keep-on-suspend.patch
+@@ -1,4 +1,6 @@
+-The modem stays connected across system suspend as on Android: [device] keep-on-suspend=yes (Pixel 6, 2026-12-17)
++The modem stays connected across system suspend as on Android: [device] keep-on-suspend=yes (Pixel 6, 2026-12-17).
++While a device stays up across suspend (keep-on-suspend or Wake-on-WLAN), the global state stays as it is instead of
++ASLEEP, like Android: otherwise every resume looks like a new network to applications (Pixel 6, 2026-12-20).
+ 
+ diff --git a/src/core/nm-config.c b/src/core/nm-config.c
+ index 85e36ac..8b1943d 100644
+@@ -13,10 +15,51 @@ index 85e36ac..8b1943d 100644
+                               NM_CONFIG_KEYFILE_KEY_DEVICE_WIFI_BACKEND,
+                               NM_CONFIG_KEYFILE_KEY_DEVICE_WIFI_SCAN_RAND_MAC_ADDRESS,
+ diff --git a/src/core/nm-manager.c b/src/core/nm-manager.c
+-index 7099cb8..4255582 100644
++index 7099cb8..18a092c 100644
+ --- a/src/core/nm-manager.c
+ +++ b/src/core/nm-manager.c
+-@@ -2290,6 +2290,22 @@ device_is_wake_on_lan(NMPlatform *platform, NMDevice *device)
++@@ -2075,6 +2075,31 @@ nm_manager_get_metered(NMManager *self)
++     return NM_MANAGER_GET_PRIVATE(self)->metered;
++ }
++ 
+++static gboolean device_is_wake_on_lan(NMPlatform *platform, NMDevice *device);
+++static gboolean device_keep_on_suspend(NMDevice *device);
+++
+++/* During a system suspend, a device that stays up (keep-on-suspend, or Wi-Fi with
+++ * Wake-on-WLAN) keeps the network as it is: report the real state instead of ASLEEP,
+++ * like Android, whose connectivity does not change across suspend. Otherwise every
+++ * resume looks like a new network to applications (KDE Connect announces itself
+++ * again, its peers reconnect and wake the phone up again). */
+++static gboolean
+++sleep_keeps_network(NMManager *self)
+++{
+++    NMManagerPrivate *priv = NM_MANAGER_GET_PRIVATE(self);
+++    NMDevice         *device;
+++
+++    if (!priv->sleeping || !priv->net_enabled)
+++        return FALSE;
+++    c_list_for_each_entry (device, &priv->devices_lst_head, devices_lst) {
+++        if (nm_device_get_state(device) != NM_DEVICE_STATE_ACTIVATED)
+++            continue;
+++        if (device_keep_on_suspend(device) || device_is_wake_on_lan(priv->platform, device))
+++            return TRUE;
+++    }
+++    return FALSE;
+++}
+++
++ static void
++ nm_manager_update_state(NMManager *self)
++ {
++@@ -2086,7 +2111,7 @@ nm_manager_update_state(NMManager *self)
++ 
++     priv = NM_MANAGER_GET_PRIVATE(self);
++ 
++-    if (manager_is_disabled(self)) {
+++    if (manager_is_disabled(self) && !sleep_keeps_network(self)) {
++         new_state = NM_STATE_DISABLED;
++         detail    = priv->sleeping ? " (ASLEEP)" : " (NETWORKING OFF)";
++     } else {
++@@ -2290,6 +2315,22 @@ device_is_wake_on_lan(NMPlatform *platform, NMDevice *device)
+      return nm_platform_link_get_wake_on_lan(platform, ifindex);
+  }
+  
+@@ -39,7 +82,7 @@ index 7099cb8..4255582 100644
+  static void
+  remove_device(NMManager *self, NMDevice *device, gboolean quitting)
+  {
+-@@ -7348,6 +7364,13 @@ do_sleep_wake(NMManager *self, gboolean sleeping_changed)
++@@ -7348,6 +7389,13 @@ do_sleep_wake(NMManager *self, gboolean sleeping_changed)
+                  if (suspending)
+                      continue;
+              }
+@@ -53,7 +96,7 @@ index 7099cb8..4255582 100644
+              /* Wake-on-LAN devices will be taken down post-suspend rather than pre- */
+              if (suspending && device_is_wake_on_lan(priv->platform, device)) {
+                  _LOGD(LOGD_SUSPEND,
+-@@ -7373,7 +7396,8 @@ do_sleep_wake(NMManager *self, gboolean sleeping_changed)
++@@ -7373,7 +7421,8 @@ do_sleep_wake(NMManager *self, gboolean sleeping_changed)
+                  /* Belatedly take down Wake-on-LAN devices; ideally we wouldn't have to do this
+                   * but for now it's the only way to make sure we re-check their connectivity.
+                   */
+-- 
+2.56.1
+

@@ -1,0 +1,591 @@
+From bcfc69f4a64f26dcd9e26a89aee5b3ce412ce6e4 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20modem-google-oriole=20r7,=20klang-goog?=
+ =?UTF-8?q?le-oriole=20r1:=20Sprachmodul,=20Lautst=C3=A4rketasten=20im=20G?=
+ =?UTF-8?q?espr=C3=A4ch?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/klang-google-oriole/APKBUILD   |  14 +-
+ .../testing/klang-google-oriole/oriole-klang  |   6 +-
+ device/testing/klang-google-oriole/sprache.py | 106 ++++++++++++
+ .../klang-google-oriole/sprache.tar.gz        | Bin 0 -> 7754 bytes
+ device/testing/modem-google-oriole/APKBUILD   |  14 +-
+ .../testing/modem-google-oriole/gespraech.py  | 155 +++++++++++++++++-
+ device/testing/modem-google-oriole/ims.py     |   1 +
+ .../modem-google-oriole/oriole-callaudio      |  12 ++
+ .../oriole-gespraech.service                  |   2 +
+ .../testing/modem-google-oriole/oriole-modem  |   8 +
+ 10 files changed, 303 insertions(+), 15 deletions(-)
+ create mode 100644 device/testing/klang-google-oriole/sprache.py
+ create mode 100644 device/testing/klang-google-oriole/sprache.tar.gz
+
+diff --git a/device/testing/klang-google-oriole/APKBUILD b/device/testing/klang-google-oriole/APKBUILD
+index 01b42b16b3..955e831f87 100644
+--- a/device/testing/klang-google-oriole/APKBUILD
++++ b/device/testing/klang-google-oriole/APKBUILD
+@@ -1,9 +1,10 @@
+ # Lokal und privat: Androids Klangabstimmung „Waves MaxxAudio“ für den Lautsprecher des Pixel 6. Enthält Bibliotheken und
+ # Abstimmung aus dem Stock-Image 17 CP3A.261005.002.A1 (/vendor). Nicht veröffentlichen.
+-# Quelle: tools/audio/waves/ und scripts/export-klang.sh im Pixel6-Repo.
++# Dazu die Sprachabstimmung (Fortemedia) für Gespräche.
++# Quelle: tools/audio/waves/, tools/audio/sprache/ und scripts/export-klang.sh im Pixel6-Repo.
+ pkgname=klang-google-oriole
+ pkgver=1
+-pkgrel=0
++pkgrel=1
+ pkgdesc="Klangabstimmung des Lautsprechers wie unter Android, Pixel 6 (privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+@@ -12,6 +13,8 @@ depends="python3 setpriv pulseaudio-utils"
+ options="!check !strip !archcheck !tracedeps pmb:cross-native"
+ source="
+ 	android-klang-root.tar.gz
++	sprache.tar.gz
++	sprache.py
+ 	oriole-klang
+ 	oriole-klang.service
+ "
+@@ -20,12 +23,17 @@ package() {
+ 	local l="$pkgdir"/usr/lib/oriole/klang s="$pkgdir"/usr/lib/systemd/system
+ 	mkdir -p "$l" "$s"/multi-user.target.wants
+ 	tar -xzf "$srcdir"/android-klang-root.tar.gz -C "$l" --no-same-owner
++	tar -xzf "$srcdir"/sprache.tar.gz -C "$l" --no-same-owner
++	install -Dm644 "$srcdir"/sprache.py "$l"/sprache.py
+ 	install -Dm755 "$srcdir"/oriole-klang "$l"/oriole-klang
+ 	install -Dm644 "$srcdir"/oriole-klang.service "$s"/oriole-klang.service
+ 	ln -s ../oriole-klang.service "$s"/multi-user.target.wants/oriole-klang.service
+ }
++
+ sha512sums="
+ 7412ceaf5f418493606a084a1d96d6bc1159dfbc1727db71f3631d01b109e866e1979d55cf721ba4123480ad264f317bdff931c76f5a3bdab962eaa6f6067645  android-klang-root.tar.gz
+-1f549e6813a83ba7606b79b95fee9eff08ff7c74484b18dab63745f31760c0f4c480002bb74b469d9ccdf60275e9f0f61c6e9e0ad6400a973b607b7a2757e154  oriole-klang
++ed5c92f21df6fffba107d5efaacd021f1ed4bbc743849478ac58d72dcb4fe1f67413aea0a78cbd837741c507c932cc972685bede6135da5c94ef1a144cc57bb3  sprache.tar.gz
++c4946f6dc6365e3eacbfce083450dfdc66d9a50a7dc6e55b57fdf21138ce01d10270f514b9f0c81512cedf814e0056ae059cac21adea9932a007995bf52b796d  sprache.py
++f65dd52af44cdd36158f2f493f71b5dcaa36e36e8cc0d0668485632662efbc525e26cff5ea0f6986656f2a6ea9e8e9968d4e35ca6a8fea21b49fd8e455ebfabd  oriole-klang
+ d7341e0d1f760479b5ff87fd7139b308481c13851211736b02ce2695d49f9084e92b756c70d8011600358cf8bae014bdd1a4ca0438549c35dc83750256833cfc  oriole-klang.service
+ "
+diff --git a/device/testing/klang-google-oriole/oriole-klang b/device/testing/klang-google-oriole/oriole-klang
+index 8153f836ce..60f9cd282f 100755
+--- a/device/testing/klang-google-oriole/oriole-klang
++++ b/device/testing/klang-google-oriole/oriole-klang
+@@ -21,6 +21,9 @@ import sys
+ import threading
+ import time
+ 
++sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
++from sprache import steuerkanal  # noqa: E402
++
+ WURZEL = os.environ.get("KLANG_WURZEL", "/usr/lib/oriole/klang/root")
+ SENKE = "alsa_output.platform-sound-aoc.lautsprecher"
+ MUSIK, GESPRAECH = "pcmC0D0p", "pcmC0D4p"	# PulseAudio; Sprachkanal EP5 (gespraech.py)
+@@ -48,7 +51,8 @@ def senden(daten, zaehler=[0]):
+ 	"""CMD_AUDIO_OUTPUT_SET_GET_PARAM_BULK: Daten in den Ring, Befehl an den Steuerkanal, Status abwarten"""
+ 	kanal = {}
+ 	try:
+-		for n, m in (("output_tuning", os.O_RDWR), ("bulk_tx", os.O_WRONLY), ("bulk_rx", os.O_RDONLY)):
++		kanal["output_tuning"] = steuerkanal()
++		for n, m in (("bulk_tx", os.O_WRONLY), ("bulk_rx", os.O_RDONLY)):
+ 			kanal[n] = os.open("/dev/acd-audio_" + n, m | os.O_NONBLOCK | os.O_CLOEXEC)
+ 		steuer = kanal["output_tuning"]
+ 		for fd in (steuer, kanal["bulk_rx"]):		# alte Antworten verwerfen wie der HAL
+diff --git a/device/testing/klang-google-oriole/sprache.py b/device/testing/klang-google-oriole/sprache.py
+new file mode 100644
+index 0000000000..6337c06291
+--- /dev/null
++++ b/device/testing/klang-google-oriole/sprache.py
+@@ -0,0 +1,106 @@
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""Sprachmodul (Fortemedia) im AoC für Gespräche einstellen: Abstimmung, Lautstärketabelle und Lautstärkestufe (Pixel 6, als root).
++
++Ablauf und Aufbau wie Androids audio_fortemedia_aoc.so (update_voice_call, send_rx_tuning) und audio.platform.aoc.so
++(aoc_send_voice_process_info, aoc_send_rtc_voice_tuning, aoc_send_voice_volume_table, aoc_set_voice_vol; REA 2026-12-17).
++Block 19 = ABLOCK_MODEM, Komponente 3 = Fortemedia. Daten: sprache/<Gerät>-<Bandbreite>.bin, erzeugt mit fvsam.c aus Androids
++/vendor/etc/aoc/*.dat. Die Tabelle hat 7 Stufen (ro.config.vc_call_vol_steps), je etwa 4,4 dB.
++"""
++import errno
++import os
++import select
++import struct
++import time
++
++ORDNER = os.path.join(os.path.dirname(os.path.realpath(__file__)), "sprache")
++HOERER, LAUTSPRECHER = 0, 32            # Gerätekennung in HANDSET.dat und HANDSFREE.dat
++MIKROFONE = {HOERER: 2, LAUTSPRECHER: 3}
++STUFEN = 7
++RING, BLOCK, FORTE, MCPS = 0x4000, 19, 3, 31
++PARAMETER, MASSE = 0xD1, 0xD2           # CMD_AUDIO_OUTPUT_SET_PARAMETER(_BULK)
++SATZ, TABELLE, STUFE = 0x10, 0x11, 0x12
++
++
++def steuerkanal(frist=1.5):
++    """Der Kanal lässt sich nur einmal öffnen: warten, falls gerade der andere Dienst sendet (oriole-klang, oriole-gespraech)"""
++    ende = time.monotonic() + frist
++    while True:
++        try:
++            return os.open("/dev/acd-audio_output_tuning", os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
++        except OSError as e:
++            if e.errno != errno.EBUSY or time.monotonic() > ende:
++                raise
++            time.sleep(0.005)
++
++
++class Sprachmodul:
++    def __init__(self):
++        self.zaehler = 0
++
++    def befehl(self, nummer, rest, daten=None):
++        steuer = tx = None
++        try:
++            steuer = steuerkanal()
++            try:
++                while os.read(steuer, RING):    # alte Antworten verwerfen wie der HAL
++                    pass
++            except BlockingIOError:
++                pass
++            if daten is not None:
++                tx = os.open("/dev/acd-audio_bulk_tx", os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC)
++                if len(daten) > RING or os.write(tx, daten.ljust(RING, b"\0")) != RING:
++                    raise OSError("Ring nimmt die Daten nicht an")
++            self.zaehler = (self.zaehler + 1) & 0xFF
++            os.write(steuer, struct.pack("<BBHHh", 0, self.zaehler, 8 + len(rest), nummer, 0) + rest)
++            ende = time.monotonic() + 2
++            while (frist := ende - time.monotonic()) > 0:
++                if select.select([steuer], [], [], frist)[0]:
++                    a = os.read(steuer, RING)
++                    if len(a) >= 8 and struct.unpack_from("<H", a, 4)[0] == nummer:
++                        status = struct.unpack_from("<h", a, 6)[0]
++                        if status:
++                            raise OSError("AoC lehnt Befehl 0x%x ab: %d" % (nummer, status))
++                        return
++            raise OSError("AoC antwortet nicht auf 0x%x" % nummer)
++        finally:
++            for fd in (steuer, tx):
++                if fd is not None:
++                    os.close(fd)
++
++    def setzen(self, komponente, schluessel, wert):
++        self.befehl(PARAMETER, struct.pack("<BBII", BLOCK, komponente, schluessel, wert))
++
++    def masse(self, daten):
++        self.befehl(MASSE, struct.pack("<BBIII", BLOCK, FORTE, 0, 0, len(daten)), daten)
++
++    def satz(self, daten):
++        self.masse(struct.pack("<HHII", 2, len(daten) + 12, SATZ, len(daten)) + daten)
++
++    @staticmethod
++    def lesen(geraet, rate):
++        with open("%s/%d-%d.bin" % (ORDNER, geraet, rate), "rb") as f:
++            d = f.read()
++        kennung, tx, rx, tab, anzahl, zusatz, _ = struct.unpack_from("<4s6I", d)
++        if kennung != b"FVS1" or len(d) != 28 + tx + rx + tab or anzahl != STUFEN:
++            raise OSError("Sprachabstimmung %d-%d unbrauchbar" % (geraet, rate))
++        o = 28
++        return d[o:o + tx], d[o + tx:o + tx + rx], d[o + tx + rx:], anzahl, zusatz
++
++    def einstellen(self, geraet, rate, stufe):
++        """alles, was Android beim Beginn eines Gesprächs und beim Wechsel Hörer/Lautsprecher sendet"""
++        tx, rx, tab, anzahl, zusatz = self.lesen(geraet, rate)
++        self.setzen(MCPS, 0, 0)         # volle Rechenleistung während des Umstellens
++        # struct voice_process_info: u16 0, u16 Länge, u32 Schlüssel 0x10, u32 Länge der Daten, dann nur Bandbreite und Mikrofonzahl belegt
++        info = bytearray(struct.pack("<HHII", 0, 0x20, 0x10, 0x14) + b"\xff" * 20)
++        struct.pack_into("<H", info, 0x12, rate & 0xFFFF)
++        struct.pack_into("<H", info, 0x18, MIKROFONE[geraet])
++        self.masse(bytes(info))
++        self.satz(tx)
++        self.satz(rx)
++        self.masse(struct.pack("<HHIIII", 0, len(tab) + 0x14, TABELLE, len(tab) + 8, anzahl, zusatz) + tab)
++        self.stufe(stufe)
++        if rate < 48000 and not (rate in (16000, 32000) and MIKROFONE[geraet] >= 3):
++            self.setzen(MCPS, 1, 0)
++
++    def stufe(self, n):
++        self.setzen(FORTE, STUFE, min(max(n, 0), STUFEN - 1))
+diff --git a/device/testing/modem-google-oriole/APKBUILD b/device/testing/modem-google-oriole/APKBUILD
+index 757bd40025..bac95096eb 100644
+--- a/device/testing/modem-google-oriole/APKBUILD
++++ b/device/testing/modem-google-oriole/APKBUILD
+@@ -3,13 +3,13 @@
+ # Quelle: tools/modem/ und scripts/export-modem.sh im Pixel6-Repo.
+ pkgname=modem-google-oriole
+ pkgver=1
+-pkgrel=6
++pkgrel=7
+ pkgdesc="Modem des Pixel 6: Telefonnetz, mobiles Internet, SMS und Anrufe (privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+ license="proprietary"
+ # modemmanager bleibt installiert (D-Bus-Regeln, polkit, XML der Schnittstelle), sein Dienst ist maskiert
+-depends="python3 py3-gobject3 modemmanager mobile-broadband-provider-info iproute2 nftables setpriv lpac alsa-utils callaudiod"
++depends="python3 py3-gobject3 modemmanager mobile-broadband-provider-info iproute2 nftables setpriv lpac alsa-utils callaudiod py3-evdev klang-google-oriole"
+ # eigene Fassung von org.mobian_project.CallAudio.service
+ replaces="callaudiod"
+ options="!check !strip !archcheck !tracedeps pmb:cross-native"
+@@ -65,11 +65,11 @@ package() {
+ sha512sums="
+ 124e2f5b73dc87d0b6e9d1476911217d8e6e1bb129b422c33bcfbf58277e8c1684ab242b07fdba8f605711a06fbf120c758057d38663cfb4e2166a44e5e12d98  android-modem-root.tar.gz
+ eea7716f6c442e6313eeaa8ecb99f3d8755b95895c4e1b10ca6c4734962e27bed85ecd2a8d7832f9196c21624bd21ea0d302adf770fb6ab159a82ce9273ac029  props.vorgabe
+-f4ee74c43823be49a5426817551a89b28e14fba0d9ffe4d35b3a0d181eec9e0e9ed4aadaf8c397129d63329bc22a0eba9fbfa9337ac4d526930cdd5c78032742  oriole-modem
+-f0f4310bf17f60b7b64aa613689340e4e66d387e78144bd26cc3f8e0b497f2647f0bc0931c2ba70e9b910a5cced95f2e446713aa30614743333ff253aba06da9  oriole-callaudio
++e64a4b055954a9f9683cf52a8dccbea6246529ce10920dd3764f4456908ab96b0731d5b10bedaf5022b0e3205e135f067b8d6aa50d11a79a00d4033ed8eb62fd  oriole-modem
++5e1efbd673334c51e1b2b4bfb2ba26d0011227d31702fa0f72302eb7c2e9d3e245dc2bc4d40d4dcb4dd3ec6cf3c8a2ff12476e60cd8d43bc50d5f50adc152eb8  oriole-callaudio
+ 914dbc6079065a1432d54adfdd1abae8f7659e09f76681acf149855d77b5a0b35a881539f3235e52803b98af7109ce2d1a804a2cee26bf89fcff8e63de0128a1  oriole-ohr
+-528d192eadab4fd9d2654b4cae51f2b48c0d13eec963a7651d246246986fe4e9b8be2e0ca78b0b3d810ee2845fb16e1c1534cc62c68c8cb5cb98013d67bf2475  gespraech.py
+-c4b41a6639dcf7668080d1282e6ed5822912eec892bc4d5005269272f8b4b5d3d0eccf46537f635e10dd7edfad8795c76bd90c1015586ef31442c8e3bb38e1e5  ims.py
++e697921b69c3071eba0493041af117e57b64f34455b328a9c7f6cd80d86143fbac3034d3330fdfeddd9e54eef91aea6e4623eca88cf1e345816bef1cc84e4c3c  gespraech.py
++0b05a97c681ea474a7a977921fd223f3c7f5cb1b4701a81b3ec86ac28cc43d805f6302786ecf3ab5aaf067e0aaadebce77de5872d5c19c71f485d546496827ca  ims.py
+ b8bd92dc86825e332c1bb871f89c06332c5f2338c64fa5384d36fae2d3eea3e4702c0c32655bd30c293b1a3f70cfad59585daec6e974417b1c9f7d5d17719d64  sit.py
+ ee5abed173ec277a025ee09d6860ddf78c218f566dc6b74568aad4027557c85c0687c71a8badaaee0fe8d5397f938fecac2871a5248eca9b02ca3dafcd656ce4  sms.py
+ 602fdcd6c792f2d6d7001e6ec54c8e6466f5f41d30c0c3812e22c62aaaf5841c718995083f955b4d20cd79b9b3910fba211d95aa35cf9b4e95033afed4374966  esim.py
+@@ -79,7 +79,7 @@ dd8b2f62de3026d45cda62e023b21ac214a518aa4cf9d52ed1abe74e4f1961b728a592a936429bcb
+ 5d35afe4ebc06f7842220c375b4b5550009227853ef1e316bebdd92ff5cfcf3760fa183dc9cf3c5f2b3d88be9de2907edecb3a3f60383cc6fe77268116624ea8  logdw.py
+ d2360545b88142af554655aed838b51ed2eadfb80dbbeffaf543ec8eee80aba824456376cf5b71896f25da8de7518913a2ff2ffab0c74fd8cc12526fa737e3cc  oriole-modem-firmware.service
+ 735949caa5bdadbcfcddbb4be149ea607993dbc1b4f52aee16ed16aac2fc59204e2aec9253a9096cbd6db8b8e723d9f39fb5a6724cf1b60f28168198f3e9291c  oriole-modem.service
+-fda13e4237643229e3c979955c2738d2b44fa3f4c21323fd21b35c901f60668066715479d16292603d480212cb709e4e8cd71ca216aabea04580d54867b22134  oriole-gespraech.service
++bd17b1da8cb7a09b268ac52ea9488b3db8b64d0ebd397da91dbdb68be0ae2c64cb2f26128646d4ba6d5c2f715a177a5d425ad0ad6f66b10016cac5c5e3719549  oriole-gespraech.service
+ c1203a52da29b318d0ec73183ccce76bfeda48c12782a6de569935d2d64adcab58a0d337212c83ef455057a74cbfb20f5c8f3ce21f460c2c059463490eeaba8f  oriole-ohr.service
+ dccd47b8f1046dcccbfbb184ca4edf1c490d3c2cc3f60252687b1bb05265e7b5924caeca58b37e7323f46ccd0bebe93a90b1ea1926516c858f9dd953f7d57e43  org.oriole.Gespraech.conf
+ 7bed7ed4723bc1c30dc723e8d8de6c2773c197e54298f8a6bf38e9ee5079567561ccc6cec5c5ac4df39dc94e8d74ba5e812685f2ca40ac156be4e1f87ccddbfe  org.mobian_project.CallAudio.service
+diff --git a/device/testing/modem-google-oriole/gespraech.py b/device/testing/modem-google-oriole/gespraech.py
+index 612dbc8849..cdec2204b6 100644
+--- a/device/testing/modem-google-oriole/gespraech.py
++++ b/device/testing/modem-google-oriole/gespraech.py
+@@ -8,7 +8,10 @@
+ Der Ton läuft nicht über Linux: Modem ↔ AoC ↔ Verstärker und Mikrofone. Offen ist der Weg aber nur, solange die Kanäle EP5
+ (Wiedergabe, Gerät 4) und EP4 (Aufnahme, Gerät 11) vorbereitet und gestartet sind; Daten fließen dort keine. Das macht unter
+ Android der Audio-HAL, hier diese Datei (Vorbild: aoc-voiced von TheNoswad, GPL-3.0-or-later). Schalterstellungen aus Androids
+-mixer_paths.xml: voice-callP/C, voice-handset(-mic), voice-speaker(-mic).
++mixer_paths.xml: voice-callP/C, voice-handset(-mic), voice-speaker(-mic). Das Sprachmodul im AoC (Aufbereitung, Lautstärke) lädt
++„Audio DSP Mode = Telephony“; Abstimmung und Lautstärkestufe schickt sprache.py aus klang-google-oriole.
++
++Lautstärketasten: im Gespräch abgefangen, sieben Stufen wie unter Android, je Ausgang gemerkt. Die Musiklautstärke bleibt, wie sie ist.
+ """
+ import ctypes
+ import json
+@@ -18,10 +21,16 @@ import subprocess
+ import sys
+ import time
+ 
++sys.path.append("/usr/lib/oriole/klang")
++try:
++    import sprache
++except ImportError:     # ohne klang-google-oriole: Gespräche wie früher, unbearbeitet und ohne Lautstärkestufen
++    sprache = None
++
+ KARTE = "0"
+ WIEDERGABE, AUFNAHME = 4, 11
+ # während des Gesprächs, unabhängig vom Ausgang
+-GESPRAECH = {"AoC Modem Downlink ASRC Mode": "ASP_ON", "Voice Call Mic Source": "Builtin_MIC", "MIC DC Blocker": "1",
++GESPRAECH = {"Audio DSP Mode": "Telephony", "AoC Modem Downlink ASRC Mode": "ASP_ON", "Voice Call Mic Source": "Builtin_MIC", "MIC DC Blocker": "1",
+              "BUILDIN MIC ID CAPTURE LIST": "0,1,2,-1", "MIC HW Gain At High Power Mode (cB)": "130", "Incall Sink Mute": "0",
+              "Incall Mic Mute": "0", "Voice Call Mic Mute": "0", "Voice Call Audio Enable": "1", "TDM_0_RX Mixer EP5": "1",
+              "EP4 TX Mixer INTERNAL_MIC_TX": "1"}
+@@ -32,6 +41,10 @@ WEGE = {"hoerer": {"L Analog PCM Volume": "6", "L PCM Source": "ASP", "L DSP RX1
+         "lautsprecher": {"L DSP RX1 Source": "Zero", "L DSP RX2 Source": "Zero", "L PCM Source": "DSP",
+                          "R DSP RX1 Source": "ASPRX1", "R DSP RX2 Source": "ASPRX2"}}
+ VORHER = "/run/oriole-gespraech/vorher.json"     # Mixerstand vor dem Gespräch, falls der Dienst mittendrin endet
++STUFEN_DATEI = "/var/lib/oriole-gespraech/stufen.json"
++STUFE_VORGABE = 4        # 0…6; Android: 5 von 7 (AudioService: drei Viertel von ro.config.vc_call_vol_steps)
++LEISER, LAUTER, EINSCHALTTASTE = 114, 115, 116
++HALTEN_AB, HALTEN_TAKT = 400, 150       # ms, gedrückte Taste wiederholt
+ MM = "org.freedesktop.ModemManager1"
+ NAME, PFAD = "org.oriole.Gespraech", "/org/oriole/Gespraech"
+ XML = """<node><interface name="org.oriole.Gespraech">
+@@ -39,6 +52,7 @@ XML = """<node><interface name="org.oriole.Gespraech">
+   <method name="Stumm"><arg type="b" direction="in"/></method>
+   <method name="Stand"><arg type="b" direction="out"/><arg type="b" direction="out"/><arg type="b" direction="out"/></method>
+   <signal name="Geaendert"><arg type="b" name="gespraech"/><arg type="b" name="lautsprecher"/><arg type="b" name="stumm"/></signal>
++  <signal name="Lautstaerke"><arg type="u" name="stufe"/><arg type="u" name="hoechste"/></signal>
+ </interface></node>"""
+ A = None
+ 
+@@ -102,6 +116,13 @@ class Kanal:
+ class Gespraech:
+     def __init__(self):
+         self.vorher, self.kanaele, self.weg = {}, [], "hoerer"
++        self.rate, self.modul = 16000, sprache and sprache.Sprachmodul()
++        self.stufen = {"hoerer": STUFE_VORGABE, "lautsprecher": STUFE_VORGABE}
++        try:
++            with open(STUFEN_DATEI) as f:
++                self.stufen.update({k: int(w) for k, w in json.load(f).items() if k in self.stufen and 0 <= int(w) <= 6})
++        except (OSError, ValueError, AttributeError):
++            pass
+ 
+     def setzen(self, werte):
+         for n, w in werte.items():
+@@ -116,16 +137,63 @@ class Gespraech:
+             self.umschalten(weg)
+             return
+         self.setzen(GESPRAECH)
+-        self.umschalten(weg)
++        self.weg = weg
++        self.setzen(WEGE[weg])
+         try:
+             self.kanaele = [Kanal(WIEDERGABE, False), Kanal(AUFNAHME, True)]
+         except OSError:
+             self.aus()
+             raise
++        self.abstimmen()
+ 
+     def umschalten(self, weg):
+         self.weg = weg
+         self.setzen(WEGE[weg])
++        self.abstimmen()
++
++    def abstimmen(self):
++        """Androids Sprachabstimmung für Ausgang und Bandbreite; solange bleibt der Ton aus"""
++        if not self.modul or not self.kanaele:
++            return
++        mixer("Incall Sink Mute", 1)
++        try:
++            for versuch in range(10):       # das Sprachmodul braucht nach „Telephony“ einen Augenblick
++                try:
++                    self.modul.einstellen(sprache.LAUTSPRECHER if self.weg == "lautsprecher" else sprache.HOERER, self.rate,
++                                          self.stufen[self.weg])
++                    print("Sprachabstimmung %s, %d Hz, Stufe %d" % (self.weg, self.rate, self.stufen[self.weg] + 1), flush=True)
++                    break
++                except OSError as e:
++                    if versuch == 9:
++                        print("Sprachabstimmung:", e, flush=True)
++                    time.sleep(0.05)
++        finally:
++            mixer("Incall Sink Mute", 0)
++
++    def bandbreite(self, rate):
++        if rate != self.rate and rate in (8000, 16000, 32000, 48000):
++            self.rate = rate
++            self.abstimmen()
++
++    def lauter(self, um):
++        """eine Stufe lauter oder leiser; → Stufe 0…6"""
++        n = min(max(self.stufen[self.weg] + um, 0), 6)
++        if n != self.stufen[self.weg] and self.modul:
++            try:
++                self.modul.stufe(n)
++            except OSError as e:
++                print("Lautstärke:", e, flush=True)
++                return self.stufen[self.weg]
++            self.stufen[self.weg] = n
++        return n
++
++    def merken(self):
++        try:
++            with open(STUFEN_DATEI + ".neu", "w") as f:
++                json.dump(self.stufen, f)
++            os.replace(STUFEN_DATEI + ".neu", STUFEN_DATEI)
++        except OSError:
++            pass
+ 
+     def stumm(self, ja):
+         mixer("Voice Call Mic Mute", int(ja))
+@@ -142,19 +210,75 @@ class Gespraech:
+             os.unlink(VORHER)
+ 
+ 
++class Tasten:
++    """Lautstärketasten im Gespräch abfangen. Am selben Gerät hängt die Einschalttaste; sie geht über uinput unverändert weiter."""
++
++    def __init__(self, gedrueckt):
++        from evdev import InputDevice, UInput, ecodes, list_devices
++        self.gedrueckt, self.geraete, self.uhr = gedrueckt, [], None
++        self.ersatz = UInput({ecodes.EV_KEY: [EINSCHALTTASTE]}, name="oriole-gespraech Einschalttaste")
++        for p in list_devices():
++            d = InputDevice(p)
++            tasten = d.capabilities().get(ecodes.EV_KEY, [])
++            # nur eingebaute Tasten, keine Bluetooth-Tastatur: die hätte mehr als diese drei
++            if LAUTER in tasten and LEISER in tasten and set(tasten) <= {LEISER, LAUTER, EINSCHALTTASTE} and not d.active_keys():
++                d.grab()
++                self.geraete.append((d, GLibUnix.fd_add_full(0, d.fd, GLib.IOCondition.IN | GLib.IOCondition.HUP, self.lesen, d)))
++            else:
++                d.close()
++
++    def lesen(self, _fd, zustand, d):
++        if zustand & GLib.IOCondition.HUP:
++            return GLib.SOURCE_REMOVE
++        for e in d.read():
++            if e.type != 1:
++                continue
++            if e.code == EINSCHALTTASTE:
++                self.ersatz.write(1, e.code, e.value)
++                self.ersatz.syn()
++            elif e.value != 2:
++                self.halten(None)
++                if e.value:
++                    um = 1 if e.code == LAUTER else -1
++                    self.gedrueckt(um)
++                    self.halten(um, HALTEN_AB)
++        return GLib.SOURCE_CONTINUE
++
++    def halten(self, um, ms=HALTEN_TAKT):
++        if self.uhr:
++            GLib.source_remove(self.uhr)
++        self.uhr = GLib.timeout_add(ms, self.wiederholen, um) if um else None
++
++    def wiederholen(self, um):
++        self.uhr = None
++        self.gedrueckt(um)
++        self.halten(um)
++        return GLib.SOURCE_REMOVE
++
++    def zu(self):
++        self.halten(None)
++        for d, quelle in self.geraete:
++            GLib.source_remove(quelle)
++            d.close()           # löst auch das Abfangen
++        self.geraete = []
++        self.ersatz.close()
++
++
+ class Dienst:
+     """verfolgt die Anrufe; Ton ab dem Wählen bzw. Annehmen, wach ab dem Klingeln"""
+ 
+     def __init__(self, v):
+         self.v, self.g, self.anrufe = v, Gespraech(), {}
+         self.laut = self.still = self.ton = False
+-        self.sperre = None
++        self.sperre = self.tasten = None
+         if os.path.exists(VORHER):      # beim letzten Mal mittendrin beendet
+             with open(VORHER) as f:
+                 self.g.vorher = json.load(f)
+             self.g.aus()
+         self.v.register_object(PFAD, Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0], self.aufruf, None, None)
+         v.signal_subscribe(MM, MM + ".Call", "StateChanged", None, None, 0, lambda c, s, p, i, n, a: self.stand(p, a.unpack()[1]))
++        v.signal_subscribe(MM, "org.freedesktop.DBus.Properties", "PropertiesChanged", None, MM + ".Call", 0,
++                           lambda c, s, p, i, n, a: self.format(a.unpack()[1].get("AudioFormat")))
+         v.signal_subscribe(MM, MM + ".Modem.Voice", "CallDeleted", None, None, 0, lambda c, s, p, i, n, a: self.stand(a.unpack()[0], 7))
+         Gio.bus_watch_name_on_connection(v, MM, 0, lambda *_: self.suchen(), lambda *_: self.weg())
+ 
+@@ -177,6 +301,26 @@ class Dienst:
+         except GLib.Error:
+             pass
+ 
++    def format(self, f):
++        """Bandbreite des Gesprächs, vom Modem gemeldet"""
++        if f and f.get("rate"):
++            self.g.bandbreite(f["rate"])
++
++    def taste(self, um):
++        n = self.g.lauter(um)
++        self.v.emit_signal(None, PFAD, NAME, "Lautstaerke", GLib.Variant("(uu)", (n + 1, 7)))
++
++    def abfangen(self, an):
++        if an and not self.tasten and self.g.modul:
++            try:
++                self.tasten = Tasten(self.taste)
++            except (ImportError, OSError) as e:
++                print("Lautstärketasten:", e, flush=True)
++        elif not an and self.tasten:
++            self.tasten.zu()
++            self.tasten = None
++            self.g.merken()
++
+     def weg(self):
+         self.anrufe.clear()
+         self.stellen()
+@@ -210,11 +354,14 @@ class Dienst:
+                 self.g.an("lautsprecher" if self.laut else "hoerer")
+                 self.g.stumm(self.still)
+                 self.ton = True
++                self.abfangen(True)
+                 print("Ton an", flush=True)
+             except OSError as e:
+                 print("Ton geht nicht:", e, flush=True)
+         elif self.ton and not ton:
++            self.abfangen(False)
+             self.g.aus()
++            self.g.rate = 16000
+             self.ton = False
+             print("Ton aus", flush=True)
+         if not self.anrufe:
+diff --git a/device/testing/modem-google-oriole/ims.py b/device/testing/modem-google-oriole/ims.py
+index 6d9b0da4fd..a78ea8c755 100644
+--- a/device/testing/modem-google-oriole/ims.py
++++ b/device/testing/modem-google-oriole/ims.py
+@@ -18,6 +18,7 @@ HIDDEN_MENU, ADD_PDN, DTMF = 0xD07, 0xD08, 0xD0A
+ SMS_SENDEN, SMS_SENDEN_MEHR, SMS_OK, SMS_NEU, SMS_BERICHT = 0xD1B, 0xD1C, 0xD1D, 0xD1E, 0xD20
+ DEL_PDN, STACK_START, STACK_STOP = 0xD38, 0xD39, 0xD3A
+ AUDIO_TAKT, AUDIO_WEG, STUMM = 0xA0A, 0xA05, 0xA00
++SPRACHBAND = 0xA0C       # Meldung: Byte 8 = Bandbreite (0 8 kHz, 1 16 kHz, 8 32 kHz, 9 48 kHz; libsitril, libgooglerilaudio)
+ # Zustand des Modems → MMCallState (1 wählt, 2 klingelt dort, 3 klingelt hier, 4 spricht, 5 gehalten, 6 klopft an, 7 Ende)
+ ZUSTAND = {0: 4, 1: 5, 2: 1, 3: 2, 4: 3, 5: 6, 6: 7, 7: 5, 8: 5}
+ 
+diff --git a/device/testing/modem-google-oriole/oriole-callaudio b/device/testing/modem-google-oriole/oriole-callaudio
+index ec61c24029..a625b3bb1a 100644
+--- a/device/testing/modem-google-oriole/oriole-callaudio
++++ b/device/testing/modem-google-oriole/oriole-callaudio
+@@ -2,6 +2,8 @@
+ # SPDX-License-Identifier: GPL-3.0-or-later
+ """Knöpfe „Lautsprecher“ und „Stumm“ im Gespräch: Schnittstelle von callaudiod in der Sitzung, weitergereicht an oriole-gespraech.
+ 
++Zeigt außerdem die Gesprächslautstärke an, wenn oriole-gespraech eine Lautstärketaste meldet.
++
+ callaudiod schaltet PulseAudio-Profile um. Beim Pixel 6 läuft Sprache nicht über PulseAudio, sondern im AoC.
+ """
+ from gi.repository import Gio, GLib
+@@ -41,10 +43,20 @@ def aufruf(v, sender, pfad, iface, methode, args, auftrag):
+                 None, 0, 5000, None, fertig)
+ 
+ 
++def lautstaerke(stufe, hoechste):
++    """Balken der Oberfläche: Plasma Mobile bzw. Phosh, je nachdem, was läuft"""
++    for ziel, pfad, iface, methode, args in (
++            ("org.kde.plasmashell", "/org/kde/osdService", "org.kde.osdService", "volumeChanged", GLib.Variant("(i)", (round(100 * stufe / hoechste),))),
++            ("org.gnome.Shell", "/org/gnome/Shell", "org.gnome.Shell", "ShowOSD", GLib.Variant("(a{sv})", ({
++                "icon": GLib.Variant("s", "call-start-symbolic"), "level": GLib.Variant("d", stufe / hoechste)},)))):
++        sitzung.call(ziel, pfad, iface, methode, args, None, Gio.DBusCallFlags.NO_AUTO_START, 1000, None, None)
++
++
+ sitzung, system = Gio.bus_get_sync(Gio.BusType.SESSION), Gio.bus_get_sync(Gio.BusType.SYSTEM)
+ schleife = GLib.MainLoop()
+ sitzung.register_object(PFAD, INFO, aufruf, lambda v, s, p, i, n: GLib.Variant("u", W[n]), None)
+ system.signal_subscribe(ZIEL, ZIEL, "Geaendert", ZIELPFAD, None, 0, lambda c, s, p, i, n, a: setzen(
+     SpeakerState=int(a.unpack()[1]), MicState=int(not a.unpack()[2])))
++system.signal_subscribe(ZIEL, ZIEL, "Lautstaerke", ZIELPFAD, None, 0, lambda c, s, p, i, n, a: lautstaerke(*a.unpack()))
+ Gio.bus_own_name_on_connection(sitzung, NAME, 0, None, lambda *_: schleife.quit())
+ schleife.run()
+diff --git a/device/testing/modem-google-oriole/oriole-gespraech.service b/device/testing/modem-google-oriole/oriole-gespraech.service
+index 23762ea3fe..827eeb6cf8 100644
+--- a/device/testing/modem-google-oriole/oriole-gespraech.service
++++ b/device/testing/modem-google-oriole/oriole-gespraech.service
+@@ -10,6 +10,8 @@ Restart=on-failure
+ RestartSec=5
+ RuntimeDirectory=oriole-gespraech
+ RuntimeDirectoryPreserve=restart
++# gemerkte Lautstärkestufen
++StateDirectory=oriole-gespraech
+ ProtectSystem=strict
+ ProtectHome=true
+ PrivateTmp=true
+diff --git a/device/testing/modem-google-oriole/oriole-modem b/device/testing/modem-google-oriole/oriole-modem
+index 12862fdad9..2593d60ae2 100644
+--- a/device/testing/modem-google-oriole/oriole-modem
++++ b/device/testing/modem-google-oriole/oriole-modem
+@@ -609,6 +609,13 @@ class Dienst:
+             r = ims.klingelt(b[8:])
+             if r:
+                 self.anruf_gemeldet(r[0], 3, r[1])
++        elif mid == ims.SPRACHBAND and len(b) >= 9:
++            self.band = {0: 8000, 1: 16000, 8: 32000, 9: 48000}.get(b[8], 0)
++            meldung("Sprachband %d (Kennung %d, Art %d)" % (self.band, b[8], b[9] if len(b) > 9 else -1))
++            for p in self.anrufe if self.band else ():
++                if self.bus.get(p, "Call", "State") in (1, 2, 3, 4, 5, 6):
++                    self.bus.setzen(p, "Call", AudioFormat={"encoding": GLib.Variant("s", "pcm"), "resolution": GLib.Variant("s", "s16le"),
++                                                            "rate": GLib.Variant("u", self.band)})
+         elif mid == ims.STATUS:
+             r = ims.status(b[8:])
+             if r and r["zustand"]:
+@@ -1000,6 +1007,7 @@ class Dienst:
+         z, nr = self.bus.get(p, "Call", "State"), self.anrufe[p]["nr"]
+         if z in (0, 7):
+             return
++        meldung("Anruf %s: auflegen verlangt" % p.rsplit("/", 1)[1])
+         e, _ = yield self.kanal.frage(ims.HANGUP, ims.auflegen(nr or 0, z in (3, 6)), 15)
+         if e != 0:
+             raise Fehler("Core.Failed", "Auflegen: Fehler %s" % e)
+-- 
+2.56.1
+

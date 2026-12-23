@@ -1,0 +1,93 @@
+From 0ff0074f8ff0027aa4e2a87b0f6841ab25ee5b40 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 00:00:00 +0000
+Subject: [PATCH 130/262] =?UTF-8?q?local:=20linux-postmarketos-gs101=20r14?=
+ =?UTF-8?q?9,=20R=C3=BCckkameras=20rotation=20270=20(K.6)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../0074-dts-rueckkameras-rotation-270.patch  | 40 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 43 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0074-dts-rueckkameras-rotation-270.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0074-dts-rueckkameras-rotation-270.patch b/device/testing/linux-postmarketos-gs101/0074-dts-rueckkameras-rotation-270.patch
+new file mode 100644
+index 0000000000..c543fae6e5
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0074-dts-rueckkameras-rotation-270.patch
+@@ -0,0 +1,40 @@
++From 01f88179032a104856932ebd01410e510d3b0e99 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 12:46:07 +0100
++Subject: [PATCH] =?UTF-8?q?arm64:=20dts:=20oriole:=20R=C3=BCckkameras=20ro?=
++ =?UTF-8?q?tation=20270=20(Kamera=20K.6)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Mit 90 stand das Bild der Ultraweitkamera in Snapshot auf dem Kopf
++(Nutzertest); 270 wie die Frontkamera, für die GN1 ebenso.
++---
++ arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi | 4 ++--
++ 1 file changed, 2 insertions(+), 2 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index 241d882f9..faf8c91ce 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -279,7 +279,7 @@ gn1: sensor@3d {
++ 		vdd2-supply = <&slg51000_ldo2>;
++ 		vdd3-supply = <&slg51000_ldo3>;
++ 		orientation = <1>;	/* Rückkamera */
++-		rotation = <90>;
+++		rotation = <270>;	/* Snapshot: 90 stand auf dem Kopf */
++ 
++ 		port {
++ 			/* C-PHY, 3 Trios, ~2716 Msps (HAL), CSIS-Link 0 */
++@@ -308,7 +308,7 @@ imx386: sensor@1a {
++ 		vdd1-supply = <&slg51000_ldo1>;
++ 		vdd4-supply = <&slg51000_ldo4>;
++ 		orientation = <1>;	/* Rückkamera */
++-		rotation = <90>;
+++		rotation = <270>;	/* Snapshot: 90 stand auf dem Kopf */
++ 
++ 		port {
++ 			/* 4 Lanes D-PHY, 1548 Mbit/s je Lane (HAL), CSIS-Link 1 */
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 6c44f5dfc3..e38c8a6567 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=148
++pkgrel=149
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -109,6 +109,7 @@ source="
+ 	0071-s5kgn1.patch
+ 	0072-gs101-csis-cphy.patch
+ 	0073-dts-gn1-noch-nicht-am-csis.patch
++	0074-dts-rueckkameras-rotation-270.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -230,6 +231,7 @@ eb3f62d3c450c5ff2fdb02741b98dadc110f37276b532dd90e86fcf0c28bb9ca7b7d0206e566a8e7
+ 7ac7fccdf516ba347c9ec20e7fa12fef780bc7581a4a68f81baaa9e7eac1121d0daf84fdc95692422e2d4cf57be664433a5679c45ccf494202d465078c7ce938  0071-s5kgn1.patch
+ 54717f4d445e57499bce8b9f181b37f4778129e33321e3af7bf9d94d64e03edabcd58123ee967d7ba3e7bb714fc68822deaa912cee64a5ae41bdd371c05ded1e  0072-gs101-csis-cphy.patch
+ 50557f4aee2cba253ffcca753c5fa41c5f07ddab7886ddc45b582153c3836cb6210c3e7bd216a54d78af22e4815c8c4985a74f3602246a11253da6018fdca834  0073-dts-gn1-noch-nicht-am-csis.patch
++0b83295449ecbd1f387c97952107f4612893ac0bc2c87eccb15b5d5d1f07536c6864d10bd7df56c00b0d1cf6e7192361fa5f0cf19167372de5eb7a658b7fadbe  0074-dts-rueckkameras-rotation-270.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

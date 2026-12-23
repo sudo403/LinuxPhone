@@ -1,0 +1,163 @@
+From 716924fdabe2d979b395425dae3b3c0d49184d0d Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 00:00:00 +0000
+Subject: [PATCH 267/268] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20r3?=
+ =?UTF-8?q?02=20=E2=80=93=20AoC-Aufnahme:=20Pegel=20nach=20dem=20Start=20s?=
+ =?UTF-8?q?enden,=20kein=20MMAP=20(E.2b)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ ...85-aoc-alsa-aufnahmepegel-nach-start.patch | 64 +++++++++++++++++++
+ .../0186-aoc-alsa-aufnahme-ohne-mmap.patch    | 35 ++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  6 +-
+ 3 files changed, 104 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0185-aoc-alsa-aufnahmepegel-nach-start.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0186-aoc-alsa-aufnahme-ohne-mmap.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0185-aoc-alsa-aufnahmepegel-nach-start.patch b/device/testing/linux-postmarketos-gs101/0185-aoc-alsa-aufnahmepegel-nach-start.patch
+new file mode 100644
+index 0000000000..e492084b69
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0185-aoc-alsa-aufnahmepegel-nach-start.patch
+@@ -0,0 +1,64 @@
++From 4a325933735b98002a22a09c18ba067a66f1b694 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 15 Dec 2026 15:53:56 +0100
++Subject: [PATCH] aoc-alsa: Aufnahmepegel nach jedem Start erneut senden (wie
++ Androids -post-Pfad)
++
++---
++ drivers/soc/google/aoc-alsa/aoc_alsa.h     |  4 ++++
++ drivers/soc/google/aoc-alsa/aoc_alsa_ctl.c |  2 ++
++ drivers/soc/google/aoc-alsa/aoc_alsa_hw.c  | 10 ++++++++++
++ 3 files changed, 16 insertions(+)
++
++diff --git a/drivers/soc/google/aoc-alsa/aoc_alsa.h b/drivers/soc/google/aoc-alsa/aoc_alsa.h
++index e6a0a3878..bc1d0037a 100644
++--- a/drivers/soc/google/aoc-alsa/aoc_alsa.h
+++++ b/drivers/soc/google/aoc-alsa/aoc_alsa.h
++@@ -288,6 +288,10 @@ struct aoc_chip {
++ 
++ 	int compr_offload_volume;
++ 	int mic_spatial_module_enable;
+++	/* lokal (E.2b): zuletzt gesetzte „MIC Record Soft Gain (dB)“, wird nach jedem
+++	 * Aufnahmestart erneut gesendet – Block 136 entsteht erst mit dem Stream */
+++	long mic_record_gain;
+++	bool mic_record_gain_gesetzt;
++ 	int capture_eraser_enable;
++ 	int hotword_tap_enable;
++ 	int cca_module_loaded;
++diff --git a/drivers/soc/google/aoc-alsa/aoc_alsa_ctl.c b/drivers/soc/google/aoc-alsa/aoc_alsa_ctl.c
++index d53d7c116..e186daf64 100644
++--- a/drivers/soc/google/aoc-alsa/aoc_alsa_ctl.c
+++++ b/drivers/soc/google/aoc-alsa/aoc_alsa_ctl.c
++@@ -580,6 +580,8 @@ static int mic_record_gain_ctl_set(struct snd_kcontrol *kcontrol,
++ 		return -EINTR;
++ 
++ 	val = ucontrol->value.integer.value[0];
+++	chip->mic_record_gain = val;
+++	chip->mic_record_gain_gesetzt = true;
++ 	err = aoc_mic_record_gain_set(chip, val);
++ 	if (err < 0)
++ 		pr_err("ERR:%d mic record gain set to %d fail\n", err, val);
++diff --git a/drivers/soc/google/aoc-alsa/aoc_alsa_hw.c b/drivers/soc/google/aoc-alsa/aoc_alsa_hw.c
++index 3bba63f86..ab11b5d00 100644
++--- a/drivers/soc/google/aoc-alsa/aoc_alsa_hw.c
+++++ b/drivers/soc/google/aoc-alsa/aoc_alsa_hw.c
++@@ -2663,6 +2663,16 @@ int aoc_audio_start(struct aoc_alsa_stream *alsa_stream)
++ 		err = aoc_audio_capture_trigger(alsa_stream, START);
++ 		if (err < 0)
++ 			pr_err("ERR:%d in capture start\n", err);
+++		/*
+++		 * lokal (E.2b): Androids HAL setzt „MIC Record Soft Gain (dB)“ im Pfad
+++		 * „<gerät>-mic-post“ nach jedem Aufnahmestart (mixer_paths.xml); der
+++		 * Aufnahmeblock 136 im AoC entsteht erst mit dem Stream, ein vorher
+++		 * gesetzter Wert wirkt nicht. Ohne HAL hier nachholen.
+++		 */
+++		else if (alsa_stream->chip->mic_record_gain_gesetzt &&
+++			 aoc_mic_record_gain_set(alsa_stream->chip,
+++						 alsa_stream->chip->mic_record_gain) < 0)
+++			pr_err("mic record gain nach Start nicht gesetzt\n");
++ 	}
++ 
++ 	return err;
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/0186-aoc-alsa-aufnahme-ohne-mmap.patch b/device/testing/linux-postmarketos-gs101/0186-aoc-alsa-aufnahme-ohne-mmap.patch
+new file mode 100644
+index 0000000000..332a73beae
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0186-aoc-alsa-aufnahme-ohne-mmap.patch
+@@ -0,0 +1,35 @@
++From 2d3ab0a1c2fad995bb772ae5275f92ae04d9c93a Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 15 Dec 2026 16:11:07 +0100
++Subject: [PATCH] =?UTF-8?q?aoc-alsa:=20Aufnahme=20ohne=20MMAP=20(Daten=20n?=
++ =?UTF-8?q?ur=20=C3=BCber=20copy)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++---
++ drivers/soc/google/aoc-alsa/aoc_alsa_pcm.c | 8 ++++++++
++ 1 file changed, 8 insertions(+)
++
++diff --git a/drivers/soc/google/aoc-alsa/aoc_alsa_pcm.c b/drivers/soc/google/aoc-alsa/aoc_alsa_pcm.c
++index 08efbe29e..313bd818a 100644
++--- a/drivers/soc/google/aoc-alsa/aoc_alsa_pcm.c
+++++ b/drivers/soc/google/aoc-alsa/aoc_alsa_pcm.c
++@@ -405,6 +405,14 @@ static int snd_aoc_pcm_open(struct snd_soc_component *component,
++ 	runtime->private_data = alsa_stream;
++ 	runtime->private_free = snd_aoc_pcm_free;
++ 	runtime->hw = snd_aoc_playback_hw;
+++	/*
+++	 * lokal (E.2b): Aufnahmedaten kommen nur über snd_aoc_pcm_copy() aus dem
+++	 * AoC-Ring in den Puffer; ein MMAP-Leser (PulseAudio) sieht dabei veraltete
+++	 * Stücke – hörbar als Stottern. Für die Aufnahme daher kein MMAP anbieten,
+++	 * die Anwendung liest per read() (wie Androids HAL über tinyalsa pcm_read).
+++	 */
+++	if (substream->stream == SNDRV_PCM_STREAM_CAPTURE)
+++		runtime->hw.info &= ~(SNDRV_PCM_INFO_MMAP | SNDRV_PCM_INFO_MMAP_VALID);
++ 	chip->alsa_stream[idx] = alsa_stream;
++ 	chip->opened |= (1 << idx);
++ 	alsa_stream->open = 1;
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 05ea356fa2..423358a66a 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=300
++pkgrel=302
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -220,6 +220,8 @@ source="
+ 	0182-max17042-max77759-cycle-count-ganze-zyklen.patch
+ 	0183-gs101-mif-ruhe-aufschiebbar.patch
+ 	0184-dts-gs101-thermal-ohne-dauerpolling.patch
++	0185-aoc-alsa-aufnahmepegel-nach-start.patch
++	0186-aoc-alsa-aufnahme-ohne-mmap.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -452,6 +454,8 @@ c57c2b6a27ac1ec4a3d2e234c93fdd1c65b1c8b56afaf97d7aa12c966842bbc4040c39f4e8def073
+ bf8f454a98315eba74dfe10d4219fb1d1113519338f77799abcc9920fa5e9aed3d6a0df15aae8d4a7bc3675056e961acd8e2ef8fe7359ef1532cf10c6280769f  0182-max17042-max77759-cycle-count-ganze-zyklen.patch
+ e5e11bd77289829fc9f5d19e84bf51265a96682a5de91dca8fac391ab52993f2cb38a038289465ed21aa2c7dcfc80218076a679de107b0ddba7140d44cd91b0b  0183-gs101-mif-ruhe-aufschiebbar.patch
+ 909c324171aac4792546e5ba8f92fab59eeb7751a6f0146d4e495b1b2339e8a68ecca326f85c393ff59f9bf9f94259770425fb5cf44afc577b7de1103a7281bb  0184-dts-gs101-thermal-ohne-dauerpolling.patch
++9c1c510c1b64f5f0b246e3421854aea5cbcf5be02e18b167ba2730f7dd3a4d0e0555996fc432d12a7e7b7f3563d91c35ac3851db1ea01687ba722dec26fdc57d  0185-aoc-alsa-aufnahmepegel-nach-start.patch
++eeef03e2fc113434ed41787f0be2f54b0542abe7652f11249a21b0ca8f041b84b5df109515da710f81c20cbdea1441866a4f9751d6f47bcf46177a5c582ae15c  0186-aoc-alsa-aufnahme-ohne-mmap.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

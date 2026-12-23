@@ -1,0 +1,311 @@
+From 46b4078dad4798055d9ebbd2c3a9b47b4ac6cb67 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 20 Oct 2026 00:00:00 +0000
+Subject: [PATCH 103/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20Ka?=
+ =?UTF-8?q?mera=20K.1=20=E2=80=93=20ldo=5Fdummy=20(Bit=207)=20+=20NFC-Schi?=
+ =?UTF-8?q?ene=20always-on,=20IMX355=20probt=20(Patches=200033,=200035),?=
+ =?UTF-8?q?=20pkgrel=20113?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../0033-slg51000-ldo-dummy-bit7.patch        | 205 ++++++++++++++++++
+ .../0035-nfc-ldo31m-always-on.patch           |  41 ++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   6 +-
+ 3 files changed, 251 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0033-slg51000-ldo-dummy-bit7.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0035-nfc-ldo31m-always-on.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0033-slg51000-ldo-dummy-bit7.patch b/device/testing/linux-postmarketos-gs101/0033-slg51000-ldo-dummy-bit7.patch
+new file mode 100644
+index 0000000000..bd8b8f6454
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0033-slg51000-ldo-dummy-bit7.patch
+@@ -0,0 +1,205 @@
++From d48fdaa5bc5dcdc8e3b769add5d5aa79244966f5 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 07:48:47 +0200
++Subject: [PATCH] regulator: slg51000 ldo_dummy (Bit 7) + imx355 Regler
++ nacheinander (Kamera K.1p)
++
++Stock-DT oriole (dtbo "Oriole DVT"): SLG51000 dlg,op-mode = 4, Frontsensor
++an ldo1 + ldo_dummy, Power-up ldo1 -> 1 ms -> ldo_dummy -> 1 ms -> MCLK
++-> 1 ms -> Reset -> 10 ms; Android schreibt in diesem Modus keine
++Spannungen (OTP: ldo1 3,05 V, VSEL 0x3100 1,8 V).
++
++- slg51000: achte Schiene ldo_dummy (MATRIX_CONF_A Bit 7, VSEL 0x3100 wie
++  ldo7), nur wenn der DT sie beschreibt.
++- DT: dvdd -> ldo_dummy statt ldo7 (Bit 6), ldo1 3,05 V, ldo_dummy 1,8 V
++  (= OTP), ldo7-Knoten entfernt (teilt VSEL, unbenutzt).
++- imx355: Regler einzeln in Tabellenreihenfolge mit 1 ms Abstand statt
++  regulator_bulk_enable.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../exynos/google/gs101-oriole-camera.dtsi    | 33 ++++++-----
++ drivers/media/i2c/imx355.c                    | 21 ++++---
++ drivers/regulator/slg51000-regulator.c        | 57 ++++++++++++++++++-
++ 3 files changed, 89 insertions(+), 22 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index 2e6d5b76e..1837c446d 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -5,8 +5,8 @@
++  * Nur Energie + MCLK + I2C; CSIS/Streaming erst K.2.
++  *
++  * Annahmen (K.1, im Test zu bestaetigen):
++- *  - avdd=ldo1 (2,8 V), dvdd=ldo7 (1,2 V, = Androids ldo_dummy) – BEIDE reale SLG51000-Schienen
++- *    (Android-Front: ldo1 + ldo_dummy). dovdd=board-always-on 1,8 V (Platzhalter).
+++ *  - avdd=ldo1 (3,05 V), dvdd=ldo_dummy (Bit 7, 1,8 V) wie Android-Front
+++ *    (ldo1 + ldo_dummy). dovdd=board-always-on 1,8 V (Platzhalter).
++  *  - SLG51000-CS wird vom Bootloader/HW gehalten (Mainline hat keinen s2mpg11-gpio
++  *    fuer die dlg,cs-Leitung) -> erst ohne cs-gpio versuchen.
++  *  - 4 Lanes @24 MHz -> link-frequency 360 MHz (imx355 rechnet das aus ext_clk).
++@@ -60,21 +60,26 @@ slg51000: pmic@75 {
++ 		dlg,bb-gpios   = <&s2mpg11_gpio 1 GPIO_ACTIVE_HIGH>;
++ 		dlg,cs-gpios   = <&s2mpg11_gpio 0 GPIO_ACTIVE_HIGH>;
++ 
+++		/* Stock-DT oriole (dtbo, "Oriole DVT"): dlg,op-mode = 4, keine
+++		 * Spannungs-Schreibzugriffe -> OTP-Werte bleiben: ldo1 3,05 V
+++		 * (VSEL 0x82), VSEL 0x3100 1,8 V (0x3c). Die Grenzen hier
+++		 * entsprechen genau diesen Werten, der Kern schreibt also nur
+++		 * nach einem Warmstart aus einem abweichenden Stand zurück.
+++		 * ldo7 (Bit 6) bleibt ohne Knoten: es teilt VSEL 0x3100 mit
+++		 * ldo_dummy und wird vom Frontsensor nicht benutzt. */
++ 		regulators {
++ 			slg51000_ldo1: ldo1 {
++-				regulator-name = "cam_ldo1_2v8";
++-				regulator-min-microvolt = <2800000>;
++-				regulator-max-microvolt = <2900000>;
+++				regulator-name = "cam_ldo1";
+++				regulator-min-microvolt = <3050000>;
+++				regulator-max-microvolt = <3050000>;
++ 			};
++ 
++-			/* Zweite reale Schiene des Frontsensors: Androids "ldo_dummy"
++-			 * ist nur ein Alias fuer ldo7 (gleiches VSEL-Register 0x3100).
++-			 * Der Mainline-Treiber kennt ldo7 -> hier als imx355-dvdd
++-			 * (Digital-Core, 1,2 V). */
++-			slg51000_ldo7: ldo7 {
++-				regulator-name = "cam_ldo7_1v2";
++-				regulator-min-microvolt = <1200000>;
++-				regulator-max-microvolt = <1200000>;
+++			/* Androids zweite Schiene des Frontsensors: Enable-Bit 7 in
+++			 * MATRIX_CONF_A (lokaler Treiberzusatz), Spannung aus 0x3100. */
+++			slg51000_ldo_dummy: ldo_dummy {
+++				regulator-name = "cam_ldo_dummy";
+++				regulator-min-microvolt = <1800000>;
+++				regulator-max-microvolt = <1800000>;
++ 			};
++ 		};
++ 	};
++@@ -99,7 +104,7 @@ imx355: sensor@1a {
++ 		 * gibt per gpiod_set_value(reset,0) frei -> ACTIVE_LOW noetig. */
++ 		reset-gpios = <&gpp4 2 GPIO_ACTIVE_LOW>;
++ 		avdd-supply = <&slg51000_ldo1>;
++-		dvdd-supply = <&slg51000_ldo7>;
+++		dvdd-supply = <&slg51000_ldo_dummy>;
++ 		dovdd-supply = <&cam_dovdd>;
++ 		/* MCLK-Pad wird am hsi2c_2-Controller gemuxt (s.o.) */
++ 
++diff --git a/drivers/media/i2c/imx355.c b/drivers/media/i2c/imx355.c
++index ea9cdb859..e0279c900 100644
++--- a/drivers/media/i2c/imx355.c
+++++ b/drivers/media/i2c/imx355.c
++@@ -1008,20 +1008,27 @@ static int imx355_power_on(struct device *dev)
++ 	struct i2c_client *client = container_of(dev, struct i2c_client, dev);
++ 	struct v4l2_subdev *sd = i2c_get_clientdata(client);
++ 	struct imx355 *imx355 = to_imx355(sd);
++-	int ret;
+++	int i, ret;
++ 
++ 	/*
++ 	 * REA (Android LWIS oriole): Regler zuerst, DANN MCLK, dann Reset –
++ 	 * je ~1 ms Settling, 10 ms nach Reset. Mainline hatte MCLK vor den
++ 	 * Reglern (Takt vor Versorgung), was den Sensor grenzwertig/
++ 	 * intermittierend machte (-6 beim Chip-ID-Lesen).
+++	 * Regler einzeln in Tabellenreihenfolge (avdd=ldo1, dvdd=ldo_dummy),
+++	 * nicht parallel wie regulator_bulk_enable.
++ 	 */
++-	ret = regulator_bulk_enable(ARRAY_SIZE(imx355_supplies),
++-				    imx355->supplies);
++-	if (ret)
++-		return dev_err_probe(dev, ret, "failed to enable regulators");
++-
++-	usleep_range(1000, 2000);
+++	for (i = 0; i < ARRAY_SIZE(imx355_supplies); i++) {
+++		ret = regulator_enable(imx355->supplies[i].consumer);
+++		if (ret) {
+++			dev_err(dev, "failed to enable %s: %d\n",
+++				imx355->supplies[i].supply, ret);
+++			while (--i >= 0)
+++				regulator_disable(imx355->supplies[i].consumer);
+++			return ret;
+++		}
+++		usleep_range(1000, 2000);
+++	}
++ 
++ 	ret = clk_prepare_enable(imx355->clk);
++ 	if (ret) {
++diff --git a/drivers/regulator/slg51000-regulator.c b/drivers/regulator/slg51000-regulator.c
++index 49fd39eb5..46264b923 100644
++--- a/drivers/regulator/slg51000-regulator.c
+++++ b/drivers/regulator/slg51000-regulator.c
++@@ -242,6 +242,61 @@ static struct regulator_desc regls_desc[SLG51000_MAX_REGULATORS] = {
++ 	SLG51000_REGL_DESC(LDO7, ldo7, "vin7", 1200000, 10000),
++ };
++ 
+++/*
+++ * Lokal (Pixel 6, Kamera): Google betreibt den SLG51000 auf oriole im
+++ * "control register"-Modus (dlg,op-mode = 4) mit einer achten Schiene
+++ * "ldo_dummy": Enable-Bit 7 in MATRIX_CONF_A, Spannung über das VSEL-
+++ * Register von ldo7 (0x3100, OTP 1,8 V). Der Frontsensor IMX355 hängt an
+++ * ldo1 + ldo_dummy. Registriert wird sie nur, wenn der DT sie beschreibt.
+++ */
+++static struct regulator_desc slg51000_ldo_dummy_desc = {
+++	.name = "ldo_dummy",
+++	.id = SLG51000_MAX_REGULATORS,
+++	.of_match = of_match_ptr("ldo_dummy"),
+++	.of_parse_cb = slg51000_of_parse_cb,
+++	.ops = &slg51000_regl_ops,
+++	.regulators_node = of_match_ptr("regulators"),
+++	.vsel_mask = SLG51000_VSEL_MASK,
+++	.vsel_reg = SLG51000_LDO7_VSEL,
+++	.enable_reg = SLG51000_SYSCTL_MATRIX_CONF_A,
+++	.enable_mask = BIT(7),
+++	.type = REGULATOR_VOLTAGE,
+++	.owner = THIS_MODULE,
+++};
+++
+++static int slg51000_ldo_dummy_init(struct slg51000 *chip)
+++{
+++	const struct regulator_desc *ldo7 = chip->rdesc[SLG51000_REGULATOR_LDO7];
+++	struct regulator_desc *rdesc = &slg51000_ldo_dummy_desc;
+++	struct regulator_config config = { };
+++	struct device_node *regs, *np;
+++	struct regulator_dev *rdev;
+++
+++	regs = of_get_child_by_name(chip->dev->of_node, "regulators");
+++	np = of_get_child_by_name(regs, "ldo_dummy");
+++	of_node_put(np);
+++	of_node_put(regs);
+++	if (!np)
+++		return 0;
+++
+++	/* gleiche Spannungstabelle wie ldo7 (gemeinsames VSEL-Register) */
+++	rdesc->n_voltages = ldo7->n_voltages;
+++	rdesc->min_uV = ldo7->min_uV;
+++	rdesc->uV_step = ldo7->uV_step;
+++	rdesc->linear_min_sel = ldo7->linear_min_sel;
+++
+++	config.regmap = chip->regmap;
+++	config.dev = chip->dev;
+++	config.driver_data = chip;
+++
+++	rdev = devm_regulator_register(chip->dev, rdesc, &config);
+++	if (IS_ERR(rdev))
+++		return dev_err_probe(chip->dev, PTR_ERR(rdev),
+++				     "Failed to register regulator(ldo_dummy)\n");
+++
+++	return 0;
+++}
+++
++ static int slg51000_regulator_init(struct slg51000 *chip)
++ {
++ 	struct regulator_config config = { };
++@@ -341,7 +396,7 @@ static int slg51000_regulator_init(struct slg51000 *chip)
++ 		}
++ 	}
++ 
++-	return 0;
+++	return slg51000_ldo_dummy_init(chip);
++ }
++ 
++ static irqreturn_t slg51000_irq_handler(int irq, void *data)
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0035-nfc-ldo31m-always-on.patch b/device/testing/linux-postmarketos-gs101/0035-nfc-ldo31m-always-on.patch
+new file mode 100644
+index 0000000000..90b818996b
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0035-nfc-ldo31m-always-on.patch
+@@ -0,0 +1,41 @@
++From 287b3a81b31c8003ea4fb13f68a480be40bbbfb9 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 20 Oct 2026 08:40:16 +0200
++Subject: [PATCH] arm64: dts: gs101-oriole: NFC-Schiene ldo31m always-on
++ (Kamera K.1r)
++
++Der Regler-Kern schaltete ldo31m ("nfc") nach ~31 s als unbenutzt ab.
++Der NFC-Chip st21nfc liegt am selben Bus hsi2c_7 wie der Kamera-PMIC
++SLG51000; stromlos belastet er den Bus, SLG51000-Zugriffe liefen danach
++zunehmend in Timeouts (Probe beim Kaltstart vor 31 s ok, danach -110).
++Android: LDO31M "L31M_DISP_VDDI", Subsystem NFC, regulator-always-on.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ arch/arm64/boot/dts/exynos/google/gs101-oriole.dts | 9 +++++++++
++ 1 file changed, 9 insertions(+)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
++index 5efa4390e..5dcbec3af 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
++@@ -44,6 +44,15 @@ ldo31m {
++ 				regulator-name = "nfc";
++ 				regulator-min-microvolt = <1600000>;
++ 				regulator-max-microvolt = <1950000>;
+++				/*
+++				 * Lokal (Kamera K.1r): wie Android (L31M_DISP_VDDI,
+++				 * regulator-always-on). Der NFC-Chip st21nfc hängt am
+++				 * selben Bus hsi2c_7 wie der Kamera-PMIC SLG51000;
+++				 * schaltet der Regler-Kern die Schiene nach 30 s als
+++				 * unbenutzt ab, belastet der stromlose Chip den Bus und
+++				 * SLG51000-Zugriffe laufen in Timeouts.
+++				 */
+++				regulator-always-on;
++ 			};
++ 		};
++ 	};
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 49f66c1089..b8ee26e08c 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=110
++pkgrel=113
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -69,6 +69,8 @@ source="
+ 	0030-imx355-dvdd-ldo-dummy.patch
+ 	0031-slg51000-autoload-of-match.patch
+ 	0032-imx355-dvdd-ldo7.patch
++	0033-slg51000-ldo-dummy-bit7.patch
++	0035-nfc-ldo31m-always-on.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -150,6 +152,8 @@ f722772405b008ab1253a929a2ab1878db606c98f04304a5729a9acf5c2faf2d4f7b7be56bd8245a
+ 10eed40787b2f16001ffd5758fdeb6dbe7c63340b15e921a640ca36ba1c6c8c3120b2b22b021b7154e381733333774565e204f6ae374f7a7e3e9be06048aeffd  0030-imx355-dvdd-ldo-dummy.patch
+ 6ce3d1540e9df114e6dafe1bf14534d17bd7cbce9e6f6bb407d803aae448a9713d90c90e5fa8aae2b49e116236534b61b85fb324987d93f66e00f8fbde84f502  0031-slg51000-autoload-of-match.patch
+ f4bed816e01ba3526bba0d103b1fb58d24d0140d298ea514558c503feca17a6317f6ab13a77c9bffed18853a59bbc6ff1dcbf373f0aeb3ed88a03a583b43ff33  0032-imx355-dvdd-ldo7.patch
++c6be5b426053efc7dd5094fbed459828309173f87df5f3bfe97888dcb967af925bbb040caa233b9638d8c6437a2eba9074101149efdb476a296717d0afe791c2  0033-slg51000-ldo-dummy-bit7.patch
++ef10469c084dfc531dc71f53d6f36ac50584537431339b14c1bdb15584ab4818cea1930fbd87964ebdfc89f9d5f66d3887487e5cf4d3a7a493af47a89ab0b6ce  0035-nfc-ldo31m-always-on.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

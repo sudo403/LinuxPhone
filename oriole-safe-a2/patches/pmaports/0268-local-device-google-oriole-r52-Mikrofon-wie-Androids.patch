@@ -1,0 +1,116 @@
+From 00010d7de32981e6911ae1017038e7ed9b33eb2e Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 00:00:00 +0000
+Subject: [PATCH 268/268] =?UTF-8?q?local:=20device-google-oriole:=20r52=20?=
+ =?UTF-8?q?=E2=80=93=20Mikrofon=20wie=20Androids=20handset-mic=20(Stereo,?=
+ =?UTF-8?q?=2022=20dB),=20Lautsprecher=20=C3=BCber=20den=20CSPL-DSP?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../device-google-oriole/90-oriole-48k.conf       |  4 ++++
+ device/testing/device-google-oriole/APKBUILD      |  8 ++++----
+ .../device-google-oriole/google-oriole-aoc.conf   |  5 ++++-
+ device/testing/device-google-oriole/oriole-audio  | 15 +++++++++++++++
+ 4 files changed, 27 insertions(+), 5 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/90-oriole-48k.conf b/device/testing/device-google-oriole/90-oriole-48k.conf
+index 9ef9036520..b3170d44cb 100644
+--- a/device/testing/device-google-oriole/90-oriole-48k.conf
++++ b/device/testing/device-google-oriole/90-oriole-48k.conf
+@@ -1,3 +1,7 @@
+ # AoC arbeitet mit 48 kHz (Androids Abtastrate für Wiedergabe und Aufnahme)
+ default-sample-rate = 48000
+ alternate-sample-rate = 48000
++# Geräte ohne Zeitplanung (die Aufnahme: kein MMAP ab Kernel r302) wie Androids
++# UC_AUDIO_RECORD: 4 Perioden à 20 ms (audio_platform_configuration.xml)
++default-fragments = 4
++default-fragment-size-msec = 20
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index da29d2f06a..cf8dade9a1 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=49
++pkgrel=52
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -173,7 +173,7 @@ dccd9facec5d583388f27585abd2aad37c480357a3f9bb76e09c6148591dbe0f9e15b6245b7f7c5b
+ e0dd4bb2afa043d6695e19cc14dac3b7288675872284aa444ecce87e81c63098f98bc3468b811172e0a86cae70fe9535ce07ef98b2299e93f9a4d9fc5e0f73d7  oriole-mark-boot-successful
+ b202857bc330e79f45e80ec06f4c3779369e2bcb58061c8e2452a457a6179afffab2f1ff3107603c803ec9f1e90332260f3db03f0ddee2b69ce01a4a1092d90d  oriole-mark-boot-successful.service
+ 6cd40a5ddb1c57f611fbd869e56bd6c245bbc29f136bf30c4b613fd2f4f56b1596c68acb98b9657b27e828eb776c366ba505104d0e27941fffeff3b8bd0a1b05  90-oriole-wlan.conf
+-a8e5d9f9c1384d21f9cb920bbf915255351beb620fa145af2c72e431346b8486280418e48b21c67c6b116a0bbb54280731227bd4376b4017d69d24663da2cc0c  oriole-audio
++b4471c0d5425e64101793b13e10d0fe72602ba60bffc75a550125d9a2053a463539f6c0f687f4c0f395e6d3a3a9c1287eae1ac13b550f518ab20df004e3681ae  oriole-audio
+ 028f5beb43d11f769179c5dbe4b2b7e10ab244b10a670bda834087f249db0dbc8ec4548b65304c9744bf3239c554b86ffad9e775ab3e2bc3e202fb81546f0eb8  oriole-audio.service
+ 1407c505e2345ed2b8a4fd1a3577d3a82255917d2beee5e6863b5223894d997764cc5910a42945e4832986de038d56c631bfb5cb4ad83e62e39f76bea7648162  oriole-aoc-registry
+ ea73538d33bdd3041b851cc436935ed82aa92010843d8ef8cded1c95b877207d081ae9a4eda3b7b3c0671793138c04e2d3ef9b3f146ad4fa0b7bb4a24521080d  oriole-aoc-registry.service
+@@ -181,9 +181,9 @@ ea73538d33bdd3041b851cc436935ed82aa92010843d8ef8cded1c95b877207d081ae9a4eda3b7b3
+ 3dd451b02fda3a334d17c2de589cfb6d39023a6e76262fb86e658e7c87a2a3ef6fe47205658d1275808f6eeb9f18b0099bdd816fc4997f5babf06db03d191bfd  oriole-testboot.service
+ e1abae18e72936dd49dbcf6f66c3aee27d88faf0d73d60303a04af716715f0b524c099f661e755977b0923054817dd9a29883556e9b1ee290eaf2a7b66844f45  50-oriole-watchdog.conf
+ 22f74871874f56deb76e5631fdbccfc33ead62ddc2ef6e893f093b67985ac1b3d0c6a3e3a873c2802304dd0369dbd715a04cfe8acfa9cfd77ddcd4b19ff3e3e8  90-oriole-panic.conf
+-1c37a88242576983b3cfcfca042c474079c1e03856594c212638e6d9dea63e6eaf51435d0b66c303723153cebb23415b035ed379e081167e4768caa28454c022  google-oriole-aoc.conf
++3eed3b8c3ac40019ae6451d5c4254e924ce435a6d0d026ad6fb8fd27067b4341531868b23bcf0d885be3a43172f7d9a9e1b9be74d17ecbdd072224acb88ad5b7  google-oriole-aoc.conf
+ 2dca289a9753dd19b7250b90cb8292cc12cc51ec05b6acdb6267987b82b7d054f0b4b5eadddf758102a775f2c6896dd04b8e77478b5efc1c8a070dbb534572ae  91-oriole-pulse.rules
+-d969303ab79ee8878b510859e1a726c51fd3b289c181db698ff17a7e2f7844b982b4cad45b4ad0cb9aa66088c0506fdef64317e8b6f2987c23891b2cfef72c9f  90-oriole-48k.conf
++cbeddd7a1c4ef01e8337645873dd800588232ad0a579db45ac7f8f30544f250f8fee5f4b451042acb2c21ef890e86ebccd8d9515a3e0693125e80a61a1e7699c  90-oriole-48k.conf
+ 4d5b24e7d3ea30cb3426ed5a0ad5ab64254d0b2f1d0164a1958cbc99c34fdeabe2dac89ef97668bb7026ee5b2f88c29fe4f28686daebc78caa49342f38f1e6f2  zurueck
+ 5e928ea5bace27ba6384b4eb3e3b6d88a8db5895830013132c12c3802a4a1e9f6d41e1499307db52269a606751d02a3b0e684e42d1d30b5f11cd9924515f6411  oriole-zurueck.service
+ 14b6bb4f87c60cd32cd425a9de17e0fff261441175d7bf3b6e7df3d0d50c9c7c51d24db6a5008595711af1363fb67e1df8b43e828657476b2321208ce74ea5a7  72-oriole-zurueck.rules
+diff --git a/device/testing/device-google-oriole/google-oriole-aoc.conf b/device/testing/device-google-oriole/google-oriole-aoc.conf
+index a664a8ecd4..3a1ecee168 100644
+--- a/device/testing/device-google-oriole/google-oriole-aoc.conf
++++ b/device/testing/device-google-oriole/google-oriole-aoc.conf
+@@ -15,8 +15,11 @@ priority = 100
+ 
+ [Mapping mikrofon]
+ description = Eingebautes Mikrofon
++# Stereo wie Androids HAL (setup_general_input: pcm_config 2 Kanäle, 48 kHz, S16) – die
++# Raumverarbeitung des AoC liefert Stereo; mono angefordert klang die Stimme verzerrt
++# (2026-12-15). Mono-Apps mischt PulseAudio herunter.
+ device-strings = hw:%f,8
+-channel-map = mono
++channel-map = front-left,front-right
+ direction = input
+ priority = 100
+ 
+diff --git a/device/testing/device-google-oriole/oriole-audio b/device/testing/device-google-oriole/oriole-audio
+index cc68589011..36facf3f61 100644
+--- a/device/testing/device-google-oriole/oriole-audio
++++ b/device/testing/device-google-oriole/oriole-audio
+@@ -44,6 +44,13 @@ set_c() { amixer -c0 cset name="$1" "$2" >/dev/null 2>&1; }
+ set_c 'TDM_0_RX Mixer EP1'  1
+ set_c 'L DSP RX1 Source'    1
+ set_c 'R DSP RX1 Source'    1
++# Wie Androids mixer_paths.xml: Ton über den Schutz-/Klang-DSP der Verstärker (CSPL) statt an
++# ihm vorbei (Treibervorgabe ASP), beide DSP-Eingänge von ASPRX1. Gemessen 2026-12-15:
++# Klirr bei 1 kHz 1,5 statt 4,9 %, bei 440 Hz ~16 statt ~19 %, etwa 3 dB leiser
++set_c 'L PCM Source' DSP
++set_c 'R PCM Source' DSP
++set_c 'L DSP RX2 Source' ASPRX1
++set_c 'R DSP RX2 Source' ASPRX1
+ 
+ # Lautsprecher-DSP: Firmware-Variante „Protection“ (9) und Preload an -> CSPL lädt
+ set_c 'L DSP1 Firmware'     9
+@@ -54,6 +61,14 @@ set_c 'R DSP1 Preload Switch' 1
+ # Mikrofon (E.2b): Androids Aufnahmeroute audio-recordC (mixer_paths.xml) – reine Auswahl,
+ # der AoC bindet erst beim Öffnen von PCM 8 (EP1 capture); PulseAudio-Quelle „mikrofon“
+ set_c 'EP1 TX Mixer INTERNAL_MIC_TX' 1
++# Androids Eingabegerät „handset-mic“ (mixer_paths.xml): Raumverarbeitung an, drei
++# Mikrofone (unten, hinten, oben), Gleichspannungsfilter; „handset-mic-post“: Aufnahme-
++# pegel 22 dB – wirkt erst im laufenden Stream, der Treiber sendet ihn ab Kernel r301
++# nach jedem Aufnahmestart erneut (wie Androids -post-Pfad)
++set_c 'Mic Spatial Module Enable' 1
++set_c 'BUILDIN MIC ID CAPTURE LIST' 0,1,2,-1
++set_c 'MIC DC Blocker' 1
++set_c 'MIC Record Soft Gain (dB)' 22
+ 
+ set_c 'L Analog PCM Volume' 10
+ set_c 'R Analog PCM Volume' 10
+-- 
+2.56.1
+

@@ -1,0 +1,167 @@
+From 8fa2b67f94552a666741c589fa8b5a4ada95f7ed Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20klang-google-oriole=20r2:=20Kan=C3=A4l?=
+ =?UTF-8?q?e=20folgen=20der=20Bildschirmdrehung=20wie=20Android?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/klang-google-oriole/APKBUILD   |  4 +-
+ .../testing/klang-google-oriole/oriole-klang  | 75 ++++++++++++++++++-
+ 2 files changed, 74 insertions(+), 5 deletions(-)
+
+diff --git a/device/testing/klang-google-oriole/APKBUILD b/device/testing/klang-google-oriole/APKBUILD
+index 955e831f87..4e8c71f271 100644
+--- a/device/testing/klang-google-oriole/APKBUILD
++++ b/device/testing/klang-google-oriole/APKBUILD
+@@ -4,7 +4,7 @@
+ # Quelle: tools/audio/waves/, tools/audio/sprache/ und scripts/export-klang.sh im Pixel6-Repo.
+ pkgname=klang-google-oriole
+ pkgver=1
+-pkgrel=1
++pkgrel=2
+ pkgdesc="Klangabstimmung des Lautsprechers wie unter Android, Pixel 6 (privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+@@ -34,6 +34,6 @@ sha512sums="
+ 7412ceaf5f418493606a084a1d96d6bc1159dfbc1727db71f3631d01b109e866e1979d55cf721ba4123480ad264f317bdff931c76f5a3bdab962eaa6f6067645  android-klang-root.tar.gz
+ ed5c92f21df6fffba107d5efaacd021f1ed4bbc743849478ac58d72dcb4fe1f67413aea0a78cbd837741c507c932cc972685bede6135da5c94ef1a144cc57bb3  sprache.tar.gz
+ c4946f6dc6365e3eacbfce083450dfdc66d9a50a7dc6e55b57fdf21138ce01d10270f514b9f0c81512cedf814e0056ae059cac21adea9932a007995bf52b796d  sprache.py
+-f65dd52af44cdd36158f2f493f71b5dcaa36e36e8cc0d0668485632662efbc525e26cff5ea0f6986656f2a6ea9e8e9968d4e35ca6a8fea21b49fd8e455ebfabd  oriole-klang
++4d9c88a4a1b7968ecf6919a3adcde70e272c5848643670d1e9de29041080d257c8a6a990e22e071e9ae3146a687084290fc379848782c0a4627aa982cafbfa72  oriole-klang
+ d7341e0d1f760479b5ff87fd7139b308481c13851211736b02ce2695d49f9084e92b756c70d8011600358cf8bae014bdd1a4ca0438549c35dc83750256833cfc  oriole-klang.service
+ "
+diff --git a/device/testing/klang-google-oriole/oriole-klang b/device/testing/klang-google-oriole/oriole-klang
+index 60f9cd282f..8d9c99a120 100755
+--- a/device/testing/klang-google-oriole/oriole-klang
++++ b/device/testing/klang-google-oriole/oriole-klang
+@@ -15,6 +15,7 @@ import ctypes
+ import glob
+ import os
+ import select
++import socket
+ import struct
+ import subprocess
+ import sys
+@@ -152,17 +153,81 @@ class Lautstaerke(threading.Thread):
+ 			self.uid = self.aktiver_nutzer()
+ 
+ 
++class Drehung(threading.Thread):
++	"""Bildschirmdrehung der Oberfläche (wl_output.geometry) in Androids Zählweise 0/90/180/270
++
++	Androids AudioService reicht sie als „rotation“ an den HAL und der an Waves. Gemessen 2026-12-17: Bei 270 tauschen die
++	Koeffizienten links und rechts, bei 0, 90 und 180 nicht. Der Anschluss wartet nur auf Meldungen, er fragt nichts ab."""
++
++	# wl_output.transform 90 = linke Kante oben = Android ROTATION_270
++	ANDROID = {0: 0, 1: 270, 2: 180, 3: 90, 4: 0, 5: 270, 6: 180, 7: 90}
++
++	def __init__(self, geaendert):
++		super().__init__(daemon=True)
++		self.geaendert, self.wert, self.neu = geaendert, 0, threading.Event()
++
++	def setzen(self, wert):
++		if wert != self.wert:
++			self.wert = wert
++			self.geaendert()
++
++	def zuhoeren(self, uid):
++		for pfad in sorted(glob.glob("/run/user/%d/wayland-*" % uid)):
++			if not pfad.endswith(".lock"):
++				break
++		else:
++			return
++		with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC) as s:
++			s.connect(pfad)
++			s.sendall(struct.pack("<III", 1, 12 << 16 | 1, 2))		# wl_display.get_registry → 2
++			puffer, gebunden = b"", False
++			while d := s.recv(65536):
++				puffer += d
++				while len(puffer) >= 8:
++					objekt, kopf = struct.unpack_from("<II", puffer)
++					n = kopf >> 16
++					if n < 8:
++						raise OSError("Wayland: ungültige Nachricht")
++					if len(puffer) < n:
++						break
++					a, puffer, art = puffer[8:n], puffer[n:], kopf & 0xffff
++					if objekt == 1 and art == 0:
++						raise OSError("Wayland: " + a[12:].rstrip(b"\0").decode(errors="replace"))
++					if objekt == 2 and art == 0 and not gebunden:		# wl_registry.global
++						name, l = struct.unpack_from("<II", a)
++						if a[8:8 + l] == b"wl_output\0":		# eingebautes Display = erster Ausgang
++							t = b"wl_output\0".ljust(12, b"\0")
++							s.sendall(struct.pack("<IIII", 2, 36 << 16, name, 10) + t + struct.pack("<II", 1, 3))
++							gebunden = True
++					elif objekt == 3 and art == 0:				# wl_output.geometry: Drehung zuletzt
++						self.setzen(self.ANDROID.get(struct.unpack_from("<i", a, len(a) - 4)[0], 0))
++
++	def run(self):
++		while True:
++			self.neu.wait()
++			self.neu.clear()
++			u = Lautstaerke.aktiver_nutzer()
++			if u is None:
++				continue		# der nächste geöffnete Kanal stößt die Suche wieder an
++			try:
++				self.zuhoeren(u)	# kehrt zurück, wenn die Sitzung endet
++			except (OSError, struct.error) as e:
++				print("Drehung: %s" % e, flush=True)
++			self.setzen(0)
++
++
+ class Dienst:
+ 	def __init__(self):
+ 		self.offen, self.speicher, self.zuletzt = set(), {}, None
+ 		self.r, self.w = os.pipe2(os.O_CLOEXEC | os.O_NONBLOCK)
+ 		self.laut = Lautstaerke(lambda: os.write(self.w, b"l"))
++		self.drehung = Drehung(lambda: os.write(self.w, b"d"))
+ 
+ 	def stellen(self, anlass):
+ 		# Androids waves_config.ini: Lautsprecher mit Modus 0/1 = Musik, Gespräch und Hörer = „Speaker Safe“
+ 		modus = 2 if GESPRAECH in self.offen else 0
+ 		# Lautstärke im Gespräch regelt der AoC nicht über PulseAudio
+-		k = (1.0 if modus else round(self.laut.wert, 3), 0, LAUTSPRECHER, modus)
++		k = (1.0 if modus else round(self.laut.wert, 3), self.drehung.wert, LAUTSPRECHER, modus)
+ 		try:
+ 			if k not in self.speicher:
+ 				if len(self.speicher) > 200:
+@@ -174,7 +239,8 @@ class Dienst:
+ 			return
+ 		if k != self.zuletzt:
+ 			self.zuletzt = k
+-			print("%s: Abstimmung %s, Lautstärke %.3f" % (anlass, "Gespräch" if modus else "Musik", k[0]), flush=True)
++			print("%s: Abstimmung %s, Lautstärke %.3f, Drehung %d" % (anlass, "Gespräch" if modus else "Musik", k[0], k[1]),
++			      flush=True)
+ 
+ 	def lauf(self):
+ 		libc = ctypes.CDLL(None, use_errno=True)
+@@ -189,6 +255,8 @@ class Dienst:
+ 			except OSError:
+ 				pass
+ 		self.laut.start()
++		self.drehung.start()
++		self.drehung.neu.set()
+ 		rechnen(1.0, 0, LAUTSPRECHER, 0)	# meldet fehlende Dateien gleich beim Start
+ 		if self.offen:
+ 			self.stellen("Start")
+@@ -211,11 +279,12 @@ class Dienst:
+ 				if senden_:
+ 					self.stellen("Kanal offen")
+ 					self.laut.pruefen()
++					self.drehung.neu.set()
+ 			if self.r in bereit:
+ 				time.sleep(0.05)	# Ziehen am Regler zusammenfassen
+ 				os.read(self.r, 4096)
+ 				if self.offen:
+-					self.stellen("Regler")
++					self.stellen("Regler oder Drehung")
+ 
+ 
+ if __name__ == "__main__":
+-- 
+2.56.1
+

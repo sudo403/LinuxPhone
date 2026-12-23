@@ -1,0 +1,53 @@
+From f8f9d297cb20079e3f112f19ecefda755fb0402c Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20device-google-oriole:=20r47=20Akkumode?=
+ =?UTF-8?q?ll-Lernwerte=20selbstt=C3=A4tig=20ins=20EEPROM=20(gs101=5Fspeic?=
+ =?UTF-8?q?hern=3D2)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/device-google-oriole/APKBUILD            | 4 ++--
+ device/testing/device-google-oriole/kernel-cmdline.conf | 4 ++++
+ 2 files changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index a78832e71e..5eb2157829 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=46
++pkgrel=47
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -115,7 +115,7 @@ package() {
+ 
+ sha512sums="
+ 7f52c3a5d477d648dca32d4aad61e62fb625598f15a1fb254975ac5f15fe94a99783517952ddf416427e494c012e466c7033245f958656ee5e27b7117f5dc8d7  deviceinfo
+-f3924765093f63ee1399775e4d9dbc8e60c9132bac233f367296d383f148ffdaa6a422a4995d549507b6634de50710bda3a0d27bb73a8ec5a7b250973af3bf23  kernel-cmdline.conf
++3c09df1d91c1bbdccbb3ea9b85dc49a638a9d34fe487f41d272d26c317a8ec5e2a4d142b3c7152573d3f7c6446708314a6b933b7682675a82c0f2f109409ec9c  kernel-cmdline.conf
+ a5171dc7a4221a5a63c02820bac1e372c557cee72db9f777099f67eb272595fad6019f876cb47dd1bf455eeb3a45a74f215f2e8c44a6e1bf7cf3d7d9f49d98ad  modules-initfs
+ db7e2191888ab264eafa962721d2926958d9fd70479858003f7e4934d530aaa59e3090057eff7d5148a4c4e483f11aa8122ac2f33ec4a20c8127718a5114d466  phoc.ini
+ 72b86434432b8107594d88ccb24fa22a53233ef81d25983f267f506c646f27d2ae6c0f7f52110395d8775da1e890ef1dcc6d75642e9b9b0b713a785f3b36eb27  90_google-oriole.gschema.override
+diff --git a/device/testing/device-google-oriole/kernel-cmdline.conf b/device/testing/device-google-oriole/kernel-cmdline.conf
+index 5d69dcdaf9..5f127c7800 100644
+--- a/device/testing/device-google-oriole/kernel-cmdline.conf
++++ b/device/testing/device-google-oriole/kernel-cmdline.conf
+@@ -29,3 +29,7 @@ gs101_drm.hibernation=1
+ # fremder Puffer statt swiotlb). Notschalter: Zeile entfernen (Kernel-Vorgabe Durchlass) –
+ # Parameter nur auf der Kernel-Zeile wirksam.
+ samsung_iommu.durchlass=0
++# Akkumodell (Kernel ab r299): Lernwerte und Zyklen selbsttätig ins Pack-EEPROM sichern wie Android
++# (GMSR alle 0,64 Zyklen, CNHS je 1 %; nur Offsets 0x42/23 und 0x5A/2). Notschalter: 1 = nur von Hand
++# über debugfs max77759-fg/speichern, 0 = nie; zur Laufzeit /sys/module/max17042_battery/parameters/gs101_speichern.
++max17042_battery.gs101_speichern=2
+-- 
+2.56.1
+

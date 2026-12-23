@@ -1,0 +1,35 @@
+--- a/APKBUILD
++++ b/APKBUILD
+@@ -1,5 +1,11 @@
+ # The group tag is just to easily find this APKBUILD by some scripts for automation
+ # group=kde-applications
++# Fork of Alpine community/kdeconnect (local change for the Pixel 6, not for upstream):
++# patch 0001 keeps the links across system sleep, so a phone that suspends every few seconds does not
++# re-announce itself after every wakeup (the answers of the peers woke it up again).
++# patch 0002 closes the links to unpaired devices before sleep (their keepalives woke the phone).
++# The OpenMP values only matter for our cross build (pmbootstrap): CMake's OpenMP test fails there, and
++# Kirigami's CMake config needs OpenMP.
+ pkgname=kdeconnect
+ pkgver=26.08.3
+ pkgdesc="Adds communication between KDE and your smartphone"
+@@ -47,6 +53,8 @@
+ _repo_url="https://invent.kde.org/network/kdeconnect-kde.git"
+ source="https://download.kde.org/stable/release-service/$pkgver/src/kdeconnect-kde-$pkgver.tar.xz
+ 	60_kdeconnect.nft
++	0001-keep-the-links-across-system-sleep.patch
++	0002-close-the-links-to-unpaired-devices-before-sleep.patch
+ 	"
+ builddir="$srcdir/$pkgname-kde-$pkgver"
+ 
+@@ -62,7 +69,10 @@
+ 		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
+ 		-DCMAKE_INSTALL_PREFIX=/usr \
+ 		-DCMAKE_INSTALL_LIBDIR=lib \
+-		-DCMAKE_INSTALL_LIBEXECDIR=lib
++		-DCMAKE_INSTALL_LIBEXECDIR=lib \
++		-DOpenMP_C_FLAGS=-fopenmp -DOpenMP_CXX_FLAGS=-fopenmp \
++		-DOpenMP_C_LIB_NAMES=gomp -DOpenMP_CXX_LIB_NAMES=gomp \
++		-DOpenMP_gomp_LIBRARY=/usr/lib/libgomp.so
+ 	cmake --build build
+ }
+ 

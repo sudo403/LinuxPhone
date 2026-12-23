@@ -1,0 +1,575 @@
+From 32c8f720f37925daa1e3c5971f816a9a6578c0b8 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 24 Oct 2026 00:00:00 +0000
+Subject: [PATCH 116/262] local: temp/libcamera: r12, Belichtung:
+ Lichter-Schutz und bis 15 fps im Dunkeln (K.5b)
+
+0014 IPA steuert VBLANK (Vorrang in DelayedControls, ohne Frame-Start-
+Ereignis einzeln vor der Belichtung geschrieben), 0015 AGC: hellste 2 %
+unter 90 % der Abschneidegrenze (AWB-korrigiertes Roh-Histogramm), aber
+mittlere Helligkeit nicht unter 1,5/5 (Totzone 0,3 gegen Pendeln); im
+Dunkeln Belichtung, Verstaerkung bis x4, Bildzeit bis 66,7 ms, dann
+Verstaerkung. imx355.yaml um die AGC-Werte ergaenzt.
+---
+ ...ol-the-vertical-blanking-of-the-sens.patch | 141 +++++++
+ ...rotect-highlights-and-use-longer-fra.patch | 363 ++++++++++++++++++
+ temp/libcamera/APKBUILD                       |   8 +-
+ temp/libcamera/imx355.yaml                    |   5 +
+ 4 files changed, 515 insertions(+), 2 deletions(-)
+ create mode 100644 temp/libcamera/0014-ipa-simple-Control-the-vertical-blanking-of-the-sens.patch
+ create mode 100644 temp/libcamera/0015-ipa-simple-agc-Protect-highlights-and-use-longer-fra.patch
+
+diff --git a/temp/libcamera/0014-ipa-simple-Control-the-vertical-blanking-of-the-sens.patch b/temp/libcamera/0014-ipa-simple-Control-the-vertical-blanking-of-the-sens.patch
+new file mode 100644
+index 0000000000..9589096160
+--- /dev/null
++++ b/temp/libcamera/0014-ipa-simple-Control-the-vertical-blanking-of-the-sens.patch
+@@ -0,0 +1,141 @@
++From 3daa14b842a094b3d2201fce5b5b0c31c198fe10 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 24 Oct 2026 21:10:56 +0200
++Subject: [PATCH 14/15] ipa: simple: Control the vertical blanking of the
++ sensor (local)
++
++The frame length bounds the exposure. Give the IPA the vertical blanking
++range of the configured mode and the margin the sensor keeps between
++exposure and frame length, and let it send V4L2_CID_VBLANK along with the
++exposure and gain.
++
++The pipeline handler registers the control as a priority write in the
++delayed controls. Without a frame start event the controls are written
++directly; the sensor checks the exposure against the limit of the current
++frame length, so write a new vertical blanking on its own first.
++---
++ src/ipa/simple/ipa_context.h             | 11 +++++++++++
++ src/ipa/simple/soft_simple.cpp           | 23 +++++++++++++++++++++++
++ src/libcamera/pipeline/simple/simple.cpp | 15 +++++++++++++++
++ 3 files changed, 49 insertions(+)
++
++diff --git a/src/ipa/simple/ipa_context.h b/src/ipa/simple/ipa_context.h
++index 8ccfacb..8b4a9d7 100644
++--- a/src/ipa/simple/ipa_context.h
+++++ b/src/ipa/simple/ipa_context.h
++@@ -29,6 +29,15 @@ struct IPASessionConfiguration {
++ 		int32_t exposureMin, exposureMax;
++ 		double againMin, againMax, again10, againMinStep;
++ 		utils::Duration lineDuration;
+++		/*
+++		 * Frame length in lines (output height + vertical blanking)
+++		 * of the sensor mode, the exposure stays exposureMargin lines
+++		 * below it. vblank is only set if the sensor has the control.
+++		 */
+++		std::optional<int32_t> vblankDefault;
+++		int32_t vblankMax;
+++		int32_t frameLengthDefault;
+++		int32_t exposureMargin;
++ 	} agc;
++ 	struct {
++ 		std::optional<uint8_t> level;
++@@ -39,6 +48,7 @@ struct IPAActiveState {
++ 	struct {
++ 		int32_t exposure;
++ 		double again;
+++		int32_t vblank;
++ 		bool valid;
++ 	} agc;
++ 
++@@ -69,6 +79,7 @@ struct IPAFrameContext : public FrameContext {
++ 	struct {
++ 		int32_t exposure;
++ 		double gain;
+++		int32_t vblank;
++ 	} sensor;
++ 
++ 	RGB<float> gains;
++diff --git a/src/ipa/simple/soft_simple.cpp b/src/ipa/simple/soft_simple.cpp
++index a30ae40..fb7d53b 100644
++--- a/src/ipa/simple/soft_simple.cpp
+++++ b/src/ipa/simple/soft_simple.cpp
++@@ -219,6 +219,23 @@ int IPASoftSimple::configure(const IPAConfigInfo &configInfo)
++ 
++ 	context_.configuration.agc.lineDuration =
++ 		context_.sensorInfo.minLineLength * 1.0s / context_.sensorInfo.pixelRate;
+++
+++	/*
+++	 * With vertical blanking control the AGC can make the frames longer in
+++	 * the dark. The sensor keeps the exposure a margin below the frame
+++	 * length; derive it from the limits of the configured mode.
+++	 */
+++	const auto vblankInfo = sensorInfoMap_.find(V4L2_CID_VBLANK);
+++	if (vblankInfo != sensorInfoMap_.end()) {
+++		int32_t vblank = vblankInfo->second.def().get<int32_t>();
+++		context_.configuration.agc.vblankDefault = vblank;
+++		context_.configuration.agc.vblankMax = vblankInfo->second.max().get<int32_t>();
+++		context_.configuration.agc.frameLengthDefault =
+++			context_.sensorInfo.outputSize.height + vblank;
+++		context_.configuration.agc.exposureMargin =
+++			context_.configuration.agc.frameLengthDefault -
+++			exposureInfo.max().get<int32_t>();
+++	}
++ 	context_.configuration.agc.exposureMin = exposureInfo.min().get<int32_t>();
++ 	context_.configuration.agc.exposureMax = exposureInfo.max().get<int32_t>();
++ 	if (!context_.configuration.agc.exposureMin) {
++@@ -322,6 +339,10 @@ void IPASoftSimple::processStats(const uint32_t frame,
++ 		sensorControls.get(V4L2_CID_EXPOSURE).get<int32_t>();
++ 	int32_t again = sensorControls.get(V4L2_CID_ANALOGUE_GAIN).get<int32_t>();
++ 	frameContext.sensor.gain = camHelper_ ? camHelper_->gain(again) : again;
+++	if (context_.configuration.agc.vblankDefault)
+++		frameContext.sensor.vblank = sensorControls.contains(V4L2_CID_VBLANK)
+++						     ? sensorControls.get(V4L2_CID_VBLANK).get<int32_t>()
+++						     : *context_.configuration.agc.vblankDefault;
++ 
++ 	/*
++ 	 * Statistics are gathered every kStatPerNumFrames frames
++@@ -349,6 +370,8 @@ void IPASoftSimple::processStats(const uint32_t frame,
++ 	ctrls.set(V4L2_CID_EXPOSURE, frameContext.sensor.exposure);
++ 	ctrls.set(V4L2_CID_ANALOGUE_GAIN,
++ 		  static_cast<int32_t>(camHelper_ ? camHelper_->gainCode(againNew) : againNew));
+++	if (context_.configuration.agc.vblankDefault)
+++		ctrls.set(V4L2_CID_VBLANK, frameContext.sensor.vblank);
++ 
++ 	setSensorControls.emit(ctrls);
++ }
++diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
++index 02b6bf4..be8bc11 100644
++--- a/src/libcamera/pipeline/simple/simple.cpp
+++++ b/src/libcamera/pipeline/simple/simple.cpp
++@@ -571,6 +571,12 @@ SimpleCameraData::SimpleCameraData(SimplePipelineHandler *pipe,
++ 		{ V4L2_CID_ANALOGUE_GAIN, { delays.gainDelay, false } },
++ 		{ V4L2_CID_EXPOSURE, { delays.exposureDelay, false } },
++ 	};
+++	/*
+++	 * The vertical blanking sets the frame length and with it the exposure
+++	 * limit: write it ahead of the exposure.
+++	 */
+++	if (sensor_->controls().count(V4L2_CID_VBLANK))
+++		params[V4L2_CID_VBLANK] = { delays.vblankDelay, true };
++ 	delayedCtrls_ = std::make_unique<DelayedControls>(sensor_->device(), params);
++ 
++ 	LOG(SimplePipeline, Debug)
++@@ -1054,6 +1060,15 @@ void SimpleCameraData::setSensorControls(const ControlList &sensorControls)
++ 	 * Both problems should be fixed.
++ 	 */
++ 	if (!frameStartEmitter_) {
+++		/*
+++		 * The exposure is checked against the limit of the current
+++		 * frame length: write a new vertical blanking on its own first.
+++		 */
+++		if (sensorControls.contains(V4L2_CID_VBLANK)) {
+++			ControlList vblank(sensor_->controls());
+++			vblank.set(V4L2_CID_VBLANK, sensorControls.get(V4L2_CID_VBLANK));
+++			sensor_->setControls(&vblank);
+++		}
++ 		ControlList ctrls(sensorControls);
++ 		sensor_->setControls(&ctrls);
++ 	}
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/0015-ipa-simple-agc-Protect-highlights-and-use-longer-fra.patch b/temp/libcamera/0015-ipa-simple-agc-Protect-highlights-and-use-longer-fra.patch
+new file mode 100644
+index 0000000000..046df25773
+--- /dev/null
++++ b/temp/libcamera/0015-ipa-simple-agc-Protect-highlights-and-use-longer-fra.patch
+@@ -0,0 +1,363 @@
++From 4edd173d283c45a26b2c03f0d3c2956060d4da37 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 24 Oct 2026 21:10:56 +0200
++Subject: [PATCH 15/15] ipa: simple: agc: Protect highlights and use longer
++ frames in the dark (local)
++
++Two optional extensions from the tuning file:
++
++- Highlight protection: the brightest highlightQuantile of the pixels should
++  stay at or below highlightTarget of the clipping level. The level comes
++  from the raw luminance histogram corrected for the AWB gains still to be
++  applied. Above the target the AGC darkens, but not below a mean of
++  highlightMinMsv; close to it, it does not brighten.
++- Longer frames: in the dark the AGC raises the exposure up to the frame
++  length of the mode, the gain up to longFrameGain, then the frame length up
++  to maxFrameDuration through the vertical blanking, then the gain further;
++  towards brighter scenes the same steps backwards. The frame duration goes
++  into the metadata.
++
++Without these keys the AGC behaves as before.
++---
++ src/ipa/simple/algorithms/agc.cpp | 215 ++++++++++++++++++++++++++----
++ src/ipa/simple/algorithms/agc.h   |  13 ++
++ 2 files changed, 205 insertions(+), 23 deletions(-)
++
++diff --git a/src/ipa/simple/algorithms/agc.cpp b/src/ipa/simple/algorithms/agc.cpp
++index a13a755..ccfa154 100644
++--- a/src/ipa/simple/algorithms/agc.cpp
+++++ b/src/ipa/simple/algorithms/agc.cpp
++@@ -9,6 +9,7 @@
++ 
++ #include <algorithm>
++ #include <cmath>
+++#include <numeric>
++ #include <stdint.h>
++ 
++ #include <libcamera/base/log.h>
++@@ -17,6 +18,8 @@
++ 
++ namespace libcamera {
++ 
+++using namespace std::literals::chrono_literals;
+++
++ LOG_DEFINE_CATEGORY(IPASoftExposure)
++ 
++ namespace ipa::soft::algorithms {
++@@ -61,12 +64,77 @@ static constexpr float kExpProportionalGain = 0.04;
++  */
++ static constexpr float kExpMaxStep = 0.15;
++ 
+++/*
+++ * Width of the band above highlightMinMsv in which the highlight protection
+++ * neither darkens nor lets the AGC brighten.
+++ */
+++static constexpr double kHighlightHoldBand = 0.3;
+++
++ Agc::Agc()
++ {
++ }
++ 
+++/*
+++ * The tuning data can add highlight protection and longer frames in the dark:
+++ *
+++ *   - Agc:
+++ *       # The brightest highlightQuantile of the pixels should stay at or
+++ *       # below highlightTarget of the clipping level; to get there the AGC
+++ *       # does not darken the mean below highlightMinMsv (of 5 bins), and
+++ *       # below it, it brightens even if the highlights clip.
+++ *       highlightQuantile: 0.02
+++ *       highlightTarget: 0.9
+++ *       highlightMinMsv: 1.5
+++ *       # In the dark: exposure up to the frame length of the mode, gain up
+++ *       # to longFrameGain, frames up to maxFrameDuration (us), then gain.
+++ *       maxFrameDuration: 66667
+++ *       longFrameGain: 4.0
+++ */
+++int Agc::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningData)
+++{
+++	highlightQuantile_ = tuningData["highlightQuantile"].get<double>(0.0);
+++	highlightTarget_ = tuningData["highlightTarget"].get<double>(highlightTarget_);
+++	highlightMinMsv_ = tuningData["highlightMinMsv"].get<double>(highlightMinMsv_);
+++	if (highlightQuantile_ < 0.0 || highlightQuantile_ >= 1.0 ||
+++	    highlightTarget_ <= 0.0) {
+++		LOG(IPASoftExposure, Error) << "Invalid highlight protection";
+++		return -EINVAL;
+++	}
+++
+++	auto maxFrameDuration = tuningData["maxFrameDuration"].get<double>();
+++	if (maxFrameDuration)
+++		maxFrameDuration_ = *maxFrameDuration * 1us;
+++	longFrameGain_ = tuningData["longFrameGain"].get<double>(longFrameGain_);
+++
+++	return 0;
+++}
+++
+++int Agc::configure(IPAContext &context,
+++		   [[maybe_unused]] const IPAConfigInfo &configInfo)
+++{
+++	const auto &config = context.configuration.agc;
+++
+++	frameLengthMax_ = 0;
+++	context.activeState.agc.vblank = config.vblankDefault.value_or(0);
+++	if (!config.vblankDefault || !maxFrameDuration_)
+++		return 0;
+++
+++	const int32_t height = config.frameLengthDefault - *config.vblankDefault;
+++	const int32_t lines = maxFrameDuration_ / config.lineDuration;
+++	frameLengthMax_ = std::clamp(lines, config.frameLengthDefault,
+++				     height + config.vblankMax);
+++
+++	LOG(IPASoftExposure, Debug)
+++		<< "Frame length " << config.frameLengthDefault << "-"
+++		<< frameLengthMax_ << " lines, exposure margin "
+++		<< config.exposureMargin;
+++
+++	return 0;
+++}
+++
++ void Agc::updateExposure(IPAContext &context, IPAFrameContext &frameContext, double exposureMSV)
++ {
+++	const auto &config = context.configuration.agc;
++ 	int32_t &exposure = frameContext.sensor.exposure;
++ 	double &again = frameContext.sensor.gain;
++ 
++@@ -76,52 +144,112 @@ void Agc::updateExposure(IPAContext &context, IPAFrameContext &frameContext, dou
++ 		return;
++ 
++ 	/*
++-	 * Compute a proportional correction factor. The sign of the error
++-	 * determines the direction: positive error means too dark (increase),
++-	 * negative means too bright (decrease).
+++	 * Calculate a correction factor from the error and limit it to avoid
+++	 * oscillations.
++ 	 */
++ 	float step = std::clamp(static_cast<float>(error) * kExpProportionalGain,
++ 				-kExpMaxStep, kExpMaxStep);
++ 	float factor = 1.0f + step;
++ 
+++	auto raiseGain = [&](double gain) {
+++		double next = gain * factor;
+++		return next - gain < config.againMinStep ? gain + config.againMinStep : next;
+++	};
+++	auto lowerGain = [&](double gain) {
+++		double next = gain * factor;
+++		return gain - next < config.againMinStep ? gain - config.againMinStep : next;
+++	};
+++
+++	/*
+++	 * Longer frames raise the exposure limit. Without them the frame
+++	 * length stays at the mode's one and the exposure limit at its maximum.
+++	 */
+++	const bool longFrames = frameLengthMax_ > config.frameLengthDefault;
+++	const int32_t height = longFrames ? config.frameLengthDefault - *config.vblankDefault : 0;
+++	int32_t frameLength = longFrames ? height + frameContext.sensor.vblank : 0;
+++	const int32_t exposureMax = longFrames ? frameLength - config.exposureMargin
+++					       : config.exposureMax;
+++
++ 	if (factor > 1.0f) {
++-		/* Scene too dark: increase exposure first, then gain. */
++-		if (exposure < context.configuration.agc.exposureMax) {
+++		/*
+++		 * Scene too dark: increase exposure first, then gain up to
+++		 * longFrameGain_, then the frame length, then the gain further.
+++		 */
+++		if (exposure < exposureMax) {
++ 			int32_t next = static_cast<int32_t>(exposure * factor);
++-			exposure = std::max(next, exposure + 1);
+++			exposure = std::min(std::max(next, exposure + 1), exposureMax);
+++		} else if (longFrames && again < longFrameGain_) {
+++			again = std::min(raiseGain(again), longFrameGain_);
+++		} else if (longFrames && frameLength < frameLengthMax_) {
+++			int32_t next = static_cast<int32_t>(frameLength * factor);
+++			frameLength = std::min(std::max(next, frameLength + 1), frameLengthMax_);
+++			exposure = frameLength - config.exposureMargin;
++ 		} else {
++-			double next = again * factor;
++-			if (next - again < context.configuration.agc.againMinStep)
++-				again += context.configuration.agc.againMinStep;
++-			else
++-				again = next;
+++			again = raiseGain(again);
++ 		}
++ 	} else {
++-		/* Scene too bright: decrease gain first, then exposure. */
++-		if (again > context.configuration.agc.again10) {
++-			double next = again * factor;
++-			if (again - next < context.configuration.agc.againMinStep)
++-				again -= context.configuration.agc.againMinStep;
++-			else
++-				again = next;
+++		/* Scene too bright: the same steps backwards. */
+++		if (longFrames && again > longFrameGain_) {
+++			again = std::max(lowerGain(again), longFrameGain_);
+++		} else if (longFrames && frameLength > config.frameLengthDefault) {
+++			int32_t next = static_cast<int32_t>(frameLength * factor);
+++			frameLength = std::max(std::min(next, frameLength - 1),
+++					       config.frameLengthDefault);
+++			exposure = std::min(exposure, frameLength - config.exposureMargin);
+++		} else if (again > config.again10) {
+++			again = lowerGain(again);
++ 		} else {
++ 			int32_t next = static_cast<int32_t>(exposure * factor);
++ 			exposure = std::min(next, exposure - 1);
++ 		}
++ 	}
++ 
++-	exposure = std::clamp(exposure, context.configuration.agc.exposureMin,
++-			      context.configuration.agc.exposureMax);
++-	again = std::clamp(again, context.configuration.agc.againMin,
++-			   context.configuration.agc.againMax);
+++	if (longFrames)
+++		frameContext.sensor.vblank = frameLength - height;
+++	exposure = std::clamp(exposure, config.exposureMin,
+++			      longFrames ? frameLength - config.exposureMargin
+++					 : config.exposureMax);
+++	again = std::clamp(again, config.againMin, config.againMax);
++ 
++ 	context.activeState.agc.exposure = exposure;
++ 	context.activeState.agc.again = again;
+++	context.activeState.agc.vblank = frameContext.sensor.vblank;
++ 
++ 	LOG(IPASoftExposure, Debug)
++ 		<< "exposureMSV " << exposureMSV
++ 		<< " error " << error << " factor " << factor
++-		<< " exp " << exposure << " again " << again;
+++		<< " exp " << exposure << " again " << again
+++		<< " frame length " << (longFrames ? frameLength : 0);
+++}
+++
+++/*
+++ * Level of the brightest highlightQuantile_ of the pixels relative to the
+++ * clipping level of the output. The luminance histogram comes from the raw
+++ * colours, the AWB gains still raise red and blue: for a grey pixel the raw
+++ * luminance is the output level times 0.299 / gR + 0.587 + 0.114 / gB.
+++ */
+++double Agc::highlightLevel(const IPAContext &context, const SwIspStats *stats) const
+++{
+++	const auto &histogram = stats->yHistogram;
+++	const uint64_t total = std::accumulate(histogram.begin(), histogram.end(), uint64_t(0));
+++	if (!total)
+++		return 0.0;
+++
+++	const uint64_t quantile = std::max<uint64_t>(total * highlightQuantile_, 1);
+++	uint64_t count = 0;
+++	unsigned int bin = SwIspStats::kYHistogramSize;
+++	while (bin > 0) {
+++		count += histogram[--bin];
+++		if (count >= quantile)
+++			break;
+++	}
+++
+++	const double black = context.activeState.blc.level;
+++	const double y = (bin + 1) * 256.0 / SwIspStats::kYHistogramSize;
+++	const auto &gains = context.activeState.awb.gains;
+++	const double rawPerOutput = 0.299 / gains.r() + 0.587 + 0.114 / gains.b();
+++
+++	return (y - black) / (256.0 - black) / rawPerOutput;
++ }
++ 
++ void Agc::process(IPAContext &context,
++@@ -134,6 +262,13 @@ void Agc::process(IPAContext &context,
++ 		context.configuration.agc.lineDuration * frameContext.sensor.exposure;
++ 	metadata.set(controls::ExposureTime, exposureTime.get<std::micro>());
++ 	metadata.set(controls::AnalogueGain, frameContext.sensor.gain);
+++	if (frameLengthMax_ > context.configuration.agc.frameLengthDefault) {
+++		const int32_t height = context.configuration.agc.frameLengthDefault -
+++				       *context.configuration.agc.vblankDefault;
+++		utils::Duration frameDuration = context.configuration.agc.lineDuration *
+++						(height + frameContext.sensor.vblank);
+++		metadata.set(controls::FrameDuration, frameDuration.get<std::micro>());
+++	}
++ 
++ 	if (!context.activeState.agc.valid) {
++ 		/*
++@@ -142,6 +277,8 @@ void Agc::process(IPAContext &context,
++ 		 */
++ 		context.activeState.agc.exposure = frameContext.sensor.exposure;
++ 		context.activeState.agc.again = frameContext.sensor.gain;
+++		if (context.configuration.agc.vblankDefault)
+++			context.activeState.agc.vblank = frameContext.sensor.vblank;
++ 		context.activeState.agc.valid = true;
++ 	}
++ 
++@@ -152,6 +289,7 @@ void Agc::process(IPAContext &context,
++ 		 */
++ 		frameContext.sensor.exposure = context.activeState.agc.exposure;
++ 		frameContext.sensor.gain = context.activeState.agc.again;
+++		frameContext.sensor.vblank = context.activeState.agc.vblank;
++ 		return;
++ 	}
++ 
++@@ -189,6 +327,37 @@ void Agc::process(IPAContext &context,
++ 	}
++ 
++ 	float exposureMSV = (denom == 0 ? 0 : static_cast<float>(num) / denom);
+++
+++	if (highlightQuantile_ > 0.0) {
+++		const double highlight = highlightLevel(context, stats);
+++		/*
+++		 * Darken while the mean is clearly above highlightMinMsv, the
+++		 * steps getting smaller towards it; just above it hold, so
+++		 * that darkening and brightening do not alternate.
+++		 */
+++		const double room = exposureMSV - highlightMinMsv_ - kHighlightHoldBand;
+++		if (highlight > highlightTarget_ && room > 0.0) {
+++			/* Highlights clip: darken, the more the further above. */
+++			double over = std::clamp((highlight - highlightTarget_) /
+++							 (1.0 - highlightTarget_),
+++						 0.0, 1.0);
+++			exposureMSV = kExposureOptimal + kExposureSatisfactory +
+++				      (1.0 + 1.5 * over) * std::min(room / 0.5, 1.0);
+++		} else if (highlight > highlightTarget_ * 0.95 &&
+++			   exposureMSV >= highlightMinMsv_ &&
+++			   exposureMSV < kExposureOptimal) {
+++			/*
+++			 * Brighter would clip the highlights: hold. Below
+++			 * highlightMinMsv the mean comes first, a dark scene
+++			 * with a bright light in it must not stay dark.
+++			 */
+++			exposureMSV = kExposureOptimal;
+++		}
+++
+++		LOG(IPASoftExposure, Debug)
+++			<< "highlight level " << highlight << " -> MSV " << exposureMSV;
+++	}
+++
++ 	updateExposure(context, frameContext, exposureMSV);
++ }
++ 
++diff --git a/src/ipa/simple/algorithms/agc.h b/src/ipa/simple/algorithms/agc.h
++index 112d9f5..9399540 100644
++--- a/src/ipa/simple/algorithms/agc.h
+++++ b/src/ipa/simple/algorithms/agc.h
++@@ -19,6 +19,8 @@ public:
++ 	Agc();
++ 	~Agc() = default;
++ 
+++	int init(IPAContext &context, const ValueNode &tuningData) override;
+++	int configure(IPAContext &context, const IPAConfigInfo &configInfo) override;
++ 	void process(IPAContext &context, const uint32_t frame,
++ 		     IPAFrameContext &frameContext,
++ 		     const SwIspStats *stats,
++@@ -26,6 +28,17 @@ public:
++ 
++ private:
++ 	void updateExposure(IPAContext &context, IPAFrameContext &frameContext, double exposureMSV);
+++	double highlightLevel(const IPAContext &context, const SwIspStats *stats) const;
+++
+++	/* Highlight protection, off with a quantile of 0 */
+++	double highlightQuantile_ = 0.0;
+++	double highlightTarget_ = 0.9;
+++	double highlightMinMsv_ = 1.5;
+++
+++	/* Longer frames in the dark, beyond the frame length of the mode */
+++	utils::Duration maxFrameDuration_;
+++	double longFrameGain_ = 4.0;
+++	int32_t frameLengthMax_ = 0;
++ };
++ 
++ } /* namespace ipa::soft::algorithms */
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/APKBUILD b/temp/libcamera/APKBUILD
+index f5d855bdfc..6b06e2d58a 100644
+--- a/temp/libcamera/APKBUILD
++++ b/temp/libcamera/APKBUILD
+@@ -3,7 +3,7 @@ maintainer="Robert Mader <robert.mader@collabora.com>"
+ pkgname=libcamera
+ _pkgver=0.7.2
+ pkgver=9999$_pkgver
+-pkgrel=9
++pkgrel=12
+ pkgdesc="Linux camera framework"
+ url="https://libcamera.org/"
+ arch="all"
+@@ -71,6 +71,8 @@ source="https://gitlab.freedesktop.org/camera/libcamera/-/archive/v$_pkgver/libc
+ 	0011-ipa-simple-awb-Support-the-Bayesian-AWB-of-libipa-lo.patch
+ 	0012-software_isp-Add-lens-shading-correction-local.patch
+ 	0013-software_isp-Add-a-tone-curve-and-a-colour-lookup-ta.patch
++	0014-ipa-simple-Control-the-vertical-blanking-of-the-sens.patch
++	0015-ipa-simple-agc-Protect-highlights-and-use-longer-fra.patch
+ 	qcam.desktop
+ 	$_tuning_files
+ 	"
+@@ -198,9 +200,11 @@ aec3d24ea9be2701d7ad325ea506268c5e9a24411d3919cb78d88f7a04a702853b24e7f329854dc3
+ 6ac521ef65e8f94932f64c8ad3a7a4301746771b88639b05a9eee7cbeb3699c39a7e36f3e106952a23fb49faad77aa66ccdc652f464b64dddd71bd058c2f2a7b  0011-ipa-simple-awb-Support-the-Bayesian-AWB-of-libipa-lo.patch
+ 1ee9f8b84713981389c1a9d9df29a08259673fd03c223c7bf2c77b7f3eed6267a213b928da7cf610d3c6e2c71088e108c4495178f1164582755d57aeb8b4a737  0012-software_isp-Add-lens-shading-correction-local.patch
+ 273c325aa8dcb5c547991975c8070d755eed6b2b2ecbcc4df6fe74ccf57978eb11fb25098ec198fc274c031e6557cc7e1ebc787b9050244d7da8436d1bea9008  0013-software_isp-Add-a-tone-curve-and-a-colour-lookup-ta.patch
++8a5d0fdd319e4c26f5103e7e503ea869f3d0340765b4ec571b4b03fe3147586ce31fc311cb9967e49ad16ded159763ed530f2dc747a10b62f54d1a7faf164528  0014-ipa-simple-Control-the-vertical-blanking-of-the-sens.patch
++5f9576f61ae29b417e54d06cf053ae4a72e788e40033689b982104608d8a7452922b83e1bf403a56c32c45d9384254fae1d6383e445dcec5433980d146b7c63a  0015-ipa-simple-agc-Protect-highlights-and-use-longer-fra.patch
+ 22167a4eceb6d1b40b0b7c45fdf116c71684f5340de7f767535cb8e160ad9d2ae0f00cb3d461f73a344520a48a4641cf46226841d78bee06bfbfd2a91337f754  qcam.desktop
+ 2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+-b2eea4832fd973e9f4ef4efb488eba6dc1d400902139b91c7739363d99766fc173afe3ad11251ec6be76196d9858a41d5d81c7636f4a9aa10fedac139a03f27b  imx355.yaml
++65a7bc404f1d77f0ba49ea503ff0ce692914d20edb852a6e1a55edc1b5a439980dd567c250866ba926631de2ff1a43f0988f2993d4d82d297a41f7bd7c133fc6  imx355.yaml
+ 285c6d0d712df341c0117c3762ddc139f53f44e6be36c3388d1a62696429175e2916f392163131e21f410c3676f02f5d125f375171f45f8d82ad278aa5076c62  imx363.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx371.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx376.yaml
+-- 
+2.56.1
+

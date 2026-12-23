@@ -1,0 +1,364 @@
+From 2df3ac98636d12ac4b724903de6c4cba12ff6551 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH 302/302] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20r3?=
+ =?UTF-8?q?20=20=E2=80=93=20heller=20Fleck=20unter=20dem=20Finger=20(LHBM)?=
+ =?UTF-8?q?,=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../0216-panel-s6e3fc3-lhbm.patch             | 309 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 312 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0216-panel-s6e3fc3-lhbm.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0216-panel-s6e3fc3-lhbm.patch b/device/testing/linux-postmarketos-gs101/0216-panel-s6e3fc3-lhbm.patch
+new file mode 100644
+index 0000000000..9be709a5a6
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0216-panel-s6e3fc3-lhbm.patch
+@@ -0,0 +1,309 @@
++From b147845cfc4e89de9db47bea9b0bf348906f3c35 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 17 Dec 2026 17:28:50 +0100
++Subject: [PATCH] drm/panel: s6e3fc3: heller Fleck unter dem Finger (LHBM) wie
++ Android
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Gamma des Flecks einmal lesen und nach jedem Einschalten schreiben, sysfs lhbm,
++nur bei 90 Hz, nach 3 s von selbst aus; währenddessen keine Leerlauf-Absenkung.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c | 181 ++++++++++++++++--
++ 1 file changed, 168 insertions(+), 13 deletions(-)
++
++diff --git a/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c b/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c
++index 04f602945..7f9d728cb 100644
++--- a/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c
+++++ b/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c
++@@ -40,6 +40,10 @@
++ #define S6E3FC3_WRCTRLD_DIMMING	0x08
++ #define S6E3FC3_WRCTRLD_BCTRL	0x20
++ #define S6E3FC3_WRCTRLD_HBM	0xc0
+++#define S6E3FC3_WRCTRLD_LHBM	0x10
+++
+++/* heller Fleck unter dem Finger (LHBM): Androids LOCAL_HBM_MAX_TIMEOUT_MS */
+++#define S6E3FC3_LHBM_MS		3000
++ 
++ /*
++  * Sonnenmodus (HBM, 550-800 Nits, Stufe 2048-4095) wie Android: nur bei 90 Hz und
++@@ -86,6 +90,12 @@ struct s6e3fc3 {
++ 	unsigned int hbm_n;
++ 	unsigned int hbm_zahl;
++ 	struct delayed_work hbm_work;
+++
+++	bool lhbm;		/* heller Fleck an */
+++	bool lhbm_gamma_da;
+++	u8 lhbm_gamma[5];	/* Gamma des Flecks, aus Register 0xd8 des Panels */
+++	unsigned int lhbm_zahl;
+++	struct delayed_work lhbm_work;
++ };
++ 
++ /*
++@@ -214,6 +224,20 @@ static void s6e3fc3_hbm_buchen(struct s6e3fc3 *ctx, bool an)
++ 	ctx->hbm = true;
++ }
++ 
+++/* Register 0x53 wie Androids s6e3fc3_update_wrctrld() */
+++static int s6e3fc3_send_ctrl(struct s6e3fc3 *ctx, bool hbm, bool dimmen)
+++{
+++	const u8 cmd[] = {
+++		MIPI_DCS_WRITE_CONTROL_DISPLAY,
+++		S6E3FC3_WRCTRLD_BCTRL | (hbm ? S6E3FC3_WRCTRLD_HBM : 0) |
+++		(dimmen ? S6E3FC3_WRCTRLD_DIMMING : 0) |
+++		(ctx->lhbm ? S6E3FC3_WRCTRLD_LHBM : 0)
+++	};
+++	ssize_t ret = mipi_dsi_dcs_write_buffer(ctx->dsi, cmd, sizeof(cmd));
+++
+++	return ret < 0 ? ret : 0;
+++}
+++
++ /*
++  * Helligkeit ans Panel, nur Geändertes. HBM gilt nur, solange die normale
++  * Helligkeit ganz oben steht: Regelt der Nutzer oder der Compositor herunter,
++@@ -224,18 +248,13 @@ static int s6e3fc3_send_level(struct s6e3fc3 *ctx, int level)
++ 	const bool hbm = ctx->sonne && level >= S6E3FC3_BL_MAX && ctx->hz == 90 &&
++ 			 (ctx->hbm ||
++ 			  s6e3fc3_hbm_rest(ctx, s6e3fc3_jetzt()) >= S6E3FC3_HBM_REST_MS);
++-	u8 ctrl = S6E3FC3_WRCTRLD_BCTRL;
++ 	int ret;
++ 
++-	if (hbm) {
+++	if (hbm)
++ 		level = ctx->sonne;
++-		ctrl |= S6E3FC3_WRCTRLD_HBM;
++-	}
++ 	if (hbm != ctx->hbm) {
++-		ctrl |= S6E3FC3_WRCTRLD_DIMMING;
++-		ret = mipi_dsi_dcs_write_buffer(ctx->dsi,
++-						(u8[]){ MIPI_DCS_WRITE_CONTROL_DISPLAY, ctrl }, 2);
++-		if (ret < 0)
+++		ret = s6e3fc3_send_ctrl(ctx, hbm, true);
+++		if (ret)
++ 			return ret;
++ 		s6e3fc3_hbm_buchen(ctx, hbm);
++ 		ctx->dimmen = true;
++@@ -280,10 +299,7 @@ static void s6e3fc3_hbm_work(struct work_struct *work)
++ 	}
++ 	if (ctx->dimmen) {
++ 		if (jetzt >= ctx->dimmen_bis) {
++-			u8 ctrl = S6E3FC3_WRCTRLD_BCTRL | (ctx->hbm ? S6E3FC3_WRCTRLD_HBM : 0);
++-
++-			mipi_dsi_dcs_write_buffer(ctx->dsi,
++-						  (u8[]){ MIPI_DCS_WRITE_CONTROL_DISPLAY, ctrl }, 2);
+++			s6e3fc3_send_ctrl(ctx, ctx->hbm, false);
++ 			ctx->dimmen = false;
++ 		} else {
++ 			warte = min(warte, ctx->dimmen_bis - jetzt);
++@@ -333,8 +349,131 @@ static ssize_t sonne_store(struct device *dev, struct device_attribute *attr,
++ }
++ static DEVICE_ATTR_RW(sonne);
++ 
+++static void s6e3fc3_send_refresh(struct mipi_dsi_multi_context *dsi, unsigned int hz);
+++
+++/*
+++ * Heller Fleck unter dem Finger (LHBM) für den Fingerabdrucksensor, wie
+++ * Androids panel_update_local_hbm: Lage und Größe kennt das Panel selbst, nur
+++ * bei 90 Hz, spätestens nach 3 s wieder aus. Die Leerlauf-Absenkung auf 60 Hz
+++ * wird vorher aufgehoben und ruht, solange der Fleck an ist.
+++ */
+++static int s6e3fc3_lhbm_setzen(struct s6e3fc3 *ctx, bool an)
+++{
+++	int ret;
+++
+++	lockdep_assert_held(&ctx->lock);
+++	if (an == ctx->lhbm) {
+++		if (an)
+++			mod_delayed_work(system_freezable_wq, &ctx->lhbm_work,
+++					 msecs_to_jiffies(S6E3FC3_LHBM_MS));
+++		return 0;
+++	}
+++	if (an) {
+++		if (!ctx->on || ctx->adopted || !ctx->lhbm_gamma_da || ctx->hz != 90)
+++			return -EAGAIN;
+++		if (ctx->hz_sent != 90) {
+++			struct mipi_dsi_multi_context dsi = { .dsi = ctx->dsi };
+++
+++			s6e3fc3_send_refresh(&dsi, 90);
+++			ctx->hz_cmds++;
+++			ctx->hz_sent = dsi.accum_err ? 0 : 90;
+++			if (dsi.accum_err)
+++				return dsi.accum_err;
+++		}
+++	}
+++	ctx->lhbm = an;
+++	ret = s6e3fc3_send_ctrl(ctx, ctx->hbm, ctx->dimmen);
+++	if (ret)
+++		ctx->lhbm = !an;
+++	else if (an)
+++		ctx->lhbm_zahl++;
+++	/* scheitert das Ausschalten, versucht es die Frist erneut */
+++	if (ctx->lhbm)
+++		mod_delayed_work(system_freezable_wq, &ctx->lhbm_work,
+++				 msecs_to_jiffies(S6E3FC3_LHBM_MS));
+++	else
+++		cancel_delayed_work(&ctx->lhbm_work);
+++	return ret;
+++}
+++
+++static void s6e3fc3_lhbm_work(struct work_struct *work)
+++{
+++	struct s6e3fc3 *ctx = container_of(work, struct s6e3fc3, lhbm_work.work);
+++
+++	guard(mutex)(&ctx->lock);
+++	if (!ctx->lhbm)
+++		return;
+++	dev_info(&ctx->dsi->dev, "heller Fleck aus: 3 s vorbei\n");
+++	if (ctx->on)
+++		s6e3fc3_lhbm_setzen(ctx, false);
+++}
+++
+++static ssize_t lhbm_show(struct device *dev, struct device_attribute *attr, char *buf)
+++{
+++	struct s6e3fc3 *ctx = dev_get_drvdata(dev);
+++
+++	guard(mutex)(&ctx->lock);
+++	return sysfs_emit(buf, "%d\n", ctx->lhbm);
+++}
+++
+++static ssize_t lhbm_store(struct device *dev, struct device_attribute *attr,
+++			  const char *buf, size_t count)
+++{
+++	struct s6e3fc3 *ctx = dev_get_drvdata(dev);
+++	bool an;
+++	int ret;
+++
+++	ret = kstrtobool(buf, &an);
+++	if (ret)
+++		return ret;
+++	guard(mutex)(&ctx->lock);
+++	ret = s6e3fc3_lhbm_setzen(ctx, an);
+++	return ret ? ret : count;
+++}
+++static DEVICE_ATTR_RW(lhbm);
+++
+++/*
+++ * Gamma des Flecks einmal aus 0xd8 lesen und nach jedem Einschalten nach 0x65
+++ * schreiben (Androids s6e3fc3_lhbm_gamma_read/_write, Byte für Byte).
+++ */
+++static void s6e3fc3_lhbm_gamma_lesen(struct s6e3fc3 *ctx)
+++{
+++	struct mipi_dsi_multi_context dsi = { .dsi = ctx->dsi };
+++	ssize_t n = -EIO;
+++
+++	mipi_dsi_dcs_write_seq_multi(&dsi, 0xf0, 0x5a, 0x5a);
+++	mipi_dsi_dcs_write_seq_multi(&dsi, 0xb0, 0x28, 0xf2);
+++	mipi_dsi_dcs_write_seq_multi(&dsi, 0xf2, 0xcc);		/* 10 Bit */
+++	mipi_dsi_dcs_write_seq_multi(&dsi, 0xb0, 0x00, 0x22, 0xd8);
+++	if (!dsi.accum_err)
+++		n = mipi_dsi_dcs_read(ctx->dsi, 0xd8, ctx->lhbm_gamma, sizeof(ctx->lhbm_gamma));
+++	mipi_dsi_dcs_write_seq_multi(&dsi, 0xb0, 0x00, 0x28, 0xf2);
+++	mipi_dsi_dcs_write_seq_multi(&dsi, 0xf2, 0xc4);		/* 8 Bit */
+++	mipi_dsi_dcs_write_seq_multi(&dsi, 0xf0, 0xa5, 0xa5);
+++	ctx->lhbm_gamma_da = !dsi.accum_err && n == sizeof(ctx->lhbm_gamma);
+++	if (!ctx->lhbm_gamma_da)
+++		dev_warn(&ctx->dsi->dev, "Gamma des hellen Flecks nicht lesbar (%zd)\n", n);
+++}
+++
+++static void s6e3fc3_lhbm_gamma_schreiben(struct s6e3fc3 *ctx, struct mipi_dsi_multi_context *dsi)
+++{
+++	const u8 *g = ctx->lhbm_gamma;
+++
+++	if (!ctx->lhbm_gamma_da)
+++		return;
+++	mipi_dsi_dcs_write_seq_multi(dsi, 0xf0, 0x5a, 0x5a);
+++	mipi_dsi_dcs_write_seq_multi(dsi, 0xb0, 0x28, 0xf2);
+++	mipi_dsi_dcs_write_seq_multi(dsi, 0xf2, 0xcc);
+++	mipi_dsi_dcs_write_seq_multi(dsi, 0xb0, 0x03, 0xcd, 0x65);
+++	mipi_dsi_dcs_write_var_seq_multi(dsi, 0x65, g[0], g[1], g[2], g[3], g[4]);
+++	mipi_dsi_dcs_write_seq_multi(dsi, 0xb0, 0x00, 0x28, 0xf2);
+++	mipi_dsi_dcs_write_seq_multi(dsi, 0xf2, 0xc4);
+++	mipi_dsi_dcs_write_seq_multi(dsi, 0xf0, 0xa5, 0xa5);
+++}
+++
++ static struct attribute *s6e3fc3_attrs[] = {
++ 	&dev_attr_sonne.attr,
+++	&dev_attr_lhbm.attr,
++ 	NULL
++ };
++ ATTRIBUTE_GROUPS(s6e3fc3);
++@@ -395,6 +534,7 @@ static int s6e3fc3_init(struct s6e3fc3 *ctx)
++ 	 * hält das Panel seine Bildrate über Display aus/an, Schlaf und Rettung.
++ 	 */
++ 	s6e3fc3_send_refresh(&dsi, ctx->hz);
+++	s6e3fc3_lhbm_gamma_schreiben(ctx, &dsi);
++ 	/* DSC */
++ 	mipi_dsi_compression_mode_multi(&dsi, true);
++ 	mipi_dsi_picture_parameter_set_multi(&dsi, &s6e3fc3_pps.pps);
++@@ -411,6 +551,10 @@ static int s6e3fc3_init(struct s6e3fc3 *ctx)
++ 	ctx->bl_sent = level;
++ 	ctx->hz_sent = ctx->hz;
++ 	s6e3fc3_log_state(ctx, "an");
+++	if (!ctx->lhbm_gamma_da) {
+++		s6e3fc3_lhbm_gamma_lesen(ctx);
+++		s6e3fc3_lhbm_gamma_schreiben(ctx, &dsi);
+++	}
++ 
++ 	/*
++ 	 * TE zuletzt: Sobald TE läuft, sperrt der DSIM Befehle bis zur ersten
++@@ -473,6 +617,9 @@ static int s6e3fc3_enable(struct drm_panel *panel)
++ 		ctx->adopted = false;
++ 		/* Bilder liefen bis eben (Bootloader): Lesen ist hier sicher */
++ 		s6e3fc3_log_state(ctx, "an");
+++		if (!ctx->lhbm_gamma_da)
+++			s6e3fc3_lhbm_gamma_lesen(ctx);
+++		s6e3fc3_lhbm_gamma_schreiben(ctx, &dsi);
++ 	} else {
++ 		s6e3fc3_reset(ctx);
++ 		ret = s6e3fc3_init(ctx);
++@@ -500,6 +647,7 @@ static int s6e3fc3_disable(struct drm_panel *panel)
++ 	s6e3fc3_hbm_buchen(ctx, false);
++ 	ctx->sonne = 0;
++ 	ctx->dimmen = false;
+++	ctx->lhbm = false;
++ 	/* nach dem Aus folgt immer Reset + Init; die Init sendet die Bildrate neu */
++ 	ctx->hz_sent = 0;
++ 	mipi_dsi_dcs_set_display_off_multi(&dsi);
++@@ -550,6 +698,8 @@ static int s6e3fc3_status_show(struct seq_file *s, void *data)
++ 		   ctx->sonne, ctx->hbm_zahl,
++ 		   div_s64(s6e3fc3_hbm_rest(ctx, s6e3fc3_jetzt()), 1000),
++ 		   ctx->dimmen ? ", blendet über" : "");
+++	seq_printf(s, "Heller Fleck %s, %u-mal, Gamma %s %5ph\n", ctx->lhbm ? "an" : "aus",
+++		   ctx->lhbm_zahl, ctx->lhbm_gamma_da ? "gelesen" : "fehlt", ctx->lhbm_gamma);
++ 	return 0;
++ }
++ DEFINE_SHOW_ATTRIBUTE(s6e3fc3_status);
++@@ -627,6 +777,8 @@ int s6e3fc3_set_refresh(struct drm_panel *panel, unsigned int hz)
++ 		return dsi.accum_err;
++ 	}
++ 	ctx->hz_sent = hz;
+++	if (ctx->lhbm && hz != 90)
+++		s6e3fc3_lhbm_setzen(ctx, false);
++ 	/* Android hält den Sonnenmodus auf 90 Hz: bei 60 Hz beenden */
++ 	if (ctx->hbm && hz != 90)
++ 		mod_delayed_work(system_freezable_wq, &ctx->hbm_work, 0);
++@@ -681,7 +833,7 @@ int s6e3fc3_idle_lower(struct drm_panel *panel, int min_dbv, bool *dark)
++ 	dsi.dsi = ctx->dsi;
++ 
++ 	guard(mutex)(&ctx->lock);
++-	if (!ctx->on || ctx->hz != 90 || ctx->hz_sent != 90 || ctx->hbm)
+++	if (!ctx->on || ctx->hz != 90 || ctx->hz_sent != 90 || ctx->hbm || ctx->lhbm)
++ 		return 0;
++ 	if (!s6e3fc3_idle_dbv_ok(ctx->bl_sent, min_dbv)) {
++ 		*dark = true;
++@@ -753,6 +905,9 @@ static int s6e3fc3_probe(struct mipi_dsi_device *dsi)
++ 	if (ret)
++ 		return ret;
++ 	ret = devm_delayed_work_autocancel(dev, &ctx->hbm_work, s6e3fc3_hbm_work);
+++	if (ret)
+++		return ret;
+++	ret = devm_delayed_work_autocancel(dev, &ctx->lhbm_work, s6e3fc3_lhbm_work);
++ 	if (ret)
++ 		return ret;
++ 
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index e310c220eb..9b598f21fe 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=319
++pkgrel=320
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -251,6 +251,7 @@ source="
+ 	0213-gs101-drm-60hz-sparmodus-video.patch
+ 	0214-cs35l41-boostgrenze-behalten.patch
+ 	0215-goodix-fp-fingerabdruck.patch
++	0216-panel-s6e3fc3-lhbm.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ 	cpif-oriole.tar.gz
+@@ -525,6 +526,7 @@ f5ab48a54a414aba92e2441a89a9604634e63c0f4a7785eb8a1f79fbfd225b266e08bb3c2b51c9c2
+ 49f1f82168d8845e79abae4cda5835631d3b3fff09710b8ffc6b6c81dd80d52b036c8be97f0fa9578c403ef342a0628240b70291c63538fc7d0c65acde792c3b  0213-gs101-drm-60hz-sparmodus-video.patch
+ 741b8f7c1b7ba0fd38595882a61d22cdb30c8c27c0e811b495be23451a3fcd56116c6b03163e35827630e8cfb579cd5956e74a161207705622b5dba5238403bd  0214-cs35l41-boostgrenze-behalten.patch
+ 3138e5dac99f16f220ff1530514404ebec4f0a525902ab54827e878b41a31ddb786e6882137263a52c859b883ef6e01edc780c83f38cfb42a50f633097166c48  0215-goodix-fp-fingerabdruck.patch
++548a11e0a5c7db5006a02a42e7eaf4b444a65e056bedfa8a1f91db49e6ee85cc26e2cb6206e40ef83f2b2a5d8b06f389b8b9892bc392bd60adec153d364ef7d5  0216-panel-s6e3fc3-lhbm.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ 65c227ca79a5fe224211ee36dc6203cd78d2121d7ab478762edf8b35193331c220394ba84d3ce971ecccf28a290270356d57a2504ae9c2a9591ec7a9fdea2f5f  cpif-oriole.tar.gz
+-- 
+2.56.1
+

@@ -1,0 +1,289 @@
+From e033eedaf9bc220c5ea53fe6f21cb662906a43b1 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 14 Oct 2026 00:00:00 +0000
+Subject: [PATCH 046/262] local: linux-postmarketos-gs101: Review C.1 (IRQ nur
+ eigene Bits, Link-Abbruch einmalig, LTSSM vor Aufbau aus), pkgrel 32
+
+---
+ .../0011-pci-gs101.patch                      | 138 ++++++++++++++----
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 108 insertions(+), 34 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0011-pci-gs101.patch b/device/testing/linux-postmarketos-gs101/0011-pci-gs101.patch
+index 16df4aca18..008bb1b74d 100644
+--- a/device/testing/linux-postmarketos-gs101/0011-pci-gs101.patch
++++ b/device/testing/linux-postmarketos-gs101/0011-pci-gs101.patch
+@@ -254,10 +254,10 @@ index 000000000..1beeb7a87
+ +const struct gs101_pcie_seq gs101_pcie_phy_config = { gs101_pcie_phy_config_ops, ARRAY_SIZE(gs101_pcie_phy_config_ops) };
+ diff --git a/drivers/pci/controller/dwc/pcie-gs101-drv.c b/drivers/pci/controller/dwc/pcie-gs101-drv.c
+ new file mode 100644
+-index 000000000..0f61419fe
++index 000000000..2d42943cf
+ --- /dev/null
+ +++ b/drivers/pci/controller/dwc/pcie-gs101-drv.c
+-@@ -0,0 +1,704 @@
++@@ -0,0 +1,715 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * PCIe-Controller des Google gs101 (Pixel 6), Kanal 1 (HSI2, „GEN4_1“,
+@@ -287,6 +287,7 @@ index 000000000..0f61419fe
+ +#include <linux/regmap.h>
+ +#include <linux/regulator/consumer.h>
+ +#include <linux/seq_file.h>
+++#include <linux/string.h>
+ +
+ +#include "pcie-designware.h"
+ +#include "pcie-gs101-seq.h"
+@@ -375,6 +376,7 @@ index 000000000..0f61419fe
+ +	struct gpio_desc *perst;
+ +	int irq;
+ +	bool irq_requested;
+++	u32 irq_en[3];			/* zuletzt geschriebene ELBI IRQ0–2_EN (Handler) */
+ +	struct dentry *debugfs;
+ +
+ +	struct mutex lock;		/* state; debugfs liest Register nur im Zustand „an“ */
+@@ -475,11 +477,11 @@ index 000000000..0f61419fe
+ +	int ret;
+ +
+ +	gpiod_set_value_cansleep(p->perst, 1);
+-+	elbi_w(p, ELBI_IRQ0_EN, 0);
+-+	elbi_w(p, ELBI_IRQ1_EN, 0);
+-+	elbi_w(p, ELBI_IRQ2_EN, 0);
+-+
+-+	ret = gs101_pcie_seq_run(p->base, &gs101_pcie_phy_pwrdn_clear);
+++	/* LTSSM aus (überlebt evtl. einen Warmstart ohne .shutdown), Freigaben 0 */
+++	memset(p->irq_en, 0, sizeof(p->irq_en));
+++	ret = gs101_pcie_seq_run(p->base, &gs101_pcie_core_pre);
+++	if (!ret)
+++		ret = gs101_pcie_seq_run(p->base, &gs101_pcie_phy_pwrdn_clear);
+ +	if (!ret)
+ +		ret = gs101_pcie_seq_run(p->base, &gs101_pcie_phy_config);
+ +	if (ret)
+@@ -655,6 +657,7 @@ index 000000000..0f61419fe
+ +		return;
+ +	}
+ +	/* erst die Freigaben, dann der Zustand: sonst meldete der Handler IRQ_NONE */
+++	memset(p->irq_en, 0, sizeof(p->irq_en));
+ +	elbi_w(p, ELBI_IRQ0_EN, 0);
+ +	elbi_w(p, ELBI_IRQ1_EN, 0);
+ +	elbi_w(p, ELBI_IRQ2_EN, 0);
+@@ -723,10 +726,13 @@ index 000000000..0f61419fe
+ +	elbi_w(p, ELBI_IRQ0, elbi_r(p, ELBI_IRQ0));
+ +	elbi_w(p, ELBI_IRQ1, elbi_r(p, ELBI_IRQ1));
+ +	elbi_w(p, ELBI_IRQ2, elbi_r(p, ELBI_IRQ2));
+++	p->irq_en[0] = elbi_r(p, ELBI_IRQ0_EN) | IRQ0_INTX;
+++	p->irq_en[1] = elbi_r(p, ELBI_IRQ1_EN) | IRQ1_LINK_DOWN;
+++	p->irq_en[2] = elbi_r(p, ELBI_IRQ2_EN) | IRQ2_CPL_TIMEOUT;
+ +	gs101_pcie_set_state(p, GS101_PCIE_AN);
+-+	elbi_w(p, ELBI_IRQ0_EN, elbi_r(p, ELBI_IRQ0_EN) | IRQ0_INTX);
+-+	elbi_w(p, ELBI_IRQ1_EN, elbi_r(p, ELBI_IRQ1_EN) | IRQ1_LINK_DOWN);
+-+	elbi_w(p, ELBI_IRQ2_EN, elbi_r(p, ELBI_IRQ2_EN) | IRQ2_CPL_TIMEOUT);
+++	elbi_w(p, ELBI_IRQ0_EN, p->irq_en[0]);
+++	elbi_w(p, ELBI_IRQ1_EN, p->irq_en[1]);
+++	elbi_w(p, ELBI_IRQ2_EN, p->irq_en[2]);
+ +}
+ +
+ +static void gs101_pcie_host_deinit(struct dw_pcie_rp *pp)
+@@ -753,34 +759,39 @@ index 000000000..0f61419fe
+ +};
+ +
+ +/*
+-+ * Geteilt mit dem INTx des Endgeräts (interrupt-map auf dieselbe SPI).
+-+ * Quittiert wie Android alle ELBI-Statusbits und zählt Link-Abbruch und
+-+ * Completion-Timeout; keine automatische Rettung in C.1.
+++ * Geteilt mit dem INTx des Endgeräts und den Root-Port-Diensten (PME, AER,
+++ * bwctrl) auf derselben SPI. Quittiert wie Android alle ELBI-Statusbits,
+++ * meldet aber nur bei gesetzten UND freigegebenen Bits IRQ_HANDLED (IRQ2
+++ * steht dauerhaft auf 0x30000000) – sonst erkennte Linux eine hängende
+++ * Leitung nie (Review C.1). Keine automatische Rettung in C.1: Link-Abbruch
+++ * einmal melden, dann seine Freigabe abschalten.
+ + */
+ +static irqreturn_t gs101_pcie_irq(int irq, void *data)
+ +{
+ +	struct gs101_pcie *p = data;
+-+	u32 irq0, irq1, irq2;
+++	u32 st[3];
+ +
+ +	if (READ_ONCE(p->state) != GS101_PCIE_AN)
+ +		return IRQ_NONE;
+-+	irq0 = elbi_r(p, ELBI_IRQ0);
+-+	irq1 = elbi_r(p, ELBI_IRQ1);
+-+	irq2 = elbi_r(p, ELBI_IRQ2);
+-+	if (!irq0 && !irq1 && !irq2)
+++	st[0] = elbi_r(p, ELBI_IRQ0);
+++	st[1] = elbi_r(p, ELBI_IRQ1);
+++	st[2] = elbi_r(p, ELBI_IRQ2);
+++	elbi_w(p, ELBI_IRQ0, st[0]);
+++	elbi_w(p, ELBI_IRQ1, st[1]);
+++	elbi_w(p, ELBI_IRQ2, st[2]);
+++	if (!gs101_pcie_irq_owned(st, p->irq_en))
+ +		return IRQ_NONE;
+-+	elbi_w(p, ELBI_IRQ0, irq0);
+-+	elbi_w(p, ELBI_IRQ1, irq1);
+-+	elbi_w(p, ELBI_IRQ2, irq2);
+ +
+-+	if (irq1 & IRQ1_LINK_DOWN) {
+++	if (st[1] & p->irq_en[1] & IRQ1_LINK_DOWN) {
+ +		p->link_downs++;
+-+		dev_err_ratelimited(p->dev, "Link-Abbruch (IRQ0 0x%08x IRQ1 0x%08x IRQ2 0x%08x)\n",
+-+				    irq0, irq1, irq2);
+++		p->irq_en[1] &= ~IRQ1_LINK_DOWN;
+++		elbi_w(p, ELBI_IRQ1_EN, p->irq_en[1]);
+++		dev_err(p->dev, "Link-Abbruch (IRQ0 0x%08x IRQ1 0x%08x IRQ2 0x%08x), Meldung abgeschaltet\n",
+++			st[0], st[1], st[2]);
+ +	}
+-+	if (irq2 & IRQ2_CPL_TIMEOUT) {
+++	if (st[2] & p->irq_en[2] & IRQ2_CPL_TIMEOUT) {
+ +		p->cpl_timeouts++;
+-+		dev_err_ratelimited(p->dev, "Completion-Timeout (IRQ2 0x%08x)\n", irq2);
+++		dev_err_ratelimited(p->dev, "Completion-Timeout (IRQ2 0x%08x)\n", st[2]);
+ +	}
+ +	return IRQ_HANDLED;
+ +}
+@@ -964,10 +975,10 @@ index 000000000..0f61419fe
+ +MODULE_LICENSE("GPL");
+ diff --git a/drivers/pci/controller/dwc/pcie-gs101-seq-test.c b/drivers/pci/controller/dwc/pcie-gs101-seq-test.c
+ new file mode 100644
+-index 000000000..0e108e265
++index 000000000..95bda6e8d
+ --- /dev/null
+ +++ b/drivers/pci/controller/dwc/pcie-gs101-seq-test.c
+-@@ -0,0 +1,237 @@
++@@ -0,0 +1,274 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * KUnit-Tests für pcie-gs101-seq.c und die erzeugten PHY-Abläufe in
+@@ -1190,7 +1201,44 @@ index 000000000..0e108e265
+ +	KUNIT_EXPECT_FALSE(test, gs101_pcie_ltssm_up(0x15));
+ +}
+ +
+++/* Eigen ist nur, was gesetzt UND freigegeben ist (Review C.1: IRQ2 meldet 0x30000000 dauerhaft) */
+++static void gs101_pcie_test_irq_owned(struct kunit *test)
+++{
+++	static const struct {
+++		u32 st[3], en[3], want;
+++	} c[] = {
+++		{ { 0, 0, 0x30000000 }, { 0x154000, 0x400, 0x01000000 }, 0 },	/* r31-Ruhezustand */
+++		{ { 0, BIT(10), 0x30000000 }, { 0x154000, 0x400, 0x01000000 }, BIT(10) },	/* Link-Abbruch */
+++		{ { BIT(14), 0, 0 }, { 0x154000, 0x400, 0x01000000 }, BIT(14) },	/* INTA */
+++		{ { BIT(14), 0, 0 }, { 0, 0, 0 }, 0 },				/* aus: nichts eigen */
+++		{ { 0, 0, BIT(24) }, { 0, 0, BIT(24) }, BIT(24) },		/* CPL-Timeout */
+++	};
+++	unsigned int i;
+++
+++	for (i = 0; i < ARRAY_SIZE(c); i++)
+++		KUNIT_EXPECT_EQ_MSG(test, gs101_pcie_irq_owned(c[i].st, c[i].en), c[i].want,
+++				    "Fall %u", i);
+++}
+++
+++/* Vor dem PHY-Aufbau: LTSSM aus (Warmstart ohne .shutdown) und alle IRQ-Freigaben 0 */
+++static void gs101_pcie_test_core_pre(struct kunit *test)
+++{
+++	struct fix *f = fix_new(test, 0xFFFFFFFF);
+++	const struct gs101_pcie_seq *s = &gs101_pcie_core_pre;
+++
+++	KUNIT_ASSERT_GE(test, s->n, 1U);
+++	KUNIT_EXPECT_TRUE(test, op_eq(&s->ops[0],
+++		&(struct gs101_pcie_op)GS101_PCIE_W(GS101_PCIE_RG_ELBI, 0x054, 0)));
+++	KUNIT_ASSERT_EQ(test, gs101_pcie_seq_run(f->base, s), 0);
+++	KUNIT_EXPECT_EQ(test, reg(f, GS101_PCIE_RG_ELBI, 0x054), 0U);
+++	KUNIT_EXPECT_EQ(test, reg(f, GS101_PCIE_RG_ELBI, 0x010), 0U);
+++	KUNIT_EXPECT_EQ(test, reg(f, GS101_PCIE_RG_ELBI, 0x014), 0U);
+++	KUNIT_EXPECT_EQ(test, reg(f, GS101_PCIE_RG_ELBI, 0x018), 0U);
+++}
+++
+ +static struct kunit_case gs101_pcie_cases[] = {
+++	KUNIT_CASE(gs101_pcie_test_irq_owned),
+++	KUNIT_CASE(gs101_pcie_test_core_pre),
+ +	KUNIT_CASE(gs101_pcie_test_run),
+ +	KUNIT_CASE(gs101_pcie_test_phy_config_shape),
+ +	KUNIT_CASE(gs101_pcie_test_phy_config_poison),
+@@ -1207,10 +1255,10 @@ index 000000000..0e108e265
+ +kunit_test_suite(gs101_pcie_suite);
+ diff --git a/drivers/pci/controller/dwc/pcie-gs101-seq.c b/drivers/pci/controller/dwc/pcie-gs101-seq.c
+ new file mode 100644
+-index 000000000..283ed229a
++index 000000000..436304e48
+ --- /dev/null
+ +++ b/drivers/pci/controller/dwc/pcie-gs101-seq.c
+-@@ -0,0 +1,74 @@
++@@ -0,0 +1,90 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * gs101-PCIe, Kanal 1 (WLAN): Ausführer für die Registerabläufe aus
+@@ -1251,6 +1299,22 @@ index 000000000..283ed229a
+ +	return 0;
+ +}
+ +
+++static const struct gs101_pcie_op gs101_pcie_core_pre_ops[] = {
+++	GS101_PCIE_W(GS101_PCIE_RG_ELBI, 0x054, 0),	/* APP_LTSSM_ENABLE: kein Training vor PERST# */
+++	GS101_PCIE_W(GS101_PCIE_RG_ELBI, 0x010, 0),	/* IRQ0_EN */
+++	GS101_PCIE_W(GS101_PCIE_RG_ELBI, 0x014, 0),	/* IRQ1_EN */
+++	GS101_PCIE_W(GS101_PCIE_RG_ELBI, 0x018, 0),	/* IRQ2_EN */
+++};
+++
+++const struct gs101_pcie_seq gs101_pcie_core_pre = {
+++	gs101_pcie_core_pre_ops, ARRAY_SIZE(gs101_pcie_core_pre_ops)
+++};
+++
+++u32 gs101_pcie_irq_owned(const u32 st[3], const u32 en[3])
+++{
+++	return (st[0] & en[0]) | (st[1] & en[1]) | (st[2] & en[2]);
+++}
+++
+ +static const char * const gs101_ltssm_names[] = {
+ +	"DETECT_QUIET", "DETECT_ACT", "POLL_ACTIVE", "POLL_COMPLIANCE",
+ +	"POLL_CONFIG", "PRE_DETECT_QUIET", "DETECT_WAIT", "CFG_LINKWD_START",
+@@ -1287,10 +1351,10 @@ index 000000000..283ed229a
+ +}
+ diff --git a/drivers/pci/controller/dwc/pcie-gs101-seq.h b/drivers/pci/controller/dwc/pcie-gs101-seq.h
+ new file mode 100644
+-index 000000000..335bd1785
++index 000000000..f3d4c5f08
+ --- /dev/null
+ +++ b/drivers/pci/controller/dwc/pcie-gs101-seq.h
+-@@ -0,0 +1,86 @@
++@@ -0,0 +1,96 @@
+ +/* SPDX-License-Identifier: GPL-2.0-only */
+ +/*
+ + * gs101-PCIe, Kanal 1 (WLAN): Registerabläufe als Daten und ihr Ausführer,
+@@ -1344,6 +1408,16 @@ index 000000000..335bd1785
+ +extern const struct gs101_pcie_seq gs101_pcie_phy_pwrdn;	/* CAL phy_all_pwrdn */
+ +extern const struct gs101_pcie_seq gs101_pcie_phy_pwrdn_clear;	/* CAL phy_all_pwrdn_clear */
+ +
+++/* Vor dem PHY-Aufbau (Review C.1): LTSSM aus, alle ELBI-IRQ-Freigaben 0 */
+++extern const struct gs101_pcie_seq gs101_pcie_core_pre;
+++
+++/*
+++ * Eigene Interrupt-Bits: in ELBI IRQ0–2 gesetzt UND freigegeben (ODER über
+++ * alle drei). IRQ2 meldet dauerhaft nicht freigegebene Bits (0x30000000),
+++ * die zählen nicht – sonst sähe Linux eine hängende Leitung nie.
+++ */
+++u32 gs101_pcie_irq_owned(const u32 st[3], const u32 en[3]);
+++
+ +/* Führt @seq auf den Bereichen @base aus; ein fehlender Bereich ist ein Fehler */
+ +int gs101_pcie_seq_run(void __iomem *const base[GS101_PCIE_RG_COUNT],
+ +		       const struct gs101_pcie_seq *seq);
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 332f0a8b4b..6cc3ff842a 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=31
++pkgrel=32
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -92,5 +92,5 @@ dcc258e73f583d58eb1c3b7ddd7d7884059430129d2ad29cff29c0d0aa51a6083f02948e8cfdbafa
+ 3e81acdc1866a2409c6f0ddd185a1c227ad3847f5596c78aadf6ee9270bc1bdb6a068943c36306fc9272e2dfe6dcf2b4581ee7c96dc070844a0692f911f11fc6  0008-dts-gs101-display.patch
+ 786b4c1a9bc891d2e28b83a9f65d79385d155f41cb5c74965b49ef3ba3f03dc6a2ae8cdfd3450f0d992886663b6d6e550e41c66963bcbf60497be0a6b16cade2  0009-pmdomain-gs101.patch
+ d280ed6dd2981af20ebedd05a9de6f50e8803e69b96a129315b600786ee6e1c32149ad60b974830fc2d7095dcc1352b70867c5e72068a3202b0b140cbaf66b39  0010-clk-gs101-cmu-dpu-pm.patch
+-9914504420627abe3875ce936be69473f37d60a60cb56bd96027d92c83d71c908e5f88a79bcc674b3dcbb280bd347159de1e47d002bb424fd30a5ca391c8815a  0011-pci-gs101.patch
++3a5b9c0a66fc2d39d40265b4a52580cfcab6757c2dfa50c2469cb23c5d53878a6123165e4bde63c12a75cdb16c961295e2f155a28b5b43a873dcd12ea7efcc93  0011-pci-gs101.patch
+ "
+-- 
+2.56.1
+

@@ -1,0 +1,25 @@
+{
+  "comment": "Differences between the packages built by oriole-android-parts and the reference packages built by hand (2026-12-18). Everything not listed here must be byte-identical.",
+  "differences": [
+    {"package": "oriole-audio-android", "path": "usr/lib/oriole-audio/android/waves", "kind": "content",
+     "reason": "Built from the current English source of oriole-audio v1.0.0; the reference was built from the earlier German source (other strings and symbol names, same function)."},
+    {"package": "oriole-modem-android", "path": "usr/lib/oriole-modem/android/vendor/lib64/libprop.so", "kind": "content",
+     "reason": "Built from the current English source of oriole-modem v1.0.0 (extra symbol read_prop); the reference was built from the earlier German source."},
+    {"package": "oriole-camera-android", "path": "usr/share/libcamera/ipa/softisp/s5kgn1.yaml", "kind": "content",
+     "reason": "No per-phone AF/PDAF calibration: the reference holds the infinity/macro codes and DCC maps of one phone's module; here two marked placeholder lines (contrast AF over the full actuator range) until the on-phone step (oriole-gn1-calibrate) adds them in /etc."},
+    {"package": "oriole-camera-android", "path": "usr/lib/gcam-oriole/lc898128-af-helper.bin", "kind": "added",
+     "reason": "New: the 1725-byte LC898128 helper program from liblyric_hwl.so, for the on-phone GN1 calibration step."},
+    {"package": "oriole-camera-android", "path": "usr/lib/gcam-oriole/oriole-gn1-calibrate", "kind": "added",
+     "reason": "New (1.1.0): the on-phone GN1 calibration step, which reads the AF/PDAF calibration from the LC898128 and writes /etc/libcamera/ipa/softisp/s5kgn1.yaml."},
+    {"package": "oriole-camera-android", "path": "usr/lib/systemd/system/oriole-gn1-calibrate.service", "kind": "added",
+     "reason": "New (1.1.0): runs the calibration step once at boot."},
+    {"package": "oriole-camera-android", "path": "usr/lib/systemd/system/multi-user.target.wants/oriole-gn1-calibrate.service", "kind": "added",
+     "reason": "New (1.1.0): enables the calibration service."},
+    {"package": "oriole-camera-android", "path": "usr/lib/systemd", "kind": "added",
+     "reason": "New (1.1.0): parent directory of the calibration service."},
+    {"package": "oriole-camera-android", "path": "usr/lib/systemd/system", "kind": "added",
+     "reason": "New (1.1.0): parent directory of the calibration service."},
+    {"package": "oriole-camera-android", "path": "usr/lib/systemd/system/multi-user.target.wants", "kind": "added",
+     "reason": "New (1.1.0): parent directory of the service link."}
+  ]
+}

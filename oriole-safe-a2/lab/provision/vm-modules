@@ -1,0 +1,16 @@
+busybox --list | grep -E 'blockdev|switch_root|insmod|mount|basename'
+mkdir -p /target/usr/lib
+tar -xf /modules.tar -C /target/usr/lib
+chroot /target /usr/bin/env PATH=/usr/bin:/bin:/sbin /bin/sh -ec '
+v=7.3.10-gs101-a2-development
+test ! -L /usr/lib/modules/$v/build
+depmod -a $v
+modinfo -k $v -F vermagic bcmdhd4389
+find /usr/lib/modules/$v -name "*.ko.zst" | wc -l
+test -x /usr/lib/systemd/systemd
+test -x /usr/libexec/phosh
+test -x /usr/bin/phoc
+id lab
+apk info -v | sed "s/^/INSTALLED /"
+'
+sync

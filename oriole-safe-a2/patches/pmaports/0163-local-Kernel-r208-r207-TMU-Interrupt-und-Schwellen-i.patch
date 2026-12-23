@@ -1,0 +1,333 @@
+From daa41fe13add1c161e41ee631387ae45d8c7b962 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 13 Nov 2026 00:00:00 +0000
+Subject: [PATCH 163/262] =?UTF-8?q?local:=20Kernel=20r208=20(=3D=20r207=20?=
+ =?UTF-8?q?+=20TMU-Interrupt=20und=20Schwellen=20in=20der=20Firmware)=20?=
+ =?UTF-8?q?=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0106-thermal-gs101-tmu-interrupt.patch    | 277 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 280 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0106-thermal-gs101-tmu-interrupt.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0106-thermal-gs101-tmu-interrupt.patch b/device/testing/linux-postmarketos-gs101/0106-thermal-gs101-tmu-interrupt.patch
+new file mode 100644
+index 0000000000..94a3348e93
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0106-thermal-gs101-tmu-interrupt.patch
+@@ -0,0 +1,277 @@
++From 7a59b07b591b815c0496540e608f929cc1f6af73 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Fri, 13 Nov 2026 09:05:30 +0100
++Subject: [PATCH] thermal: samsung: gs101-acpm-tmu: Schwellen an die Firmware,
++ TMU-Interrupt wie Androids gs_tmu (lokal)
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ arch/arm64/boot/dts/exynos/google/gs101.dtsi  |   3 +
++ drivers/firmware/samsung/exynos-acpm-tmu.c    |  26 +++++
++ drivers/firmware/samsung/exynos-acpm-tmu.h    |   3 +
++ drivers/firmware/samsung/exynos-acpm.c        |   1 +
++ drivers/thermal/samsung/gs101-acpm-tmu.c      | 105 ++++++++++++++++--
++ .../firmware/samsung/exynos-acpm-protocol.h   |   3 +
++ 6 files changed, 133 insertions(+), 8 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++index 0cbc123e2..0820301ed 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++@@ -507,6 +507,9 @@ acpm_ipc: power-management {
++ 			/* Lokal (Pixel 6): SoC-Temperaturen über den TMU-Kanal */
++ 			tmu: tmu {
++ 				compatible = "google,gs101-acpm-tmu";
+++				/* TMU_TOP (BIG/MID/LITTLE), TMU_SUB (G3D/ISP/TPU) */
+++				interrupts = <GIC_SPI 769 IRQ_TYPE_LEVEL_HIGH 0>,
+++					     <GIC_SPI 770 IRQ_TYPE_LEVEL_HIGH 0>;
++ 				#thermal-sensor-cells = <1>;
++ 			};
++ 		};
++diff --git a/drivers/firmware/samsung/exynos-acpm-tmu.c b/drivers/firmware/samsung/exynos-acpm-tmu.c
++index c68d60b4c..ff46cead6 100644
++--- a/drivers/firmware/samsung/exynos-acpm-tmu.c
+++++ b/drivers/firmware/samsung/exynos-acpm-tmu.c
++@@ -26,6 +26,7 @@
++ #define ACPM_TMU_INTEN		0x12
++ #define ACPM_TMU_CONTROL	0x13
++ #define ACPM_TMU_IRQ_CLEAR	0x14
+++#define ACPM_TMU_HYSTERESIS	0x16
++ 
++ #define ACPM_TMU_TX_DATA_LEN	8
++ #define ACPM_TMU_RX_DATA_LEN	7
++@@ -140,6 +141,31 @@ int acpm_tmu_set_threshold(struct acpm_handle *handle,
++ 	return acpm_tmu_to_linux_err(msg.rx.ret);
++ }
++ 
+++int acpm_tmu_set_hysteresis(struct acpm_handle *handle,
+++			   unsigned int acpm_chan_id, u8 tz,
+++			   const u8 hysteresis[8], size_t tlen)
+++{
+++	union acpm_tmu_msg msg = {0};
+++	struct acpm_xfer xfer;
+++	int ret;
+++
+++	if (tlen > ACPM_TMU_TX_DATA_LEN)
+++		return -EINVAL;
+++
+++	msg.tx.type = ACPM_TMU_HYSTERESIS;
+++	msg.tx.tzid = tz;
+++	memcpy(msg.tx.data, hysteresis, tlen);
+++
+++	acpm_set_xfer(&xfer, msg.data, ARRAY_SIZE(msg.data), acpm_chan_id,
+++		      true);
+++
+++	ret = acpm_do_xfer(handle, &xfer);
+++	if (ret)
+++		return ret;
+++
+++	return acpm_tmu_to_linux_err(msg.rx.ret);
+++}
+++
++ int acpm_tmu_set_interrupt_enable(struct acpm_handle *handle,
++ 				  unsigned int acpm_chan_id, u8 tz, u8 inten)
++ {
++diff --git a/drivers/firmware/samsung/exynos-acpm-tmu.h b/drivers/firmware/samsung/exynos-acpm-tmu.h
++index 8b89f29fd..5a862231f 100644
++--- a/drivers/firmware/samsung/exynos-acpm-tmu.h
+++++ b/drivers/firmware/samsung/exynos-acpm-tmu.h
++@@ -17,6 +17,9 @@ int acpm_tmu_read_temp(struct acpm_handle *handle, unsigned int acpm_chan_id,
++ int acpm_tmu_set_threshold(struct acpm_handle *handle,
++ 			   unsigned int acpm_chan_id, u8 tz,
++ 			   const u8 temperature[8], size_t tlen);
+++int acpm_tmu_set_hysteresis(struct acpm_handle *handle,
+++			    unsigned int acpm_chan_id, u8 tz,
+++			    const u8 hysteresis[8], size_t tlen);
++ int acpm_tmu_set_interrupt_enable(struct acpm_handle *handle,
++ 				  unsigned int acpm_chan_id, u8 tz, u8 inten);
++ int acpm_tmu_tz_control(struct acpm_handle *handle, unsigned int acpm_chan_id,
++diff --git a/drivers/firmware/samsung/exynos-acpm.c b/drivers/firmware/samsung/exynos-acpm.c
++index 942a2e9f0..bfd6063a6 100644
++--- a/drivers/firmware/samsung/exynos-acpm.c
+++++ b/drivers/firmware/samsung/exynos-acpm.c
++@@ -690,6 +690,7 @@ static const struct acpm_ops exynos_acpm_driver_ops = {
++ 		.init = acpm_tmu_init,
++ 		.read_temp = acpm_tmu_read_temp,
++ 		.set_threshold = acpm_tmu_set_threshold,
+++		.set_hysteresis = acpm_tmu_set_hysteresis,
++ 		.set_interrupt_enable = acpm_tmu_set_interrupt_enable,
++ 		.tz_control = acpm_tmu_tz_control,
++ 		.clear_tz_irq = acpm_tmu_clear_tz_irq,
++diff --git a/drivers/thermal/samsung/gs101-acpm-tmu.c b/drivers/thermal/samsung/gs101-acpm-tmu.c
++index 0d50cb141..68b1d9b95 100644
++--- a/drivers/thermal/samsung/gs101-acpm-tmu.c
+++++ b/drivers/thermal/samsung/gs101-acpm-tmu.c
++@@ -1,12 +1,15 @@
++ // SPDX-License-Identifier: GPL-2.0
++ /*
++  * Google Tensor gs101: SoC-Temperaturen über die ACPM-Firmware (TMU-Kanal).
++- * Lokal für das Pixel 6. Nur Lesen; die Firmware misst von sich aus, die
++- * Zonen fragt Linux per Polling ab (kein Interrupt, keine Schwellen in der
++- * Firmware). Zonen wie bei Android: 0 BIG, 1 MID, 2 LITTLE, 3 G3D, 4 ISP,
++- * 5 TPU.
+++ * Lokal für das Pixel 6. Die Firmware misst von sich aus. Wie Androids
+++ * gs_tmu bekommt sie je Zone die Schwellen (= Trips der Zone) und meldet
+++ * deren Überschreiten über den TMU-Interrupt (TMU_TOP: BIG/MID/LITTLE,
+++ * TMU_SUB: G3D/ISP/TPU); Linux wertet die Zone dann sofort aus, statt auf
+++ * die nächste Abfrage zu warten. Zonen wie bei Android: 0 BIG, 1 MID,
+++ * 2 LITTLE, 3 G3D, 4 ISP, 5 TPU.
++  */
++ #include <linux/firmware/samsung/exynos-acpm-protocol.h>
+++#include <linux/interrupt.h>
++ #include <linux/module.h>
++ #include <linux/of.h>
++ #include <linux/platform_device.h>
++@@ -14,16 +17,28 @@
++ 
++ #define GS101_TMU_KANAL		9	/* Androids acpm_tmu: acpm-ipc-channel */
++ #define GS101_TMU_ZONEN		6
+++#define GS101_TMU_JE_IRQ		3	/* Zonen 0–2 an TMU_TOP, 3–5 an TMU_SUB */
+++#define GS101_TMU_SCHWELLEN	8
++ 
++ struct gs101_tmu_sensor {
++ 	struct acpm_handle *handle;
+++	struct thermal_zone_device *tz;
++ 	u8 id;
++-	bool angemeldet;
+++	u8 schwelle[GS101_TMU_SCHWELLEN];
+++	u8 hysterese[GS101_TMU_SCHWELLEN];
+++	u8 inten;
+++	u8 n;
++ };
++ 
++ struct gs101_tmu {
++ 	struct acpm_handle *handle;
++ 	struct gs101_tmu_sensor sensor[GS101_TMU_ZONEN];
+++	bool irq;
+++};
+++
+++struct gs101_tmu_irq {
+++	struct gs101_tmu *tmu;
+++	unsigned int erste;
++ };
++ 
++ static int gs101_tmu_get_temp(struct thermal_zone_device *tz, int *temp)
++@@ -43,6 +58,53 @@ static const struct thermal_zone_device_ops gs101_tmu_ops = {
++ 	.get_temp = gs101_tmu_get_temp,
++ };
++ 
+++static int gs101_tmu_trip(struct thermal_trip *trip, void *arg)
+++{
+++	struct gs101_tmu_sensor *s = arg;
+++
+++	if (s->n >= GS101_TMU_SCHWELLEN || trip->temperature <= 0)
+++		return 0;
+++	s->schwelle[s->n] = trip->temperature / 1000;
+++	s->hysterese[s->n] = trip->hysteresis / 1000;
+++	s->inten |= BIT(s->n);
+++	s->n++;
+++	return 0;
+++}
+++
+++/* Schwellen, Hysterese und Interrupt-Freigabe der Zone an die Firmware */
+++static void gs101_tmu_schwellen(struct gs101_tmu *tmu,
+++				struct gs101_tmu_sensor *s)
+++{
+++	const struct acpm_tmu_ops *ops = &tmu->handle->ops->tmu;
+++
+++	if (!tmu->irq || !s->tz || !s->n)
+++		return;
+++	ops->set_threshold(tmu->handle, GS101_TMU_KANAL, s->id, s->schwelle,
+++			   GS101_TMU_SCHWELLEN);
+++	ops->set_hysteresis(tmu->handle, GS101_TMU_KANAL, s->id, s->hysterese,
+++			    GS101_TMU_SCHWELLEN);
+++	ops->set_interrupt_enable(tmu->handle, GS101_TMU_KANAL, s->id,
+++				  s->inten);
+++}
+++
+++static irqreturn_t gs101_tmu_irq(int irq, void *arg)
+++{
+++	struct gs101_tmu_irq *ti = arg;
+++	struct gs101_tmu *tmu = ti->tmu;
+++	unsigned int i;
+++
+++	for (i = ti->erste; i < ti->erste + GS101_TMU_JE_IRQ; i++) {
+++		struct gs101_tmu_sensor *s = &tmu->sensor[i];
+++
+++		if (!s->tz)
+++			continue;
+++		thermal_zone_device_update(s->tz, THERMAL_EVENT_UNSPECIFIED);
+++		tmu->handle->ops->tmu.clear_tz_irq(tmu->handle,
+++						   GS101_TMU_KANAL, s->id);
+++	}
+++	return IRQ_HANDLED;
+++}
+++
++ static int gs101_tmu_probe(struct platform_device *pdev)
++ {
++ 	struct device *dev = &pdev->dev;
++@@ -77,10 +139,35 @@ static int gs101_tmu_probe(struct platform_device *pdev)
++ 			return dev_err_probe(dev, PTR_ERR(tz),
++ 					     "Zone %u nicht angemeldet\n", i);
++ 		}
++-		sensoren[i].angemeldet = true;
+++		sensoren[i].tz = tz;
+++		thermal_zone_for_each_trip(tz, gs101_tmu_trip, &sensoren[i]);
++ 		n++;
++ 	}
++-	dev_info(dev, "%u Zonen über ACPM\n", n);
+++
+++	/* ohne Interrupts im Gerätebaum bleibt es beim reinen Abfragen */
+++	for (i = 0; i < GS101_TMU_ZONEN / GS101_TMU_JE_IRQ; i++) {
+++		struct gs101_tmu_irq *ti;
+++		int irq = platform_get_irq_optional(pdev, i);
+++		int ret;
+++
+++		if (irq < 0)
+++			break;
+++		ti = devm_kzalloc(dev, sizeof(*ti), GFP_KERNEL);
+++		if (!ti)
+++			return -ENOMEM;
+++		ti->tmu = tmu;
+++		ti->erste = i * GS101_TMU_JE_IRQ;
+++		ret = devm_request_threaded_irq(dev, irq, NULL, gs101_tmu_irq,
+++						IRQF_ONESHOT, dev_name(dev), ti);
+++		if (ret)
+++			return dev_err_probe(dev, ret, "IRQ %u\n", i);
+++		tmu->irq = true;
+++	}
+++	for (i = 0; i < GS101_TMU_ZONEN; i++)
+++		gs101_tmu_schwellen(tmu, &sensoren[i]);
+++
+++	dev_info(dev, "%u Zonen über ACPM%s\n", n,
+++		 tmu->irq ? ", mit Interrupt" : "");
++ 	return 0;
++ }
++ 
++@@ -110,9 +197,11 @@ static int gs101_tmu_resume(struct device *dev)
++ 	ret = tmu->handle->ops->tmu.resume(tmu->handle, GS101_TMU_KANAL);
++ 	if (ret)
++ 		dev_warn(dev, "ACPM_TMU_RESUME: %d\n", ret);
++-	for (i = 0; i < GS101_TMU_ZONEN; i++)
+++	for (i = 0; i < GS101_TMU_ZONEN; i++) {
++ 		tmu->handle->ops->tmu.tz_control(tmu->handle, GS101_TMU_KANAL,
++ 						 i, true);
+++		gs101_tmu_schwellen(tmu, &tmu->sensor[i]);
+++	}
++ 	return 0;
++ }
++ 
++diff --git a/include/linux/firmware/samsung/exynos-acpm-protocol.h b/include/linux/firmware/samsung/exynos-acpm-protocol.h
++index c6b35c0ff..a41b1942c 100644
++--- a/include/linux/firmware/samsung/exynos-acpm-protocol.h
+++++ b/include/linux/firmware/samsung/exynos-acpm-protocol.h
++@@ -41,6 +41,9 @@ struct acpm_tmu_ops {
++ 	int (*set_threshold)(struct acpm_handle *handle,
++ 			     unsigned int acpm_chan_id, u8 tz,
++ 			     const u8 temperature[8], size_t tlen);
+++	int (*set_hysteresis)(struct acpm_handle *handle,
+++			      unsigned int acpm_chan_id, u8 tz,
+++			      const u8 hysteresis[8], size_t tlen);
++ 	int (*set_interrupt_enable)(struct acpm_handle *handle,
++ 				    unsigned int acpm_chan_id, u8 tz, u8 inten);
++ 	int (*tz_control)(struct acpm_handle *handle, unsigned int acpm_chan_id,
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index e055f52c0c..09ce75cd96 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=207
++pkgrel=208
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -141,6 +141,7 @@ source="
+ 	0103-dts-gs101-thermal-einschaltschwelle.patch
+ 	0104-dts-gs101-gpu-848mhz.patch
+ 	0105-dts-oriole-taschenlampe-125ma.patch
++	0106-thermal-gs101-tmu-interrupt.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -294,6 +295,7 @@ c730ab54d2d3dd1d40f3e51b2bf2388412f4054aa8b0756bfe1f5060892be54ca1543913d696de84
+ ada281ca8263280870ee86947e8cac3f990a917ac5a515242a43085e9c14a9fb7b453855822d5c255371f9d8ee7392a0be8aa21e9b15252f7a16bf71c863d7be  0103-dts-gs101-thermal-einschaltschwelle.patch
+ cc758f1f957c29e8633ca9665c3041bdb7b91bcf9bc8ad4fd2e17798f134c68db52c72c91de36f819966199a55053f3aa640e3f13718ffbf01a0b61a77107b66  0104-dts-gs101-gpu-848mhz.patch
+ 5e2068ee81476a711a58936b58f9891c8635350c343e3ab6243e70b650b7482339084bc8626cc980bf74b868994ccdda2ba06982f7610c63248a64661299df2c  0105-dts-oriole-taschenlampe-125ma.patch
++c35b41892e9680889d2d196fc60f53af1db470c5468c0bce401ef90077f444806b5b8ed63690a7cda85a0206575a1f0a4c21dad8076e201529e151a6f2344781  0106-thermal-gs101-tmu-interrupt.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 02:21:40 +0100
+Subject: [PATCH] Use the hardware encoder of the Google gs101, 30 frames/s by
+ default
+
+Qt sorts libx264 before h264_v4l2m2m. Exclude the software encoders if the
+video codec of the Pixel 6 (driver gs101-mfc) is there.
+
+Local change for the Pixel 6.
+---
+ src/camerasettings.kcfg |  2 +-
+ src/main.cpp            | 19 +++++++++++++++++++
+ 2 files changed, 20 insertions(+), 1 deletion(-)
+
+diff --git a/src/camerasettings.kcfg b/src/camerasettings.kcfg
+index 9677028..c4d0b0c 100644
+--- a/src/camerasettings.kcfg
++++ b/src/camerasettings.kcfg
+@@ -14,7 +14,7 @@
+         <entry key="cameraPosition" type="int"></entry> <!-- Unused -->
+         <entry key="whiteBalanceMode" type="int"></entry> <!-- Unused -->
+         <entry key="videoRecordingFps" type="int">
+-            <default>24</default>
++            <default>30</default>
+         </entry>
+         <entry key="videoRecordingQuality" type="int">
+             <default>2</default> <!-- PlasmaCameraManager::NormalQuality -->
+diff --git a/src/main.cpp b/src/main.cpp
+index b147eb7..8247af2 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -2,6 +2,10 @@
+ // SPDX-FileCopyrightText: 2020 Jonah Brüchert <jbb@kaidan.im>
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ 
++#include <algorithm>
++
++#include <QDir>
++#include <QFile>
+ #include <QQmlApplicationEngine>
+ #include <QQmlContext>
+ #include <QUrl>
+@@ -29,6 +33,17 @@ using namespace Qt::Literals::StringLiterals;
+ constexpr auto URI = "org.kde.plasmacamera";
+ 
+ 
++// Whether there is a V4L2 device with this name
++static bool hasV4l2Device(const QByteArray &name)
++{
++    const QDir devices(QStringLiteral("/sys/class/video4linux"));
++    const QStringList entries = devices.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
++    return std::any_of(entries.begin(), entries.end(), [&](const QString &entry) {
++        QFile file(devices.filePath(entry + QStringLiteral("/name")));
++        return file.open(QIODevice::ReadOnly) && file.readAll().trimmed() == name;
++    });
++}
++
+ Q_DECL_EXPORT int main(int argc, char *argv[])
+ {
+     // Use ffmpeg and force software encoding by removing all hardware encoding methods
+@@ -42,6 +57,10 @@ Q_DECL_EXPORT int main(int argc, char *argv[])
+      *  - ffmpeg -i file.mp4 -vf scale=1280x720 -c:v libx264 -preset ultrafast -crf 28 test.mp4
+      */
+     qputenv("QT_MEDIA_BACKEND", "ffmpeg");
++    // Qt prefers libx264 to the V4L2 encoders. The one of the Google gs101 (Pixel 6) works well, use it.
++    if (!qEnvironmentVariableIsSet("QT_FFMPEG_EXCLUDE_ENCODERS") && hasV4l2Device("gs101-mfc-enc")) {
++        qputenv("QT_FFMPEG_EXCLUDE_ENCODERS", "libx264,libx264rgb,libx265");
++    }
+     // qputenv("QT_FFMPEG_DECODING_HW_DEVICE_TYPES", ",");
+     // qputenv("QT_FFMPEG_ENCODING_HW_DEVICE_TYPES", ",");
+ 
+-- 
+2.56.1
+

@@ -1,0 +1,169 @@
+From bb805ab5de803564c3cf3b14b25f5fd08107c226 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 17 Oct 2026 00:00:00 +0000
+Subject: [PATCH 083/262] =?UTF-8?q?local:=20device-google-oriole:=20WLAN?=
+ =?UTF-8?q?=20im=20Schlaf=20=E2=80=93=20bcmdhd-Schlafmodus=20(Paketfilter)?=
+ =?UTF-8?q?=20und=20WoWLAN-Kniff=20gegen=20NM-Neuverbinden=20im=20Hook,=20?=
+ =?UTF-8?q?iw/python3=20(S.1b),=20pkgrel=2016?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ device/testing/device-google-oriole/APKBUILD  | 10 +++++--
+ .../device-google-oriole/oriole-s2idle.sleep  | 30 +++++++++++++++----
+ .../device-google-oriole/wlan-schlafmodus     | 30 +++++++++++++++++++
+ 3 files changed, 62 insertions(+), 8 deletions(-)
+ create mode 100644 device/testing/device-google-oriole/wlan-schlafmodus
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 0570791319..d258609940 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=15
++pkgrel=16
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -12,8 +12,10 @@ depends="
+ 	firmware-google-oriole-bt
+ 	firmware-google-oriole-wlan
+ 	gnss-google-oriole
++	iw
+ 	linux-postmarketos-gs101
+ 	pipewire-spa-bluez
++	python3
+ 	postmarketos-base
+ 	soc-google-gs101
+ "
+@@ -28,6 +30,7 @@ source="
+ 	90-oriole-wakeup.rules
+ 	oriole-s2idle.sleep
+ 	oriole-s2idle.conf
++	wlan-schlafmodus
+ 	oriole-mark-boot-successful
+ 	oriole-mark-boot-successful.service
+ 	90-oriole-wlan.conf
+@@ -51,6 +54,8 @@ package() {
+ 		"$pkgdir"/usr/lib/systemd/system-sleep/oriole-s2idle
+ 	install -Dm644 "$srcdir"/oriole-s2idle.conf \
+ 		"$pkgdir"/etc/oriole-s2idle.conf
++	install -Dm755 "$srcdir"/wlan-schlafmodus \
++		"$pkgdir"/usr/lib/oriole/wlan-schlafmodus
+ 	# A/B-Slot nach dem Start als erfolgreich markieren (wie Android), fest aktiviert
+ 	install -Dm755 "$srcdir"/oriole-mark-boot-successful \
+ 		"$pkgdir"/usr/libexec/oriole-mark-boot-successful
+@@ -73,8 +78,9 @@ cdfa963f52c21dc4defbce6186b1a5444a825b546226596450d25325e64d84586603b0ac800567cf
+ 72b86434432b8107594d88ccb24fa22a53233ef81d25983f267f506c646f27d2ae6c0f7f52110395d8775da1e890ef1dcc6d75642e9b9b0b713a785f3b36eb27  90_google-oriole.gschema.override
+ a46641895f5a89f56cf603fcb8020fca5b9ddb0e404710bfe6bc33c18c6810d42eed6d41417b91c909211b68c418c06574a9e6dd30dd438eebd1db42535702de  90-google-oriole-suspend.conf
+ a131db05ae5d65f9cd68dcb4d809136a9af62fb5634dd936547f50ef324495aa8a5811652ef5775d221319a4b4d04665213b0fba38ae5e16d04f741b2b1874f1  90-oriole-wakeup.rules
+-4350cecb56bc3ce331c240bbc52feb936c35846e6e1a34a4e7fbe63d709fb2ce8f47ecfaff53947bcc865e4090267de601aad0df5e3e12ce659e22f078045c92  oriole-s2idle.sleep
++51ec6e186ab0c21a5c12cd3d87990e07e1f02658741f1dce8f119523cca062e4445da3fbe802b231dd712ead2add909cb1abbb3f8e63762a09b98319e7a1686f  oriole-s2idle.sleep
+ b2610cdcbbe1a725317ae0aae28f02e8448cfc6616792b71dd1fb003b6d08fe73e488a8a6e831d2e7baf9e46566fd31ea829c04210f19baf6f97b235921eeb3d  oriole-s2idle.conf
++92ba55bcbc394f5a2de166849a791df26fb02c7f9fee49c7ae44be9e9b1a4155ff892674f71daf24a438e72478cd6725006b405c6861a50d8f24da24e9cc2d23  wlan-schlafmodus
+ e0dd4bb2afa043d6695e19cc14dac3b7288675872284aa444ecce87e81c63098f98bc3468b811172e0a86cae70fe9535ce07ef98b2299e93f9a4d9fc5e0f73d7  oriole-mark-boot-successful
+ b202857bc330e79f45e80ec06f4c3779369e2bcb58061c8e2452a457a6179afffab2f1ff3107603c803ec9f1e90332260f3db03f0ddee2b69ce01a4a1092d90d  oriole-mark-boot-successful.service
+ 3da8d3f3db5297fd0a30fec06a33018d403ce713f822480d145a56bc946c631ec2bc53bcb0aaad3f3202b9a26816e90a62ce4fdff26ef97dcf261340ac40b136  90-oriole-wlan.conf
+diff --git a/device/testing/device-google-oriole/oriole-s2idle.sleep b/device/testing/device-google-oriole/oriole-s2idle.sleep
+index 6b24de9fe6..8c84f8ee24 100644
+--- a/device/testing/device-google-oriole/oriole-s2idle.sleep
++++ b/device/testing/device-google-oriole/oriole-s2idle.sleep
+@@ -3,14 +3,24 @@
+ # (systemctl suspend, Phosh-Leerlauf), nicht bei direktem rtcwake/echo.
+ # 1. CPU-Leerlauf C2 im s2idle: zufälliger Hänger beim Aufwachen → für die
+ #    Dauer des Schlafs nur WFI; danach die vorherigen Werte zurück.
+-# 2. WLAN (S.1b): bleibt standardmäßig verbunden, der Chip weckt über
+-#    wl_host_wake. WLAN_IM_SCHLAF=aus in /etc/oriole-s2idle.conf = Verhalten S.1:
+-#    wlan0 vorher herunterfahren, danach wieder hoch (NetworkManager verbindet neu).
++# 2. WLAN (S.1b, WLAN_IM_SCHLAF=an, Standard): bleibt verbunden, der Chip weckt
++#    über wl_host_wake. Vor dem Schlaf bcmdhd-Schlafmodus (Paketfilter: nur Unicast
++#    weckt; ARP-Offload; DTIM-Sparen). Nach dem Schlaf WoWLAN kurz aus, sonst trennt
++#    NetworkManager „Wake-on-LAN-Geräte“ nach dem Aufwachen und verbindet neu; 10 s
++#    später wieder an (NM prüft WoWLAN beim nächsten Einschlafen).
++#    WLAN_IM_SCHLAF=aus in /etc/oriole-s2idle.conf = Verhalten S.1: wlan0 vorher
++#    herunterfahren, danach wieder hoch.
+ # $1 = pre|post, $2 = suspend|hibernate|…
+ WLAN_IM_SCHLAF=an
+ [ -r /etc/oriole-s2idle.conf ] && . /etc/oriole-s2idle.conf
+ merker=/run/oriole-s2idle-wlan
+ c2merker=/run/oriole-s2idle-c2
++wowlan=/run/oriole-s2idle-wowlan
++schlafmodus=/usr/lib/oriole/wlan-schlafmodus
++
++wlan_oben() {
++	ip link show wlan0 2>/dev/null | grep -qE "<([^>]*,)?UP[,>]"
++}
+ 
+ [ "$2" = suspend ] || exit 0
+ case "$1" in
+@@ -20,9 +30,10 @@ pre)
+ 		echo "$d $(cat "$d")" >> "$c2merker"
+ 		echo 1 > "$d"
+ 	done
+-	if [ "$WLAN_IM_SCHLAF" = aus ] &&
+-	   ip link show wlan0 2>/dev/null | grep -qE "<([^>]*,)?UP[,>]"; then
+-		ip link set wlan0 down && touch "$merker"
++	if [ "$WLAN_IM_SCHLAF" = aus ]; then
++		wlan_oben && ip link set wlan0 down && touch "$merker"
++	elif wlan_oben; then
++		python3 "$schlafmodus" 1 >/dev/null 2>&1
+ 	fi
+ 	;;
+ post)
+@@ -35,6 +46,13 @@ post)
+ 	if [ -e "$merker" ]; then
+ 		rm -f "$merker"
+ 		ip link set wlan0 up
++	elif [ "$WLAN_IM_SCHLAF" != aus ] && wlan_oben; then
++		phy=$(cat /sys/class/net/wlan0/phy80211/name 2>/dev/null)
++		if [ -n "$phy" ] && iw phy "$phy" wowlan show 2>/dev/null | grep -q "is enabled"; then
++			iw phy "$phy" wowlan disable
++			systemd-run --quiet --on-active=10 iw phy "$phy" wowlan enable any
++		fi
++		python3 "$schlafmodus" 0 >/dev/null 2>&1
+ 	fi
+ 	;;
+ esac
+diff --git a/device/testing/device-google-oriole/wlan-schlafmodus b/device/testing/device-google-oriole/wlan-schlafmodus
+new file mode 100644
+index 0000000000..3b379e40c7
+--- /dev/null
++++ b/device/testing/device-google-oriole/wlan-schlafmodus
+@@ -0,0 +1,30 @@
++#!/usr/bin/env python3
++# Pixel 6 (S.1b): bcmdhd-Schlafmodus über den Android-Privatbefehl SETSUSPENDMODE –
++# wie Android bei Display aus: ARP-Offload, DTIM-Sparen, Multicast-/Paketfilter in der
++# Firmware. Aufruf als root: wlan-schlafmodus.py 1|0 [schnittstelle]
++import ctypes
++import fcntl
++import socket
++import struct
++import sys
++
++SIOCDEVPRIVATE_1 = 0x89F1	# bcmdhd: SIOCDEVPRIVATE + 1 = wl_android_priv_cmd
++
++
++def main():
++	wert = sys.argv[1] if len(sys.argv) > 1 else '1'
++	schnittstelle = sys.argv[2] if len(sys.argv) > 2 else 'wlan0'
++	befehl = f'SETSUSPENDMODE {wert}'.encode()
++	gesamt = 512
++	puffer = ctypes.create_string_buffer(befehl, gesamt)
++	# struct android_wifi_priv_cmd { char *buf; int used_len; int total_len; }
++	priv = ctypes.create_string_buffer(
++		struct.pack('=Qii', ctypes.addressof(puffer), len(befehl) + 1, gesamt), 16)
++	ifreq = struct.pack('16sQ16x', schnittstelle.encode(), ctypes.addressof(priv))
++	with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
++		fcntl.ioctl(s.fileno(), SIOCDEVPRIVATE_1, ifreq)
++	print(puffer.value.decode(errors='replace'))
++
++
++if __name__ == '__main__':
++	main()
+-- 
+2.56.1
+

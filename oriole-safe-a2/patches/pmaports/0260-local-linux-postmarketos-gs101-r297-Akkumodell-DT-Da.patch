@@ -1,0 +1,2039 @@
+From 14436bef492d1ca3ea5394a055b3a17c49cf4270 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 00:00:00 +0000
+Subject: [PATCH 260/262] local: linux-postmarketos-gs101: r297 Akkumodell:
+ DT-Daten, Zellerkennung, debugfs, nur lesend (Schritt 2)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Kernel linux-k4 865d2d6ab (Patch 0177: Androids Batteriedaten für oriole,
+Zellen im Pack-EEPROM) und 485574d0b (Patch 0178: max77759_fg_model.c,
+debugfs max77759-fg, Schalter gs101_modell/gs101_batt_id, KUnit).
+Config: CONFIG_BATTERY_MAX77759_FG_MODEL=y. Schreibt nicht in den
+Messchip und nicht ins EEPROM. Nur gebaut, nicht am Gerät geprüft.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ ...s-gs101-akkumodell-daten-pack-eeprom.patch |  282 +++
+ ...17042-max77759-akkumodell-nur-lesend.patch | 1665 +++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |    8 +-
+ .../config-postmarketos-gs101.aarch64         |    1 +
+ 4 files changed, 1954 insertions(+), 2 deletions(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0177-dts-gs101-akkumodell-daten-pack-eeprom.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0178-max17042-max77759-akkumodell-nur-lesend.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0177-dts-gs101-akkumodell-daten-pack-eeprom.patch b/device/testing/linux-postmarketos-gs101/0177-dts-gs101-akkumodell-daten-pack-eeprom.patch
+new file mode 100644
+index 0000000000..979663b7e9
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0177-dts-gs101-akkumodell-daten-pack-eeprom.patch
+@@ -0,0 +1,282 @@
++From 865d2d6abb56b27401489615533c7245d3e0b9de Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 14 Dec 2026 09:18:31 +0100
++Subject: [PATCH] =?UTF-8?q?arm64:=20dts:=20gs101:=20Akkumodell-Daten=20f?=
++ =?UTF-8?q?=C3=BCr=20oriole,=20Zellen=20im=20Pack-EEPROM?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Androids Batteriedaten für das Pixel 6 unverändert aus
++gs101-oriole-battery-data.dtsi (generisch ID 0, Coslight ID 2, Lishen
++ID 3: je 48 Wörter Kennlinie, 27 Parameter, Modellversion) als
++maxim,fg-data am Messchip, dazu maxim,batt-id-range-pct und die
++FilterCfg-Werte nach Temperatur wie in gs101-raviole-battery.dtsi.
++
++Pack-EEPROM (24c08 an hsi2c_8): Zellen brid (0x17), gmsr (0x42, 23 Byte)
++und cnhs (0x5A) wie Androids google_eeprom.c. Der Messchip verweist mit
++"nvmem"/"nvmem-names" auf das EEPROM, nicht mit "nvmem-cells": Letzteres
++macht das EEPROM über fw_devlink zum Lieferanten, ein gescheiterter
++EEPROM-Probe hielte dann den Messchip für immer auf. Das EEPROM ist bis
++Schritt 6 "read-only".
++
++Plan: Pixel6-Repo, docs/e/2026-12-14-akkumodell-portierungsplan.md,
++Schritt 2.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++---
++ .../google/gs101-oriole-battery-data.dtsi     | 164 ++++++++++++++++++
++ .../boot/dts/exynos/google/gs101-oriole.dts   |  15 ++
++ .../dts/exynos/google/gs101-pixel-common.dtsi |  32 ++++
++ 3 files changed, 211 insertions(+)
++ create mode 100644 arch/arm64/boot/dts/exynos/google/gs101-oriole-battery-data.dtsi
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-battery-data.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-battery-data.dtsi
++new file mode 100644
++index 000000000..bc09c70ae
++--- /dev/null
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-battery-data.dtsi
++@@ -0,0 +1,164 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * Battery device tree entries
+++ *
+++ * Copyright 2020 Google LLC
+++ *
+++ */
+++
+++maxim,config {
+++
+++	/* 06_p1_gen.ini, 2021-01-05, b/174788070, generic model */
+++	maxim,default-a1-0k {
+++		maxim,batt-id-kohm = <0>;
+++		maxim,model-version = <1>;
+++		maxim,fg-model = /bits/ 16 <
+++			0x9760 0xa510 0xb100 0xb600 0xb7a0 0xb900 0xba70 0xbc70
+++			0xbde0 0xbfc0 0xc250 0xc510 0xc990 0xcea0 0xd040 0xd750
+++			0x0060 0x0120 0x0200 0x0710 0x0e80 0x0df0 0x1430 0x1bd0
+++			0x1520 0x0d70 0x0950 0x08e0 0x0800 0x0780 0x06b0 0x01e0
+++			0x0100 0x0100 0x0100 0x0100 0x0100 0x0100 0x0100 0x0100
+++			0x0100 0x0100 0x0100 0x0100 0x0100 0x0100 0x0100 0x0100
+++		>;
+++		maxim,fg-params = /bits/ 16 <
+++			/* 0x0036 */	0xf060	/* IAvgEmpty */
+++			/* 0x002a */	0x2038	/* RelaxCFG */
+++			/* 0x0028 */	0x260E	/* LearnCFG */
+++			/* 0x001D */	0x4217	/* Config */
+++			/* 0x00BB */	0x0090	/* Config2 */
+++			/* 0x0013 */	0x5F00	/* FullSOCthr */
+++			/* 0x0035 */	0x08D6	/* FullCAPRep */
+++			/* 0x0018 */	0x08D6	/* DesignCap */
+++			/* 0x0046 */	0x0c80	/* dPacc */
+++			/* 0x0045 */	0x008D	/* dQacc */
+++			/* 0x0023 */	0x08D6	/* FullCAPNom */
+++			/* 0x003A */	0xA561	/* V_empty */
+++			/* 0x0012 */	0x1100	/* QResidual00 */
+++			/* 0x0022 */	0x0800	/* QResidual10 */
+++			/* 0x0032 */	0x0301	/* QResidual20 */
+++			/* 0x0042 */	0x0302	/* QResidual30 */
+++			/* 0x0038 */	0x0700	/* RCOMP0 */
+++			/* 0x0039 */	0x223E	/* TempCo */
+++			/* 0x001E */	0x02d3	/* ICHGTerm */
+++			/* 0x002C */	0xED51	/* TGain */
+++			/* 0x002D */	0x1EBA	/* TOff */
+++			/* 0x00B9 */	0x0014	/* Curve */
+++			/* 0x002B */	0x3870	/* MiscCFG */
+++			/* 0x0004 */	0x0000	/* AtRate */
+++			/* 0x0049 */	0x2241	/* convgcfg */
+++			/* 0x0029 */	0xc623	/* FilterCFG */
+++			/* 0x003c */	0x2D00	/* TaskPeriod */
+++		>;
+++		maxim,fg-aafv = /bits/ 32 <
+++			200     0   95  0xff
+++			400    20   90  0xff
+++			600    40   85  0xff
+++			800    60   80  0xff
+++			1000   80   75  0xff
+++			2000  100   70  0xff
+++		>;
+++	};
+++
+++	/* COS: 2_Coslight_5mOhm_RC2_model_revB.txt, b/205852816, rc2 model */
+++	maxim,cos-a1-2k {
+++		maxim,batt-id-kohm = <2>;
+++		maxim,model-version = <7>;
+++		maxim,fg-model = /bits/ 16 <
+++			0xa500 0xb750 0xb920 0xbb70 0xbcd0 0xbe30 0xbf60 0xc0a0
+++			0xc390 0xc680 0xc960 0xcc30 0xd0a0 0xd400 0xd830 0xdc50
+++			0x0120 0x1130 0x0e00 0x15a0 0x1940 0x1500 0x13f0 0x08f0
+++			0x0840 0x07d0 0x07f0 0x06c0 0x06a0 0x06b0 0x0600 0x0600
+++			0x0200 0x0200 0x0200 0x0200 0x0200 0x0200 0x0200 0x0200
+++			0x0200 0x0200 0x0200 0x0200 0x0200 0x0200 0x0200 0x0200
+++		>;
+++		maxim,fg-params = /bits/ 16 <
+++			/* 0x0036 */	0xf060	/* IAvgEmpty */
+++			/* 0x002a */	0x0839	/* RelaxCFG */
+++			/* 0x0028 */	0x260e	/* LearnCFG */
+++			/* 0x001D */	0x4217	/* Config */
+++			/* 0x00BB */	0x0090	/* Config2 */
+++			/* 0x0013 */	0x5f00	/* FullSOCthr */
+++			/* 0x0035 */	0x0940	/* FullCAPRep */
+++			/* 0x0018 */	0x08D6	/* DesignCap */
+++			/* 0x0046 */	0x0C80	/* dPacc */
+++			/* 0x0045 */	0x0094	/* dQacc */
+++			/* 0x0023 */	0x0940	/* FullCAPNom */
+++			/* 0x003A */	0xA561	/* V_empty */
+++			/* 0x0012 */	0x2f80	/* QResidual00 */
+++			/* 0x0022 */	0x1400	/* QResidual10 */
+++			/* 0x0032 */	0x0680	/* QResidual20 */
+++			/* 0x0042 */	0x0580	/* QResidual30 */
+++			/* 0x0038 */	0x07a0	/* RCOMP0 */
+++			/* 0x0039 */	0x0c02	/* TempCo */
+++			/* 0x001E */	0x05a0	/* ICHGTerm */
+++			/* 0x002C */	0xED51	/* TGain */
+++			/* 0x002D */	0x1EBA	/* TOff */
+++			/* 0x00B9 */	0x0014	/* Curve */
+++			/* 0x002B */	0x3870	/* MiscCFG */
+++			/* 0x0004 */	0x0000	/* AtRate */
+++			/* 0x0049 */	0x2241	/* convgcfg */
+++			/* 0x0029 */	0xc623	/* FilterCFG */
+++			/* 0x003c */	0x2D00	/* TaskPeriod */
+++		>;
+++		maxim,fg-aafv = /bits/ 32 <
+++			200     0   95  0xff
+++			400    20   90  0xff
+++			600    40   85  0xff
+++			800    60   80  0xff
+++			1000   80   75  0xff
+++			2000  100   70  0xff
+++		>;
+++	};
+++
+++	/* LSN: 3_Lishen_5mOhm_RC2_model_revB.txt, 2021-08-23, b/205852816, rc2 model */
+++	maxim,lsn-a1-3k {
+++		maxim,batt-id-kohm = <3>;
+++		maxim,model-version = <7>;
+++		maxim,fg-model = /bits/ 16 <
+++			0xa500 0xb750 0xb840 0xb9a0 0xbbe0 0xbcb0 0xbe30 0xbfb0
+++			0xc0e0 0xc3f0 0xc760 0xca40 0xcd20 0xd160 0xd500 0xdc40
+++			0x0120 0x12a0 0x0e80 0x0ef0 0x1450 0x1ae0 0x12f0 0x10f0
+++			0x0a10 0x0790 0x07e0 0x0800 0x0680 0x0700 0x0660 0x0660
+++			0x0200 0x0200 0x0200 0x0200 0x0200 0x0200 0x0200 0x0200
+++			0x0200 0x0200 0x0200 0x0200 0x0200 0x0200 0x0200 0x0200
+++		>;
+++		maxim,fg-params = /bits/ 16 <
+++			/* 0x0036 */	0xf060	/* IAvgEmpty */
+++			/* 0x002a */	0x0839	/* RelaxCFG */
+++			/* 0x0028 */	0x260E	/* LearnCFG */
+++			/* 0x001D */	0x4217	/* Config */
+++			/* 0x00BB */	0x0090	/* Config2 */
+++			/* 0x0013 */	0x5f00	/* FullSOCthr */
+++			/* 0x0035 */	0x0921	/* FullCAPRep */
+++			/* 0x0018 */	0x08D6	/* DesignCap */
+++			/* 0x0046 */	0x0C80	/* dPacc */
+++			/* 0x0045 */	0x0092	/* dQacc */
+++			/* 0x0023 */	0x0921	/* FullCAPNom */
+++			/* 0x003A */	0xA561	/* V_empty */
+++			/* 0x0012 */	0x2d00	/* QResidual00 */
+++			/* 0x0022 */	0x1400	/* QResidual10 */
+++			/* 0x0032 */	0x0780	/* QResidual20 */
+++			/* 0x0042 */	0x0680	/* QResidual30 */
+++			/* 0x0038 */	0x0760	/* RCOMP0 */
+++			/* 0x0039 */	0x0c02	/* TempCo */
+++			/* 0x001E */	0x05a0	/* ICHGTerm */
+++			/* 0x002C */	0xED51	/* TGain */
+++			/* 0x002D */	0x1EBA	/* TOff */
+++			/* 0x00B9 */	0x0014	/* Curve */
+++			/* 0x002B */	0x3870	/* MiscCFG */
+++			/* 0x0004 */	0x0000	/* AtRate */
+++			/* 0x0049 */	0x2241	/* convgcfg */
+++			/* 0x0029 */	0xc623	/* FilterCFG */
+++			/* 0x003c */	0x2D00	/* TaskPeriod */
+++		>;
+++		maxim,fg-aafv = /bits/ 32 <
+++			200     0   95  0xff
+++			400    20   90  0xff
+++			600    40   85  0xff
+++			800    60   80  0xff
+++			1000   80   75  0xff
+++			2000  100   70  0xff
+++		>;
+++	};
+++
+++};
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
++index 4f928e36f..6bf0d3846 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
++@@ -25,6 +25,21 @@ oriole_battery: battery {
++ &hsi2c_12 {
++ 	fuel-gauge@36 {
++ 		monitored-battery = <&oriole_battery>;
+++
+++		/*
+++		 * Akkumodell wie Android (lokal): max77759_fg in
+++		 * gs101-raviole-battery.dtsi und gs101-oriole-battery.dtsi.
+++		 * Akku-ID aus dem Pack-EEPROM, genaue Übereinstimmung.
+++		 */
+++		maxim,batt-id-range-pct = <0>;
+++		maxim,filtercfg-temp = <100>;
+++		maxim,filtercfg-temp-hysteresis = <30>;
+++		maxim,filtercfg-default = /bits/ 16 <0xc623>;
+++		maxim,filtercfg-adjust = /bits/ 16 <0xc615>;
+++
+++		maxim,fg-data {
+++			#include "gs101-oriole-battery-data.dtsi"
+++		};
++ 	};
++ };
++ 
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++index 41f46e638..38dd128ed 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++@@ -721,6 +721,30 @@ &hsi2c_8 {
++ 	eeprom: eeprom@50 {
++ 		compatible = "atmel,24c08";
++ 		reg = <0x50>;
+++		/* Pack-EEPROM: bis Schritt 6 des Akkumodells nur lesen (lokal) */
+++		read-only;
+++
+++		/*
+++		 * Zellen wie Androids google_eeprom.c (lokal): Akku-ID,
+++		 * gesicherte Lernwerte des Messchips, halber Zyklenzähler.
+++		 */
+++		nvmem-layout {
+++			compatible = "fixed-layout";
+++			#address-cells = <1>;
+++			#size-cells = <1>;
+++
+++			pack_brid: brid@17 {
+++				reg = <0x17 0x1>;
+++			};
+++
+++			pack_gmsr: gmsr@42 {
+++				reg = <0x42 0x17>;
+++			};
+++
+++			pack_cnhs: cnhs@5a {
+++				reg = <0x5a 0x2>;
+++			};
+++		};
++ 	};
++ 
++ 	/*
++@@ -870,6 +894,14 @@ fuel-gauge@36 {
++ 		interrupts-extended = <&gpa9 3 IRQ_TYPE_LEVEL_LOW>;
++ 
++ 		shunt-resistor-micro-ohms = <5000>;
+++
+++		/*
+++		 * Pack-EEPROM für das Akkumodell (lokal). Bewusst das Gerät
+++		 * ("nvmem"), nicht "nvmem-cells": sonst hält fw_devlink den
+++		 * Messchip auf, wenn das EEPROM nicht antwortet.
+++		 */
+++		nvmem = <&eeprom>;
+++		nvmem-names = "pack";
++ 	};
++ 
++ 	pmic@66 {
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/0178-max17042-max77759-akkumodell-nur-lesend.patch b/device/testing/linux-postmarketos-gs101/0178-max17042-max77759-akkumodell-nur-lesend.patch
+new file mode 100644
+index 0000000000..efe5f1da47
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0178-max17042-max77759-akkumodell-nur-lesend.patch
+@@ -0,0 +1,1665 @@
++From 485574d0b7766de9bfd93d899417bce8912df98b Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 14 Dec 2026 09:18:31 +0100
++Subject: [PATCH] power: supply: max17042: MAX77759-Akkumodell, Zellerkennung
++ und debugfs, nur lesend
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Schritt 2 des Akkumodells wie Android (Vorlage max_m5.c,
++max1720x_battery.c, google_eeprom.c): neue Datei max77759_fg_model.c
++liest die Modelldaten aller Zellen aus maxim,fg-data, die Akku-ID (BRID),
++die gesicherten Lernwerte (GMSR, CRC8 und Plausibilität wie
++max_m5_check_state_data) und den Zyklenstand (CNHS) aus dem Pack-EEPROM,
++wählt die Zelle wie max1720x_find_batt_node und meldet, was Android beim
++Start täte (POR oder Modellversion im oberen Byte von TAlrtTh).
++
++Nichts davon schreibt in den Messchip oder ins EEPROM. Das EEPROM wird
++aus einer Arbeit gelesen (at24 ist ein Modul, bis 60 Versuche im
++Sekundenabstand); fehlt es, bleibt die Zelle unbekannt.
++
++debugfs max77759-fg/: modell (Zelle, Quelle, Version Chip gegen DT,
++Modelldaten), gmsr (EEPROM neu gelesen, dekodiert, CRC, Androids
++Prüfung, CNHS), vergleich (Chip gegen Modell gegen GMSR), laden
++(vorbereitet, Schreiben gibt -EPERM bis Schritt 3).
++
++Schalter: max17042_battery.gs101_modell (0 aus wie r296, 1 nur lesen =
++Vorgabe, 2 für das selbsttätige Laden vorgesehen), gs101_batt_id
++(Akku-ID erzwingen).
++
++TaskPeriod und max17042_apply_battery_capacity bleiben unverändert; was
++Schritt 3 dort anpassen muss, steht im Kommentar vor den Schaltern.
++
++KUnit (drivers/power/supply/.kunitconfig): CRC8 gegen die GMSR des
++Handys, Dekodierung, Prüfung, Zellwahl, Parameter-Zuordnung,
++Umrechnungen.
++
++Plan: Pixel6-Repo, docs/e/2026-12-14-akkumodell-portierungsplan.md,
++Schritt 2.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++---
++ drivers/power/supply/.kunitconfig             |    8 +
++ drivers/power/supply/Kconfig                  |   22 +
++ drivers/power/supply/Makefile                 |    1 +
++ drivers/power/supply/max17042_battery.c       |   35 +
++ drivers/power/supply/max77759_fg_model.c      | 1131 +++++++++++++++++
++ drivers/power/supply/max77759_fg_model.h      |   31 +
++ drivers/power/supply/max77759_fg_model_test.c |  308 +++++
++ 7 files changed, 1536 insertions(+)
++ create mode 100644 drivers/power/supply/.kunitconfig
++ create mode 100644 drivers/power/supply/max77759_fg_model.c
++ create mode 100644 drivers/power/supply/max77759_fg_model.h
++ create mode 100644 drivers/power/supply/max77759_fg_model_test.c
++
++diff --git a/drivers/power/supply/.kunitconfig b/drivers/power/supply/.kunitconfig
++new file mode 100644
++index 000000000..6e168062e
++--- /dev/null
+++++ b/drivers/power/supply/.kunitconfig
++@@ -0,0 +1,8 @@
+++CONFIG_KUNIT=y
+++CONFIG_OF=y
+++CONFIG_I2C=y
+++CONFIG_NVMEM=y
+++CONFIG_POWER_SUPPLY=y
+++CONFIG_BATTERY_MAX17042=y
+++CONFIG_BATTERY_MAX77759_FG_MODEL=y
+++CONFIG_BATTERY_MAX77759_FG_MODEL_KUNIT_TEST=y
++diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
++index b89ef40df..8a4cd5b46 100644
++--- a/drivers/power/supply/Kconfig
+++++ b/drivers/power/supply/Kconfig
++@@ -459,6 +459,28 @@ config BATTERY_MAX17042
++ 
++ 	  Driver can be build as a module (max17042_battery).
++ 
+++config BATTERY_MAX77759_FG_MODEL
+++	bool "MAX77759 fuel gauge: Akkumodell wie Android (Pixel 6, lokal)"
+++	depends on BATTERY_MAX17042 && OF && NVMEM
+++	select CRC8
+++	help
+++	  Akkumodell des MAX77759-Messchips (Maxim "M5") nach Googles
+++	  max_m5.c: Modelldaten je Zelle aus dem Gerätebaum
+++	  (maxim,fg-data), Zellerkennung und gesicherte Lernwerte aus dem
+++	  Pack-EEPROM, Vergleich mit dem Chip in debugfs (max77759-fg).
+++	  Stand Schritt 2: nur lesend.
+++
+++config BATTERY_MAX77759_FG_MODEL_KUNIT_TEST
+++	bool "KUnit für das MAX77759-Akkumodell" if !KUNIT_ALL_TESTS
+++	depends on BATTERY_MAX77759_FG_MODEL && KUNIT=y
+++	default KUNIT_ALL_TESTS
+++	help
+++	  KUnit-Tests für das MAX77759-Akkumodell: CRC8 gegen die GMSR des
+++	  Handys, GMSR-Dekodierung und Androids Plausibilitätsprüfung,
+++	  Zellwahl nach Akku-ID, Zuordnung der Parameter zu den Registern
+++	  und die Umrechnungen (Kapazität, Zyklen, Modellversion).
+++	  Nur für Entwicklerbauten.
+++
++ config BATTERY_MAX1720X
++ 	tristate "Maxim MAX17201/MAX17205 Fuel Gauge"
++ 	depends on I2C
++diff --git a/drivers/power/supply/Makefile b/drivers/power/supply/Makefile
++index f3c0d1006..33bfc56e6 100644
++--- a/drivers/power/supply/Makefile
+++++ b/drivers/power/supply/Makefile
++@@ -58,6 +58,7 @@ obj-$(CONFIG_CHARGER_DA9150)	+= da9150-charger.o
++ obj-$(CONFIG_BATTERY_DA9150)	+= da9150-fg.o
++ obj-$(CONFIG_BATTERY_MAX17040)	+= max17040_battery.o
++ obj-$(CONFIG_BATTERY_MAX17042)	+= max17042_battery.o
+++obj-$(CONFIG_BATTERY_MAX77759_FG_MODEL)	+= max77759_fg_model.o
++ obj-$(CONFIG_BATTERY_MAX1720X)	+= max1720x_battery.o
++ obj-$(CONFIG_BATTERY_MAX1721X)	+= max1721x_battery.o
++ obj-$(CONFIG_BATTERY_RT5033)	+= rt5033_battery.o
++diff --git a/drivers/power/supply/max17042_battery.c b/drivers/power/supply/max17042_battery.c
++index 25bf590ea..df1bfd556 100644
++--- a/drivers/power/supply/max17042_battery.c
+++++ b/drivers/power/supply/max17042_battery.c
++@@ -23,6 +23,8 @@
++ #include <linux/of.h>
++ #include <linux/regmap.h>
++ 
+++#include "max77759_fg_model.h"
+++
++ /* Status register bits */
++ #define STATUS_POR_BIT         (1 << 1)
++ #define STATUS_BST_BIT         (1 << 3)
++@@ -1497,6 +1499,31 @@ static void max17042_apply_battery_capacity(struct max17042_chip *chip,
++ 		 design, raw, vfsoc / 256);
++ }
++ 
+++/*
+++ * Lokal (Pixel 6): Akkumodell des MAX77759-Messchips wie Android
+++ * (max77759_fg_model.c). gs101_modell: 0 = aus (wie r296), 1 = Erkennung und
+++ * debugfs, nur lesend, 2 = selbsttätig laden (ab Schritt 4, bis dahin wie 1).
+++ * gs101_batt_id >= 0 erzwingt die Akku-ID (Androids maxim,force-batt-id).
+++ *
+++ * Offen für Schritt 3 (Laden): Das Modell stellt TaskPeriod von 0x1680 auf
+++ * 0x2D00, ein Kapazitätsschritt zählt dann doppelt. chip->task_period wird
+++ * nur im Probe gelesen und muss nach dem Laden neu gelesen werden, sonst
+++ * sind alle charge_*-Werte um den Faktor 2 falsch. Und
+++ * max17042_apply_battery_capacity (DesignCap 4524 aus monitored-battery)
+++ * darf nicht mehr vor dem Laden schreiben: Das Modell bringt DesignCap
+++ * 0x08D6 mit (bei 0x2D00 ebenfalls 4524 mAh), RepCap/MixCap bildet der Chip
+++ * nach LdMdl selbst.
+++ */
+++static int gs101_modell = MAX77759_FG_MODELL_LESEN;
+++module_param(gs101_modell, int, 0444);
+++MODULE_PARM_DESC(gs101_modell,
+++		 "MAX77759-Akkumodell: 0 aus, 1 nur lesen (Vorgabe), 2 laden (ab Schritt 4)");
+++
+++static int gs101_batt_id = -1;
+++module_param(gs101_batt_id, int, 0444);
+++MODULE_PARM_DESC(gs101_batt_id,
+++		 "MAX77759-Akkumodell: Akku-ID erzwingen (-1 = aus dem Pack-EEPROM)");
+++
++ static int max17042_probe(struct i2c_client *client, struct device *dev, int irq,
++ 			  enum max170xx_chip_type chip_type)
++ {
++@@ -1628,6 +1655,14 @@ static int max17042_probe(struct i2c_client *client, struct device *dev, int irq
++ 		WRITE_ONCE(chip->init_complete, true);
++ 	}
++ 
+++	if (chip->chip_type == MAXIM_DEVICE_TYPE_MAX77759) {
+++		ret = max77759_fg_model_probe(dev, chip->regmap, chip->r_sns,
+++					      gs101_modell, gs101_batt_id);
+++		if (ret)
+++			dev_warn(dev, "Akkumodell nicht eingerichtet (%d)\n",
+++				 ret);
+++	}
+++
++ 	return 0;
++ }
++ 
++diff --git a/drivers/power/supply/max77759_fg_model.c b/drivers/power/supply/max77759_fg_model.c
++new file mode 100644
++index 000000000..11e300e87
++--- /dev/null
+++++ b/drivers/power/supply/max77759_fg_model.c
++@@ -0,0 +1,1131 @@
+++// SPDX-License-Identifier: GPL-2.0
+++/*
+++ * MAX77759-Fuel-Gauge (Maxim "M5"): Akkumodell wie Android (lokal, Pixel 6).
+++ *
+++ * Vorlage: Googles max_m5.c, max1720x_battery.c und google_eeprom.c
+++ * (kernel/google-modules/bms). Plan: Pixel6-Repo,
+++ * docs/e/2026-12-14-akkumodell-portierungsplan.md.
+++ *
+++ * Schritt 2: Modelldaten aus dem Gerätebaum, Zellerkennung über das
+++ * Pack-EEPROM (BRID), gesicherte Lernwerte (GMSR) und Zyklenstand (CNHS)
+++ * lesen und prüfen, Vergleich mit dem Chip in debugfs. Diese Datei
+++ * schreibt weder in den Messchip noch ins EEPROM.
+++ */
+++
+++#include <linux/crc8.h>
+++#include <linux/debugfs.h>
+++#include <linux/device.h>
+++#include <linux/devm-helpers.h>
+++#include <linux/math64.h>
+++#include <linux/module.h>
+++#include <linux/mutex.h>
+++#include <linux/nvmem-consumer.h>
+++#include <linux/of.h>
+++#include <linux/regmap.h>
+++#include <linux/seq_file.h>
+++#include <linux/string.h>
+++#include <linux/unaligned.h>
+++#include <linux/workqueue.h>
+++
+++#include "max77759_fg_model.h"
+++
+++/* Register, Namen wie Androids max_m5_reg.h */
+++#define M5_STATUS		0x00
+++#define M5_STATUS_POR		BIT(1)
+++#define M5_TALRTTH		0x02	/* oberes Byte: Modellversion */
+++#define M5_REPSOC		0x06
+++#define M5_CYCLES		0x17
+++#define M5_TASKPERIOD		0x3C
+++#define M5_CV_MIXCAP		0xB6
+++#define M5_CV_HALFTIME		0xB7
+++#define M5_VFSOC		0xFF
+++
+++#define M5_TASKPERIOD_175MS	0x1680
+++#define M5_TASKPERIOD_351MS	0x2D00
+++
+++#define M5_MODELL_START		0x80
+++#define M5_MODELL_WOERTER	48
+++#define M5_VERSION_UNGUELTIG	(-1)
+++#define M5_CGAIN_RESET		0x0400
+++#define M5_CAP_MAX_RATIO	110
+++#define M5_CRC8_POLYNOM		0x07	/* x^8 + x^2 + x + 1 */
+++
+++/* Pack-EEPROM, Zellen im Gerätebaum (google_eeprom.c: 0x17/1, 0x42/23, 0x5A/2) */
+++#define M5_GMSR_LAENGE		23
+++#define M5_CNHS_LEER		0xFFFF
+++#define M5_CNHS_UEBERLAUF	BIT(15)
+++#define M5_CNHS_UEBERLAUF_ZYKLEN 655
+++
+++#define M5_EEPROM_VERSUCHE	60
+++#define M5_EEPROM_ABSTAND_MS	1000
+++
+++/* Reihenfolge = "maxim,fg-params" = struct max_m5_custom_parameters */
+++enum m5_param {
+++	M5_P_IAVGEMPTY,
+++	M5_P_RELAXCFG,
+++	M5_P_LEARNCFG,
+++	M5_P_CONFIG,
+++	M5_P_CONFIG2,
+++	M5_P_FULLSOCTHR,
+++	M5_P_FULLCAPREP,
+++	M5_P_DESIGNCAP,
+++	M5_P_DPACC,
+++	M5_P_DQACC,
+++	M5_P_FULLCAPNOM,
+++	M5_P_VEMPTY,
+++	M5_P_QRTABLE00,
+++	M5_P_QRTABLE10,
+++	M5_P_QRTABLE20,
+++	M5_P_QRTABLE30,
+++	M5_P_RCOMP0,
+++	M5_P_TEMPCO,
+++	M5_P_ICHGTERM,
+++	M5_P_TGAIN,
+++	M5_P_TOFF,
+++	M5_P_TCURVE,
+++	M5_P_MISCCFG,
+++	M5_P_ATRATE,
+++	M5_P_CONVGCFG,
+++	M5_P_FILTERCFG,
+++	M5_P_TASKPERIOD,
+++	M5_P_CGAIN,		/* fehlt im DT, dann 0x0400 */
+++	M5_P_ANZAHL
+++};
+++
+++struct m5_param_info {
+++	const char *name;
+++	u8 reg;
+++	bool kapazitaet;
+++};
+++
+++static const struct m5_param_info m5_param_tab[M5_P_ANZAHL] = {
+++	[M5_P_IAVGEMPTY]  = { "IAvgEmpty",  0x36 },
+++	[M5_P_RELAXCFG]   = { "RelaxCfg",   0x2A },
+++	[M5_P_LEARNCFG]   = { "LearnCfg",   0x28 },
+++	[M5_P_CONFIG]     = { "Config",     0x1D },
+++	[M5_P_CONFIG2]    = { "Config2",    0xBB },
+++	[M5_P_FULLSOCTHR] = { "FullSOCThr", 0x13 },
+++	[M5_P_FULLCAPREP] = { "FullCapRep", 0x35, true },
+++	[M5_P_DESIGNCAP]  = { "DesignCap",  0x18, true },
+++	[M5_P_DPACC]      = { "dPacc",      0x46 },
+++	[M5_P_DQACC]      = { "dQacc",      0x45 },
+++	[M5_P_FULLCAPNOM] = { "FullCapNom", 0x23, true },
+++	[M5_P_VEMPTY]     = { "V_empty",    0x3A },
+++	[M5_P_QRTABLE00]  = { "QRTable00",  0x12 },
+++	[M5_P_QRTABLE10]  = { "QRTable10",  0x22 },
+++	[M5_P_QRTABLE20]  = { "QRTable20",  0x32 },
+++	[M5_P_QRTABLE30]  = { "QRTable30",  0x42 },
+++	[M5_P_RCOMP0]     = { "RCOMP0",     0x38 },
+++	[M5_P_TEMPCO]     = { "TempCo",     0x39 },
+++	[M5_P_ICHGTERM]   = { "IChgTerm",   0x1E },
+++	[M5_P_TGAIN]      = { "TGain",      0x2C },
+++	[M5_P_TOFF]       = { "TOff",       0x2D },
+++	[M5_P_TCURVE]     = { "Curve",      0xB9 },
+++	[M5_P_MISCCFG]    = { "MiscCfg",    0x2B },
+++	[M5_P_ATRATE]     = { "AtRate",     0x04 },
+++	[M5_P_CONVGCFG]   = { "ConvgCfg",   0x49 },
+++	[M5_P_FILTERCFG]  = { "FilterCfg",  0x29 },
+++	[M5_P_TASKPERIOD] = { "TaskPeriod", 0x3C },
+++	[M5_P_CGAIN]      = { "CGain",      0x2E },
+++};
+++
+++/* Kindknoten von "maxim,config" */
+++struct m5_zelle {
+++	const char *name;
+++	u32 batt_id;
+++	int version;		/* 0..255 oder M5_VERSION_UNGUELTIG */
+++	bool modell_ok;
+++	bool params_ok;
+++	int n_params;		/* 27 oder 28 */
+++	u16 modell[M5_MODELL_WOERTER];
+++	u16 params[M5_P_ANZAHL];
+++};
+++
+++/* struct model_state_save (max_m5.h), im EEPROM Little Endian */
+++struct m5_gmsr {
+++	u16 rcomp0;
+++	u16 tempco;
+++	u16 fullcaprep;
+++	u16 cycles;
+++	u16 fullcapnom;
+++	u16 qrtable00;
+++	u16 qrtable10;
+++	u16 qrtable20;
+++	u16 qrtable30;
+++	u16 cv_mixcap;
+++	u16 halftime;
+++	u8 crc;
+++};
+++
+++enum m5_gmsr_urteil {
+++	M5_GMSR_GUELTIG,
+++	M5_GMSR_LEER,		/* alles 0xFF, Android -ENODATA */
+++	M5_GMSR_RCOMP0,
+++	M5_GMSR_TEMPCO,
+++	M5_GMSR_QRTABLE,
+++	M5_GMSR_FULLCAPREP,
+++	M5_GMSR_FULLCAPNOM,
+++	M5_GMSR_CRC,
+++};
+++
+++enum m5_urteil {
+++	M5_URTEIL_KEIN_MODELL,	/* keine passende Zelle: Android lädt nie */
+++	M5_URTEIL_LADEN_POR,
+++	M5_URTEIL_LADEN_VERSION,	/* Chip-Reset (0x60 = 0x000F), dann laden */
+++	M5_URTEIL_IN_ORDNUNG,
+++};
+++
+++enum m5_quelle {
+++	M5_QUELLE_KEINE,
+++	M5_QUELLE_EEPROM,
+++	M5_QUELLE_ERZWUNGEN,
+++};
+++
+++struct m5_eeprom {
+++	int fehler;		/* 0 oder -errno des letzten Lesens */
+++	u32 brid_adr, gmsr_adr, cnhs_adr;
+++	u8 brid;
+++	u8 gmsr[M5_GMSR_LAENGE];
+++	u16 cnhs;
+++};
+++
+++struct max77759_fg_model {
+++	struct device *dev;
+++	struct regmap *map;
+++	unsigned int r_sns;
+++	int stufe;
+++	int batt_id_zwang;
+++
+++	struct m5_zelle *zellen;
+++	int n_zellen;
+++	u32 range_pct;
+++	bool filtercfg_ok;
+++	u32 filtercfg_temp, filtercfg_hysterese;
+++	u16 filtercfg_standard, filtercfg_angepasst;
+++
+++	struct mutex lock;	/* Erkennung und EEPROM-Stand */
+++	struct delayed_work work;
+++	int versuche;
+++	bool fertig;
+++	enum m5_quelle quelle;
+++	int batt_id;
+++	int zelle;		/* Index in zellen[] oder -1 */
+++	struct m5_eeprom eeprom;
+++};
+++
+++DECLARE_CRC8_TABLE(m5_crc8_tab);
+++
+++/* ---- reine Rechnung (KUnit) ------------------------------------------- */
+++
+++/* max_m5_crc: crc8 MSB zuerst, Polynom 0x07, Startwert 0xFF */
+++static u8 m5_crc8(const u8 *daten, size_t n)
+++{
+++	return crc8(m5_crc8_tab, daten, n, CRC8_INIT_VALUE);
+++}
+++
+++static void m5_gmsr_dekodieren(const u8 *roh, struct m5_gmsr *g)
+++{
+++	g->rcomp0 = get_unaligned_le16(roh + 0);
+++	g->tempco = get_unaligned_le16(roh + 2);
+++	g->fullcaprep = get_unaligned_le16(roh + 4);
+++	g->cycles = get_unaligned_le16(roh + 6);
+++	g->fullcapnom = get_unaligned_le16(roh + 8);
+++	g->qrtable00 = get_unaligned_le16(roh + 10);
+++	g->qrtable10 = get_unaligned_le16(roh + 12);
+++	g->qrtable20 = get_unaligned_le16(roh + 14);
+++	g->qrtable30 = get_unaligned_le16(roh + 16);
+++	g->cv_mixcap = get_unaligned_le16(roh + 18);
+++	g->halftime = get_unaligned_le16(roh + 20);
+++	g->crc = roh[22];
+++}
+++
+++/*
+++ * max_m5_check_state_data, danach die CRC wie max_m5_load_state_data
+++ * (Reihenfolge wie dort). designcap = DesignCap des gewählten Modells.
+++ */
+++static enum m5_gmsr_urteil m5_gmsr_pruefen(const u8 *roh, u16 designcap)
+++{
+++	int max_cap = designcap * M5_CAP_MAX_RATIO / 100;
+++	struct m5_gmsr g;
+++
+++	if (!memchr_inv(roh, 0xff, M5_GMSR_LAENGE))
+++		return M5_GMSR_LEER;
+++
+++	m5_gmsr_dekodieren(roh, &g);
+++
+++	if (g.rcomp0 == 0xFF)
+++		return M5_GMSR_RCOMP0;
+++	if (g.tempco == 0xFFFF)
+++		return M5_GMSR_TEMPCO;
+++	if (g.qrtable00 == 0xffff && g.qrtable10 == 0xffff &&
+++	    g.qrtable20 == 0xffff && g.qrtable30 == 0xffff)
+++		return M5_GMSR_QRTABLE;
+++	if (g.fullcaprep > max_cap)
+++		return M5_GMSR_FULLCAPREP;
+++	if (g.fullcapnom > max_cap)
+++		return M5_GMSR_FULLCAPNOM;
+++	if (m5_crc8(roh, M5_GMSR_LAENGE - 1) != g.crc)
+++		return M5_GMSR_CRC;
+++
+++	return M5_GMSR_GUELTIG;
+++}
+++
+++static const char *m5_gmsr_urteil_text(enum m5_gmsr_urteil u)
+++{
+++	switch (u) {
+++	case M5_GMSR_GUELTIG:
+++		return "gültig";
+++	case M5_GMSR_LEER:
+++		return "leer (alles 0xFF)";
+++	case M5_GMSR_RCOMP0:
+++		return "verworfen: RCOMP0 = 0xFF";
+++	case M5_GMSR_TEMPCO:
+++		return "verworfen: TempCo = 0xFFFF";
+++	case M5_GMSR_QRTABLE:
+++		return "verworfen: alle QRTable 0xFFFF";
+++	case M5_GMSR_FULLCAPREP:
+++		return "verworfen: FullCapRep > 110 % DesignCap";
+++	case M5_GMSR_FULLCAPNOM:
+++		return "verworfen: FullCapNom > 110 % DesignCap";
+++	case M5_GMSR_CRC:
+++		return "verworfen: CRC falsch";
+++	}
+++	return "?";
+++}
+++
+++/*
+++ * dQacc, das Android nach dem Einsetzen der Lernwerte rechnet
+++ * (max_m5_load_state_data, b/278492168). false = Android lässt den DT-Wert.
+++ */
+++static bool m5_gmsr_dqacc(u16 fullcapnom, u16 taskperiod, u16 dpacc, u16 *dqacc)
+++{
+++	if (taskperiod != M5_TASKPERIOD_351MS)
+++		return false;
+++	if (dpacc == 0x3200)
+++		*dqacc = fullcapnom >> 2;
+++	else if (dpacc == 0x0c80)
+++		*dqacc = fullcapnom >> 4;
+++	else
+++		return false;
+++	return true;
+++}
+++
+++/* max1720x_find_batt_node: Vergleich wörtlich wie dort */
+++static int m5_zelle_waehlen(const struct m5_zelle *zellen, int n, int batt_id,
+++			    u32 range_pct)
+++{
+++	int i;
+++
+++	for (i = 0; i < n; i++) {
+++		u32 kohm = zellen[i].batt_id;
+++
+++		if (!range_pct && batt_id == kohm)
+++			return i;
+++		if ((batt_id < (kohm * (100 + range_pct) / 100)) &&
+++		    (batt_id > (kohm * (100 - range_pct) / 100)))
+++			return i;
+++	}
+++
+++	return -ENOENT;
+++}
+++
+++/* max_m5_period2caplsb: 351 ms -> Schritt zählt doppelt */
+++static int m5_cap_lsb(u16 taskperiod)
+++{
+++	if (taskperiod == M5_TASKPERIOD_351MS)
+++		return 1;
+++	if (taskperiod == M5_TASKPERIOD_175MS)
+++		return 0;
+++	return -EINVAL;
+++}
+++
+++/*
+++ * Kapazitätsregister in µAh: 5 µVh/Rsense je Schritt bei 175 ms, mit der
+++ * Taktperiode skaliert (dieselbe Rechnung wie max17042_battery.c; für
+++ * 0x1680/0x2D00 gleich Androids Faktor 1/2).
+++ */
+++static u32 m5_cap_uah(u16 reg, u16 taskperiod, unsigned int r_sns)
+++{
+++	if (!r_sns)
+++		return 0;
+++
+++	return mul_u64_u32_div((u64)reg * 5000000, taskperiod,
+++			       r_sns * M5_TASKPERIOD_175MS);
+++}
+++
+++/* CNHS: halber Registerwert, Bit 15 = Überlauf (+655 Zyklen); in Hundertstel */
+++static bool m5_cnhs_hundertstel(u16 cnhs, u32 *hundertstel)
+++{
+++	if (cnhs == M5_CNHS_LEER)
+++		return false;
+++
+++	*hundertstel = (u16)(cnhs << 1);
+++	if (cnhs & M5_CNHS_UEBERLAUF)
+++		*hundertstel += M5_CNHS_UEBERLAUF_ZYKLEN * 100;
+++	return true;
+++}
+++
+++/* max_m5_model_read_version */
+++static int m5_version_aus_talrt(u16 talrt)
+++{
+++	return (talrt >> 8) & 0xff;
+++}
+++
+++/*
+++ * Was Android beim Start täte: max1720x_init_chip/max1720x_init_max_m5
+++ * und max_m5_fg_model_check_version. Die Zustandsprüfung bei passender
+++ * Version (max_m5_model_check_state, Config.TEN) folgt mit Schritt 4.
+++ */
+++static enum m5_urteil m5_urteil(bool zelle, u16 status, u16 talrt,
+++				int version_dt)
+++{
+++	if (!zelle)
+++		return M5_URTEIL_KEIN_MODELL;
+++	if (status & M5_STATUS_POR)
+++		return M5_URTEIL_LADEN_POR;
+++	if (version_dt == M5_VERSION_UNGUELTIG ||
+++	    m5_version_aus_talrt(talrt) != version_dt)
+++		return M5_URTEIL_LADEN_VERSION;
+++	return M5_URTEIL_IN_ORDNUNG;
+++}
+++
+++static const char *m5_urteil_text(enum m5_urteil u)
+++{
+++	switch (u) {
+++	case M5_URTEIL_KEIN_MODELL:
+++		return "kein Modell für diese Zelle, Android würde nie laden";
+++	case M5_URTEIL_LADEN_POR:
+++		return "Android würde das Modell laden (POR)";
+++	case M5_URTEIL_LADEN_VERSION:
+++		return "Android würde den Chip zurücksetzen und das Modell laden (Version)";
+++	case M5_URTEIL_IN_ORDNUNG:
+++		return "Modell im Chip, Android würde nicht laden";
+++	}
+++	return "?";
+++}
+++
+++/* ---- Gerätebaum -------------------------------------------------------- */
+++
+++/* max_m5_init_data und m5_init_custom_parameters */
+++static void m5_zelle_einlesen(struct device *dev, struct device_node *np,
+++			      struct m5_zelle *z)
+++{
+++	u32 version;
+++	int n, ret;
+++
+++	z->name = np->name;
+++	z->params[M5_P_CGAIN] = M5_CGAIN_RESET;
+++
+++	n = of_property_count_u16_elems(np, "maxim,fg-model");
+++	if (n != M5_MODELL_WOERTER) {
+++		dev_err(dev, "%s: maxim,fg-model fehlt oder hat %d Wörter\n",
+++			z->name, n);
+++	} else {
+++		ret = of_property_read_u16_array(np, "maxim,fg-model",
+++						 z->modell, n);
+++		z->modell_ok = !ret;
+++	}
+++
+++	ret = of_property_read_u32(np, "maxim,model-version", &version);
+++	z->version = (ret < 0 || version > 255) ? M5_VERSION_UNGUELTIG : version;
+++
+++	n = of_property_count_u16_elems(np, "maxim,fg-params");
+++	if (n != M5_P_ANZAHL - 1 && n != M5_P_ANZAHL) {
+++		dev_err(dev, "%s: maxim,fg-params hat %d Werte, nötig %d\n",
+++			z->name, n, M5_P_ANZAHL - 1);
+++		return;
+++	}
+++	ret = of_property_read_u16_array(np, "maxim,fg-params", z->params, n);
+++	if (ret)
+++		return;
+++	z->n_params = n;
+++	z->params_ok = true;
+++}
+++
+++static int m5_dt_einlesen(struct max77759_fg_model *m)
+++{
+++	struct device_node *np = m->dev->of_node;
+++	struct device_node *daten, *config, *kind;
+++	int n = 0, ret = 0;
+++
+++	/* Android: Vorgabe 20, für raviole 0 = genaue Übereinstimmung */
+++	m->range_pct = 20;
+++	of_property_read_u32(np, "maxim,batt-id-range-pct", &m->range_pct);
+++
+++	m->filtercfg_ok =
+++		!of_property_read_u32(np, "maxim,filtercfg-temp",
+++				      &m->filtercfg_temp) &&
+++		!of_property_read_u32(np, "maxim,filtercfg-temp-hysteresis",
+++				      &m->filtercfg_hysterese) &&
+++		!of_property_read_u16(np, "maxim,filtercfg-default",
+++				      &m->filtercfg_standard) &&
+++		!of_property_read_u16(np, "maxim,filtercfg-adjust",
+++				      &m->filtercfg_angepasst);
+++
+++	daten = of_get_child_by_name(np, "maxim,fg-data");
+++	config = daten ? of_get_child_by_name(daten, "maxim,config") : NULL;
+++	of_node_put(daten);
+++	if (!config)
+++		return 0;
+++
+++	for_each_child_of_node(config, kind)
+++		if (of_property_present(kind, "maxim,batt-id-kohm"))
+++			n++;
+++	if (!n)
+++		goto aus;
+++
+++	m->zellen = devm_kcalloc(m->dev, n, sizeof(*m->zellen), GFP_KERNEL);
+++	if (!m->zellen) {
+++		ret = -ENOMEM;
+++		goto aus;
+++	}
+++
+++	for_each_child_of_node(config, kind) {
+++		struct m5_zelle *z = &m->zellen[m->n_zellen];
+++
+++		if (of_property_read_u32(kind, "maxim,batt-id-kohm",
+++					 &z->batt_id))
+++			continue;
+++		m5_zelle_einlesen(m->dev, kind, z);
+++		m->n_zellen++;
+++	}
+++aus:
+++	of_node_put(config);
+++	return ret;
+++}
+++
+++/* ---- Pack-EEPROM, nur lesend ------------------------------------------- */
+++
+++static int m5_eeprom_zelle(struct nvmem_device *nv, struct device_node *layout,
+++			   const char *name, void *buf, size_t len, u32 *adr)
+++{
+++	struct device_node *kind;
+++	u32 reg[2];
+++	int ret;
+++
+++	kind = of_get_child_by_name(layout, name);
+++	if (!kind)
+++		return -ENOENT;
+++	ret = of_property_read_u32_array(kind, "reg", reg, ARRAY_SIZE(reg));
+++	of_node_put(kind);
+++	if (ret)
+++		return ret;
+++	if (reg[1] != len)
+++		return -EINVAL;
+++
+++	ret = nvmem_device_read(nv, reg[0], len, buf);
+++	if (ret < 0)
+++		return ret;
+++	if (ret != len)
+++		return -EIO;
+++
+++	*adr = reg[0];
+++	return 0;
+++}
+++
+++/*
+++ * Liest BRID, GMSR und CNHS aus den im Gerätebaum beschriebenen Zellen des
+++ * Pack-EEPROMs. Der Verweis ist "nvmem"/"nvmem-names" (Gerät), nicht
+++ * "nvmem-cells": Letzteres macht das EEPROM über fw_devlink zum Lieferanten,
+++ * ein gescheiterter EEPROM-Probe hielte dann den Messchip für immer auf.
+++ * Android fällt in dem Fall auf die Akku-ID 0 zurück; hier bleibt die Zelle
+++ * unbekannt. -EPROBE_DEFER, solange at24 (Modul) noch fehlt.
+++ */
+++static int m5_eeprom_lesen(struct device *dev, struct m5_eeprom *e)
+++{
+++	struct device_node *ee, *layout;
+++	struct nvmem_device *nv;
+++	u8 cnhs[2];
+++	int ret;
+++
+++	nv = of_nvmem_device_get(dev->of_node, "pack");
+++	if (IS_ERR(nv))
+++		return PTR_ERR(nv);
+++
+++	ee = of_parse_phandle(dev->of_node, "nvmem", 0);
+++	layout = ee ? of_get_child_by_name(ee, "nvmem-layout") : NULL;
+++	of_node_put(ee);
+++	if (!layout) {
+++		ret = -ENOENT;
+++		goto aus;
+++	}
+++
+++	ret = m5_eeprom_zelle(nv, layout, "brid", &e->brid, sizeof(e->brid),
+++			      &e->brid_adr);
+++	if (!ret)
+++		ret = m5_eeprom_zelle(nv, layout, "gmsr", e->gmsr,
+++				      sizeof(e->gmsr), &e->gmsr_adr);
+++	if (!ret)
+++		ret = m5_eeprom_zelle(nv, layout, "cnhs", cnhs, sizeof(cnhs),
+++				      &e->cnhs_adr);
+++	if (!ret)
+++		e->cnhs = get_unaligned_le16(cnhs);
+++
+++	of_node_put(layout);
+++aus:
+++	nvmem_device_put(nv);
+++	return ret;
+++}
+++
+++/* ---- Erkennung --------------------------------------------------------- */
+++
+++static int m5_reg(struct max77759_fg_model *m, unsigned int reg, u16 *wert)
+++{
+++	unsigned int v;
+++	int ret;
+++
+++	ret = regmap_read(m->map, reg, &v);
+++	if (ret)
+++		return ret;
+++	*wert = v;
+++	return 0;
+++}
+++
+++static const struct m5_zelle *m5_zelle(const struct max77759_fg_model *m)
+++{
+++	return m->zelle >= 0 ? &m->zellen[m->zelle] : NULL;
+++}
+++
+++static const char *m5_quelle_text(enum m5_quelle q)
+++{
+++	switch (q) {
+++	case M5_QUELLE_EEPROM:
+++		return "EEPROM (BRID)";
+++	case M5_QUELLE_ERZWUNGEN:
+++		return "erzwungen (gs101_batt_id)";
+++	case M5_QUELLE_KEINE:
+++		break;
+++	}
+++	return "keine";
+++}
+++
+++static void m5_erkennen(struct work_struct *work)
+++{
+++	struct max77759_fg_model *m =
+++		container_of(to_delayed_work(work), struct max77759_fg_model,
+++			     work);
+++	const struct m5_zelle *z;
+++	u16 status = 0, talrt = 0;
+++	int ret;
+++
+++	mutex_lock(&m->lock);
+++
+++	ret = m5_eeprom_lesen(m->dev, &m->eeprom);
+++	if (ret == -EPROBE_DEFER && ++m->versuche < M5_EEPROM_VERSUCHE) {
+++		mutex_unlock(&m->lock);
+++		queue_delayed_work(system_freezable_wq, &m->work,
+++				   msecs_to_jiffies(M5_EEPROM_ABSTAND_MS));
+++		return;
+++	}
+++	m->eeprom.fehler = ret;
+++	if (ret)
+++		dev_warn(m->dev, "Akkumodell: Pack-EEPROM nicht lesbar (%d)\n",
+++			 ret);
+++
+++	if (m->batt_id_zwang >= 0) {
+++		m->batt_id = m->batt_id_zwang;
+++		m->quelle = M5_QUELLE_ERZWUNGEN;
+++	} else if (!ret) {
+++		m->batt_id = m->eeprom.brid;
+++		m->quelle = M5_QUELLE_EEPROM;
+++	}
+++
+++	if (m->quelle != M5_QUELLE_KEINE)
+++		m->zelle = m5_zelle_waehlen(m->zellen, m->n_zellen, m->batt_id,
+++					    m->range_pct);
+++	if (m->zelle < 0)
+++		m->zelle = -1;
+++	m->fertig = true;
+++	z = m5_zelle(m);
+++
+++	ret = m5_reg(m, M5_STATUS, &status);
+++	if (!ret)
+++		ret = m5_reg(m, M5_TALRTTH, &talrt);
+++
+++	if (m->quelle == M5_QUELLE_KEINE) {
+++		dev_warn(m->dev, "Akkumodell: Akku-ID unbekannt, kein Modell\n");
+++	} else if (!z) {
+++		dev_warn(m->dev, "Akkumodell: kein Modell für Akku-ID %d (%s)\n",
+++			 m->batt_id, m5_quelle_text(m->quelle));
+++	} else if (ret) {
+++		dev_warn(m->dev, "Akkumodell: Zelle %s, Chip nicht lesbar (%d)\n",
+++			 z->name, ret);
+++	} else {
+++		enum m5_gmsr_urteil g = M5_GMSR_LEER;
+++		bool gmsr = !m->eeprom.fehler && z->params_ok;
+++
+++		if (gmsr)
+++			g = m5_gmsr_pruefen(m->eeprom.gmsr,
+++					    z->params[M5_P_DESIGNCAP]);
+++		dev_info(m->dev,
+++			 "Akkumodell: Zelle %s (ID %d, %s), Version Chip %d / Soll %d, Status 0x%04x: %s; GMSR %s; nur lesend (Schritt 2)\n",
+++			 z->name, m->batt_id, m5_quelle_text(m->quelle),
+++			 m5_version_aus_talrt(talrt), z->version, status,
+++			 m5_urteil_text(m5_urteil(true, status, talrt,
+++						  z->version)),
+++			 gmsr ? m5_gmsr_urteil_text(g) : "nicht geprüft");
+++	}
+++
+++	mutex_unlock(&m->lock);
+++}
+++
+++/* ---- debugfs ----------------------------------------------------------- */
+++
+++static void m5_mah(struct seq_file *s, u16 reg, u16 taskperiod,
+++		   unsigned int r_sns)
+++{
+++	seq_printf(s, "%u mAh", m5_cap_uah(reg, taskperiod, r_sns) / 1000);
+++}
+++
+++static int m5_modell_show(struct seq_file *s, void *unused)
+++{
+++	struct max77759_fg_model *m = s->private;
+++	const struct m5_zelle *z;
+++	u16 status = 0, talrt = 0, period = 0;
+++	int i, ret;
+++
+++	seq_puts(s, "Schritt 2 (r297): nur lesend, kein Schreiben in Messchip oder EEPROM\n");
+++	seq_printf(s, "Schalter: gs101_modell=%d gs101_batt_id=%d\n",
+++		   m->stufe, m->batt_id_zwang);
+++
+++	mutex_lock(&m->lock);
+++
+++	if (!m->fertig) {
+++		seq_printf(s, "Erkennung: läuft (wartet auf das Pack-EEPROM, Versuch %d/%d)\n",
+++			   m->versuche, M5_EEPROM_VERSUCHE);
+++	} else {
+++		seq_puts(s, "Erkennung: fertig\n");
+++		if (m->eeprom.fehler)
+++			seq_printf(s, "Pack-EEPROM: nicht lesbar (%d)\n",
+++				   m->eeprom.fehler);
+++		if (m->quelle == M5_QUELLE_KEINE)
+++			seq_puts(s, "Akku-ID: unbekannt\n");
+++		else
+++			seq_printf(s, "Akku-ID: %d, Quelle: %s\n", m->batt_id,
+++				   m5_quelle_text(m->quelle));
+++	}
+++	z = m5_zelle(m);
+++	seq_printf(s, "Zelle: %s\n", z ? z->name : "keine");
+++
+++	ret = m5_reg(m, M5_STATUS, &status);
+++	if (!ret)
+++		ret = m5_reg(m, M5_TALRTTH, &talrt);
+++	if (!ret)
+++		ret = m5_reg(m, M5_TASKPERIOD, &period);
+++	if (ret) {
+++		seq_printf(s, "Chip: nicht lesbar (%d)\n", ret);
+++	} else {
+++		seq_printf(s, "Modellversion: Chip %d (TAlrtTh 0x%04x)",
+++			   m5_version_aus_talrt(talrt), talrt);
+++		if (z)
+++			seq_printf(s, " / DT %d -> %s", z->version,
+++				   m5_version_aus_talrt(talrt) == z->version ?
+++				   "gleich" : "weicht ab");
+++		seq_printf(s, "\nStatus: 0x%04x, POR %d\n", status,
+++			   !!(status & M5_STATUS_POR));
+++		seq_printf(s, "TaskPeriod: Chip 0x%04x", period);
+++		if (z && z->params_ok)
+++			seq_printf(s, " / Modell 0x%04x",
+++				   z->params[M5_P_TASKPERIOD]);
+++		seq_printf(s, "\nUrteil: %s\n",
+++			   m5_urteil_text(m5_urteil(z, status, talrt,
+++						    z ? z->version : 0)));
+++	}
+++	seq_puts(s, "Laden: gesperrt (folgt mit Schritt 3)\n");
+++
+++	seq_printf(s, "maxim,batt-id-range-pct: %u\n", m->range_pct);
+++	if (m->filtercfg_ok)
+++		seq_printf(s, "FilterCfg nach Temperatur (ab Schritt 4): unter %u,%u °C 0x%04x, sonst 0x%04x, Hysterese %u,%u K\n",
+++			   m->filtercfg_temp / 10, m->filtercfg_temp % 10,
+++			   m->filtercfg_angepasst, m->filtercfg_standard,
+++			   m->filtercfg_hysterese / 10,
+++			   m->filtercfg_hysterese % 10);
+++
+++	seq_printf(s, "Zellen im DT: %d\n", m->n_zellen);
+++	for (i = 0; i < m->n_zellen; i++) {
+++		const struct m5_zelle *k = &m->zellen[i];
+++
+++		seq_printf(s, "  %c %s: ID %u, Version %d, Kennlinie %s, Parameter %d%s\n",
+++			   i == m->zelle ? '*' : ' ', k->name, k->batt_id,
+++			   k->version, k->modell_ok ? "48" : "fehlt",
+++			   k->n_params, k->params_ok ? "" : " (ungültig)");
+++	}
+++
+++	if (z && z->modell_ok) {
+++		seq_printf(s, "Kennlinie %s (für 0x%02x-0x%02x):", z->name,
+++			   M5_MODELL_START,
+++			   M5_MODELL_START + M5_MODELL_WOERTER - 1);
+++		for (i = 0; i < M5_MODELL_WOERTER; i++)
+++			seq_printf(s, "%s%04x", i % 8 ? " " : "\n  ",
+++				   z->modell[i]);
+++		seq_putc(s, '\n');
+++	}
+++	if (z && z->params_ok) {
+++		seq_printf(s, "Parameter %s:\n", z->name);
+++		for (i = 0; i < M5_P_ANZAHL; i++) {
+++			seq_printf(s, "  %-10s 0x%02x = 0x%04x", m5_param_tab[i].name,
+++				   m5_param_tab[i].reg, z->params[i]);
+++			if (m5_param_tab[i].kapazitaet) {
+++				seq_puts(s, "  ");
+++				m5_mah(s, z->params[i],
+++				       z->params[M5_P_TASKPERIOD], m->r_sns);
+++			}
+++			if (i == M5_P_CGAIN && z->n_params < M5_P_ANZAHL)
+++				seq_puts(s, "  (nicht im DT, Vorgabe)");
+++			seq_putc(s, '\n');
+++		}
+++	}
+++
+++	mutex_unlock(&m->lock);
+++	return 0;
+++}
+++DEFINE_SHOW_ATTRIBUTE(m5_modell);
+++
+++static void m5_zyklen(struct seq_file *s, u32 hundertstel)
+++{
+++	seq_printf(s, "%u,%02u Zyklen", hundertstel / 100, hundertstel % 100);
+++}
+++
+++/* Liest das EEPROM bei jedem Öffnen neu */
+++static int m5_gmsr_show(struct seq_file *s, void *unused)
+++{
+++	struct max77759_fg_model *m = s->private;
+++	const struct m5_zelle *z;
+++	struct m5_eeprom eeprom = {}, *e = &eeprom;
+++	struct m5_gmsr g;
+++	u16 period = M5_TASKPERIOD_351MS, designcap = 0, dqacc;
+++	u32 hundertstel;
+++	int i, ret;
+++
+++	ret = m5_eeprom_lesen(m->dev, e);
+++	if (ret) {
+++		seq_printf(s, "Pack-EEPROM: nicht lesbar (%d)\n", ret);
+++		return 0;
+++	}
+++
+++	mutex_lock(&m->lock);
+++	m->eeprom = *e;
+++	z = m5_zelle(m);
+++	if (z && z->params_ok) {
+++		period = z->params[M5_P_TASKPERIOD];
+++		designcap = z->params[M5_P_DESIGNCAP];
+++	}
+++
+++	seq_printf(s, "BRID 0x%02x = %u\n", e->brid_adr, e->brid);
+++
+++	seq_printf(s, "GMSR 0x%02x, %d Byte:", e->gmsr_adr, M5_GMSR_LAENGE);
+++	for (i = 0; i < M5_GMSR_LAENGE; i++)
+++		seq_printf(s, " %02x", e->gmsr[i]);
+++	seq_putc(s, '\n');
+++
+++	m5_gmsr_dekodieren(e->gmsr, &g);
+++	seq_printf(s, "  RCOMP0     = 0x%04x\n", g.rcomp0);
+++	seq_printf(s, "  TempCo     = 0x%04x\n", g.tempco);
+++	seq_printf(s, "  FullCapRep = 0x%04x  ", g.fullcaprep);
+++	m5_mah(s, g.fullcaprep, period, m->r_sns);
+++	seq_printf(s, "\n  Cycles     = 0x%04x  ", g.cycles);
+++	m5_zyklen(s, g.cycles);
+++	seq_printf(s, "\n  FullCapNom = 0x%04x  ", g.fullcapnom);
+++	m5_mah(s, g.fullcapnom, period, m->r_sns);
+++	seq_printf(s, "\n  QRTable00  = 0x%04x\n", g.qrtable00);
+++	seq_printf(s, "  QRTable10  = 0x%04x\n", g.qrtable10);
+++	seq_printf(s, "  QRTable20  = 0x%04x\n", g.qrtable20);
+++	seq_printf(s, "  QRTable30  = 0x%04x\n", g.qrtable30);
+++	seq_printf(s, "  CV_MixCap  = 0x%04x  ", g.cv_mixcap);
+++	m5_mah(s, g.cv_mixcap, period, m->r_sns);
+++	seq_printf(s, "\n  CV_HalfTime= 0x%04x\n", g.halftime);
+++	seq_printf(s, "  CRC8       = 0x%02x, gerechnet 0x%02x -> %s\n", g.crc,
+++		   m5_crc8(e->gmsr, M5_GMSR_LAENGE - 1),
+++		   g.crc == m5_crc8(e->gmsr, M5_GMSR_LAENGE - 1) ?
+++		   "stimmt" : "FALSCH");
+++	seq_printf(s, "  Kapazitäten bei TaskPeriod 0x%04x (%s)\n", period,
+++		   z && z->params_ok ? z->name : "Annahme, keine Zelle");
+++
+++	if (z && z->params_ok) {
+++		enum m5_gmsr_urteil u = m5_gmsr_pruefen(e->gmsr, designcap);
+++
+++		seq_printf(s, "Androids Prüfung (DesignCap 0x%04x): %s\n",
+++			   designcap, m5_gmsr_urteil_text(u));
+++		if (u == M5_GMSR_GUELTIG) {
+++			seq_puts(s, "Android setzte ein: RCOMP0, TempCo, FullCapRep, FullCapNom, QRTable00-30");
+++			if (m5_gmsr_dqacc(g.fullcapnom, period,
+++					  z->params[M5_P_DPACC], &dqacc))
+++				seq_printf(s, ", dQacc = 0x%04x", dqacc);
+++			seq_puts(s, "; CV_MixCap, CV_HalfTime, Cycles gemerkt\n");
+++		}
+++	} else {
+++		seq_puts(s, "Androids Prüfung: ohne Zelle nicht möglich (DesignCap fehlt)\n");
+++	}
+++
+++	seq_printf(s, "CNHS 0x%02x = 0x%04x -> ", e->cnhs_adr, e->cnhs);
+++	if (m5_cnhs_hundertstel(e->cnhs, &hundertstel)) {
+++		m5_zyklen(s, hundertstel);
+++		seq_printf(s, " (Register-Soll 0x%04x, Überlauf %d)\n",
+++			   (u16)(e->cnhs << 1),
+++			   !!(e->cnhs & M5_CNHS_UEBERLAUF));
+++	} else {
+++		seq_puts(s, "leer\n");
+++	}
+++
+++	mutex_unlock(&m->lock);
+++	return 0;
+++}
+++DEFINE_SHOW_ATTRIBUTE(m5_gmsr);
+++
+++/* Wert der GMSR, der beim Laden den DT-Wert von Parameter i ersetzt */
+++static bool m5_gmsr_param(const struct m5_gmsr *g, const struct m5_zelle *z,
+++			  int i, u16 *wert)
+++{
+++	switch (i) {
+++	case M5_P_RCOMP0:
+++		*wert = g->rcomp0;
+++		return true;
+++	case M5_P_TEMPCO:
+++		*wert = g->tempco;
+++		return true;
+++	case M5_P_FULLCAPREP:
+++		*wert = g->fullcaprep;
+++		return true;
+++	case M5_P_FULLCAPNOM:
+++		*wert = g->fullcapnom;
+++		return true;
+++	case M5_P_QRTABLE00:
+++		*wert = g->qrtable00;
+++		return true;
+++	case M5_P_QRTABLE10:
+++		*wert = g->qrtable10;
+++		return true;
+++	case M5_P_QRTABLE20:
+++		*wert = g->qrtable20;
+++		return true;
+++	case M5_P_QRTABLE30:
+++		*wert = g->qrtable30;
+++		return true;
+++	case M5_P_DQACC:
+++		return m5_gmsr_dqacc(g->fullcapnom, z->params[M5_P_TASKPERIOD],
+++				     z->params[M5_P_DPACC], wert);
+++	}
+++	return false;
+++}
+++
+++static void m5_vergleich_zeile(struct seq_file *s, const char *name,
+++			       unsigned int reg, int ret, u16 chip,
+++			       bool hat_modell, u16 modell, bool hat_gmsr,
+++			       u16 gmsr)
+++{
+++	seq_printf(s, "%-11s 0x%02x  ", name, reg);
+++	if (ret)
+++		seq_printf(s, "E%-5d", -ret);
+++	else
+++		seq_printf(s, "0x%04x", chip);
+++	if (hat_modell)
+++		seq_printf(s, "  0x%04x", modell);
+++	else
+++		seq_puts(s, "  -     ");
+++	if (hat_gmsr)
+++		seq_printf(s, "  0x%04x", gmsr);
+++	else
+++		seq_puts(s, "  -     ");
+++	if (!ret && (hat_modell || hat_gmsr))
+++		seq_printf(s, "  %s",
+++			   chip == (hat_gmsr ? gmsr : modell) ?
+++			   "gleich" : "weicht ab");
+++	seq_putc(s, '\n');
+++}
+++
+++/*
+++ * Chip gegen Modell (DT) gegen Lernwerte (GMSR). Soll = GMSR, wo Android
+++ * sie beim Laden einsetzt, sonst der DT-Wert. Der gesperrte Kennlinien-
+++ * bereich 0x80-0xAF wird nicht gelesen.
+++ */
+++static int m5_vergleich_show(struct seq_file *s, void *unused)
+++{
+++	struct max77759_fg_model *m = s->private;
+++	const struct m5_zelle *z;
+++	struct m5_gmsr g = {};
+++	bool gmsr_ok = false;
+++	u16 chip[M5_P_ANZAHL] = {}, wert, period_chip, period_soll;
+++	int fehler[M5_P_ANZAHL], i, ret;
+++	u32 hundertstel;
+++
+++	mutex_lock(&m->lock);
+++	z = m5_zelle(m);
+++	if (!z || !z->params_ok) {
+++		seq_puts(s, "keine Zelle mit Modelldaten gewählt (siehe modell)\n");
+++		mutex_unlock(&m->lock);
+++		return 0;
+++	}
+++
+++	if (!m->eeprom.fehler &&
+++	    m5_gmsr_pruefen(m->eeprom.gmsr, z->params[M5_P_DESIGNCAP]) ==
+++	    M5_GMSR_GUELTIG) {
+++		m5_gmsr_dekodieren(m->eeprom.gmsr, &g);
+++		gmsr_ok = true;
+++	}
+++
+++	seq_printf(s, "Zelle %s, GMSR %s\n", z->name,
+++		   gmsr_ok ? "gültig" : "nicht verwendbar");
+++	seq_puts(s, "Register    Adr   Chip    Modell  GMSR\n");
+++	for (i = 0; i < M5_P_ANZAHL; i++) {
+++		bool hat_gmsr = gmsr_ok && m5_gmsr_param(&g, z, i, &wert);
+++
+++		fehler[i] = m5_reg(m, m5_param_tab[i].reg, &chip[i]);
+++		m5_vergleich_zeile(s, m5_param_tab[i].name, m5_param_tab[i].reg,
+++				   fehler[i], chip[i], true, z->params[i],
+++				   hat_gmsr, wert);
+++	}
+++
+++	ret = m5_reg(m, M5_CV_MIXCAP, &wert);
+++	m5_vergleich_zeile(s, "CV_MixCap", M5_CV_MIXCAP, ret, wert, false, 0,
+++			   gmsr_ok, g.cv_mixcap);
+++	ret = m5_reg(m, M5_CV_HALFTIME, &wert);
+++	m5_vergleich_zeile(s, "CV_HalfTime", M5_CV_HALFTIME, ret, wert, false,
+++			   0, gmsr_ok, g.halftime);
+++	ret = m5_reg(m, M5_CYCLES, &wert);
+++	m5_vergleich_zeile(s, "Cycles", M5_CYCLES, ret, wert, false, 0, gmsr_ok,
+++			   g.cycles);
+++	if (!ret) {
+++		seq_puts(s, "  Zyklen: Chip ");
+++		m5_zyklen(s, wert);
+++		if (!m->eeprom.fehler &&
+++		    m5_cnhs_hundertstel(m->eeprom.cnhs, &hundertstel)) {
+++			seq_puts(s, ", CNHS ");
+++			m5_zyklen(s, hundertstel);
+++			seq_printf(s, " -> Android schriebe %s",
+++				   (u16)(m->eeprom.cnhs << 1) > wert ?
+++				   "den CNHS-Stand ins Register" : "nichts");
+++		}
+++		seq_putc(s, '\n');
+++	}
+++
+++	ret = m5_reg(m, M5_TALRTTH, &wert);
+++	if (!ret)
+++		seq_printf(s, "Modellversion: Chip %d / Modell %d -> %s\n",
+++			   m5_version_aus_talrt(wert), z->version,
+++			   m5_version_aus_talrt(wert) == z->version ?
+++			   "gleich" : "weicht ab");
+++
+++	period_chip = chip[M5_P_TASKPERIOD];
+++	period_soll = z->params[M5_P_TASKPERIOD];
+++	if (!fehler[M5_P_TASKPERIOD]) {
+++		seq_printf(s, "Kapazitäten (Chip bei TaskPeriod 0x%04x, Modell/GMSR bei 0x%04x):\n",
+++			   period_chip, period_soll);
+++		for (i = 0; i < M5_P_ANZAHL; i++) {
+++			if (!m5_param_tab[i].kapazitaet || fehler[i])
+++				continue;
+++			seq_printf(s, "  %-10s Chip ", m5_param_tab[i].name);
+++			m5_mah(s, chip[i], period_chip, m->r_sns);
+++			seq_puts(s, ", Modell ");
+++			m5_mah(s, z->params[i], period_soll, m->r_sns);
+++			if (gmsr_ok && m5_gmsr_param(&g, z, i, &wert)) {
+++				seq_puts(s, ", GMSR ");
+++				m5_mah(s, wert, period_soll, m->r_sns);
+++			}
+++			seq_putc(s, '\n');
+++		}
+++		if (m5_cap_lsb(period_chip) < 0)
+++			seq_puts(s, "  Achtung: TaskPeriod des Chips ist weder 0x1680 noch 0x2d00\n");
+++	}
+++
+++	if (!m5_reg(m, M5_REPSOC, &wert))
+++		seq_printf(s, "RepSOC %u,%02u %%", wert >> 8,
+++			   (wert & 0xff) * 100 / 256);
+++	if (!m5_reg(m, M5_VFSOC, &wert))
+++		seq_printf(s, ", VFSOC %u,%02u %%", wert >> 8,
+++			   (wert & 0xff) * 100 / 256);
+++	seq_putc(s, '\n');
+++
+++	mutex_unlock(&m->lock);
+++	return 0;
+++}
+++DEFINE_SHOW_ATTRIBUTE(m5_vergleich);
+++
+++/* Vorbereitet für Schritt 3 (Androids sync_model); in r297 gesperrt */
+++static int m5_laden_show(struct seq_file *s, void *unused)
+++{
+++	seq_puts(s, "gesperrt: das Laden des Modells folgt mit Schritt 3 (Schreiben gibt -EPERM)\n");
+++	return 0;
+++}
+++
+++static ssize_t m5_laden_write(struct file *file, const char __user *buf,
+++			      size_t count, loff_t *ppos)
+++{
+++	return -EPERM;
+++}
+++DEFINE_SHOW_STORE_ATTRIBUTE(m5_laden);
+++
+++static void m5_debugfs_weg(void *data)
+++{
+++	debugfs_remove_recursive(data);
+++}
+++
+++/* ---- Anbindung --------------------------------------------------------- */
+++
+++/**
+++ * max77759_fg_model_probe - Akkumodell des MAX77759-Messchips einrichten
+++ * @dev: Gerät des Messchips (mit of_node)
+++ * @map: Regmap des Messchips
+++ * @r_sns: Messwiderstand in µΩ
+++ * @stufe: Schalter gs101_modell (MAX77759_FG_MODELL_*)
+++ * @batt_id_zwang: Schalter gs101_batt_id, < 0 = aus dem EEPROM
+++ *
+++ * Schritt 2: nur lesend. Fehler hier dürfen den Messchip nicht aufhalten,
+++ * der Aufrufer wertet den Rückgabewert nur als Meldung.
+++ */
+++int max77759_fg_model_probe(struct device *dev, struct regmap *map,
+++			    unsigned int r_sns, int stufe, int batt_id_zwang)
+++{
+++	struct max77759_fg_model *m;
+++	struct dentry *dir;
+++	int ret;
+++
+++	if (stufe <= MAX77759_FG_MODELL_AUS || !dev->of_node)
+++		return 0;
+++
+++	m = devm_kzalloc(dev, sizeof(*m), GFP_KERNEL);
+++	if (!m)
+++		return -ENOMEM;
+++
+++	m->dev = dev;
+++	m->map = map;
+++	m->r_sns = r_sns;
+++	m->stufe = stufe;
+++	m->batt_id_zwang = batt_id_zwang;
+++	m->batt_id = -1;
+++	m->zelle = -1;
+++
+++	ret = devm_mutex_init(dev, &m->lock);
+++	if (ret)
+++		return ret;
+++
+++	crc8_populate_msb(m5_crc8_tab, M5_CRC8_POLYNOM);
+++
+++	ret = m5_dt_einlesen(m);
+++	if (ret)
+++		return ret;
+++
+++	ret = devm_delayed_work_autocancel(dev, &m->work, m5_erkennen);
+++	if (ret)
+++		return ret;
+++
+++	dir = debugfs_create_dir("max77759-fg", NULL);
+++	debugfs_create_file("modell", 0400, dir, m, &m5_modell_fops);
+++	debugfs_create_file("gmsr", 0400, dir, m, &m5_gmsr_fops);
+++	debugfs_create_file("vergleich", 0400, dir, m, &m5_vergleich_fops);
+++	debugfs_create_file("laden", 0600, dir, m, &m5_laden_fops);
+++	ret = devm_add_action_or_reset(dev, m5_debugfs_weg, dir);
+++	if (ret)
+++		return ret;
+++
+++	queue_delayed_work(system_freezable_wq, &m->work, 0);
+++
+++	return 0;
+++}
+++EXPORT_SYMBOL_GPL(max77759_fg_model_probe);
+++
+++#ifdef CONFIG_BATTERY_MAX77759_FG_MODEL_KUNIT_TEST
+++#include "max77759_fg_model_test.c"
+++#endif
+++
+++MODULE_DESCRIPTION("MAX77759 Fuel Gauge: Akkumodell wie Android");
+++MODULE_LICENSE("GPL");
++diff --git a/drivers/power/supply/max77759_fg_model.h b/drivers/power/supply/max77759_fg_model.h
++new file mode 100644
++index 000000000..657ecc2ef
++--- /dev/null
+++++ b/drivers/power/supply/max77759_fg_model.h
++@@ -0,0 +1,31 @@
+++/* SPDX-License-Identifier: GPL-2.0 */
+++/*
+++ * MAX77759-Fuel-Gauge (Maxim "M5"): Akkumodell wie Android (lokal, Pixel 6).
+++ */
+++#ifndef _MAX77759_FG_MODEL_H
+++#define _MAX77759_FG_MODEL_H
+++
+++#include <linux/kconfig.h>
+++
+++struct device;
+++struct regmap;
+++
+++/* Stufen des Schalters max17042_battery.gs101_modell */
+++#define MAX77759_FG_MODELL_AUS		0	/* wie r296: nichts lesen, kein debugfs */
+++#define MAX77759_FG_MODELL_LESEN	1	/* Erkennung und debugfs, nur lesend */
+++#define MAX77759_FG_MODELL_LADEN	2	/* selbsttätig laden (ab Schritt 4) */
+++
+++#if IS_ENABLED(CONFIG_BATTERY_MAX77759_FG_MODEL)
+++int max77759_fg_model_probe(struct device *dev, struct regmap *map,
+++			    unsigned int r_sns, int stufe, int batt_id_zwang);
+++#else
+++static inline int max77759_fg_model_probe(struct device *dev,
+++					  struct regmap *map,
+++					  unsigned int r_sns, int stufe,
+++					  int batt_id_zwang)
+++{
+++	return 0;
+++}
+++#endif
+++
+++#endif /* _MAX77759_FG_MODEL_H */
++diff --git a/drivers/power/supply/max77759_fg_model_test.c b/drivers/power/supply/max77759_fg_model_test.c
++new file mode 100644
++index 000000000..65914bb13
++--- /dev/null
+++++ b/drivers/power/supply/max77759_fg_model_test.c
++@@ -0,0 +1,308 @@
+++// SPDX-License-Identifier: GPL-2.0
+++/*
+++ * KUnit für max77759_fg_model.c (wird dort eingebunden): CRC8,
+++ * GMSR-Dekodierung und -Prüfung, Zellwahl, Umrechnungen.
+++ */
+++
+++#include <kunit/test.h>
+++
+++/*
+++ * GMSR des Handys (Pack-EEPROM 0x42, Lishen, 2026-12-14): Felder aus dem
+++ * Abzug von fg-lesen.py --eeprom, CRC 0xCA wie dort gelesen.
+++ */
+++static const u8 m5_test_gmsr[M5_GMSR_LAENGE] = {
+++	0x57, 0x07, 0x02, 0x10, 0x41, 0x08, 0xe2, 0xba, 0x26, 0x08, 0x00, 0x2d,
+++	0x00, 0x14, 0x80, 0x07, 0x80, 0x06, 0x1c, 0x06, 0x00, 0x06, 0xca,
+++};
+++
+++/* maxim,fg-params von maxim,lsn-a1-3k in der Reihenfolge des Gerätebaums */
+++static const u16 m5_test_lsn[] = {
+++	0xf060, 0x0839, 0x260E, 0x4217, 0x0090, 0x5f00, 0x0921, 0x08D6, 0x0C80,
+++	0x0092, 0x0921, 0xA561, 0x2d00, 0x1400, 0x0780, 0x0680, 0x0760, 0x0c02,
+++	0x05a0, 0xED51, 0x1EBA, 0x0014, 0x3870, 0x0000, 0x2241, 0xc623, 0x2D00,
+++};
+++
+++#define M5_TEST_DESIGNCAP	0x08D6
+++
+++static void m5_test_gmsr_setzen(u8 *roh, int feld, u16 wert)
+++{
+++	put_unaligned_le16(wert, roh + 2 * feld);
+++	roh[M5_GMSR_LAENGE - 1] = m5_crc8(roh, M5_GMSR_LAENGE - 1);
+++}
+++
+++static void m5_test_crc8(struct kunit *test)
+++{
+++	static const u8 pruefwort[] = "123456789";
+++	static const u8 null[4];
+++
+++	/* Polynom 0x07, Startwert 0xFF, MSB zuerst, kein Schluss-XOR */
+++	KUNIT_EXPECT_EQ(test, m5_crc8(pruefwort, 9), 0xfb);
+++	KUNIT_EXPECT_EQ(test, m5_crc8(null, 0), 0xff);
+++	KUNIT_EXPECT_EQ(test, m5_crc8(m5_test_gmsr, M5_GMSR_LAENGE - 1), 0xca);
+++}
+++
+++static void m5_test_gmsr_dekodieren(struct kunit *test)
+++{
+++	struct m5_gmsr g;
+++
+++	m5_gmsr_dekodieren(m5_test_gmsr, &g);
+++	KUNIT_EXPECT_EQ(test, g.rcomp0, 0x0757);
+++	KUNIT_EXPECT_EQ(test, g.tempco, 0x1002);
+++	KUNIT_EXPECT_EQ(test, g.fullcaprep, 0x0841);
+++	KUNIT_EXPECT_EQ(test, g.cycles, 0xbae2);
+++	KUNIT_EXPECT_EQ(test, g.fullcapnom, 0x0826);
+++	KUNIT_EXPECT_EQ(test, g.qrtable00, 0x2d00);
+++	KUNIT_EXPECT_EQ(test, g.qrtable10, 0x1400);
+++	KUNIT_EXPECT_EQ(test, g.qrtable20, 0x0780);
+++	KUNIT_EXPECT_EQ(test, g.qrtable30, 0x0680);
+++	KUNIT_EXPECT_EQ(test, g.cv_mixcap, 0x061c);
+++	KUNIT_EXPECT_EQ(test, g.halftime, 0x0600);
+++	KUNIT_EXPECT_EQ(test, g.crc, 0xca);
+++}
+++
+++static void m5_test_gmsr_pruefen(struct kunit *test)
+++{
+++	u8 roh[M5_GMSR_LAENGE];
+++	int i;
+++
+++	KUNIT_EXPECT_EQ(test, m5_gmsr_pruefen(m5_test_gmsr, M5_TEST_DESIGNCAP),
+++			M5_GMSR_GUELTIG);
+++
+++	memset(roh, 0xff, sizeof(roh));
+++	KUNIT_EXPECT_EQ(test, m5_gmsr_pruefen(roh, M5_TEST_DESIGNCAP),
+++			M5_GMSR_LEER);
+++
+++	memcpy(roh, m5_test_gmsr, sizeof(roh));
+++	roh[M5_GMSR_LAENGE - 1] ^= 1;
+++	KUNIT_EXPECT_EQ(test, m5_gmsr_pruefen(roh, M5_TEST_DESIGNCAP),
+++			M5_GMSR_CRC);
+++
+++	memcpy(roh, m5_test_gmsr, sizeof(roh));
+++	roh[6] ^= 0x10;
+++	KUNIT_EXPECT_EQ(test, m5_gmsr_pruefen(roh, M5_TEST_DESIGNCAP),
+++			M5_GMSR_CRC);
+++
+++	memcpy(roh, m5_test_gmsr, sizeof(roh));
+++	m5_test_gmsr_setzen(roh, 0, 0x00ff);
+++	KUNIT_EXPECT_EQ(test, m5_gmsr_pruefen(roh, M5_TEST_DESIGNCAP),
+++			M5_GMSR_RCOMP0);
+++
+++	memcpy(roh, m5_test_gmsr, sizeof(roh));
+++	m5_test_gmsr_setzen(roh, 1, 0xffff);
+++	KUNIT_EXPECT_EQ(test, m5_gmsr_pruefen(roh, M5_TEST_DESIGNCAP),
+++			M5_GMSR_TEMPCO);
+++
+++	/* erst alle vier QRTable 0xFFFF verwerfen */
+++	memcpy(roh, m5_test_gmsr, sizeof(roh));
+++	for (i = 5; i < 8; i++)
+++		m5_test_gmsr_setzen(roh, i, 0xffff);
+++	KUNIT_EXPECT_EQ(test, m5_gmsr_pruefen(roh, M5_TEST_DESIGNCAP),
+++			M5_GMSR_GUELTIG);
+++	m5_test_gmsr_setzen(roh, 8, 0xffff);
+++	KUNIT_EXPECT_EQ(test, m5_gmsr_pruefen(roh, M5_TEST_DESIGNCAP),
+++			M5_GMSR_QRTABLE);
+++
+++	/* Grenze 110 % von 0x08D6 = 2488 */
+++	memcpy(roh, m5_test_gmsr, sizeof(roh));
+++	m5_test_gmsr_setzen(roh, 2, 2488);
+++	KUNIT_EXPECT_EQ(test, m5_gmsr_pruefen(roh, M5_TEST_DESIGNCAP),
+++			M5_GMSR_GUELTIG);
+++	m5_test_gmsr_setzen(roh, 2, 2489);
+++	KUNIT_EXPECT_EQ(test, m5_gmsr_pruefen(roh, M5_TEST_DESIGNCAP),
+++			M5_GMSR_FULLCAPREP);
+++
+++	memcpy(roh, m5_test_gmsr, sizeof(roh));
+++	m5_test_gmsr_setzen(roh, 4, 2489);
+++	KUNIT_EXPECT_EQ(test, m5_gmsr_pruefen(roh, M5_TEST_DESIGNCAP),
+++			M5_GMSR_FULLCAPNOM);
+++}
+++
+++static void m5_test_gmsr_einsetzen(struct kunit *test)
+++{
+++	struct m5_zelle *z;
+++	struct m5_gmsr g;
+++	u16 wert = 0;
+++	int i;
+++
+++	z = kunit_kzalloc(test, sizeof(*z), GFP_KERNEL);
+++	KUNIT_ASSERT_NOT_NULL(test, z);
+++	memcpy(z->params, m5_test_lsn, sizeof(m5_test_lsn));
+++	m5_gmsr_dekodieren(m5_test_gmsr, &g);
+++
+++	KUNIT_EXPECT_TRUE(test, m5_gmsr_param(&g, z, M5_P_RCOMP0, &wert));
+++	KUNIT_EXPECT_EQ(test, wert, 0x0757);
+++	KUNIT_EXPECT_TRUE(test, m5_gmsr_param(&g, z, M5_P_TEMPCO, &wert));
+++	KUNIT_EXPECT_EQ(test, wert, 0x1002);
+++	KUNIT_EXPECT_TRUE(test, m5_gmsr_param(&g, z, M5_P_FULLCAPREP, &wert));
+++	KUNIT_EXPECT_EQ(test, wert, 0x0841);
+++	KUNIT_EXPECT_TRUE(test, m5_gmsr_param(&g, z, M5_P_FULLCAPNOM, &wert));
+++	KUNIT_EXPECT_EQ(test, wert, 0x0826);
+++	KUNIT_EXPECT_TRUE(test, m5_gmsr_param(&g, z, M5_P_QRTABLE30, &wert));
+++	KUNIT_EXPECT_EQ(test, wert, 0x0680);
+++	/* dQacc = FullCapNom >> 4 bei TaskPeriod 0x2D00 und dPacc 0x0C80 */
+++	KUNIT_EXPECT_TRUE(test, m5_gmsr_param(&g, z, M5_P_DQACC, &wert));
+++	KUNIT_EXPECT_EQ(test, wert, 0x0082);
+++
+++	/* alles andere bleibt beim DT-Wert */
+++	for (i = 0; i < M5_P_ANZAHL; i++) {
+++		bool ersetzt = i == M5_P_RCOMP0 || i == M5_P_TEMPCO ||
+++			       i == M5_P_FULLCAPREP || i == M5_P_FULLCAPNOM ||
+++			       i == M5_P_DQACC ||
+++			       (i >= M5_P_QRTABLE00 && i <= M5_P_QRTABLE30);
+++
+++		KUNIT_EXPECT_EQ(test, m5_gmsr_param(&g, z, i, &wert), ersetzt);
+++	}
+++
+++	KUNIT_EXPECT_TRUE(test, m5_gmsr_dqacc(0x0826, 0x2d00, 0x3200, &wert));
+++	KUNIT_EXPECT_EQ(test, wert, 0x0209);
+++	KUNIT_EXPECT_FALSE(test, m5_gmsr_dqacc(0x0826, 0x1680, 0x0c80, &wert));
+++	KUNIT_EXPECT_FALSE(test, m5_gmsr_dqacc(0x0826, 0x2d00, 0x1900, &wert));
+++}
+++
+++static void m5_test_zellwahl(struct kunit *test)
+++{
+++	/* oriole: generisch 0, Coslight 2, Lishen 3 */
+++	static const struct m5_zelle oriole[] = {
+++		{ .batt_id = 0 }, { .batt_id = 2 }, { .batt_id = 3 },
+++	};
+++	static const struct m5_zelle kohm[] = {
+++		{ .batt_id = 10 }, { .batt_id = 100 },
+++	};
+++
+++	/* maxim,batt-id-range-pct = <0>: genaue Übereinstimmung */
+++	KUNIT_EXPECT_EQ(test, m5_zelle_waehlen(oriole, 3, 0, 0), 0);
+++	KUNIT_EXPECT_EQ(test, m5_zelle_waehlen(oriole, 3, 2, 0), 1);
+++	KUNIT_EXPECT_EQ(test, m5_zelle_waehlen(oriole, 3, 3, 0), 2);
+++	KUNIT_EXPECT_EQ(test, m5_zelle_waehlen(oriole, 3, 1, 0), -ENOENT);
+++	KUNIT_EXPECT_EQ(test, m5_zelle_waehlen(oriole, 3, 170, 0), -ENOENT);
+++	KUNIT_EXPECT_EQ(test, m5_zelle_waehlen(oriole, 0, 3, 0), -ENOENT);
+++
+++	/* Bereich wie Android: offene Grenzen, ganzzahlig gerechnet */
+++	KUNIT_EXPECT_EQ(test, m5_zelle_waehlen(kohm, 2, 10, 20), 0);
+++	KUNIT_EXPECT_EQ(test, m5_zelle_waehlen(kohm, 2, 9, 20), 0);
+++	KUNIT_EXPECT_EQ(test, m5_zelle_waehlen(kohm, 2, 11, 20), 0);
+++	KUNIT_EXPECT_EQ(test, m5_zelle_waehlen(kohm, 2, 8, 20), -ENOENT);
+++	KUNIT_EXPECT_EQ(test, m5_zelle_waehlen(kohm, 2, 12, 20), -ENOENT);
+++	KUNIT_EXPECT_EQ(test, m5_zelle_waehlen(kohm, 2, 119, 20), 1);
+++	KUNIT_EXPECT_EQ(test, m5_zelle_waehlen(kohm, 2, 120, 20), -ENOENT);
+++	/* mit Bereich passt die ID 0 nie (0 < 0) */
+++	KUNIT_EXPECT_EQ(test, m5_zelle_waehlen(oriole, 3, 0, 20), -ENOENT);
+++}
+++
+++static void m5_test_parameter(struct kunit *test)
+++{
+++	static const struct {
+++		enum m5_param p;
+++		u8 reg;
+++		u16 lsn;
+++	} soll[] = {
+++		{ M5_P_IAVGEMPTY, 0x36, 0xf060 }, { M5_P_RELAXCFG, 0x2a, 0x0839 },
+++		{ M5_P_LEARNCFG, 0x28, 0x260e }, { M5_P_CONFIG, 0x1d, 0x4217 },
+++		{ M5_P_CONFIG2, 0xbb, 0x0090 }, { M5_P_FULLSOCTHR, 0x13, 0x5f00 },
+++		{ M5_P_FULLCAPREP, 0x35, 0x0921 }, { M5_P_DESIGNCAP, 0x18, 0x08d6 },
+++		{ M5_P_DPACC, 0x46, 0x0c80 }, { M5_P_DQACC, 0x45, 0x0092 },
+++		{ M5_P_FULLCAPNOM, 0x23, 0x0921 }, { M5_P_VEMPTY, 0x3a, 0xa561 },
+++		{ M5_P_QRTABLE00, 0x12, 0x2d00 }, { M5_P_QRTABLE10, 0x22, 0x1400 },
+++		{ M5_P_QRTABLE20, 0x32, 0x0780 }, { M5_P_QRTABLE30, 0x42, 0x0680 },
+++		{ M5_P_RCOMP0, 0x38, 0x0760 }, { M5_P_TEMPCO, 0x39, 0x0c02 },
+++		{ M5_P_ICHGTERM, 0x1e, 0x05a0 }, { M5_P_TGAIN, 0x2c, 0xed51 },
+++		{ M5_P_TOFF, 0x2d, 0x1eba }, { M5_P_TCURVE, 0xb9, 0x0014 },
+++		{ M5_P_MISCCFG, 0x2b, 0x3870 }, { M5_P_ATRATE, 0x04, 0x0000 },
+++		{ M5_P_CONVGCFG, 0x49, 0x2241 }, { M5_P_FILTERCFG, 0x29, 0xc623 },
+++		{ M5_P_TASKPERIOD, 0x3c, 0x2d00 },
+++	};
+++	int i;
+++
+++	/* 27 Werte im DT, CGain als 28. Feld */
+++	KUNIT_ASSERT_EQ(test, (int)ARRAY_SIZE(m5_test_lsn), M5_P_ANZAHL - 1);
+++	KUNIT_ASSERT_EQ(test, (int)ARRAY_SIZE(soll), M5_P_ANZAHL - 1);
+++	KUNIT_EXPECT_EQ(test, (int)M5_P_CGAIN, M5_P_ANZAHL - 1);
+++	KUNIT_EXPECT_EQ(test, m5_param_tab[M5_P_CGAIN].reg, 0x2e);
+++
+++	for (i = 0; i < ARRAY_SIZE(soll); i++) {
+++		KUNIT_EXPECT_EQ(test, (int)soll[i].p, i);
+++		KUNIT_EXPECT_EQ(test, m5_param_tab[soll[i].p].reg, soll[i].reg);
+++		KUNIT_EXPECT_EQ(test, m5_test_lsn[soll[i].p], soll[i].lsn);
+++		KUNIT_EXPECT_NOT_NULL(test, m5_param_tab[i].name);
+++	}
+++}
+++
+++static void m5_test_umrechnung(struct kunit *test)
+++{
+++	u32 hundertstel = 0;
+++
+++	/* Androids Faktor: 175 ms -> 1, 351 ms -> 2, sonst unbekannt */
+++	KUNIT_EXPECT_EQ(test, m5_cap_lsb(0x1680), 0);
+++	KUNIT_EXPECT_EQ(test, m5_cap_lsb(0x2d00), 1);
+++	KUNIT_EXPECT_EQ(test, m5_cap_lsb(0x1681), -EINVAL);
+++
+++	/* 5 mOhm: 1 mAh je Schritt bei 175 ms, 2 mAh bei 351 ms */
+++	KUNIT_EXPECT_EQ(test, m5_cap_uah(3000, 0x1680, 5000), 3000000);
+++	KUNIT_EXPECT_EQ(test, m5_cap_uah(4524, 0x1680, 5000), 4524000);
+++	KUNIT_EXPECT_EQ(test, m5_cap_uah(0x08d6, 0x2d00, 5000), 4524000);
+++	KUNIT_EXPECT_EQ(test, m5_cap_uah(0x0921, 0x2d00, 5000), 4674000);
+++	KUNIT_EXPECT_EQ(test, m5_cap_uah(0x0940, 0x2d00, 5000), 4736000);
+++	/* GMSR des Handys */
+++	KUNIT_EXPECT_EQ(test, m5_cap_uah(0x0841, 0x2d00, 5000), 4226000);
+++	KUNIT_EXPECT_EQ(test, m5_cap_uah(0x0826, 0x2d00, 5000), 4172000);
+++	KUNIT_EXPECT_EQ(test, m5_cap_uah(0x061c, 0x2d00, 5000), 3128000);
+++	KUNIT_EXPECT_EQ(test, m5_cap_uah(1000, 0x1680, 10000), 500000);
+++	KUNIT_EXPECT_EQ(test, m5_cap_uah(0xffff, 0xffff, 5000), 745631289);
+++	KUNIT_EXPECT_EQ(test, m5_cap_uah(1000, 0x1680, 0), 0);
+++
+++	/* CNHS: halber Registerwert, Bit 15 = +655 Zyklen */
+++	KUNIT_EXPECT_FALSE(test, m5_cnhs_hundertstel(0xffff, &hundertstel));
+++	KUNIT_EXPECT_TRUE(test, m5_cnhs_hundertstel(23935, &hundertstel));
+++	KUNIT_EXPECT_EQ(test, hundertstel, 47870);
+++	KUNIT_EXPECT_TRUE(test, m5_cnhs_hundertstel(0x8000 | 100, &hundertstel));
+++	KUNIT_EXPECT_EQ(test, hundertstel, 65700);
+++	KUNIT_EXPECT_TRUE(test, m5_cnhs_hundertstel(0, &hundertstel));
+++	KUNIT_EXPECT_EQ(test, hundertstel, 0);
+++
+++	KUNIT_EXPECT_EQ(test, m5_version_aus_talrt(0x7f80), 127);
+++	KUNIT_EXPECT_EQ(test, m5_version_aus_talrt(0x0780), 7);
+++}
+++
+++static void m5_test_urteil(struct kunit *test)
+++{
+++	/* Stand des Handys: POR, Version 127 */
+++	KUNIT_EXPECT_EQ(test, m5_urteil(true, 0x0082, 0x7f80, 7),
+++			M5_URTEIL_LADEN_POR);
+++	KUNIT_EXPECT_EQ(test, m5_urteil(true, 0x0002, 0x0780, 7),
+++			M5_URTEIL_LADEN_POR);
+++	KUNIT_EXPECT_EQ(test, m5_urteil(true, 0x0080, 0x7f80, 7),
+++			M5_URTEIL_LADEN_VERSION);
+++	KUNIT_EXPECT_EQ(test, m5_urteil(true, 0x0080, 0x0780, 7),
+++			M5_URTEIL_IN_ORDNUNG);
+++	/* ohne Versionsangabe lädt Android immer */
+++	KUNIT_EXPECT_EQ(test, m5_urteil(true, 0x0080, 0x0780,
+++					M5_VERSION_UNGUELTIG),
+++			M5_URTEIL_LADEN_VERSION);
+++	KUNIT_EXPECT_EQ(test, m5_urteil(false, 0x0082, 0x7f80, 7),
+++			M5_URTEIL_KEIN_MODELL);
+++}
+++
+++static int m5_test_init(struct kunit_suite *suite)
+++{
+++	crc8_populate_msb(m5_crc8_tab, M5_CRC8_POLYNOM);
+++	return 0;
+++}
+++
+++static struct kunit_case m5_test_faelle[] = {
+++	KUNIT_CASE(m5_test_crc8),
+++	KUNIT_CASE(m5_test_gmsr_dekodieren),
+++	KUNIT_CASE(m5_test_gmsr_pruefen),
+++	KUNIT_CASE(m5_test_gmsr_einsetzen),
+++	KUNIT_CASE(m5_test_zellwahl),
+++	KUNIT_CASE(m5_test_parameter),
+++	KUNIT_CASE(m5_test_umrechnung),
+++	KUNIT_CASE(m5_test_urteil),
+++	{}
+++};
+++
+++static struct kunit_suite m5_test_suite = {
+++	.name = "max77759_fg_model",
+++	.suite_init = m5_test_init,
+++	.test_cases = m5_test_faelle,
+++};
+++kunit_test_suite(m5_test_suite);
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index c9cd2ff353..22ff65c999 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=296
++pkgrel=297
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -212,6 +212,8 @@ source="
+ 	0174-gs101-drm-bildrate-60-90-von-hand.patch
+ 	0175-gs101-drm-flip-beim-bildstart.patch
+ 	0176-gs101-drm-modi-60-90-leerlauf-absenkung.patch
++	0177-dts-gs101-akkumodell-daten-pack-eeprom.patch
++	0178-max17042-max77759-akkumodell-nur-lesend.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -261,7 +263,7 @@ package() {
+ 
+ sha512sums="
+ 10dde8872a1d917254bd713ac3aba7fd288cb4d6ae0c2475b7eb33a055826e67dbe9939e0c38822118d6a62a1761e2b40fcf13a83afd25bde1a58ffd3c772320  linux-postmarketos-gs101-e8f42849a581ea8e915ad0f10c25951e696dc6b5.tar.gz
+-6644d1908a029e25d4438c2021cfa0a8b5ec3e381cb4a536e41e0af7b5fd4daf85779d2fa7776ec848116584d234b63b245b35babdac74aa61c0055ccc071633  config-postmarketos-gs101.aarch64
++7d7f2f0e07ea218ded8f10d13e3c4e883730979dea60c4c59e4c3ea1f0eb66a4d688ea66f36f54a8cbff04178ae4f0ae04e9c027802e273be3c2c890892079ea  config-postmarketos-gs101.aarch64
+ 638480308b5bd515a216218b6d034ad4fc834a645e8ca0c834cde6364315a0c0dd594092e71b13b799d4cfd754d9ff4ae80fce548d7d48e1a9108140f4b6298d  0001-drm-panfrost-add-Mali-G78.patch
+ 6b5aad02af7f041d992708f2d87f1b77f0bd36302f9f2bafc3ab9140ab8905fc1454f932d521a25decf3c15ef3912712a25a4af8f6ca56b967fb46e85668a9d8  0002-drm-sysfb-cache-sync.patch
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+@@ -436,6 +438,8 @@ c30e2625e5cedb1f4e68ec78dc5bba3cf36cb39633519260d63615a8bc6b157499326d7b021c91a0
+ edf6a16edf9d885b2556545120b6c5114655c0fb4e97bbac1f8974af19efbb567b568d3185939b5152b64610318edb8088d22ad077406a1f1f70c64e10fa57af  0174-gs101-drm-bildrate-60-90-von-hand.patch
+ cc87e9c7a88627443e53a08d350630616338de1cbc8f98a4af357e15743d1f1fb41b260ec4eef460cdb4863c091380729e150bd62dbf9ea01e5807b27b82c83f  0175-gs101-drm-flip-beim-bildstart.patch
+ 9b1f044a2d398024ebbc48f78b5df38723db98cb29a08aef6ab76d1af5955a0fbc3ae51a056cecd18cf0d85f52ba592b311078982e656cb36fa9583c62ecc729  0176-gs101-drm-modi-60-90-leerlauf-absenkung.patch
++88135d06ffcf8c003afc42549ee33f66a334ba34a8836a43f2fa159e6d65c9bdb80b048d44395e948e60a8ec6eba7d9136635448b35811a2c8986e6dbe17023e  0177-dts-gs101-akkumodell-daten-pack-eeprom.patch
++a81ac56bb8dc0143ab781fed6037a5abb5b019d7b103769983a5371420ae75a581416402d5ce46e51a652a793211124867cc20149c78c24f2080c299b3543922  0178-max17042-max77759-akkumodell-nur-lesend.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64 b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+index f2cc083344..728b956928 100644
+--- a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
++++ b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+@@ -3186,6 +3186,7 @@ CONFIG_BATTERY_BQ27XXX_I2C=y
+ # CONFIG_AXP20X_POWER is not set
+ # CONFIG_BATTERY_MAX17040 is not set
+ CONFIG_BATTERY_MAX17042=y
++CONFIG_BATTERY_MAX77759_FG_MODEL=y
+ CONFIG_BATTERY_MAX1720X=y
+ CONFIG_CHARGER_MAX77759=y
+ # CONFIG_CHARGER_ISP1704 is not set
+-- 
+2.56.1
+

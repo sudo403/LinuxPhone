@@ -1,0 +1,900 @@
+From 7d1efbfd8025980778180fcda481eac18f94fc0e Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 24 Oct 2026 00:00:00 +0000
+Subject: [PATCH 114/262] local: temp/libcamera: r8, Android-Abstimmung der
+ Frontkamera (K.5a)
+
+0010 Sensorinfo beim Konfigurieren, 0011 AWB Bayes (libipa) mit Graupunkt-Kurve,
+0012 Vignettierungskorrektur (Lsc) im GPU-Debayer; imx355.yaml aus Androids
+Abstimmung (CCM natural BV 940..1150, 9 Graupunkte, 4 LSC-Tabellen).
+---
+ ...the-configured-sensor-info-at-config.patch |  64 ++
+ ...upport-the-Bayesian-AWB-of-libipa-lo.patch | 183 ++++++
+ ...sp-Add-lens-shading-correction-local.patch | 575 +++++++++++++++++
+ temp/libcamera/APKBUILD                       |  10 +-
+ temp/libcamera/imx355.yaml                    | 580 +++++++++++++++++-
+ 5 files changed, 1394 insertions(+), 18 deletions(-)
+ create mode 100644 temp/libcamera/0010-ipa-simple-Pass-the-configured-sensor-info-at-config.patch
+ create mode 100644 temp/libcamera/0011-ipa-simple-awb-Support-the-Bayesian-AWB-of-libipa-lo.patch
+ create mode 100644 temp/libcamera/0012-software_isp-Add-lens-shading-correction-local.patch
+
+diff --git a/temp/libcamera/0010-ipa-simple-Pass-the-configured-sensor-info-at-config.patch b/temp/libcamera/0010-ipa-simple-Pass-the-configured-sensor-info-at-config.patch
+new file mode 100644
+index 0000000000..ea50f04695
+--- /dev/null
++++ b/temp/libcamera/0010-ipa-simple-Pass-the-configured-sensor-info-at-config.patch
+@@ -0,0 +1,64 @@
++From ff1ad012eddf3b9e260a8b26ed78c8f37efdb8db Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 24 Oct 2026 19:45:13 +0200
++Subject: [PATCH 10/12] ipa: simple: Pass the configured sensor info at
++ configure time (local)
++
++The IPA received the sensor info only at init time, when the sensor was in
++its default mode. The line duration of the AGC and the crop of the mode
++(needed by the lens shading correction) must come from the mode configured
++for the stream.
++---
++ include/libcamera/ipa/soft.mojom         |  1 +
++ src/ipa/simple/soft_simple.cpp           |  1 +
++ src/libcamera/pipeline/simple/simple.cpp | 10 ++++++++++
++ 3 files changed, 12 insertions(+)
++
++diff --git a/include/libcamera/ipa/soft.mojom b/include/libcamera/ipa/soft.mojom
++index 77328c5..9978826 100644
++--- a/include/libcamera/ipa/soft.mojom
+++++ b/include/libcamera/ipa/soft.mojom
++@@ -10,6 +10,7 @@ import "include/libcamera/ipa/core.mojom";
++ 
++ struct IPAConfigInfo {
++ 	libcamera.ControlInfoMap sensorControls;
+++	libcamera.IPACameraSensorInfo sensorInfo;
++ };
++ 
++ interface IPASoftInterface {
++diff --git a/src/ipa/simple/soft_simple.cpp b/src/ipa/simple/soft_simple.cpp
++index 288cca5..366bff1 100644
++--- a/src/ipa/simple/soft_simple.cpp
+++++ b/src/ipa/simple/soft_simple.cpp
++@@ -203,6 +203,7 @@ int IPASoftSimple::init(const IPASettings &settings,
++ int IPASoftSimple::configure(const IPAConfigInfo &configInfo)
++ {
++ 	sensorInfoMap_ = configInfo.sensorControls;
+++	context_.sensorInfo = configInfo.sensorInfo;
++ 
++ 	const ControlInfo &exposureInfo = sensorInfoMap_.find(V4L2_CID_EXPOSURE)->second;
++ 	const ControlInfo &gainInfo = sensorInfoMap_.find(V4L2_CID_ANALOGUE_GAIN)->second;
++diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
++index 3059b64..02b6bf4 100644
++--- a/src/libcamera/pipeline/simple/simple.cpp
+++++ b/src/libcamera/pipeline/simple/simple.cpp
++@@ -1606,6 +1606,16 @@ int SimplePipelineHandler::configure(Camera *camera, CameraConfiguration *c)
++ 	} else {
++ 		ipa::soft::IPAConfigInfo configInfo;
++ 		configInfo.sensorControls = data->sensor_->controls();
+++		/*
+++		 * The sensor info given to the IPA at init time describes the
+++		 * sensor mode at that time. Pass the configured one, the crop
+++		 * of the mode matters for the lens shading correction.
+++		 */
+++		ret = data->sensor_->sensorInfo(&configInfo.sensorInfo);
+++		if (ret) {
+++			LOG(SimplePipeline, Error) << "Failed to get sensor info";
+++			return ret;
+++		}
++ 		return data->swIsp_->configure(inputCfg, outputCfgs, configInfo);
++ 	}
++ }
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/0011-ipa-simple-awb-Support-the-Bayesian-AWB-of-libipa-lo.patch b/temp/libcamera/0011-ipa-simple-awb-Support-the-Bayesian-AWB-of-libipa-lo.patch
+new file mode 100644
+index 0000000000..fce09286df
+--- /dev/null
++++ b/temp/libcamera/0011-ipa-simple-awb-Support-the-Bayesian-AWB-of-libipa-lo.patch
+@@ -0,0 +1,183 @@
++From fa587e489f178b0354e939c858db34b1a5a27a73 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 24 Oct 2026 19:46:23 +0200
++Subject: [PATCH 11/12] ipa: simple: awb: Support the Bayesian AWB of libipa
++ (local)
++
++The grey world AWB balances on the mean colour of the frame and estimates
++the colour temperature with a formula for sRGB, not for the sensor. With
++'algorithm: bayes' in the tuning file the gains are searched along the grey
++curve of the sensor (colourGains) with libipa's AwbBayes, as the rkisp1 IPA
++does. The colour temperature then comes from that curve and the CCM follows
++the actual illuminant. The first frames start on the curve at
++initialColourTemperature instead of unity gains.
++
++Without the algorithm key nothing changes.
++---
++ src/ipa/simple/algorithms/awb.cpp | 95 +++++++++++++++++++++++++++++++
++ src/ipa/simple/algorithms/awb.h   |  9 +++
++ 2 files changed, 104 insertions(+)
++
++diff --git a/src/ipa/simple/algorithms/awb.cpp b/src/ipa/simple/algorithms/awb.cpp
++index 808814f..ccc7b8b 100644
++--- a/src/ipa/simple/algorithms/awb.cpp
+++++ b/src/ipa/simple/algorithms/awb.cpp
++@@ -14,6 +14,7 @@
++ 
++ #include <libcamera/control_ids.h>
++ 
+++#include "libipa/awb_bayes.h"
++ #include "libipa/colours.h"
++ #include "simple/ipa_context.h"
++ 
++@@ -23,12 +24,85 @@ LOG_DEFINE_CATEGORY(IPASoftAwb)
++ 
++ namespace ipa::soft::algorithms {
++ 
+++namespace {
+++
+++/*
+++ * The software ISP statistics have no zones, the AWB sees the mean colour of
+++ * the whole frame, like the rkisp1 AWB.
+++ */
+++class SoftAwbStats final : public AwbStats
+++{
+++public:
+++	SoftAwbStats(const RGB<double> &rgbMeans)
+++		: rgbMeans_(rgbMeans)
+++	{
+++		rg_ = rgbMeans_.r() / rgbMeans_.g();
+++		bg_ = rgbMeans_.b() / rgbMeans_.g();
+++	}
+++
+++	double computeColourError(const RGB<double> &gains) const override
+++	{
+++		double deltaR = gains.r() * rg_ - 1.0;
+++		double deltaB = gains.b() * bg_ - 1.0;
+++
+++		return deltaR * deltaR + deltaB * deltaB;
+++	}
+++
+++	RGB<double> rgbMeans() const override
+++	{
+++		return rgbMeans_;
+++	}
+++
+++private:
+++	RGB<double> rgbMeans_;
+++	double rg_;
+++	double bg_;
+++};
+++
+++} /* namespace */
+++
+++int Awb::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningData)
+++{
+++	/*
+++	 * Without an algorithm in the tuning file the plain grey world below
+++	 * is used. With "bayes" the gains are searched along the grey curve
+++	 * of the sensor (colourGains), which also gives the colour temperature
+++	 * for the CCM.
+++	 */
+++	std::string algo = tuningData["algorithm"].get<std::string>("grey");
+++	if (algo == "grey")
+++		return 0;
+++
+++	if (algo != "bayes") {
+++		LOG(IPASoftAwb, Error) << "Unknown AWB algorithm: " << algo;
+++		return -EINVAL;
+++	}
+++
+++	awbAlgo_ = std::make_unique<AwbBayes>();
+++	int ret = awbAlgo_->init(tuningData);
+++	if (ret)
+++		return ret;
+++
+++	initialCt_ = tuningData["initialColourTemperature"].get<unsigned int>(initialCt_);
+++
+++	return 0;
+++}
+++
++ int Awb::configure(IPAContext &context,
++ 		   [[maybe_unused]] const IPAConfigInfo &configInfo)
++ {
++ 	auto &gains = context.activeState.awb.gains;
++ 	gains = { { 1.0, 1.0, 1.0 } };
++ 
+++	/* Start on the grey curve, the first frames are not green then. */
+++	if (awbAlgo_) {
+++		auto initial = awbAlgo_->gainsFromColourTemperature(initialCt_);
+++		if (initial)
+++			gains = { { static_cast<float>(initial->r()), 1.0,
+++				    static_cast<float>(initial->b()) } };
+++		context.activeState.awb.temperatureK = initialCt_;
+++	}
+++
++ 	return 0;
++ }
++ 
++@@ -82,6 +156,27 @@ void Awb::process(IPAContext &context,
++ 	 */
++ 	const RGB<uint64_t> sum = stats->sum_.max(offset + minValid) - offset;
++ 
+++	if (awbAlgo_) {
+++		const RGB<double> means{ { static_cast<double>(sum.r()),
+++					   static_cast<double>(sum.g()),
+++					   static_cast<double>(sum.b()) } };
+++		AwbResult result = awbAlgo_->calculateAwb(SoftAwbStats{ means }, 0);
+++
+++		auto &gains = context.activeState.awb.gains;
+++		gains = { { static_cast<float>(result.gains.r()), 1.0,
+++			    static_cast<float>(result.gains.b()) } };
+++		context.activeState.awb.temperatureK = result.colourTemperature;
+++		metadata.set(controls::ColourTemperature,
+++			     context.activeState.awb.temperatureK);
+++
+++		LOG(IPASoftAwb, Debug)
+++			<< "R/G " << sum.r() / static_cast<double>(sum.g())
+++			<< " B/G " << sum.b() / static_cast<double>(sum.g())
+++			<< " -> gain R/B: " << gains
+++			<< "; temperature: " << result.colourTemperature;
+++		return;
+++	}
+++
++ 	/*
++ 	 * Calculate red and blue gains for AWB.
++ 	 * Clamp max gain at 4.0, this also avoids 0 division.
++diff --git a/src/ipa/simple/algorithms/awb.h b/src/ipa/simple/algorithms/awb.h
++index ad993f3..a607a8f 100644
++--- a/src/ipa/simple/algorithms/awb.h
+++++ b/src/ipa/simple/algorithms/awb.h
++@@ -7,6 +7,10 @@
++ 
++ #pragma once
++ 
+++#include <memory>
+++
+++#include "libipa/awb.h"
+++
++ #include "algorithm.h"
++ 
++ namespace libcamera {
++@@ -19,6 +23,7 @@ public:
++ 	Awb() = default;
++ 	~Awb() = default;
++ 
+++	int init(IPAContext &context, const ValueNode &tuningData) override;
++ 	int configure(IPAContext &context, const IPAConfigInfo &configInfo) override;
++ 	void prepare(IPAContext &context,
++ 		     const uint32_t frame,
++@@ -29,6 +34,10 @@ public:
++ 		     IPAFrameContext &frameContext,
++ 		     const SwIspStats *stats,
++ 		     ControlList &metadata) override;
+++
+++private:
+++	std::unique_ptr<AwbAlgorithm> awbAlgo_;
+++	unsigned int initialCt_ = 5000;
++ };
++ 
++ } /* namespace ipa::soft::algorithms */
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/0012-software_isp-Add-lens-shading-correction-local.patch b/temp/libcamera/0012-software_isp-Add-lens-shading-correction-local.patch
+new file mode 100644
+index 0000000000..c43086a13b
+--- /dev/null
++++ b/temp/libcamera/0012-software_isp-Add-lens-shading-correction-local.patch
+@@ -0,0 +1,575 @@
++From 7c6d4bc5dc427fa8bcd7aea960d59d706726efdb Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 24 Oct 2026 19:53:06 +0200
++Subject: [PATCH 12/12] software_isp: Add lens shading correction (local)
++
++The simple IPA gets an Lsc algorithm: gain tables per colour temperature on a
++grid over the full pixel array, resampled at configure time to the part the
++sensor mode reads out (analog crop) and interpolated per frame by the colour
++temperature of the AWB. Towards high analogue gain the correction fades out
++(gainFadeStart/gainFadeEnd), in dark scenes it mostly amplifies noise.
++
++The grid (33x25 nodes over the sensor output frame, outer nodes on the frame
++edges) travels in DebayerParams with a sequence number. The GPU debayer
++uploads it as an RGBA texture relative to its largest gain only when the
++number changes and multiplies the colour after the black level, before the
++AWB gains; the GPU interpolates linearly between the nodes. Without tables a
++single white texel keeps the gain at 1.0. The CPU debayer ignores the grid.
++---
++ .../internal/software_isp/debayer_params.h    |  12 +
++ src/ipa/simple/algorithms/lsc.cpp             | 218 ++++++++++++++++++
++ src/ipa/simple/algorithms/lsc.h               |  57 +++++
++ src/ipa/simple/algorithms/meson.build         |   1 +
++ src/ipa/simple/soft_simple.cpp                |   1 +
++ src/libcamera/shaders/bayer_1x_packed.frag    |  10 +
++ src/libcamera/shaders/bayer_unpacked.frag     |  10 +
++ src/libcamera/shaders/bayer_unpacked.vert     |   4 +
++ src/libcamera/software_isp/debayer_egl.cpp    |  62 +++++
++ src/libcamera/software_isp/debayer_egl.h      |  10 +
++ 10 files changed, 385 insertions(+)
++ create mode 100644 src/ipa/simple/algorithms/lsc.cpp
++ create mode 100644 src/ipa/simple/algorithms/lsc.h
++
++diff --git a/include/libcamera/internal/software_isp/debayer_params.h b/include/libcamera/internal/software_isp/debayer_params.h
++index 6772b43..3022274 100644
++--- a/include/libcamera/internal/software_isp/debayer_params.h
+++++ b/include/libcamera/internal/software_isp/debayer_params.h
++@@ -10,6 +10,7 @@
++ 
++ #pragma once
++ 
+++#include <array>
++ #include <stdint.h>
++ 
++ #include "libcamera/internal/matrix.h"
++@@ -25,6 +26,17 @@ struct DebayerParams {
++ 	float gamma = 1.0;
++ 	float contrastExp = 1.0;
++ 	RGB<float> gains = RGB<float>({ 1.0, 1.0, 1.0 });
+++
+++	/*
+++	 * Lens shading correction: gains on a grid over the sensor output
+++	 * frame, the outer nodes lie on the frame edges. The GPU debayer
+++	 * uploads the grid again whenever lscSequence changes; 0 means no
+++	 * correction.
+++	 */
+++	static constexpr unsigned int kLscGridWidth = 33;
+++	static constexpr unsigned int kLscGridHeight = 25;
+++	uint32_t lscSequence = 0;
+++	std::array<RGB<float>, kLscGridWidth * kLscGridHeight> lscGains;
++ };
++ 
++ } /* namespace libcamera */
++diff --git a/src/ipa/simple/algorithms/lsc.cpp b/src/ipa/simple/algorithms/lsc.cpp
++new file mode 100644
++index 0000000..90318d1
++--- /dev/null
+++++ b/src/ipa/simple/algorithms/lsc.cpp
++@@ -0,0 +1,218 @@
+++/* SPDX-License-Identifier: LGPL-2.1-or-later */
+++/*
+++ * Lens shading correction
+++ */
+++
+++#include "lsc.h"
+++
+++#include <algorithm>
+++#include <cmath>
+++#include <stdint.h>
+++
+++#include <libcamera/base/log.h>
+++#include <libcamera/base/utils.h>
+++
+++#include "simple/ipa_context.h"
+++
+++namespace libcamera {
+++
+++LOG_DEFINE_CATEGORY(IPASoftLsc)
+++
+++namespace ipa::soft::algorithms {
+++
+++namespace {
+++
+++/* Recompute the grid only on bigger changes */
+++constexpr unsigned int kTemperatureThreshold = 100;
+++constexpr float kStrengthThreshold = 0.02f;
+++
+++} /* namespace */
+++
+++/*
+++ * The tuning data holds gain tables per colour temperature on a grid over the
+++ * full pixel array (the sensor's active area); the outer nodes lie on its
+++ * edges:
+++ *
+++ *   - Lsc:
+++ *       grid: [ 33, 25 ]
+++ *       sets:
+++ *         - ct: 4100
+++ *           r: [ ... ]
+++ *           g: [ ... ]
+++ *           b: [ ... ]
+++ *       gainFadeStart: 8.0
+++ *       gainFadeEnd: 16.0
+++ *
+++ * At configure time the tables are resampled to the part of the pixel array
+++ * the sensor mode reads out. Per frame the table is interpolated by the
+++ * colour temperature of the AWB. Towards high analogue gain (dark scenes) the
+++ * correction fades out between gainFadeStart and gainFadeEnd, it would mainly
+++ * amplify the noise in the corners there.
+++ */
+++int Lsc::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningData)
+++{
+++	std::vector<unsigned int> grid =
+++		tuningData["grid"].get<std::vector<unsigned int>>().value_or(utils::defopt);
+++	if (grid.size() != 2 || grid[0] < 2 || grid[1] < 2) {
+++		LOG(IPASoftLsc, Error) << "Invalid 'grid', expected [ width, height ]";
+++		return -EINVAL;
+++	}
+++	grid_ = Size(grid[0], grid[1]);
+++	const size_t nodes = grid_.width * grid_.height;
+++
+++	for (const auto &set : tuningData["sets"].asList()) {
+++		auto ct = set["ct"].get<unsigned int>();
+++		std::vector<double> r = set["r"].get<std::vector<double>>().value_or(utils::defopt);
+++		std::vector<double> g = set["g"].get<std::vector<double>>().value_or(utils::defopt);
+++		std::vector<double> b = set["b"].get<std::vector<double>>().value_or(utils::defopt);
+++		if (!ct || r.size() != nodes || g.size() != nodes || b.size() != nodes) {
+++			LOG(IPASoftLsc, Error)
+++				<< "Invalid set, expected 'ct' and " << nodes
+++				<< " gains in 'r', 'g' and 'b'";
+++			return -EINVAL;
+++		}
+++
+++		Table table{ *ct, {} };
+++		table.gains.reserve(nodes);
+++		for (size_t i = 0; i < nodes; i++)
+++			table.gains.push_back(RGB<float>{ { static_cast<float>(r[i]),
+++							     static_cast<float>(g[i]),
+++							     static_cast<float>(b[i]) } });
+++		tables_.push_back(std::move(table));
+++	}
+++
+++	if (tables_.empty()) {
+++		LOG(IPASoftLsc, Error) << "No 'sets' in the tuning data";
+++		return -EINVAL;
+++	}
+++
+++	std::sort(tables_.begin(), tables_.end(),
+++		  [](const Table &a, const Table &b) { return a.ct < b.ct; });
+++
+++	gainFadeStart_ = tuningData["gainFadeStart"].get<double>(8.0);
+++	gainFadeEnd_ = tuningData["gainFadeEnd"].get<double>(16.0);
+++	if (gainFadeEnd_ <= gainFadeStart_) {
+++		LOG(IPASoftLsc, Error) << "gainFadeEnd must be above gainFadeStart";
+++		return -EINVAL;
+++	}
+++
+++	return 0;
+++}
+++
+++RGB<float> Lsc::sample(const Table &table, const Size &grid, double x, double y)
+++{
+++	/* x and y in grid units, clamped to the grid */
+++	x = std::clamp(x, 0.0, grid.width - 1.0);
+++	y = std::clamp(y, 0.0, grid.height - 1.0);
+++	unsigned int x0 = std::min<unsigned int>(x, grid.width - 2);
+++	unsigned int y0 = std::min<unsigned int>(y, grid.height - 2);
+++	float fx = x - x0;
+++	float fy = y - y0;
+++
+++	auto at = [&](unsigned int i, unsigned int j) {
+++		return table.gains[j * grid.width + i];
+++	};
+++
+++	return (at(x0, y0) * (1.0f - fx) + at(x0 + 1, y0) * fx) * (1.0f - fy) +
+++	       (at(x0, y0 + 1) * (1.0f - fx) + at(x0 + 1, y0 + 1) * fx) * fy;
+++}
+++
+++int Lsc::configure(IPAContext &context,
+++		   [[maybe_unused]] const IPAConfigInfo &configInfo)
+++{
+++	const Size &active = context.sensorInfo.activeAreaSize;
+++	Rectangle crop = context.sensorInfo.analogCrop;
+++	frameTables_.clear();
+++	if (active.isNull()) {
+++		LOG(IPASoftLsc, Warning)
+++			<< "Unknown pixel array size, no lens shading correction";
+++		return 0;
+++	}
+++	if (crop.isNull())
+++		crop = Rectangle(active);
+++
+++	/*
+++	 * Node (i, j) of the frame grid lies at this position of the pixel
+++	 * array, in units of the full grid.
+++	 */
+++	const Size frameGrid(DebayerParams::kLscGridWidth, DebayerParams::kLscGridHeight);
+++	for (const Table &table : tables_) {
+++		Table frameTable{ table.ct, {} };
+++		frameTable.gains.reserve(frameGrid.width * frameGrid.height);
+++		for (unsigned int j = 0; j < frameGrid.height; j++) {
+++			double py = crop.y + crop.height * j / (frameGrid.height - 1.0);
+++			double y = py / active.height * (grid_.height - 1);
+++			for (unsigned int i = 0; i < frameGrid.width; i++) {
+++				double px = crop.x + crop.width * i / (frameGrid.width - 1.0);
+++				double x = px / active.width * (grid_.width - 1);
+++				frameTable.gains.push_back(sample(table, grid_, x, y));
+++			}
+++		}
+++		frameTables_.push_back(std::move(frameTable));
+++	}
+++
+++	LOG(IPASoftLsc, Debug)
+++		<< frameTables_.size() << " tables for the crop " << crop
+++		<< " of the pixel array " << active;
+++
+++	update_ = true;
+++
+++	return 0;
+++}
+++
+++void Lsc::prepare(IPAContext &context,
+++		  [[maybe_unused]] const uint32_t frame,
+++		  [[maybe_unused]] IPAFrameContext &frameContext,
+++		  DebayerParams *params)
+++{
+++	if (frameTables_.empty()) {
+++		params->lscSequence = 0;
+++		return;
+++	}
+++
+++	const unsigned int ct = context.activeState.awb.temperatureK;
+++	const double gain = context.activeState.agc.again;
+++	const float strength = std::clamp((gainFadeEnd_ - gain) /
+++						  (gainFadeEnd_ - gainFadeStart_),
+++					  0.0, 1.0);
+++
+++	if (!update_ && utils::abs_diff(ct, lastCt_) < kTemperatureThreshold &&
+++	    std::abs(strength - lastStrength_) < kStrengthThreshold)
+++		return;
+++
+++	update_ = false;
+++	lastCt_ = ct;
+++	lastStrength_ = strength;
+++
+++	/* Interpolate between the two tables around ct, clamped at the ends. */
+++	auto upper = std::find_if(frameTables_.begin(), frameTables_.end(),
+++				  [ct](const Table &t) { return t.ct >= ct; });
+++	const Table &hi = upper == frameTables_.end() ? frameTables_.back() : *upper;
+++	const Table &lo = upper == frameTables_.begin() || upper == frameTables_.end()
+++				  ? hi
+++				  : *(upper - 1);
+++	const float lambda = hi.ct == lo.ct
+++				     ? 0.0f
+++				     : static_cast<float>(ct - lo.ct) / (hi.ct - lo.ct);
+++
+++	const RGB<float> one{ { 1.0f, 1.0f, 1.0f } };
+++	for (size_t i = 0; i < params->lscGains.size(); i++) {
+++		RGB<float> g = lo.gains[i] * (1.0f - lambda) + hi.gains[i] * lambda;
+++		params->lscGains[i] = one + (g - one) * strength;
+++	}
+++
+++	/* 0 means no correction for the debayer. */
+++	if (++sequence_ == 0)
+++		sequence_ = 1;
+++	params->lscSequence = sequence_;
+++
+++	LOG(IPASoftLsc, Debug)
+++		<< "Grid for " << ct << " K (tables " << lo.ct << "/" << hi.ct
+++		<< "), strength " << strength << " at gain " << gain;
+++}
+++
+++REGISTER_IPA_ALGORITHM(Lsc, "Lsc")
+++
+++} /* namespace ipa::soft::algorithms */
+++
+++} /* namespace libcamera */
++diff --git a/src/ipa/simple/algorithms/lsc.h b/src/ipa/simple/algorithms/lsc.h
++new file mode 100644
++index 0000000..6588dc6
++--- /dev/null
+++++ b/src/ipa/simple/algorithms/lsc.h
++@@ -0,0 +1,57 @@
+++/* SPDX-License-Identifier: LGPL-2.1-or-later */
+++/*
+++ * Lens shading correction
+++ */
+++
+++#pragma once
+++
+++#include <vector>
+++
+++#include <libcamera/geometry.h>
+++
+++#include "algorithm.h"
+++
+++namespace libcamera {
+++
+++namespace ipa::soft::algorithms {
+++
+++class Lsc : public Algorithm
+++{
+++public:
+++	Lsc() = default;
+++	~Lsc() = default;
+++
+++	int init(IPAContext &context, const ValueNode &tuningData) override;
+++	int configure(IPAContext &context, const IPAConfigInfo &configInfo) override;
+++	void prepare(IPAContext &context,
+++		     const uint32_t frame,
+++		     IPAFrameContext &frameContext,
+++		     DebayerParams *params) override;
+++
+++private:
+++	struct Table {
+++		unsigned int ct;
+++		std::vector<RGB<float>> gains;
+++	};
+++
+++	static RGB<float> sample(const Table &table, const Size &grid,
+++				 double x, double y);
+++
+++	/* Tables over the full pixel array, sorted by colour temperature */
+++	Size grid_;
+++	std::vector<Table> tables_;
+++	/* The same tables resampled to the grid over the sensor output frame */
+++	std::vector<Table> frameTables_;
+++
+++	double gainFadeStart_;
+++	double gainFadeEnd_;
+++
+++	bool update_ = true;
+++	unsigned int lastCt_ = 0;
+++	float lastStrength_ = 0.0f;
+++	uint32_t sequence_ = 0;
+++};
+++
+++} /* namespace ipa::soft::algorithms */
+++
+++} /* namespace libcamera */
++diff --git a/src/ipa/simple/algorithms/meson.build b/src/ipa/simple/algorithms/meson.build
++index 73c6372..c9f6e55 100644
++--- a/src/ipa/simple/algorithms/meson.build
+++++ b/src/ipa/simple/algorithms/meson.build
++@@ -6,4 +6,5 @@ soft_simple_ipa_algorithms = files([
++     'agc.cpp',
++     'blc.cpp',
++     'ccm.cpp',
+++    'lsc.cpp',
++ ])
++diff --git a/src/ipa/simple/soft_simple.cpp b/src/ipa/simple/soft_simple.cpp
++index 366bff1..e59f051 100644
++--- a/src/ipa/simple/soft_simple.cpp
+++++ b/src/ipa/simple/soft_simple.cpp
++@@ -164,6 +164,7 @@ int IPASoftSimple::init(const IPASettings &settings,
++ 		params_->gamma = 1.0 / algorithms::kDefaultGamma;
++ 		params_->contrastExp = 1.0;
++ 		params_->gains = { { 1.0, 1.0, 1.0 } };
+++		params_->lscSequence = 0;
++ 		/* combinedMatrix is reset for each frame. */
++ 	}
++ 
++diff --git a/src/libcamera/shaders/bayer_1x_packed.frag b/src/libcamera/shaders/bayer_1x_packed.frag
++index d20d9d6..4b90078 100644
++--- a/src/libcamera/shaders/bayer_1x_packed.frag
+++++ b/src/libcamera/shaders/bayer_1x_packed.frag
++@@ -70,6 +70,9 @@ uniform mat3 ccm;
++ uniform vec3 blacklevel;
++ uniform float gamma;
++ uniform float contrastExp;
+++uniform sampler2D tex_lsc;
+++uniform vec2 lsc_grid;
+++uniform float lsc_scale;
++ 
++ #if defined (QUAD_BAYER)
++ vec2 quad_cell(vec2 pixel)
++@@ -277,6 +280,13 @@ void main(void)
++ 	 */
++ 	rgb = (rgb - blacklevel) / (1.0 - blacklevel);
++ 
+++	/*
+++	 * Lens shading correction: the grid nodes lie on the frame edges, the
+++	 * texture interpolates linearly between them.
+++	 */
+++	vec2 lsc_pos = (center_pixel + 0.5) / tex_size;
+++	rgb *= texture2D(tex_lsc, (lsc_pos * (lsc_grid - 1.0) + 0.5) / lsc_grid).rgb * lsc_scale;
+++
++ 	/* Apply AWB gains, and saturate each channel at sensor range */
++ 	rgb = clamp(rgb * awb, vec3(0.0), vec3(1.0));
++ 
++diff --git a/src/libcamera/shaders/bayer_unpacked.frag b/src/libcamera/shaders/bayer_unpacked.frag
++index 10c5e94..f6a8a50 100644
++--- a/src/libcamera/shaders/bayer_unpacked.frag
+++++ b/src/libcamera/shaders/bayer_unpacked.frag
++@@ -29,6 +29,10 @@ uniform mat3            ccm;
++ uniform vec3            blacklevel;
++ uniform float           gamma;
++ uniform float           contrastExp;
+++varying vec2            lscPos;
+++uniform sampler2D       tex_lsc;
+++uniform vec2            lsc_grid;
+++uniform float           lsc_scale;
++ 
++ float apply_contrast(float value)
++ {
++@@ -135,6 +139,12 @@ void main(void) {
++      */
++     rgb = (rgb - blacklevel) / (1.0 - blacklevel);
++ 
+++    /*
+++     * Lens shading correction: the grid nodes lie on the frame edges, the
+++     * texture interpolates linearly between them.
+++     */
+++    rgb *= texture2D(tex_lsc, (lscPos * (lsc_grid - 1.0) + 0.5) / lsc_grid).rgb * lsc_scale;
+++
++     /* Apply AWB gains, and saturate each channel at sensor range */
++     rgb = clamp(rgb * awb, vec3(0.0), vec3(1.0));
++ 
++diff --git a/src/libcamera/shaders/bayer_unpacked.vert b/src/libcamera/shaders/bayer_unpacked.vert
++index 423dde0..a470ada 100644
++--- a/src/libcamera/shaders/bayer_unpacked.vert
+++++ b/src/libcamera/shaders/bayer_unpacked.vert
++@@ -40,11 +40,15 @@ varying vec4            xCoord;
++ /** of the adjacent pixels.*/
++ varying vec4            yCoord;
++ 
+++/** Position in the frame on the range [0, 1] for the lens shading grid */
+++varying vec2            lscPos;
+++
++ uniform float stride_factor;
++ 
++ void main(void) {
++     center.xy = vec2(textureIn.x * stride_factor, textureIn.y);
++     center.zw = textureIn * tex_size + tex_bayer_first_red;
+++    lscPos = textureIn;
++ 
++     xCoord = center.x + vec4(-2.0 * tex_step.x,
++                              -tex_step.x, tex_step.x, 2.0 * tex_step.x);
++diff --git a/src/libcamera/software_isp/debayer_egl.cpp b/src/libcamera/software_isp/debayer_egl.cpp
++index aaa42b5..37d92c4 100644
++--- a/src/libcamera/software_isp/debayer_egl.cpp
+++++ b/src/libcamera/software_isp/debayer_egl.cpp
++@@ -11,6 +11,7 @@
++ 
++ #include <algorithm>
++ #include <assert.h>
+++#include <cmath>
++ #include <memory>
++ #include <stdlib.h>
++ #include <string>
++@@ -124,6 +125,9 @@ int DebayerEGL::getShaderVariableLocations(void)
++ 	blackLevelUniformDataIn_ = glGetUniformLocation(programId_, "blacklevel");
++ 	gammaUniformDataIn_ = glGetUniformLocation(programId_, "gamma");
++ 	contrastExpUniformDataIn_ = glGetUniformLocation(programId_, "contrastExp");
+++	lscUniformDataIn_ = glGetUniformLocation(programId_, "tex_lsc");
+++	lscGridUniform_ = glGetUniformLocation(programId_, "lsc_grid");
+++	lscScaleUniform_ = glGetUniformLocation(programId_, "lsc_scale");
++ 
++ 	textureUniformStep_ = glGetUniformLocation(programId_, "tex_step");
++ 	textureUniformSize_ = glGetUniformLocation(programId_, "tex_size");
++@@ -533,9 +537,66 @@ void DebayerEGL::setShaderVariableValues(eGLImage &eglImageIn, const DebayerPara
++ 	glUniform1f(contrastExpUniformDataIn_, params.contrastExp);
++ 	LOG(Debayer, Debug) << " contrastExpUniformDataIn_ " << contrastExpUniformDataIn_ << " data " << params.contrastExp;
++ 
+++	/*
+++	 * Lens shading correction
+++	 */
+++	updateLensShading(params);
+++	glUniform1i(lscUniformDataIn_, lscImage_->texture_unit_uniform_id_);
+++	glUniform2fv(lscGridUniform_, 1, lscGrid_);
+++	glUniform1f(lscScaleUniform_, lscScale_);
+++
++ 	return;
++ }
++ 
+++void DebayerEGL::updateLensShading(const DebayerParams &params)
+++{
+++	if (lscImage_ && params.lscSequence == lscSequence_)
+++		return;
+++
+++	lscSequence_ = params.lscSequence;
+++
+++	/*
+++	 * Without a correction a single white texel gives the gain 1.0. The
+++	 * grid is stored as 8 bit per channel relative to its largest gain,
+++	 * the GPU interpolates linearly between the nodes.
+++	 */
+++	unsigned int width = 1;
+++	unsigned int height = 1;
+++	float scale = 1.0f;
+++	std::vector<uint8_t> texels(4, 255);
+++
+++	if (lscSequence_) {
+++		width = DebayerParams::kLscGridWidth;
+++		height = DebayerParams::kLscGridHeight;
+++		scale = 0.0f;
+++		for (const RGB<float> &gains : params.lscGains)
+++			scale = std::max({ scale, gains.r(), gains.g(), gains.b() });
+++
+++		texels.resize(width * height * 4);
+++		for (unsigned int i = 0; i < width * height; i++) {
+++			const RGB<float> &gains = params.lscGains[i];
+++			for (unsigned int c = 0; c < 3; c++)
+++				texels[i * 4 + c] = std::clamp<int>(std::lround(gains[c] / scale * 255.0f), 0, 255);
+++			texels[i * 4 + 3] = 255;
+++		}
+++	}
+++
+++	if (!lscImage_ || lscImage_->width_ != width || lscImage_->height_ != height)
+++		lscImage_ = std::make_unique<eGLImage>(GL_RGBA, width, height, width * 4,
+++						       GL_TEXTURE2, 2);
+++
+++	egl_.createTexture2D(*lscImage_, texels.data());
+++	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+++	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+++
+++	lscGrid_[0] = width;
+++	lscGrid_[1] = height;
+++	lscScale_ = scale;
+++
+++	LOG(Debayer, Debug) << "Lens shading grid " << width << "x" << height
+++			    << ", sequence " << lscSequence_ << ", max gain " << scale;
+++}
+++
++ eGLImage *DebayerEGL::getCachedInputFrameBuffer(FrameBuffer *input, std::optional<MappedFrameBuffer> *inMapped, std::optional<DmaSyncer> *inDmaSyncer)
++ {
++ 	const SharedFD &fd = input->planes()[0].fd;
++@@ -729,6 +790,7 @@ void DebayerEGL::stop()
++ {
++ 	eglImageOutCache_.clear();
++ 	eglImageInCache_.clear();
+++	lscImage_.reset();
++ 
++ 	if (programId_)
++ 		glDeleteProgram(programId_);
++diff --git a/src/libcamera/software_isp/debayer_egl.h b/src/libcamera/software_isp/debayer_egl.h
++index 8e6b4af..9666400 100644
++--- a/src/libcamera/software_isp/debayer_egl.h
+++++ b/src/libcamera/software_isp/debayer_egl.h
++@@ -69,6 +69,7 @@ private:
++ 	int initBayerShaders(PixelFormat inputFormat, PixelFormat outputFormat);
++ 	int getShaderVariableLocations();
++ 	void setShaderVariableValues(eGLImage &eGLImageIn, const DebayerParams &params);
+++	void updateLensShading(const DebayerParams &params);
++ 	int debayerGPU(FrameBuffer *input, FrameBuffer *output, const DebayerParams &params, std::optional<MappedFrameBuffer> *mappedInputBuffer, std::optional<DmaSyncer> *inputBufferDmaSyncer);
++ 
++ 	eGLImage *getCachedInputFrameBuffer(FrameBuffer *input, std::optional<MappedFrameBuffer> *inMapped, std::optional<DmaSyncer> *inDmaSyncer);
++@@ -114,6 +115,15 @@ private:
++ 	/* Contrast */
++ 	GLint contrastExpUniformDataIn_;
++ 
+++	/* Lens shading correction grid, texture unit 2 */
+++	GLint lscUniformDataIn_;
+++	GLint lscGridUniform_;
+++	GLint lscScaleUniform_;
+++	std::unique_ptr<eGLImage> lscImage_;
+++	uint32_t lscSequence_ = 0;
+++	GLfloat lscGrid_[2] = { 1.0f, 1.0f };
+++	GLfloat lscScale_ = 1.0f;
+++
++ 	Size nativeOutputSize_;
++ 	Rectangle window_;
++ 	std::unique_ptr<SwStatsCpu> stats_;
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/APKBUILD b/temp/libcamera/APKBUILD
+index 9de9cda1c7..6c558bd183 100644
+--- a/temp/libcamera/APKBUILD
++++ b/temp/libcamera/APKBUILD
+@@ -3,7 +3,7 @@ maintainer="Robert Mader <robert.mader@collabora.com>"
+ pkgname=libcamera
+ _pkgver=0.7.2
+ pkgver=9999$_pkgver
+-pkgrel=7
++pkgrel=8
+ pkgdesc="Linux camera framework"
+ url="https://libcamera.org/"
+ arch="all"
+@@ -67,6 +67,9 @@ source="https://gitlab.freedesktop.org/camera/libcamera/-/archive/v$_pkgver/libc
+ 	0007-pipeline-simple-Add-gs101-csis.patch
+ 	0008-software_isp-Keep-stats-valid-until-consumed.patch
+ 	0009-software_isp-Leave-saturated-blocks-out-of-AWB-sums.patch
++	0010-ipa-simple-Pass-the-configured-sensor-info-at-config.patch
++	0011-ipa-simple-awb-Support-the-Bayesian-AWB-of-libipa-lo.patch
++	0012-software_isp-Add-lens-shading-correction-local.patch
+ 	qcam.desktop
+ 	$_tuning_files
+ 	"
+@@ -190,9 +193,12 @@ b317cdc96f61682ee0bf26dfb7c4d6441db9a9c5b93ab53528121a8cd44862b3d59cbaa3881bb083
+ 3e843951506fa46f718a264733711546d9a8ad4a1c6b5ad490b46b87bf8b2d92d4586230fd1db02cf56248df9e22d62c5fa0574d7d18e59118c701f2da6046dc  0007-pipeline-simple-Add-gs101-csis.patch
+ aec3d24ea9be2701d7ad325ea506268c5e9a24411d3919cb78d88f7a04a702853b24e7f329854dc37ae782e1014adb498f0155bffad3e2856aa899611705a383  0008-software_isp-Keep-stats-valid-until-consumed.patch
+ 430a7f4d94ecefd51f9490b7e4080232af7ebde6a916586decf37bdaa40e540936c2d67c0ae0e8861a71a2af9f13e3701a6c153c7ab36e40893d6623ffdf5071  0009-software_isp-Leave-saturated-blocks-out-of-AWB-sums.patch
++56055cb8660d33157989918a34edfbf36d49d2460b74efb40edbec08ecf9f362eaf65c53008b392358952ae588f9e7a0647b0e190b9157a8d495493b96432035  0010-ipa-simple-Pass-the-configured-sensor-info-at-config.patch
++6ac521ef65e8f94932f64c8ad3a7a4301746771b88639b05a9eee7cbeb3699c39a7e36f3e106952a23fb49faad77aa66ccdc652f464b64dddd71bd058c2f2a7b  0011-ipa-simple-awb-Support-the-Bayesian-AWB-of-libipa-lo.patch
++1ee9f8b84713981389c1a9d9df29a08259673fd03c223c7bf2c77b7f3eed6267a213b928da7cf610d3c6e2c71088e108c4495178f1164582755d57aeb8b4a737  0012-software_isp-Add-lens-shading-correction-local.patch
+ 22167a4eceb6d1b40b0b7c45fdf116c71684f5340de7f767535cb8e160ad9d2ae0f00cb3d461f73a344520a48a4641cf46226841d78bee06bfbfd2a91337f754  qcam.desktop
+ 2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+-4942edd551dcf51630246f71e600c17760d3574d5d45e5530d6cfeefe2c9ab1a812fbe220f8e89d92e19a499c592b2507c801ca4eb74cd15fcecb60bff5c650b  imx355.yaml
++2e528c166c3c8c4d9451a1e1fda73863275ac6b861867c2f0343e4d47da3f0ede98f350aeac4cb8451dad641443b23ed82ef34cfe899ad7ce50b2cabec8d4f47  imx355.yaml
+ 285c6d0d712df341c0117c3762ddc139f53f44e6be36c3388d1a62696429175e2916f392163131e21f410c3676f02f5d125f375171f45f8d82ad278aa5076c62  imx363.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx371.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx376.yaml
+-- 
+2.56.1
+

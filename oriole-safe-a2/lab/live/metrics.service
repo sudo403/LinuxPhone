@@ -1,0 +1,17 @@
+[Unit]
+Description=Oriole telemetry to USB ACM
+DefaultDependencies=no
+After=systemd-journald.service
+Before=shutdown.target
+Conflicts=shutdown.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/bin/sh -c '/bin/sh /usr/local/lib/oriole/metrics | /usr/local/lib/oriole/oriole-link /dev/ttyGS0 pipe'
+Restart=always
+RestartSec=3
+StandardOutput=null
+StandardError=null
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes

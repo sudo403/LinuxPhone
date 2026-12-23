@@ -1,0 +1,598 @@
+From fa66a40473216938ec698ad7427e801cc0ceca47 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 00:00:00 +0000
+Subject: [PATCH 131/262] local: Kernel r158 (GN1 am CSIS: CAM-Bustakt, PD aus
+ dem Datenweg, GBRG) + libcamera r31 (Android-Abstimmung GN1) (K.6c)
+
+---
+ .../0075-gs101-csis-bustakt-cam-pd.patch      |  416 ++++++
+ .../0076-dts-gn1-wieder-am-csis.patch         |   50 +
+ .../0077-s5kgn1-bayer-gbrg.patch              |   38 +
+ .../testing/linux-postmarketos-gs101/APKBUILD |    8 +-
+ temp/libcamera/APKBUILD                       |    4 +-
+ temp/libcamera/s5kgn1.yaml                    | 1238 ++++++++++++++++-
+ 6 files changed, 1749 insertions(+), 5 deletions(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0075-gs101-csis-bustakt-cam-pd.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0076-dts-gn1-wieder-am-csis.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0077-s5kgn1-bayer-gbrg.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0075-gs101-csis-bustakt-cam-pd.patch b/device/testing/linux-postmarketos-gs101/0075-gs101-csis-bustakt-cam-pd.patch
+new file mode 100644
+index 0000000000..e512e820ee
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0075-gs101-csis-bustakt-cam-pd.patch
+@@ -0,0 +1,416 @@
++From 5682881a76bd1b6ee5792bb2dcf5baf57284a9a9 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 15:10:12 +0100
++Subject: [PATCH 1/2] media: gs101-csis: CSIS-Bustakt je Stream aus den
++ CAM-Stufen, PD der GN1 aus dem Datenweg (Kamera K.6c)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++ERR_OVER der Hauptkamera: Der CSIS-Bus lief fest mit 399,36 MHz, die GN1
++liefert im Zeilenburst 1862 MP/s (C-PHY 3 Trios, 2716 Msps). Android
++stellt den Bus über die DVFS-Domäne CAM (Stufen aus der ECT: 664, 533,
++465, 332, 233, 134, 67 MHz) nach der HAL-Formel (Breite + HBlank) x
++(Höhe + VBlank) x fps / 4 ein. Der Treiber wählt die Stufe je Stream,
++zusätzlich mit der Link-Burst-Rate als Untergrenze (Abweichung: unter
++Android stimmen PDP/ISP in derselben Domäne mit; IMX386 läuft bei 134 MHz
++über). Gerät: GN1 465, IMX386 233, IMX355 134 MHz.
++
++8 Bit je Pixel / ERR_WRONG_CONFIG: Die GN1 sendet PD-Zeilen auf VC 1.
++Nimmt ein Kanal sie an (HAL-Vorgabe VC = Kanal), meldet der CSIS EBUF und
++WDMA nur 8 Bit je Pixel; Android führt sie in den PDP, den es hier nicht
++gibt. Ungenutzte Kanäle daher auf VC 31, WRONG_CONFIG (PD, Embedded Data)
++ohne Interrupt.
++
++Lokal für das Pixel 6, nicht für upstream.
++---
++ .../exynos/google/gs101-oriole-camera.dtsi    | 18 +++++--
++ .../platform/samsung/gs101-csis/gs101_csis.h  |  3 ++
++ .../samsung/gs101-csis/gs101_csis_drv.c       | 38 ++++++++++++++
++ .../samsung/gs101-csis/gs101_csis_hw.c        | 43 ++++++++++++++++
++ .../samsung/gs101-csis/gs101_csis_hw.h        | 20 ++++++++
++ .../samsung/gs101-csis/gs101_csis_hw_test.c   | 30 +++++++++++
++ .../samsung/gs101-csis/gs101_csis_regs.h      | 13 +++++
++ .../samsung/gs101-csis/gs101_csis_stream.c    | 50 ++++++++++++++++---
++ 8 files changed, 204 insertions(+), 11 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index faf8c91ce..ab2344919 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -192,12 +192,20 @@ csis: csis@1a440000 {
++ 			     <GIC_SPI 304 IRQ_TYPE_LEVEL_HIGH 0>,
++ 			     <GIC_SPI 305 IRQ_TYPE_LEVEL_HIGH 0>;
++ 		power-domains = <&pd_csis>;
++-		clocks = <&cmu_top CLK_GOUT_CMU_CSIS_BUS>;
++-		clock-names = "bus";
+++		clocks = <&cmu_top CLK_GOUT_CMU_CSIS_BUS>,
+++			 <&cmu_top CLK_MOUT_CMU_CSIS_BUS>,
+++			 <&cmu_top CLK_DOUT_CMU_CSIS_BUS>,
+++			 <&cmu_top CLK_FOUT_SHARED3_PLL>,
+++			 <&cmu_top CLK_DOUT_CMU_SHARED0_DIV4>,
+++			 <&cmu_top CLK_DOUT_CMU_SHARED1_DIV4>,
+++			 <&cmu_top CLK_DOUT_CMU_SHARED2_DIV2>;
+++		clock-names = "bus", "bus_mux", "bus_div", "shared3",
+++			      "shared0_div4", "shared1_div4", "shared2_div2";
++ 		/*
++-		 * Android (cal-if gs101, VDD_INT NM): PLL_SHARED2_DIV2 / 1. Die
++-		 * Reset-Vorgabe /6 (66,56 MHz) ist zu langsam: EBUF/DMA verloren
++-		 * ~60 % jeder Zeile (Gerätetest K.3 r125, Testbild).
+++		 * Android: CSIS-Bus in der DVFS-Domäne CAM (ECT), Stufe je
+++		 * Stream (Treiber, K.6c). Die Reset-Vorgabe /6 (66,56 MHz) ist
+++		 * zu langsam für den Datenweg (K.3 r125); bis zum ersten Stream
+++		 * die Boot-Stufe NM von VDD_INT (PLL_SHARED2_DIV2 / 1).
++ 		 */
++ 		assigned-clocks = <&cmu_top CLK_DOUT_CMU_CSIS_BUS>;
++ 		assigned-clock-rates = <399360000>;
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++index d389e11c1..6ee44febd 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++@@ -73,6 +73,8 @@ struct gs101_csis {
++ 	u32 cmu_mux_seen;			/* BUS_USER beim letzten Einschalten */
++ 	struct regmap *pmu;			/* PHY-Isolation über SMC */
++ 	struct clk *bus_clk;			/* CMU_TOP CSIS_BUS */
+++	struct clk *bus_mux, *bus_div;		/* Stufenwahl, NULL: fester Takt */
+++	struct clk *bus_parent[8];		/* Mux-Eingänge der CAM-Stufen */
++ 	int irq[GS101_CSIS_LINKS];
++ 	unsigned int link_id;			/* benutzter Link */
++ 
++@@ -100,6 +102,7 @@ struct gs101_csis {
++ 	bool stream_cphy;
++ 	unsigned int stream_ebuf;	/* EBUF-Kanal des Streams */
++ 	u32 stream_mbps, stream_settle;
+++	u32 stream_bus_khz;		/* CAM-Stufe des CSIS-Bustakts */
++ 
++ 	/* Zähler, im Interrupt geschrieben */
++ 	spinlock_t cnt_lock;
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++index 7945549a9..cc00b0114 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++@@ -78,6 +78,41 @@ static void gs101_csis_cmu_release(struct gs101_csis *c)
++ 		dev_warn(c->dev, "CMU_CSIS: Mux-Rückstellung beschäftigt (0x%08x)\n", v);
++ }
++ 
+++/*
+++ * Takte für die Stufenwahl des CSIS-Bus (K.6c). Fehlen sie im DT, bleibt
+++ * der Takt fest (assigned-clock-rates).
+++ */
+++static int gs101_csis_get_bus_clks(struct gs101_csis *c)
+++{
+++	static const struct {
+++		const char *name;
+++		unsigned int idx;
+++	} parents[] = {
+++		{ "shared3", GS101_CSIS_BUS_SHARED3 },
+++		{ "shared0_div4", GS101_CSIS_BUS_SHARED0_DIV4 },
+++		{ "shared1_div4", GS101_CSIS_BUS_SHARED1_DIV4 },
+++		{ "shared2_div2", GS101_CSIS_BUS_SHARED2_DIV2 },
+++	};
+++	unsigned int i;
+++
+++	c->bus_mux = devm_clk_get_optional(c->dev, "bus_mux");
+++	if (IS_ERR(c->bus_mux))
+++		return dev_err_probe(c->dev, PTR_ERR(c->bus_mux), "Takt bus_mux\n");
+++	if (!c->bus_mux)
+++		return 0;
+++	c->bus_div = devm_clk_get(c->dev, "bus_div");
+++	if (IS_ERR(c->bus_div))
+++		return dev_err_probe(c->dev, PTR_ERR(c->bus_div), "Takt bus_div\n");
+++	for (i = 0; i < ARRAY_SIZE(parents); i++) {
+++		struct clk *p = devm_clk_get(c->dev, parents[i].name);
+++
+++		if (IS_ERR(p))
+++			return dev_err_probe(c->dev, PTR_ERR(p), "Takt %s\n", parents[i].name);
+++		c->bus_parent[parents[i].idx] = p;
+++	}
+++	return 0;
+++}
+++
++ int gs101_csis_power(struct gs101_csis *c, bool on)
++ {
++ 	int ret;
++@@ -506,6 +541,9 @@ static int gs101_csis_probe(struct platform_device *pdev)
++ 	c->bus_clk = devm_clk_get(dev, "bus");
++ 	if (IS_ERR(c->bus_clk))
++ 		return dev_err_probe(dev, PTR_ERR(c->bus_clk), "Takt bus\n");
+++	ret = gs101_csis_get_bus_clks(c);
+++	if (ret)
+++		return ret;
++ 	c->pmu = exynos_get_pmu_regmap_by_phandle(dev->of_node, "samsung,pmu-syscon");
++ 	if (IS_ERR(c->pmu))
++ 		return dev_err_probe(dev, PTR_ERR(c->pmu), "PMU\n");
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
++index ea9d3d00a..076c397d5 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
++@@ -12,6 +12,7 @@
++ #include <linux/bitfield.h>
++ #include <linux/errno.h>
++ #include <linux/math.h>
+++#include <linux/math64.h>
++ #include <linux/minmax.h>
++ 
++ #include "gs101_csis_hw.h"
++@@ -97,6 +98,48 @@ u32 gs101_csis_cmn_ctrl(u32 old, unsigned int lanes, bool cphy, bool enable)
++ 	return v;
++ }
++ 
+++/* Aufsteigend; Android wählt die kleinste Stufe >= Anforderung (PM-QoS CAM) */
+++static const struct gs101_csis_bus_level gs101_csis_bus_levels[] = {
+++	{  67000, GS101_CSIS_BUS_SHARED2_DIV2, 5 },
+++	{ 134000, GS101_CSIS_BUS_SHARED2_DIV2, 2 },
+++	{ 233000, GS101_CSIS_BUS_SHARED1_DIV4, 1 },
+++	{ 332000, GS101_CSIS_BUS_SHARED3, 1 },
+++	{ 465000, GS101_CSIS_BUS_SHARED1_DIV4, 0 },
+++	{ 533000, GS101_CSIS_BUS_SHARED0_DIV4, 0 },
+++	{ 664000, GS101_CSIS_BUS_SHARED3, 0 },
+++};
+++
+++const struct gs101_csis_bus_level *gs101_csis_bus_level(u64 need_hz)
+++{
+++	unsigned int i;
+++
+++	for (i = 0; i < ARRAY_SIZE(gs101_csis_bus_levels) - 1; i++)
+++		if ((u64)gs101_csis_bus_levels[i].khz * 1000 >= need_hz)
+++			break;
+++	return &gs101_csis_bus_levels[i];
+++}
+++
+++/*
+++ * Anforderung an den Bustakt bei 4 Pixeln je Takt (Quad). Android (HAL
+++ * dpm_bandwidth_controller_v1, PPC fest 4): (Breite + HBlank) x (Höhe +
+++ * VBlank) x fps / 4 = Pixelrate / 4; die PD-Zeilen der HAL-Formel fehlen
+++ * hier (kein PD-Kanal). Abweichung: Die CAM-Domäne hat unter Android
+++ * weitere Stimmen (PDP/ISP), daher zusätzlich die Zeilen-Burst-Rate am
+++ * Link als Untergrenze (Ausgangsrate / 4, 0,5 % Spiel für den Link-FIFO;
+++ * Gerätetest K.6c: IMX386 läuft bei 134 MHz über, GN1 mit 0,13 % Defizit
+++ * bei 465 MHz fehlerfrei).
+++ */
+++u64 gs101_csis_bus_need(u64 pixel_rate, u64 link_freq, unsigned int lanes, bool cphy, u32 bpp)
+++{
+++	u64 bits = 2 * link_freq * lanes;	/* D-PHY: DDR; C-PHY: Symbole/s */
+++	u64 burst;
+++
+++	if (cphy)
+++		bits = div_u64(bits * 16, 7);	/* 16 Bit je 7 Symbole */
+++	burst = div_u64(div_u64(bits, bpp ?: 10) * 199, 4 * 200);
+++	return max(div_u64(pixel_rate + 3, 4), burst);
+++}
+++
++ u32 gs101_csis_isp_config(u32 old, u32 vc, u32 dataformat)
++ {
++ 	u32 v = old & ~(CSIS_ISP_CONFIG_VC | CSIS_ISP_CONFIG_DATAFORMAT |
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++index c52497052..a32b62da2 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++@@ -33,6 +33,26 @@ struct gs101_csis_wr {
++ #define GS101_CSIS_DCPHY_MAX_WR	96
++ 
++ u32 gs101_csis_settle(u32 mbps, u32 settle_override);
+++
+++/*
+++ * CSIS-Bustakt (CMU_TOP CLKCMU_CSIS_BUS): Stufen der DVFS-Domäne CAM aus der
+++ * ECT des Bootloaders (tools/ect/ect_dvfs.py), Mux-Eingang und Teiler - 1.
+++ */
+++enum gs101_csis_bus_parent {
+++	GS101_CSIS_BUS_SHARED3 = 1,		/* fout_shared3_pll 663,552 MHz */
+++	GS101_CSIS_BUS_SHARED0_DIV4 = 3,	/* 532,992 MHz */
+++	GS101_CSIS_BUS_SHARED1_DIV4 = 4,	/* 464,896 MHz */
+++	GS101_CSIS_BUS_SHARED2_DIV2 = 5,	/* 399,36 MHz */
+++};
+++
+++struct gs101_csis_bus_level {
+++	u32 khz;		/* Nennwert der Stufe */
+++	u8 parent;		/* enum gs101_csis_bus_parent */
+++	u8 div;			/* Teiler - 1 */
+++};
+++
+++const struct gs101_csis_bus_level *gs101_csis_bus_level(u64 need_hz);
+++u64 gs101_csis_bus_need(u64 pixel_rate, u64 link_freq, unsigned int lanes, bool cphy, u32 bpp);
++ u32 gs101_csis_cmn_ctrl(u32 old, unsigned int lanes, bool cphy, bool enable);
++ u32 gs101_csis_isp_config(u32 old, u32 vc, u32 dataformat);
++ u32 gs101_csis_isp_resol(u32 width, u32 height);
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
++index 1dc5bdf5c..952be05c7 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
++@@ -379,7 +379,37 @@ static void mbus_gleich(struct kunit *test)
++ 	KUNIT_EXPECT_FALSE(test, gs101_csis_mbus_same(&a, &b));
++ }
++ 
+++/*
+++ * CSIS-Bustakt (K.6c): ECT-Stufen der Domäne CAM, Bedarf = max(Pixelrate/4,
+++ * 99,5 % Link-Burst/4). Gerätewerte: GN1 465, IMX386 233, IMX355 134 MHz.
+++ */
+++static void bus_stufen(struct kunit *test)
+++{
+++	KUNIT_EXPECT_EQ(test, gs101_csis_bus_level(1)->khz, 67000);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_bus_level(134000000)->khz, 134000);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_bus_level(134000001)->khz, 233000);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_bus_level(465000000)->khz, 465000);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_bus_level(900000000)->khz, 664000);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_bus_level(400000000)->parent, GS101_CSIS_BUS_SHARED1_DIV4);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_bus_level(400000000)->div, 0);
+++}
+++
+++static void bus_bedarf(struct kunit *test)
+++{
+++	/* GN1 4080x3072@30: VT 1307,66 MP/s, C-PHY 3 Trios, Linkfrequenz 1357,824 MHz */
+++	KUNIT_EXPECT_EQ(test, gs101_csis_bus_level(gs101_csis_bus_need(1307660000,
+++					1357824000, 3, true, 10))->khz, 465000);
+++	/* IMX386 4032x3016: VT 399,36 MP/s, D-PHY 4 Lanes 774,144 MHz */
+++	KUNIT_EXPECT_EQ(test, gs101_csis_bus_level(gs101_csis_bus_need(399360000,
+++					774144000, 4, false, 10))->khz, 233000);
+++	/* IMX355 3280x2464: 4 Lanes 368,64 MHz */
+++	KUNIT_EXPECT_EQ(test, gs101_csis_bus_level(gs101_csis_bus_need(282624000,
+++					368640000, 4, false, 10))->khz, 134000);
+++}
+++
++ static struct kunit_case gs101_csis_hw_cases[] = {
+++	KUNIT_CASE(bus_stufen),
+++	KUNIT_CASE(bus_bedarf),
++ 	KUNIT_CASE(buf_size_mit_schutzzone),
++ 	KUNIT_CASE(video_fmt_passt),
++ 	KUNIT_CASE(mbus_gleich),
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++index 3ae609612..c6b4a4fb6 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++@@ -35,6 +35,19 @@
++ #define CSIS_INT_MSK0			0x0010
++ #define CSIS_INT_SRC0			0x0014		/* Fehler: Bits siehe gs101_csis_int0_name */
++ #define  CSIS_INT0_ERRORS		(GENMASK(6, 0) | GENMASK(23, 12))
+++#define  CSIS_INT0_WRONG_CONFIG		BIT(3)
+++/*
+++ * Interrupt-Maske der Fehler: ohne WRONG_CONFIG. Pakete ohne passenden Kanal
+++ * (Embedded Data DT 0x12, GN1-PD auf VC 1) lösen es je Zeile aus; das Bit
+++ * latcht trotzdem und wird beim nächsten Interrupt mitgezählt (K.6c).
+++ */
+++#define  CSIS_INT0_IRQ_ERRORS		(CSIS_INT0_ERRORS & ~CSIS_INT0_WRONG_CONFIG)
+++/*
+++ * VC ungenutzter Kanäle: Kein Sensor sendet VC 31. Mit VC = Kanalnummer
+++ * (HAL) nimmt Kanal 1 die PD-Zeilen der GN1 (VC 1) an; ohne PDP dahinter
+++ * liefert der CSIS dann nur 8 Bit je Pixel an EBUF/WDMA (K.6c).
+++ */
+++#define CSIS_VC_UNUSED			31
++ #define CSIS_INT_MSK1			0x0018
++ #define CSIS_INT_SRC1			0x001c
++ #define  CSIS_INT1_LINE_END		BIT(0)
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++index f84ece8bc..c555eb056 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++@@ -9,6 +9,7 @@
++ 
++ #include <linux/bitfield.h>
++ #include <linux/bitops.h>
+++#include <linux/clk.h>
++ #include <linux/delay.h>
++ #include <linux/interrupt.h>
++ #include <linux/io.h>
++@@ -20,6 +21,7 @@
++ #include <linux/regmap.h>
++ #include <linux/seq_file.h>
++ #include <media/v4l2-common.h>
+++#include <media/v4l2-ctrls.h>
++ 
++ #include "gs101_csis.h"
++ #include "gs101_csis_hw.h"
++@@ -211,9 +213,10 @@ void gs101_csis_show_counters(struct gs101_csis *c, struct seq_file *s)
++ 	unsigned int b;
++ 
++ 	mutex_lock(&c->lock);
++-	seq_printf(s, "Stream %s, Link %u, Lanes %u, %u Mbit/s je Lane, Settle %u, Sensor %s\n",
+++	seq_printf(s, "Stream %s, Link %u, Lanes %u, %u Mbit/s je Lane, Settle %u, Bus %u kHz, Sensor %s\n",
++ 		   c->streaming ? "an" : "aus", c->stream_link, c->stream_lanes,
++-		   c->stream_mbps, c->stream_settle, c->sensor ? c->sensor->name : "-");
+++		   c->stream_mbps, c->stream_settle, c->stream_bus_khz,
+++		   c->sensor ? c->sensor->name : "-");
++ 	spin_lock_irqsave(&c->cnt_lock, flags);
++ 	seq_printf(s, "FS %llu FE %llu IRQs %llu%s\n", c->fs, c->fe, c->irqs,
++ 		   c->storm ? " (Sturm: Fehlermasken aus)" : "");
++@@ -308,7 +311,7 @@ static void gs101_csis_link_config(struct gs101_csis *c, void __iomem *base,
++ 	      FIELD_PREP(CSIS_ISP_CONFIG_PIXEL_MODE, pixel_mode);
++ 	writel(cfg, base + CSIS_ISP_CONFIG_CH(0));
++ 	for (ch = 1; ch < 4; ch++)
++-		writel(gs101_csis_isp_config(readl(base + CSIS_ISP_CONFIG_CH(ch)), ch,
+++		writel(gs101_csis_isp_config(readl(base + CSIS_ISP_CONFIG_CH(ch)), CSIS_VC_UNUSED,
++ 					     CSIS_DATAFORMAT_UNUSED),
++ 		       base + CSIS_ISP_CONFIG_CH(ch));
++ 	writel(gs101_csis_isp_resol(width, height), base + CSIS_ISP_RESOL_CH(0));
++@@ -355,6 +358,38 @@ static void gs101_csis_hw_stop(struct gs101_csis *c)
++ 			   GS101_PMU_MIPI_PHY_ISO_BYPASS, 0);
++ }
++ 
+++/*
+++ * CSIS-Bustakt auf die CAM-Stufe des Streams (Android: DVFS-Domäne CAM über
+++ * PM-QoS, K.6c). Ohne Stufentakte im DT bleibt der feste Takt.
+++ */
+++static int gs101_csis_set_bus(struct gs101_csis *c, s64 freq)
+++{
+++	const struct gs101_csis_bus_level *lv;
+++	struct v4l2_ctrl *ctrl;
+++	struct clk *parent;
+++	u64 pixel_rate = 0;
+++	int ret;
+++
+++	c->stream_bus_khz = 0;
+++	if (!c->bus_mux)
+++		return 0;
+++	ctrl = v4l2_ctrl_find(c->sensor->ctrl_handler, V4L2_CID_PIXEL_RATE);
+++	if (ctrl)
+++		pixel_rate = v4l2_ctrl_g_ctrl_int64(ctrl);
+++	lv = gs101_csis_bus_level(gs101_csis_bus_need(pixel_rate, freq, c->stream_lanes,
+++						      c->stream_cphy, 10));
+++	parent = c->bus_parent[lv->parent];
+++	ret = clk_set_parent(c->bus_mux, parent);
+++	if (!ret)
+++		ret = clk_set_rate(c->bus_div, clk_get_rate(parent) / (lv->div + 1));
+++	if (ret) {
+++		dev_err(c->dev, "CSIS-Bustakt %u kHz: %d\n", lv->khz, ret);
+++		return ret;
+++	}
+++	c->stream_bus_khz = lv->khz;
+++	return 0;
+++}
+++
++ /*
++  * Stream starten. mf = Format des Videoknotens (Senken-Pad, per
++  * link_validate gleich dem Sensor); NULL = debugfs, Format vom Sensor.
++@@ -423,6 +458,9 @@ static int gs101_csis_stream_on(struct gs101_csis *c, const struct v4l2_mbus_fra
++ 	}
++ 	if (n < 0)
++ 		return n;
+++	ret = gs101_csis_set_bus(c, freq);
+++	if (ret)
+++		return ret;
++ 
++ 	ret = gs101_csis_power(c, true);
++ 	if (ret)
++@@ -457,7 +495,7 @@ static int gs101_csis_stream_on(struct gs101_csis *c, const struct v4l2_mbus_fra
++ 						gs101_csis_video_arm_addr(c));
++ 	if (ret)
++ 		goto err_hw;
++-	writel(CSIS_INT0_ERRORS, base + CSIS_INT_MSK0);
+++	writel(CSIS_INT0_IRQ_ERRORS, base + CSIS_INT_MSK0);
++ 	writel(CSIS_INT1_ERRORS | CSIS_INT1_FRAME_START | CSIS_INT1_FRAME_END,
++ 	       base + CSIS_INT_MSK1);
++ 	writel(BIT(0), base + CSIS_FS_INT_MSK);
++@@ -483,9 +521,9 @@ static int gs101_csis_stream_on(struct gs101_csis *c, const struct v4l2_mbus_fra
++ 		goto err_irq;
++ 	}
++ 	c->streaming = true;
++-	dev_info(c->dev, "Stream an: Link %u, %u Lanes, %ux%u, %u Mbit/s je Lane, Settle %u\n",
+++	dev_info(c->dev, "Stream an: Link %u, %u Lanes, %ux%u, %u Mbit/s je Lane, Settle %u, Bus %u kHz\n",
++ 		 c->stream_link, c->stream_lanes, fmt.format.width, fmt.format.height,
++-		 c->stream_mbps, c->stream_settle);
+++		 c->stream_mbps, c->stream_settle, c->stream_bus_khz);
++ 	return 0;
++ 
++ err_irq:
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0076-dts-gn1-wieder-am-csis.patch b/device/testing/linux-postmarketos-gs101/0076-dts-gn1-wieder-am-csis.patch
+new file mode 100644
+index 0000000000..f5f04b69e3
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0076-dts-gn1-wieder-am-csis.patch
+@@ -0,0 +1,50 @@
++From 610aacad6e2534f2ff56ef29eca15ced5adbbe57 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 15:10:12 +0100
++Subject: [PATCH 2/2] arm64: dts: oriole: GN1 wieder am CSIS (Kamera K.6c)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Bildzeilen der Hauptkamera kommen mit der CAM-Stufe des CSIS-Bus und ohne
++PD-Kanal vollständig als RAW10 an.
++---
++ .../dts/exynos/google/gs101-oriole-camera.dtsi | 18 +++++++++++++-----
++ 1 file changed, 13 insertions(+), 5 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index ab2344919..bd509bbb7 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -220,11 +220,15 @@ ports {
++ 			#address-cells = <1>;
++ 			#size-cells = <0>;
++ 
++-			/*
++-			 * port@0: GN1 (C-PHY) – vorerst nicht verbunden. Die Kurz-
++-			 * pakete kommen an, die Langpakete noch nicht (K.6b offen);
++-			 * zum Testen per DT-Überlagerung csis_in0 <-> gn1_ep setzen.
++-			 */
+++			port@0 {
+++				reg = <0>;
+++
+++				csis_in0: endpoint {
+++					remote-endpoint = <&gn1_ep>;
+++					bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+++					data-lanes = <1 2 3>;
+++				};
+++			};
++ 
++ 			port@1 {
++ 				reg = <1>;
++@@ -331,3 +335,7 @@ imx386_ep: endpoint {
++ &imx386_ep {
++ 	remote-endpoint = <&csis_in1>;
++ };
+++
+++&gn1_ep {
+++	remote-endpoint = <&csis_in0>;
+++};
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0077-s5kgn1-bayer-gbrg.patch b/device/testing/linux-postmarketos-gs101/0077-s5kgn1-bayer-gbrg.patch
+new file mode 100644
+index 0000000000..84452e9731
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0077-s5kgn1-bayer-gbrg.patch
+@@ -0,0 +1,38 @@
++From 488c83f9be7bd7fc754b72be8446c5dc98a99347 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 15:19:36 +0100
++Subject: [PATCH] media: i2c: s5kgn1: Bayer-Ordnung GBRG (Kamera K.6c)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Am Bild bestimmt: Farbbalken des Sensors im Modus 4080x3072 und
++Szenenbilder aller drei Modi (Grün auf den Diagonalphasen, Blau oben
++rechts, Rot unten links).
++---
++ drivers/media/i2c/s5kgn1.c | 8 ++++++--
++ 1 file changed, 6 insertions(+), 2 deletions(-)
++
++diff --git a/drivers/media/i2c/s5kgn1.c b/drivers/media/i2c/s5kgn1.c
++index c0392c420..816e6dec3 100644
++--- a/drivers/media/i2c/s5kgn1.c
+++++ b/drivers/media/i2c/s5kgn1.c
++@@ -2133,9 +2133,13 @@ static inline struct gn1 *to_gn1(struct v4l2_subdev *sd)
++ 
++ /*
++  * Die HAL startet mit 0x0101 = 3 (H+V gespiegelt); die Bayer-Ordnung ist
++- * daher am Bild zu bestimmen: 0 RGGB, 1 GRBG, 2 GBRG, 3 BGGR.
+++ * daher am Bild bestimmt (K.6c): GBRG in allen Modi. Belege: Farbbalken
+++ * (0x0600 = 2) im Modus 4080x3072 – Gelb ohne Phase (0,1), Cyan ohne (1,0);
+++ * Szenenbilder aller drei Modi – Grün auf (0,0)/(1,1) (Korrelation 0,9998).
+++ * Das Testbild der Modi 4080x2288/2032x1536 ist um ein Pixel versetzt.
+++ * 0 RGGB, 1 GRBG, 2 GBRG, 3 BGGR.
++  */
++-static unsigned int bayer = 1;
+++static unsigned int bayer = 2;
++ module_param(bayer, uint, 0444);
++ MODULE_PARM_DESC(bayer, "Bayer-Ordnung 0 RGGB, 1 GRBG, 2 GBRG, 3 BGGR");
++ 
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index e38c8a6567..6e2d8778c7 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=149
++pkgrel=158
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -110,6 +110,9 @@ source="
+ 	0072-gs101-csis-cphy.patch
+ 	0073-dts-gn1-noch-nicht-am-csis.patch
+ 	0074-dts-rueckkameras-rotation-270.patch
++	0075-gs101-csis-bustakt-cam-pd.patch
++	0076-dts-gn1-wieder-am-csis.patch
++	0077-s5kgn1-bayer-gbrg.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -232,6 +235,9 @@ eb3f62d3c450c5ff2fdb02741b98dadc110f37276b532dd90e86fcf0c28bb9ca7b7d0206e566a8e7
+ 54717f4d445e57499bce8b9f181b37f4778129e33321e3af7bf9d94d64e03edabcd58123ee967d7ba3e7bb714fc68822deaa912cee64a5ae41bdd371c05ded1e  0072-gs101-csis-cphy.patch
+ 50557f4aee2cba253ffcca753c5fa41c5f07ddab7886ddc45b582153c3836cb6210c3e7bd216a54d78af22e4815c8c4985a74f3602246a11253da6018fdca834  0073-dts-gn1-noch-nicht-am-csis.patch
+ 0b83295449ecbd1f387c97952107f4612893ac0bc2c87eccb15b5d5d1f07536c6864d10bd7df56c00b0d1cf6e7192361fa5f0cf19167372de5eb7a658b7fadbe  0074-dts-rueckkameras-rotation-270.patch
++847d3c5aa7fd0fa3892cbd9c24a2a7a347b339f70d25d073a69bf1b0051f2767d84773af78320eedf2c11fcf0cf644d892ec7331b9ba75e53364bf6df8e2df4d  0075-gs101-csis-bustakt-cam-pd.patch
++f856d63609796998749226fa3295563d66835aa2662071e3f793cc24f9263f1283284b2853f2f607087eb1c2d9797bfb2dcbea2eb74942e87be6263f843dd988  0076-dts-gn1-wieder-am-csis.patch
++c1eb750bc2b36b4df3b8d6d0e757c785f9669fe32e6d1761f506598503d24eea9fc25063671e1911c8c911a2bda291f078cac610e34ffc7f567efedec2d4981c  0077-s5kgn1-bayer-gbrg.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+diff --git a/temp/libcamera/APKBUILD b/temp/libcamera/APKBUILD
+index f1f8d2c7aa..663fecfae9 100644
+--- a/temp/libcamera/APKBUILD
++++ b/temp/libcamera/APKBUILD
+@@ -3,7 +3,7 @@ maintainer="Robert Mader <robert.mader@collabora.com>"
+ pkgname=libcamera
+ _pkgver=0.7.2
+ pkgver=9999$_pkgver
+-pkgrel=30
++pkgrel=31
+ pkgdesc="Linux camera framework"
+ url="https://libcamera.org/"
+ arch="all"
+@@ -242,7 +242,7 @@ a6e27c411e4c326faef3efca4c67d2df5673503b1837a3367a0a9a07168d248f2f40ecfccd864af7
+ 2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+ 183a61fca9b8fbc7c009c89536b5d6bf8c118ce5596d1ef7e433a699c62ed1fac327f4548d2d7f5248ff342f33d61f0c52c83128839bd68c2992be55c4e28944  imx355.yaml
+ 51e26eb49c368b0b58085850c2f033b4c4eeb2286c259bdf517dbe12f2cd0527a239d93813cc9ad36884ebffcd265bbda82036175475d5e617827f5c28d6b4df  imx386.yaml
+-e9f041ba1ff54decf939f007f3fb4577fbe71d5fee0d0e38a6ccb089c05fc514093e91367c260dc93539e672437e250db2a38a672a3e47484637eae218e92056  s5kgn1.yaml
++ea32abd9845758981840582768419515649adf2a3c972d600614ec95313b536917e63a725a1c92d4b9ef6035941418117950f44d6d894c5728ee4e53ce5bbcb2  s5kgn1.yaml
+ 285c6d0d712df341c0117c3762ddc139f53f44e6be36c3388d1a62696429175e2916f392163131e21f410c3676f02f5d125f375171f45f8d82ad278aa5076c62  imx363.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx371.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx376.yaml
+-- 
+2.56.1
+

@@ -1,0 +1,6 @@
+dvfsrate/.*
+dvfsrate/*.ko
+dvfsrate/*.o
+dvfsrate/*.mod*
+dvfsrate/Module.symvers
+dvfsrate/modules.order

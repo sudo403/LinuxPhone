@@ -1,0 +1,7 @@
+# Pixel 6: vibration motor CS40L25A (cs40l2x, force-feedback device "cs40l2x-haptics") for feedbackd;
+# before 73-seat-late (uaccess), like the entries in 72-feedbackd.rules
+ACTION=="remove", GOTO="oriole_haptics_end"
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT}=="1", SUBSYSTEMS=="input", ATTRS{name}=="cs40l2x-haptics", TAG+="uaccess", ENV{FEEDBACKD_TYPE}="vibra"
+# oriole-haptics-calibration sets the factory calibration, strength and global attenuation 0 as Android's HAL does, as soon as the motor is there
+ACTION=="add", SUBSYSTEM=="input", KERNEL=="input*", ATTR{name}=="cs40l2x-haptics", TAG+="systemd", ENV{SYSTEMD_WANTS}+="oriole-haptics-calibration.service"
+LABEL="oriole_haptics_end"

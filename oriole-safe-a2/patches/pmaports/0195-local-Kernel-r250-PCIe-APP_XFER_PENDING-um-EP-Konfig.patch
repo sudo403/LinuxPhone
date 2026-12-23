@@ -1,0 +1,177 @@
+From 65224b5b38418165201931284de9b18dc37f1d34 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 00:00:00 +0000
+Subject: [PATCH 195/262] =?UTF-8?q?local:=20Kernel=20r250=20(PCIe:=20APP?=
+ =?UTF-8?q?=5FXFER=5FPENDING=20um=20EP-Konfig-Lesezugriffe=20wie=20Android?=
+ =?UTF-8?q?)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...7-pci-gs101-xfer-pending-wie-android.patch | 121 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 124 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0137-pci-gs101-xfer-pending-wie-android.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0137-pci-gs101-xfer-pending-wie-android.patch b/device/testing/linux-postmarketos-gs101/0137-pci-gs101-xfer-pending-wie-android.patch
+new file mode 100644
+index 0000000000..811301fa1e
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0137-pci-gs101-xfer-pending-wie-android.patch
+@@ -0,0 +1,121 @@
++From dc76b762e3baf154ba20a0d64b468e1bea38c248 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 24 Nov 2026 15:08:49 +0100
++Subject: [PATCH] =?UTF-8?q?PCI:=20gs101:=20APP=5FXFER=5FPENDING=20um=20Kon?=
++ =?UTF-8?q?fig-Lesezugriffe=20auf=20das=20Endger=C3=A4t=20und=20=C3=BCber?=
++ =?UTF-8?q?=20den=20Link-Aufbau=20wie=20Android?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Android (exynos_pcie_rc_rd_other_conf, Link-Aufbau) setzt PCIE_APP_XFER_PENDING um
++jeden Lesezugriff auf die Endgeräte-Konfiguration. Ohne das Bit traf ein Zugriff
++von bcmdhd (ISR, intstatus 0x90) den Link im L1.2-Eintritt: 0xffffffff, Link tot,
++L1sub bleibt in WAIT4_CLKREQ (r249 mit l1ss=1, nach rund 80 s).
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../pci/controller/dwc/pcie-designware-host.c  |  4 ++++
++ drivers/pci/controller/dwc/pcie-designware.h   |  2 ++
++ drivers/pci/controller/dwc/pcie-gs101-drv.c    | 18 ++++++++++++++++++
++ drivers/pci/controller/dwc/pcie-gs101.h        |  1 +
++ 4 files changed, 25 insertions(+)
++
++diff --git a/drivers/pci/controller/dwc/pcie-designware-host.c b/drivers/pci/controller/dwc/pcie-designware-host.c
++index f5a38e6fd..232f05314 100644
++--- a/drivers/pci/controller/dwc/pcie-designware-host.c
+++++ b/drivers/pci/controller/dwc/pcie-designware-host.c
++@@ -775,7 +775,11 @@ static int dw_pcie_rd_other_conf(struct pci_bus *bus, unsigned int devfn,
++ 	struct dw_pcie_ob_atu_cfg atu = { 0 };
++ 	int ret;
++ 
+++	if (pp->ops && pp->ops->child_cfg_read)
+++		pp->ops->child_cfg_read(pp, true);
++ 	ret = pci_generic_config_read(bus, devfn, where, size, val);
+++	if (pp->ops && pp->ops->child_cfg_read)
+++		pp->ops->child_cfg_read(pp, false);
++ 	if (ret != PCIBIOS_SUCCESSFUL)
++ 		return ret;
++ 
++diff --git a/drivers/pci/controller/dwc/pcie-designware.h b/drivers/pci/controller/dwc/pcie-designware.h
++index 0735ae940..51342d690 100644
++--- a/drivers/pci/controller/dwc/pcie-designware.h
+++++ b/drivers/pci/controller/dwc/pcie-designware.h
++@@ -439,6 +439,8 @@ struct dw_pcie_host_ops {
++ 	void (*post_init)(struct dw_pcie_rp *pp);
++ 	int (*msi_init)(struct dw_pcie_rp *pp);
++ 	void (*pme_turn_off)(struct dw_pcie_rp *pp);
+++	/* gs101: Klammer um Konfig-Lesezugriffe auf das Endgerät (Android: APP_XFER_PENDING) */
+++	void (*child_cfg_read)(struct dw_pcie_rp *pp, bool begin);
++ };
++ 
++ struct dw_pcie_rp {
++diff --git a/drivers/pci/controller/dwc/pcie-gs101-drv.c b/drivers/pci/controller/dwc/pcie-gs101-drv.c
++index a7e9a8575..c5796f281 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101-drv.c
+++++ b/drivers/pci/controller/dwc/pcie-gs101-drv.c
++@@ -287,6 +287,8 @@ static int gs101_pcie_core_up(struct gs101_pcie *p)
++ 	v = elbi_r(p, ELBI_APP_REQ_EXIT_L1_MODE);
++ 	elbi_w(p, ELBI_APP_REQ_EXIT_L1_MODE, v | APP_REQ_EXIT_L1_MODE | L1_REQ_NAK_CONTROL_MASTER);
++ 	elbi_w(p, ELBI_LINKDOWN_RST_CTRL_SEL, LINKDOWN_RST_MANUAL);
+++	/* Android: über den Link-Aufbau gesetzt, danach gelöscht (start_link) */
+++	elbi_w(p, ELBI_APP_XFER_PENDING, 1);
++ 	elbi_w(p, ELBI_QCH_SEL, elbi_r(p, ELBI_QCH_SEL) & ~QCH_GATING_ALL);
++ 	elbi_w(p, ELBI_MSTR_PEND_SEL_NAK, NACK_ENABLE);
++ 	elbi_w(p, ELBI_DBI_L1_EXIT_DISABLE, DBI_L1_EXIT_DISABLE);
++@@ -374,11 +376,13 @@ static int gs101_pcie_start_link(struct dw_pcie *pci)
++ 			p->bringups++;
++ 			dev_info(p->dev, "Link oben: Gen%u nach %u Versuch(en), PLL %d CDR %d OC %d\n",
++ 				 speed, tries, p->pll, p->cdr, p->oc);
+++			elbi_w(p, ELBI_APP_XFER_PENDING, 0);
++ 			return 0;
++ 		case GS101_PCIE_NEXT_GIVE_UP:
++ 			p->tries_last = tries;
++ 			dev_err(p->dev, "kein Link nach %u Versuchen (LTSSM 0x%02x %s)\n",
++ 				tries, ltssm, gs101_pcie_ltssm_name(ltssm));
+++			elbi_w(p, ELBI_APP_XFER_PENDING, 0);
++ 			return -ETIMEDOUT;
++ 		case GS101_PCIE_NEXT_RETRY:
++ 			break;
++@@ -566,11 +570,25 @@ static int gs101_pcie_msi_init(struct dw_pcie_rp *pp)
++ 	return 0;
++ }
++ 
+++/*
+++ * Android exynos_pcie_rc_rd_other_conf: APP_XFER_PENDING um jeden Lesezugriff auf
+++ * die Konfiguration des Endgeräts. Ohne das Bit trifft ein Zugriff den Link im
+++ * L1.2-Eintritt (L1sub WAIT4_CLKREQ): er liefert 0xffffffff, der Link bleibt
+++ * hängen (r249, 2026-11-24). Aufrufer halten pci_lock, also keine Verschachtelung.
+++ */
+++static void gs101_pcie_child_cfg_read(struct dw_pcie_rp *pp, bool begin)
+++{
+++	struct gs101_pcie *p = to_gs101_pcie(to_dw_pcie_from_pp(pp));
+++
+++	elbi_w(p, ELBI_APP_XFER_PENDING, begin);
+++}
+++
++ static const struct dw_pcie_host_ops gs101_pcie_host_ops = {
++ 	.init = gs101_pcie_host_init,
++ 	.deinit = gs101_pcie_host_deinit,
++ 	.post_init = gs101_pcie_host_post_init,
++ 	.msi_init = gs101_pcie_msi_init,
+++	.child_cfg_read = gs101_pcie_child_cfg_read,
++ };
++ 
++ static const struct dw_pcie_ops gs101_pcie_dw_ops = {
++diff --git a/drivers/pci/controller/dwc/pcie-gs101.h b/drivers/pci/controller/dwc/pcie-gs101.h
++index 31b9a75fc..93ecf3e80 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101.h
+++++ b/drivers/pci/controller/dwc/pcie-gs101.h
++@@ -94,6 +94,7 @@ struct gs101_pcie {
++ 
++ /* ELBI-Register, die beide Dateien brauchen (Android pcie-exynos-rc.h) */
++ #define ELBI_APP_REQ_EXIT_L1		0x06c
+++#define ELBI_APP_XFER_PENDING		0x074	/* 1 = Übertragung steht an: kein L1 bzw. L1 verlassen */
++ #define ELBI_RDLH_LINKUP		0x2c8
++ #define ELBI_APP_REQ_EXIT_L1_MODE	0x3bc
++ #define  APP_REQ_EXIT_L1_MODE		BIT(0)	/* 1 = Hardware-Modus */
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index ad6c66b57a..6d927adf19 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=249
++pkgrel=250
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -172,6 +172,7 @@ source="
+ 	0134-mfd-sec-acpm-meter-debugfs.patch
+ 	0135-dts-gs101-pcie1-schienen-wie-android.patch
+ 	0136-pci-gs101-l1ss-wie-android.patch
++	0137-pci-gs101-xfer-pending-wie-android.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -356,6 +357,7 @@ b423d54aae5f56deff75296a019be3da61a3044d782fa3840e3fd3107a15c7adaad4125e34bc678e
+ aa091f992b28786b7c893cd4475a0ac51f3cfb4376a5d24f1f58d875d49e5f85427b9bc4c58f9fc0fc40cf01cdddcb4b729ba86b6e4d96dfbb70857fff6add3c  0134-mfd-sec-acpm-meter-debugfs.patch
+ d90085eb1afbba7f04a1635f0ce8f285587edc6b86dbbfe445e49f07075a23b093d8536aa3941e17b888248e244d1f164ab2c7f638e7a934afa3763886dc542b  0135-dts-gs101-pcie1-schienen-wie-android.patch
+ 4b726ab9a493dd92f4c9f7414b0304264cf211e6810378dc2ccf52880dde834b0d5e0c556c814aea2192255097d545178fb61eef672434e27b33ae5e9039f927  0136-pci-gs101-l1ss-wie-android.patch
++db8b85d070743da4ec89f09684184f4a56ceed9cfb71354bcbb53ca99d0a4d503bf0d7ebe07ab068aa4e9fb78c8305b8441711a5a23280fe4d1e7c2d91d5a94c  0137-pci-gs101-xfer-pending-wie-android.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

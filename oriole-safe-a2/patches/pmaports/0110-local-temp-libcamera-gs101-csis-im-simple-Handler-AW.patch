@@ -1,0 +1,293 @@
+From 8ac33de713d869b002ebf56300eb9454607e2997 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 20 Oct 2026 00:00:00 +0000
+Subject: [PATCH 110/262] =?UTF-8?q?local:=20temp/libcamera:=20gs101-csis?=
+ =?UTF-8?q?=20im=20simple-Handler,=20AWB/AGC-Fixes=20(Patches=200007?=
+ =?UTF-8?q?=E2=80=930009),=20pkgrel=207?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+0007: gs101-csis in supportedDevices (Software-ISP). 0008: Statistik-
+Flag nicht vor der Auswertung löschen (AGC lief im GPU-Debayer nie).
+0009: gesättigte Blöcke nicht in die AWB-Summen (Licht in der Kamera
+machte das Bild grün).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0007-pipeline-simple-Add-gs101-csis.patch |  19 +++
+ ..._isp-Keep-stats-valid-until-consumed.patch |  53 +++++++
+ ...ave-saturated-blocks-out-of-AWB-sums.patch | 140 ++++++++++++++++++
+ temp/libcamera/APKBUILD                       |   8 +-
+ 4 files changed, 219 insertions(+), 1 deletion(-)
+ create mode 100644 temp/libcamera/0007-pipeline-simple-Add-gs101-csis.patch
+ create mode 100644 temp/libcamera/0008-software_isp-Keep-stats-valid-until-consumed.patch
+ create mode 100644 temp/libcamera/0009-software_isp-Leave-saturated-blocks-out-of-AWB-sums.patch
+
+diff --git a/temp/libcamera/0007-pipeline-simple-Add-gs101-csis.patch b/temp/libcamera/0007-pipeline-simple-Add-gs101-csis.patch
+new file mode 100644
+index 0000000000..538a40e91e
+--- /dev/null
++++ b/temp/libcamera/0007-pipeline-simple-Add-gs101-csis.patch
+@@ -0,0 +1,19 @@
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Subject: [PATCH] pipeline: simple: Add gs101-csis (Pixel 6, local)
++
++Local postmarketOS-device patch for the Google Pixel 6 (gs101) CSIS
++receiver driver; not for upstream. Uses the software ISP.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++--- a/src/libcamera/pipeline/simple/simple.cpp
+++++ b/src/libcamera/pipeline/simple/simple.cpp
++@@ -257,6 +257,7 @@
++ 
++ static const SimplePipelineInfo supportedDevices[] = {
++ 	{ "dcmipp", {}, false },
+++	{ "gs101-csis", {}, true },
++ 	{ "imx7-csi", { { "pxp", 1 } }, true },
++ 	{ "intel-ipu6", {}, true },
++ 	{ "intel-ipu7", {}, true },
+diff --git a/temp/libcamera/0008-software_isp-Keep-stats-valid-until-consumed.patch b/temp/libcamera/0008-software_isp-Keep-stats-valid-until-consumed.patch
+new file mode 100644
+index 0000000000..44385a268d
+--- /dev/null
++++ b/temp/libcamera/0008-software_isp-Keep-stats-valid-until-consumed.patch
+@@ -0,0 +1,53 @@
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Subject: [PATCH] software_isp: Keep statistics valid until the IPA consumed them (local)
++
++With the GPU debayer the next frame (without statistics) cleared the
++shared valid flag before the IPA handled statsReady, so the AGC never
++ran and the Pixel 6 front camera preview stayed dark. Only set the flag
++in SwStatsCpu and let the IPA decide validity by frame number.
++
++Local postmarketOS-device patch for the Google Pixel 6; not for upstream.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++--- a/src/libcamera/software_isp/swstats_cpu.cpp
+++++ b/src/libcamera/software_isp/swstats_cpu.cpp
++@@ -418,7 +418,15 @@
++ 		sharedStats_->sum_ >>= sumShift_;
++ 	}
++ 
++-	sharedStats_->valid = valid;
+++	/*
+++	 * Only ever set the flag: a frame without statistics must not clear
+++	 * it before the IPA has consumed the previous statistics. The IPA
+++	 * handles statsReady asynchronously; with the GPU debayer the next
+++	 * frame finished first and the AGC never saw valid statistics. The
+++	 * IPA checks the frame number itself.
+++	 */
+++	if (valid)
+++		sharedStats_->valid = true;
++ 	statsReady.emit(frame, bufferId);
++ }
++ 
++--- a/src/ipa/simple/soft_simple.cpp
+++++ b/src/ipa/simple/soft_simple.cpp
++@@ -306,9 +306,17 @@
++ 	int32_t again = sensorControls.get(V4L2_CID_ANALOGUE_GAIN).get<int32_t>();
++ 	frameContext.sensor.gain = camHelper_ ? camHelper_->gain(again) : again;
++ 
+++	/*
+++	 * Statistics are gathered every kStatPerNumFrames frames
+++	 * (SwStatsCpu); the shared flag stays set, so decide by frame number.
+++	 */
+++	static constexpr uint32_t kStatPerNumFrames = 4;
+++	SwIspStats stats = *stats_;
+++	stats.valid = stats_->valid && !(frame % kStatPerNumFrames);
+++
++ 	ControlList metadata(controls::controls);
++ 	for (const auto &algo : algorithms())
++-		algo->process(context_, frame, frameContext, stats_, metadata);
+++		algo->process(context_, frame, frameContext, &stats, metadata);
++ 	metadataReady.emit(frame, metadata);
++ 
++ 	/* Sanity check */
+diff --git a/temp/libcamera/0009-software_isp-Leave-saturated-blocks-out-of-AWB-sums.patch b/temp/libcamera/0009-software_isp-Leave-saturated-blocks-out-of-AWB-sums.patch
+new file mode 100644
+index 0000000000..2dba430756
+--- /dev/null
++++ b/temp/libcamera/0009-software_isp-Leave-saturated-blocks-out-of-AWB-sums.patch
+@@ -0,0 +1,140 @@
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Subject: [PATCH] software_isp: Leave saturated blocks out of the AWB sums
++
++Clipped pixels read as grey, so a light source in view pulled the
++grey-world gains towards 1.0 and the whole image turned green (Pixel 6
++front camera: R/B gains fell from 2.43/1.37 to 1.04/1.00). Blocks with a
++channel at or above 240 (8-bit units) no longer count in the colour sums,
++they stay in the luminance histogram for the AGC. The AWB keeps its
++gains when fewer than 1/16 of the sampled blocks are left.
++
++Local patch for the Pixel 6 port, not for upstream.
++---
++diff --git a/include/libcamera/internal/software_isp/swisp_stats.h b/include/libcamera/internal/software_isp/swisp_stats.h
++index d9d0d9b..a2be7ac 100644
++--- a/include/libcamera/internal/software_isp/swisp_stats.h
+++++ b/include/libcamera/internal/software_isp/swisp_stats.h
++@@ -28,9 +28,14 @@ struct SwIspStats {
++ 	 */
++ 	bool valid;
++ 	/**
++-	 * \brief Sums of colour channels of all the sampled pixels
+++	 * \brief Sums of colour channels of the sampled pixels, without 2x2
+++	 *        blocks that have a (nearly) saturated channel
++ 	 */
++ 	RGB<uint64_t> sum_;
+++	/**
+++	 * \brief Number of sampled 2x2 blocks included in sum_
+++	 */
+++	uint64_t sumCount_;
++ 	/**
++ 	 * \brief Number of bins in the yHistogram
++ 	 */
++diff --git a/src/ipa/simple/algorithms/awb.cpp b/src/ipa/simple/algorithms/awb.cpp
++index 05155c8..808814f 100644
++--- a/src/ipa/simple/algorithms/awb.cpp
+++++ b/src/ipa/simple/algorithms/awb.cpp
++@@ -58,13 +58,22 @@ void Awb::process(IPAContext &context,
++ 	if (!stats->valid)
++ 		return;
++ 
+++	/*
+++	 * The colour sums leave out (nearly) saturated blocks. If hardly any
+++	 * block is left, the scene is mostly clipped: keep the previous gains
+++	 * instead of balancing on a few pixels.
+++	 */
+++	const uint64_t nSampled = std::accumulate(
+++		histogram.begin(), histogram.end(), uint64_t(0));
+++	const uint64_t nPixels = stats->sumCount_;
+++	if (nPixels < nSampled / 16)
+++		return;
+++
++ 	/*
++ 	 * Black level must be subtracted to get the correct AWB ratios, they
++ 	 * would be off if they were computed from the whole brightness range
++ 	 * rather than from the sensor range.
++ 	 */
++-	const uint64_t nPixels = std::accumulate(
++-		histogram.begin(), histogram.end(), uint64_t(0));
++ 	const uint64_t offset = blackLevel * nPixels;
++ 	const uint64_t minValid = 1;
++ 	/*
++diff --git a/src/libcamera/software_isp/swstats_cpu.cpp b/src/libcamera/software_isp/swstats_cpu.cpp
++index 358811d..c4dcc7c 100644
++--- a/src/libcamera/software_isp/swstats_cpu.cpp
+++++ b/src/libcamera/software_isp/swstats_cpu.cpp
++@@ -172,28 +172,43 @@ static constexpr unsigned int kRedYMul = 77; /* 0.299 * 256 */
++ static constexpr unsigned int kGreenYMul = 150; /* 0.587 * 256 */
++ static constexpr unsigned int kBlueYMul = 29; /* 0.114 * 256 */
++ 
+++/*
+++ * Blocks with a channel at or above this level (in 8-bit units) are left out
+++ * of the colour sums: clipped pixels read as grey and pull the grey-world AWB
+++ * gains towards 1.0, so a light source in view turned the whole image green.
+++ * They still count in the luminance histogram for the AGC.
+++ */
+++static constexpr unsigned int kSaturatedLevel = 240;
+++
++ #define SWSTATS_START_LINE_STATS(pixel_t) \
++ 	pixel_t r, g, g2, b;              \
++ 	uint64_t yVal;                    \
++                                           \
++ 	uint64_t sumR = 0;                \
++ 	uint64_t sumG = 0;                \
++-	uint64_t sumB = 0;
++-
++-#define SWSTATS_ACCUMULATE_LINE_STATS(div) \
++-	sumR += r;                         \
++-	sumG += g;                         \
++-	sumB += b;                         \
++-                                           \
++-	yVal = r * kRedYMul;               \
++-	yVal += g * kGreenYMul;            \
++-	yVal += b * kBlueYMul;             \
+++	uint64_t sumB = 0;                \
+++	uint64_t count = 0;
+++
+++#define SWSTATS_ACCUMULATE_LINE_STATS(div)                     \
+++	if (r < kSaturatedLevel * (div) &&                     \
+++	    g < kSaturatedLevel * (div) &&                     \
+++	    b < kSaturatedLevel * (div)) {                     \
+++		sumR += r;                                     \
+++		sumG += g;                                     \
+++		sumB += b;                                     \
+++		count++;                                       \
+++	}                                                      \
+++                                                               \
+++	yVal = r * kRedYMul;                                   \
+++	yVal += g * kGreenYMul;                                \
+++	yVal += b * kBlueYMul;                                 \
++ 	stats.yHistogram[yVal * SwIspStats::kYHistogramSize / (256 * 256 * (div))]++;
++ 
++ #define SWSTATS_FINISH_LINE_STATS() \
++ 	stats.sum_.r() += sumR;     \
++ 	stats.sum_.g() += sumG;     \
++-	stats.sum_.b() += sumB;
+++	stats.sum_.b() += sumB;     \
+++	stats.sumCount_ += count;
++ 
++ void SwStatsCpu::statsBGGR8Line0(const uint8_t *src[], SwIspStats &stats)
++ {
++@@ -420,6 +435,7 @@ void SwStatsCpu::startFrame(uint32_t frame)
++ 
++ 	for (auto &s : stats_) {
++ 		s.sum_ = RGB<uint64_t>({ 0, 0, 0 });
+++		s.sumCount_ = 0;
++ 		s.yHistogram.fill(0);
++ 	}
++ }
++@@ -437,9 +453,11 @@ void SwStatsCpu::finishFrame(uint32_t frame, uint32_t bufferId)
++ 
++ 	if (valid) {
++ 		sharedStats_->sum_ = RGB<uint64_t>({ 0, 0, 0 });
+++		sharedStats_->sumCount_ = 0;
++ 		sharedStats_->yHistogram.fill(0);
++ 		for (const auto &s : stats_) {
++ 			sharedStats_->sum_ += s.sum_;
+++			sharedStats_->sumCount_ += s.sumCount_;
++ 			for (unsigned int j = 0; j < SwIspStats::kYHistogramSize; j++)
++ 				sharedStats_->yHistogram[j] += s.yHistogram[j];
++ 		}
+diff --git a/temp/libcamera/APKBUILD b/temp/libcamera/APKBUILD
+index 93c64d78d2..9de9cda1c7 100644
+--- a/temp/libcamera/APKBUILD
++++ b/temp/libcamera/APKBUILD
+@@ -3,7 +3,7 @@ maintainer="Robert Mader <robert.mader@collabora.com>"
+ pkgname=libcamera
+ _pkgver=0.7.2
+ pkgver=9999$_pkgver
+-pkgrel=4
++pkgrel=7
+ pkgdesc="Linux camera framework"
+ url="https://libcamera.org/"
+ arch="all"
+@@ -64,6 +64,9 @@ source="https://gitlab.freedesktop.org/camera/libcamera/-/archive/v$_pkgver/libc
+ 	0004-debayer-Further-demote-Unsupported-input-format-log.patch
+ 	0005-ipa-simple-Derive-AGC-minimum-gain-step-from-sensor-.patch
+ 	0006-libcamera-Add-quad-Bayer-CFA-layout-support.patch
++	0007-pipeline-simple-Add-gs101-csis.patch
++	0008-software_isp-Keep-stats-valid-until-consumed.patch
++	0009-software_isp-Leave-saturated-blocks-out-of-AWB-sums.patch
+ 	qcam.desktop
+ 	$_tuning_files
+ 	"
+@@ -184,6 +187,9 @@ b317cdc96f61682ee0bf26dfb7c4d6441db9a9c5b93ab53528121a8cd44862b3d59cbaa3881bb083
+ 915dcc65861cb27485636647586155f3dc9ace914b4df51e1889c05e15a82a87a35ef06c44a3f09153d29fc834bc10aa60394c594233fe72a52b6fa0a8605c9a  0004-debayer-Further-demote-Unsupported-input-format-log.patch
+ 50fd6a28353534e143418207ee07d462f017078091c2909ca2d495840facf7849dfebb061a7ed29a62f57dbf4e506aa9ec085b0c05ccd054d19c31a987b7e37d  0005-ipa-simple-Derive-AGC-minimum-gain-step-from-sensor-.patch
+ 47277fedc943ad45391ba150f1c4ae70b7bd041fb162239996fe5430429c50fe27a1c5915c9de90cb714ec578c68c4ba5e4c25a3431e35e721fdd232368b703f  0006-libcamera-Add-quad-Bayer-CFA-layout-support.patch
++3e843951506fa46f718a264733711546d9a8ad4a1c6b5ad490b46b87bf8b2d92d4586230fd1db02cf56248df9e22d62c5fa0574d7d18e59118c701f2da6046dc  0007-pipeline-simple-Add-gs101-csis.patch
++aec3d24ea9be2701d7ad325ea506268c5e9a24411d3919cb78d88f7a04a702853b24e7f329854dc37ae782e1014adb498f0155bffad3e2856aa899611705a383  0008-software_isp-Keep-stats-valid-until-consumed.patch
++430a7f4d94ecefd51f9490b7e4080232af7ebde6a916586decf37bdaa40e540936c2d67c0ae0e8861a71a2af9f13e3701a6c153c7ab36e40893d6623ffdf5071  0009-software_isp-Leave-saturated-blocks-out-of-AWB-sums.patch
+ 22167a4eceb6d1b40b0b7c45fdf116c71684f5340de7f767535cb8e160ad9d2ae0f00cb3d461f73a344520a48a4641cf46226841d78bee06bfbfd2a91337f754  qcam.desktop
+ 2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+ 4942edd551dcf51630246f71e600c17760d3574d5d45e5530d6cfeefe2c9ab1a812fbe220f8e89d92e19a499c592b2507c801ca4eb74cd15fcecb60bff5c650b  imx355.yaml
+-- 
+2.56.1
+

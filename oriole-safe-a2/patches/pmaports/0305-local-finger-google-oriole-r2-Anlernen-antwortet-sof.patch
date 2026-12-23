@@ -1,0 +1,329 @@
+From 4587cddbc2fd34c5c2de923a9c16309c4d484fbb Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH 305/306] =?UTF-8?q?local:=20finger-google-oriole=20r2:=20A?=
+ =?UTF-8?q?nlernen=20antwortet=20sofort,=20Symbol=20auf=20dem=20Sperrbilds?=
+ =?UTF-8?q?chirm=20=C3=BCber=20dem=20Sensor?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/finger-google-oriole/APKBUILD  | 14 ++--
+ .../BottomIconIndicator.qml                   | 72 +++++++++++++++++++
+ .../finger-google-oriole/fprintd.service      |  3 +-
+ .../finger-google-oriole/oriole-finger        | 60 ++++++++++++----
+ .../oriole-finger-trusty.service              |  2 +-
+ 5 files changed, 130 insertions(+), 21 deletions(-)
+ create mode 100644 device/testing/finger-google-oriole/BottomIconIndicator.qml
+
+diff --git a/device/testing/finger-google-oriole/APKBUILD b/device/testing/finger-google-oriole/APKBUILD
+index 5c2d42e22b..69144fcf1f 100644
+--- a/device/testing/finger-google-oriole/APKBUILD
++++ b/device/testing/finger-google-oriole/APKBUILD
+@@ -3,13 +3,15 @@
+ # Schnittstelle von fprintd. Nicht veröffentlichen. Quelle: tools/fingerabdruck/ und scripts/export-finger.sh.
+ pkgname=finger-google-oriole
+ pkgver=1
+-pkgrel=1
++pkgrel=2
+ pkgdesc="Fingerabdrucksensor des Pixel 6 (privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+ license="proprietary"
+ # fprintd bleibt installiert (D-Bus-Regeln, polkit, Befehle), sein Dienst wird ersetzt
+ depends="python3 py3-gobject3 py3-evdev fprintd fprintd-pam setpriv gtk4.0 gtk4-layer-shell breeze-icons"
++# Lage des Symbols auf dem Sperrbildschirm (eine QML-Datei; bei neuer Fassung von plasma-mobile vergleichen)
++replaces="plasma-mobile"
+ options="!check !strip !archcheck !tracedeps pmb:cross-native"
+ source="
+ 	android-finger-root.tar.gz
+@@ -25,6 +27,7 @@ source="
+ 	fprintd.service
+ 	oriole-finger-punkt
+ 	oriole-finger-punkt.service
++	BottomIconIndicator.qml
+ "
+ 
+ package() {
+@@ -43,6 +46,8 @@ package() {
+ 	install -Dm644 "$srcdir"/oriole-finger-punkt.service "$pkgdir"/usr/lib/systemd/user/oriole-finger-punkt.service
+ 	mkdir -p "$pkgdir"/usr/lib/systemd/user/graphical-session.target.wants
+ 	ln -s ../oriole-finger-punkt.service "$pkgdir"/usr/lib/systemd/user/graphical-session.target.wants/
++	install -Dm644 "$srcdir"/BottomIconIndicator.qml \
++		"$pkgdir"/usr/share/plasma/shells/org.kde.plasma.mobileshell/contents/lockscreen/BottomIconIndicator.qml
+ 	# /etc hat Vorrang vor der Datei aus fprintd
+ 	install -Dm644 "$srcdir"/fprintd.service "$pkgdir"/etc/systemd/system/fprintd.service
+ 	ln -s /etc/systemd/system/fprintd.service "$s"/multi-user.target.wants/fprintd.service
+@@ -51,15 +56,16 @@ package() {
+ sha512sums="
+ bb875103060c2c629b835ef4620e710c8c42ded26ac4e3404aaa2abc6810f31c9e04b0b5a15fb7913d80ee70b4ba57c9d63f6f0cb0217b3d2d8b544ca62f4f56  android-finger-root.tar.gz
+ 345b3b245337cd610d5113ca79038d68a87f5d1a04115f968cca675313b1ff2021748918218c178159b16e523328a2b40abbe3d03cf8fd28c264e4ec7dbd0edb  dummy.pol
+-54919bbc2248d76a3832788b0fb95e1f38d687be412f99399e8b6fac724ace344b0a22e8534ab7a0b937bea1d89337cc0cd3883363e735a13ae47bfbb4132c76  oriole-finger
++6da19cb4bde84c94b4c18c2557de6c401571fdb92bd1e34170342ab29691514faf586f348e185e8602a0fa1100cd8578746d78c274ead9becfa330e9ba5664da  oriole-finger
+ e8cc6c6dea6173f1a7adfd0c838516eb682b98db436e80afb5dcf4380eb69180931a7b12047517efd3375104be1f6307a17fc2ccea3e05f728c923099ab78ef1  freigabe.py
+ 94d96eacdf13fbd28861d73060d24db45ed25b02be88932c560429a6741cc1730d9bcd6eb9b9fce78d14d7566e5441a0c0ea09f9d8f625d656e8ee955041e2d2  speicher.py
+ 53c6890115233e10c4f6dc0420b90fcc69758735978a1008e28ff266ee49db353e7713101c84efdce2eb8c8291bb070476781c2f2388fca20606544b4a353bd9  logdw.py
+ 5c41bc737e39f6f083178a60bda817fccb49a5647528724ce3d8807565364bfab3a932609d95e0ce3394bca9140189071ffd309b54022e8255e6499af9fb0abc  fp-umgebung
+ 6cee347887bfe26e298ffa0d0dddac484674fc43858fd203c3ac1ac26cd3c8076d2e6e5738f62e7dbb18dde96d6560f86d8502504c543c3f3f5b2afa28f74449  fp-speicher
+ cb8a3430005545daeafee4351f78f6e5a4b70af1f54bbf15270eeacefc54715678e382817121c2f9e138516d29481fa68d1fc25347ebbe5c4450a560087aea61  oriole-finger-speicher.service
+-c4bcf77c603bc0d25064de66cbd5d053eac1c585369ce2307b1762007c89534053fa143ac080485e149e3d6f4c0caf60d51a48e12ef3e1772b70538f77b53280  oriole-finger-trusty.service
+-b02a36b8dee5b8faaafb80284016304572b700db375221c5b952cd124b101ae0effe3560482661acc5afc69acf19b4020a0f732e6be5271183ceab02c0fdf2e2  fprintd.service
++7d41b2e12c880cedb722829254cefa57dfb296cdd35f0f3c93b3f485e2a2c58ad9fd5562c5744680a52985ec2be33b86b6b4094b83542528600144670f4fba89  oriole-finger-trusty.service
++def453c741abb67afb18af9c88e8c60da2dc97e55de0731851ad03c270b8fee79ac3454f36071644c39dac37ced845d4b874b6a94616d6e73aad31c591ac8021  fprintd.service
+ 745cf92ecaa7ae5760bb952721a0c7e6dd31293a6c692e424c1df0575ca7a496773c3995394a30d88e71b2a68a13ca6aba18b8e73a0342b59ecfba8894e0cd75  oriole-finger-punkt
+ 7e920aa59e10a770b45258e685a9de554f108817bd815682d468aac0028044edb177ccf822cf0f4d2b124275f70c3a70f4ed8d622ce5c2a1caea5397555897ad  oriole-finger-punkt.service
++ef8ca59dabe68960c1ea7ebdd09b05a3bb8645ca1a36ae5370bf183e4b69d1f6475080317496222a7cc9c6e2d348c6a461ab5f79b5fb2f4d6fa3b6fb63055919  BottomIconIndicator.qml
+ "
+diff --git a/device/testing/finger-google-oriole/BottomIconIndicator.qml b/device/testing/finger-google-oriole/BottomIconIndicator.qml
+new file mode 100644
+index 0000000000..98f9d9f4fd
+--- /dev/null
++++ b/device/testing/finger-google-oriole/BottomIconIndicator.qml
+@@ -0,0 +1,72 @@
++// SPDX-FileCopyrightText: 2023-2024 Devin Lin <devin@kde.org>
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Pixel 6 (lokal, finger-google-oriole): Das Fingerabdrucksymbol sitzt über dem Sensor im Display
++// (Mitte 540/1769 von 1080×2400, Durchmesser 226) statt am unteren Rand. Sonst wie plasma-mobile 6.8.4.
++
++import QtQuick
++import QtQuick.Controls
++import QtQuick.Layouts
++
++import org.kde.kirigami as Kirigami
++
++Loader {
++    id: root
++    asynchronous: true
++
++    property var lockScreenState
++
++    sourceComponent: {
++        if (lockScreenState.isFingerprintSupported) {
++            return fingerprintIcon;
++        } else {
++            return scrollUpIcon;
++        }
++    }
++
++    Component {
++        id: scrollUpIcon
++
++        Kirigami.Icon {
++            implicitWidth: Kirigami.Units.iconSizes.small
++            implicitHeight: Kirigami.Units.iconSizes.small
++
++            Kirigami.Theme.colorSet: Kirigami.Theme.Complementary
++            source: "arrow-up"
++        }
++    }
++
++    Component {
++        id: fingerprintIcon
++
++        Item {
++            readonly property real bildHoehe: root.parent ? root.parent.height : 0
++            readonly property bool hochkant: root.parent && root.parent.width < bildHoehe
++            readonly property real durchmesser: hochkant ? bildHoehe * 226 / 2400 : Kirigami.Units.iconSizes.medium
++
++            implicitWidth: durchmesser
++            implicitHeight: durchmesser
++
++            Rectangle {
++                anchors.fill: parent
++                radius: width / 2
++                color: Qt.rgba(0, 0, 0, 0.45)
++                border.width: 1
++                border.color: Qt.rgba(1, 1, 1, 0.35)
++
++                // vom unteren Rand zum Sensor; beim Hochwischen läuft das Symbol mit
++                transform: Translate {
++                    y: hochkant ? bildHoehe * 1769 / 2400 - (bildHoehe - Kirigami.Units.gridUnit - durchmesser / 2) : 0
++                }
++
++                Kirigami.Icon {
++                    anchors.centerIn: parent
++                    width: parent.width * 0.55
++                    height: width
++                    source: 'fingerprint-symbolic'
++                    Kirigami.Theme.inherit: false
++                    Kirigami.Theme.colorSet: Kirigami.Theme.Complementary
++                }
++            }
++        }
++    }
++}
+diff --git a/device/testing/finger-google-oriole/fprintd.service b/device/testing/finger-google-oriole/fprintd.service
+index d14a26d9a3..26fe9e784c 100644
+--- a/device/testing/finger-google-oriole/fprintd.service
++++ b/device/testing/finger-google-oriole/fprintd.service
+@@ -6,9 +6,10 @@ Requires=oriole-finger-trusty.service
+ After=oriole-finger-trusty.service multi-user.target
+ 
+ [Service]
++# STUFE: Meldungen der Androidprogramme ab 2=alles … 6=Fehler (viele davon belanglos), 7=nur Abstürze
+ Type=dbus
+ BusName=net.reactivated.Fprint
+-Environment=FP_DATEN=/var/lib/oriole-finger STUFE=5
++Environment=FP_DATEN=/var/lib/oriole-finger STUFE=7
+ ExecStart=/usr/lib/oriole/finger/oriole-finger
+ Restart=on-failure
+ RestartSec=5
+diff --git a/device/testing/finger-google-oriole/oriole-finger b/device/testing/finger-google-oriole/oriole-finger
+index f09c886e07..ef30e62616 100755
+--- a/device/testing/finger-google-oriole/oriole-finger
++++ b/device/testing/finger-google-oriole/oriole-finger
+@@ -49,7 +49,7 @@ XML = """<node>
+ </interface></node>"""
+ NAMEN = [f"{s}-{f}" for s in ("left", "right") for f in ("thumb", "index-finger", "middle-finger", "ring-finger", "little-finger")]
+ MITTE, RADIUS = (540, 1769), 113	# getSensorProps
+-STUFEN = 20				# Vorgabe, bis der Sensor die echte Zahl nennt
++STUFEN = 20				# der Androiddienst zählt 40 Teilbilder in Zweierschritten herunter
+ SCHLECHT = {2: "enroll-finger-not-centered", 3: "enroll-retry-scan", 4: "enroll-retry-scan", 5: "enroll-swipe-too-short",
+ 	    6: "enroll-swipe-too-short", 9: "enroll-retry-scan", 10: "enroll-retry-scan", 11: "enroll-remove-and-retry",
+ 	    13: "enroll-swipe-too-short"}
+@@ -186,8 +186,8 @@ class Beruehrung:
+ class Dienst:
+ 	def __init__(self, schleife):
+ 		self.schleife, self.auftrag, self.naechster = schleife, None, None
+-		self.nutzer = self.besitzer = self.wache = None
+-		self.stufen, self.name_neu, self.fehlgriffe = STUFEN, None, 0
++		self.nutzer = self.besitzer = self.wache = self.frage = None
++		self.name_neu = None
+ 		self.finger = json.load(open(FINGER)) if os.path.exists(FINGER) else {}
+ 		self.beruehrung = Beruehrung(self.unten, self.oben)
+ 		self.v = None
+@@ -230,7 +230,7 @@ class Dienst:
+ 		self.eigenschaft("finger-needed", True)
+ 
+ 	def stopp(self):
+-		self.naechster = None
++		self.naechster = self.frage = None
+ 		self.beruehrung.aus()
+ 		self.eigenschaft("finger-needed", False)
+ 		if self.auftrag in ("pruefen", "anlernen"):
+@@ -261,9 +261,6 @@ class Dienst:
+ 				self.fertig()
+ 		elif art == "angelernt":
+ 			nr, rest = int(w[0]), int(w[1])
+-			if rest + 1 > self.stufen or self.stufen == STUFEN:
+-				self.stufen = rest + 1
+-				self.eigenschaft("num-enroll-stages", self.stufen)
+ 			if rest:
+ 				self.melde("EnrollStatus", "enroll-stage-passed", False)
+ 				return
+@@ -272,7 +269,6 @@ class Dienst:
+ 			self.melde("EnrollStatus", "enroll-completed", True)
+ 			self.fertig()
+ 		elif art == "erkannt":
+-			self.fehlgriffe = 0
+ 			f = self.finger.get(w[0], {})
+ 			self.melde("VerifyStatus", "verify-match" if f.get("nutzer") == self.nutzer else "verify-no-match", True)
+ 			self.fertig()
+@@ -332,17 +328,16 @@ class Dienst:
+ 
+ 	def eigenschaft(self, name, wert):
+ 		self.werte = getattr(self, "werte", {"finger-present": False, "finger-needed": False})
+-		if name != "num-enroll-stages":
+-			if self.werte[name] == wert:
+-				return
+-			self.werte[name] = wert
++		if self.werte[name] == wert:
++			return
++		self.werte[name] = wert
+ 		if self.v:
+ 			self.v.emit_signal(None, GERAET, "org.freedesktop.DBus.Properties", "PropertiesChanged", GLib.Variant(
+-				"(sa{sv}as)", (NAME + ".Device", {name: GLib.Variant("i" if name == "num-enroll-stages" else "b", wert)}, [])))
++				"(sa{sv}as)", (NAME + ".Device", {name: GLib.Variant("b", wert)}, [])))
+ 
+ 	def lesen(self, _v, _s, _p, _i, name):
+ 		return {"name": lambda: GLib.Variant("s", "Goodix G6 (Pixel 6)"),
+-			"num-enroll-stages": lambda: GLib.Variant("i", self.stufen),
++			"num-enroll-stages": lambda: GLib.Variant("i", STUFEN),
+ 			"scan-type": lambda: GLib.Variant("s", "press")}.get(
+ 			name, lambda: GLib.Variant("b", getattr(self, "werte", {}).get(name, False)))()
+ 
+@@ -379,6 +374,8 @@ class Dienst:
+ 		       None, Gio.DBusCallFlags.NONE, 120000, None, antwort)
+ 
+ 	def aufruf(self, v, sender, _pfad, iface, methode, args, auftrag):
++		geraet = iface.endswith(".Device")
++
+ 		def fehler(e):
+ 			if not isinstance(e, Fehler):
+ 				log(methode, repr(e))
+@@ -386,6 +383,9 @@ class Dienst:
+ 
+ 		def los():
+ 			try:
++				# während der Frage nach der PIN kann der Aufrufer den Sensor freigegeben haben
++				if geraet and methode not in ("Claim", "ListEnrolledFingers", "DeleteEnrolledFingers") and sender != self.besitzer:
++					raise Fehler("ClaimDevice", "inzwischen freigegeben")
+ 				r = getattr(self, "m_" + methode)(sender, *args.unpack())
+ 				auftrag.return_value(r)
+ 			except Exception as e:  # noqa: BLE001
+@@ -411,8 +411,38 @@ class Dienst:
+ 		rechte += {"EnrollStart": ["enroll"], "DeleteEnrolledFingers": ["enroll"], "DeleteEnrolledFingers2": ["enroll"],
+ 			   "DeleteEnrolledFinger": ["enroll"], "VerifyStart": ["verify"], "ListEnrolledFingers": ["verify"],
+ 			   "Claim": ["verify"]}.get(methode, [])
++		if methode == "EnrollStart":
++			self.anlernen_fragen(v, sender, args.unpack()[0], rechte, auftrag, fehler)
++			return
+ 		self.erlaubt(v, sender, rechte, los, fehler)
+ 
++	def anlernen_fragen(self, v, sender, name, rechte, auftrag, fehler):
++		"""Sofort antworten und die PIN danach abfragen: Plasmas Einstellungen warten höchstens 25 s auf die Antwort,
++		länger als viele für die PIN brauchen. Eine Ablehnung kommt deshalb als EnrollStatus."""
++		if name not in NAMEN:
++			fehler(Fehler("InvalidFingername", "unbekannter Finger"))
++			return
++		if self.auftrag in ("pruefen", "anlernen"):
++			fehler(Fehler("AlreadyInUse", "läuft schon"))
++			return
++		self.frage = marke = object()
++		auftrag.return_value(None)
++
++		def nein(e):
++			log("Anlernen:", e)
++			if self.besitzer == sender and self.frage is marke:
++				self.melde("EnrollStatus", "enroll-failed", True)
++
++		def ja():
++			# abgebrochen oder freigegeben, während die Frage offen war
++			if self.besitzer != sender or self.frage is not marke:
++				return
++			try:
++				self.m_EnrollStart(sender, name)
++			except Fehler as e:
++				nein(e)
++		self.erlaubt(v, sender, rechte, ja, nein)
++
+ 	def m_GetDevices(self, _s):
+ 		return GLib.Variant("(ao)", ([GERAET],))
+ 
+@@ -480,7 +510,7 @@ class Dienst:
+ 			raise Fehler("AlreadyInUse", "läuft schon")
+ 		if name in self.von(self.nutzer).values():
+ 			self.loesche([i for i, f in self.von(self.nutzer).items() if f == name])
+-		self.name_neu, self.stufen = name, STUFEN
++		self.name_neu = name
+ 		self.starte("anlernen")
+ 
+ 	def m_EnrollStop(self, _s):
+diff --git a/device/testing/finger-google-oriole/oriole-finger-trusty.service b/device/testing/finger-google-oriole/oriole-finger-trusty.service
+index d5c0a4889c..7e8490b231 100644
+--- a/device/testing/finger-google-oriole/oriole-finger-trusty.service
++++ b/device/testing/finger-google-oriole/oriole-finger-trusty.service
+@@ -6,7 +6,7 @@ After=oriole-finger-speicher.service multi-user.target
+ [Service]
+ Type=oneshot
+ RemainAfterExit=yes
+-Environment=FP_DATEN=/var/lib/oriole-finger STUFE=5
++Environment=FP_DATEN=/var/lib/oriole-finger STUFE=7
+ # gemeinsamer Schlüssel zuerst: das Programm holt ihn sich beim Start
+ ExecStart=/usr/lib/oriole/finger/freigabe.py start
+ ExecStart=/usr/lib/oriole/finger/fp-umgebung laden
+-- 
+2.56.1
+

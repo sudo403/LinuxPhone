@@ -1,0 +1,84 @@
+From 79a5b398b6b3a059bc6dcb8f6a35ee77258025ef Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 17 Oct 2026 00:00:00 +0000
+Subject: [PATCH 078/262] local: linux-postmarketos-gs101: EINT-Digitalfilter
+ im s2idle (S.1, Tasten wecken), pkgrel 67
+
+---
+ .../0016-pinctrl-gs101-s2idle-filter.patch    | 34 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 ++-
+ 2 files changed, 37 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0016-pinctrl-gs101-s2idle-filter.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0016-pinctrl-gs101-s2idle-filter.patch b/device/testing/linux-postmarketos-gs101/0016-pinctrl-gs101-s2idle-filter.patch
+new file mode 100644
+index 0000000000..0891f10829
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0016-pinctrl-gs101-s2idle-filter.patch
+@@ -0,0 +1,34 @@
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Subject: [PATCH] pinctrl: samsung: gs101 – im s2idle Digitalfilter behalten, sonst wecken die Tasten nicht (Phase S.1) (lokal)
++
++Lokal für das Pixel 6, nicht für upstream.
++
++diff --git a/drivers/pinctrl/samsung/pinctrl-exynos.c b/drivers/pinctrl/samsung/pinctrl-exynos.c
++index 81fe0b08a..a829824a0 100644
++--- a/drivers/pinctrl/samsung/pinctrl-exynos.c
+++++ b/drivers/pinctrl/samsung/pinctrl-exynos.c
++@@ -25,6 +25,7 @@
++ #include <linux/spinlock.h>
++ #include <linux/string_choices.h>
++ #include <linux/regmap.h>
+++#include <linux/suspend.h>
++ #include <linux/err.h>
++ #include <linux/soc/samsung/exynos-pmu.h>
++ #include <linux/soc/samsung/exynos-regs-pmu.h>
++@@ -938,7 +939,15 @@ void gs101_pinctrl_suspend(struct samsung_pin_bank *bank)
++ 			 bank->name, save->eint_mask);
++ 	} else if (bank->eint_type == EINT_TYPE_WKUP) {
++ 		exynos_set_wakeup(bank);
++-		exynos_eint_set_filter(bank, EXYNOS_FLTCON_ANALOG);
+++		/*
+++		 * Pixel 6 (S.1): Der Analogfilter ist für „deep“ gedacht (dort steht
+++		 * der Takt des Digitalfilters). Im s2idle laufen die Takte weiter,
+++		 * mit Analogfilter gingen dort aber alle Flanken verloren (Power-
+++		 * und Lautstärketasten weckten nicht, IRQ-Zähler blieben 0), nur
+++		 * Pegel-Interrupts (PMIC/RTC) kamen an → Digitalfilter behalten.
+++		 */
+++		if (pm_suspend_target_state != PM_SUSPEND_TO_IDLE)
+++			exynos_eint_set_filter(bank, EXYNOS_FLTCON_ANALOG);
++ 	}
++ }
++ 
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index d90a150cb3..ea7c5881d8 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=66
++pkgrel=67
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -53,6 +53,7 @@ source="
+ 	0013-gps-bcm47765.patch
+ 	0014-soc-exynos-pmu-s2idle.patch
+ 	0015-rtc-s5m-s2mpg10-udr.patch
++	0016-pinctrl-gs101-s2idle-filter.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -118,6 +119,7 @@ c07f22c68ea08793f175986eba7406b4235aca91f6665afbe8481d74acbbedd411cc7c05bf9fa5c5
+ 7fa9c972ad06d3249839561603c3214560f8bc081f8bd8fc0943994dc5610b69e4b8f9f3338aee672167fbc7e6bc3ec41c3ef686d708be14803b31c34ceadd27  0013-gps-bcm47765.patch
+ 32ab0ba95e406c2c11079e2dfa51cb67ec10d8c4983a98c5572dbb93759a6ee765760d3283cc1202889aa8f466deb2fb3176c910a6868a45b4a888e36407db0a  0014-soc-exynos-pmu-s2idle.patch
+ 8f2663d45fb2675ee079303727b6c1e4b20ca593a966488626ba57bdf6f1c592f855c769f0c32413822a5d28bbe83d2a7e4afc09ac8e34b999a4ff623a12781e  0015-rtc-s5m-s2mpg10-udr.patch
++c5f2ba6bf3eca0b2dac2eee3ebc72d186f19a3e7ee859131eb63f97e18d4bc67eb8fad408956b5d88d9a5210069c941d318aeeaf6ba17a5bdd04ac992018092b  0016-pinctrl-gs101-s2idle-filter.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 67058f4a2a42ece70806553a064e0e8ee7e8b57fa6d0707c3f730914306ca72d2967bcff074254f200974678d8b76fa5ebf8f7cfb3316f3f55b5aa6a276261b5  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

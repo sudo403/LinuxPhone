@@ -1,0 +1,15 @@
+{
+  "name": "firmware-google-oriole-video",
+  "pkgver": "20250901",
+  "pkgrel": 0,
+  "pkgdesc": "Google Pixel 6: video codec (MFC) firmware (stock, private)",
+  "url": "https://developers.google.com/android/images",
+  "arch": "aarch64",
+  "license": "proprietary",
+  "depends": [],
+  "provides": [],
+  "replaces": [],
+  "entries": [
+    {"path": "usr/lib/firmware/mfc/gs101-mfc.bin", "copy": "vendor:/firmware/mfc_fw.bin", "mode": "644", "sha256": "fc95f9c20985753ea2ec9756a8a4816ef242c45a3302d073aa982e02aa21a785"}
+  ]
+}

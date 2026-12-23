@@ -1,0 +1,627 @@
+From 8b9d1f54270e3bdcf2650daa1afbed6987952d09 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH 287/293] local: device-google-oriole r60, modem-google-oriole
+ r8: Lademodus, mobile Daten im Schlaf, Klingeln per Taste stumm
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/device-google-oriole/APKBUILD  |  19 +-
+ .../testing/device-google-oriole/einschlafen  |  37 +++-
+ .../device-google-oriole/oriole-lademodus     | 204 ++++++++++++++++++
+ .../oriole-lademodus-generator                |   9 +
+ .../device-google-oriole/oriole-laden.service |  10 +
+ .../device-google-oriole/oriole-laden.target  |   8 +
+ .../modem-google-oriole/90-oriole-modem.conf  |   6 +
+ device/testing/modem-google-oriole/APKBUILD   |   9 +-
+ .../testing/modem-google-oriole/gespraech.py  |  35 ++-
+ .../modem-google-oriole/oriole-callaudio      |  18 ++
+ 10 files changed, 329 insertions(+), 26 deletions(-)
+ create mode 100644 device/testing/device-google-oriole/oriole-lademodus
+ create mode 100644 device/testing/device-google-oriole/oriole-lademodus-generator
+ create mode 100644 device/testing/device-google-oriole/oriole-laden.service
+ create mode 100644 device/testing/device-google-oriole/oriole-laden.target
+ create mode 100644 device/testing/modem-google-oriole/90-oriole-modem.conf
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index b48c857dd4..e824adac22 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=59
++pkgrel=60
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -22,6 +22,7 @@ depends="
+ 	pipewire-spa-bluez
+ 	python3
+ 	postmarketos-base
++	py3-cairo
+ 	py3-gobject3
+ 	soc-google-gs101
+ "
+@@ -70,6 +71,10 @@ source="
+ 	zurueck-kwin-main.js
+ 	oriole-haptik-kal
+ 	oriole-haptik-kal.service
++	oriole-lademodus
++	oriole-lademodus-generator
++	oriole-laden.target
++	oriole-laden.service
+ "
+ 
+ build() {
+@@ -157,6 +162,12 @@ package() {
+ 		"$pkgdir"/usr/lib/udev/rules.d/91-oriole-pulse.rules
+ 	install -Dm644 "$srcdir"/90-oriole-48k.conf \
+ 		"$pkgdir"/etc/pulse/daemon.conf.d/90-oriole-48k.conf
++	# Ausgeschaltet am Kabel (androidboot.mode=charger): nur Ladeanzeige wie Android
++	install -Dm755 "$srcdir"/oriole-lademodus "$pkgdir"/usr/lib/oriole/oriole-lademodus
++	install -Dm755 "$srcdir"/oriole-lademodus-generator \
++		"$pkgdir"/usr/lib/systemd/system-generators/oriole-lademodus-generator
++	install -Dm644 "$srcdir"/oriole-laden.target "$pkgdir"/usr/lib/systemd/system/oriole-laden.target
++	install -Dm644 "$srcdir"/oriole-laden.service "$pkgdir"/usr/lib/systemd/system/oriole-laden.service
+ }
+ 
+ # Bedienung wie Android (Plasma Mobile): Zurück-Geste mit Pfeil und Haptik-Tick
+@@ -196,7 +207,7 @@ a131db05ae5d65f9cd68dcb4d809136a9af62fb5634dd936547f50ef324495aa8a5811652ef5775d
+ dccd9facec5d583388f27585abd2aad37c480357a3f9bb76e09c6148591dbe0f9e15b6245b7f7c5bc443b7ad94381fa7703636b3d311baa9f4988843d6068a1c  oriole-s2idle.sleep
+ 72896263a087cbdd940b552628ac21df87419261fec61be847bc08d78a063db74dbdf57a957446a5643e3c5a4c1047c0ed7ad9f4fa1fbb92a9f86eae20af222d  oriole-s2idle.conf
+ 92ba55bcbc394f5a2de166849a791df26fb02c7f9fee49c7ae44be9e9b1a4155ff892674f71daf24a438e72478cd6725006b405c6861a50d8f24da24e9cc2d23  wlan-schlafmodus
+-01832a7524deeacd56263539cd05dea3a342e70c14a854a67b531817ff0603d00ca32619f8e7505fda1e149205819f7e51d2ee33084ba57ef61d5020134d1a2a  einschlafen
++9dac18828cbfe4ee6f9fbf203e632682c6a87bd5b3c58dd7e005cd42374d83999822ec13ba3c1cc5b49ea4728462a4c5571a5b817e94d4cc716f347251765418  einschlafen
+ 8119d55475330c9c1685cca4d57b8cb89e1be2f3ab2a4a36f2fab9f48d2622d368f2d8c1fc0b3d897b95495989696fc27889eb5b7c7bcff3eddcb19afbe30c38  oriole-einschlafen.service
+ e0dd4bb2afa043d6695e19cc14dac3b7288675872284aa444ecce87e81c63098f98bc3468b811172e0a86cae70fe9535ce07ef98b2299e93f9a4d9fc5e0f73d7  oriole-mark-boot-successful
+ b202857bc330e79f45e80ec06f4c3779369e2bcb58061c8e2452a457a6179afffab2f1ff3107603c803ec9f1e90332260f3db03f0ddee2b69ce01a4a1092d90d  oriole-mark-boot-successful.service
+@@ -227,4 +238,8 @@ cbeddd7a1c4ef01e8337645873dd800588232ad0a579db45ac7f8f30544f250f8fee5f4b451042ac
+ 8ac31cdad54d8a3bf29ef29807f3d8a359d91b381a52d5cb2e7b42b75e1644fc83f86170ec89ee2599df0332fae31f7a4666decfaa77cfb0f9102d0203dc16f1  zurueck-kwin-main.js
+ 9665f730a6ab51306c0bea3fc980103279b2bd24077ed02d8a60c4511b50b0d1c22480370ef287df0a08eac774107f8f493e3c0423f87d77466fb0fe53db81d8  oriole-haptik-kal
+ e43700f2f9025a806550852d974460ecc45657201a7874214b116c6aa859666d42f269f66627c40345f87b6fe6cac722b8f072c0d19cd01ba197a7a315d9ca3a  oriole-haptik-kal.service
++b31cd0445f3fac8529d910974441c8575228247aac196a5869f7de10030ea6a800d58e0be3c962d34395efc0d84161458512dd739116e127af8e5e19b6efd408  oriole-lademodus
++04a0312ea7137800719c504d615ff73a9449bc684284ff90913da00cae9a28874287961403b2f2e96b1e601a2fe9d128d55bd42a60e80d222f5b64cdf892bf95  oriole-lademodus-generator
++4c4caad4976d40044ff4c3451761386daa8760d29fb7fbe1e414cdd2e8cb1c6ba81da33797787da14a65d8b40c94c70cb5919ef6c2c42de58fb88d4057305973  oriole-laden.target
++697ec0fcca687d07bc1500297f04b495016bb162d953aa1ad1d81681d59c9344cd40034d889c8a8aa14408022e7d6f9b26ed59ce2502abaca7a7dc21d6426c2d  oriole-laden.service
+ "
+diff --git a/device/testing/device-google-oriole/einschlafen b/device/testing/device-google-oriole/einschlafen
+index 80113ca54e..d08daaabeb 100644
+--- a/device/testing/device-google-oriole/einschlafen
++++ b/device/testing/device-google-oriole/einschlafen
+@@ -14,7 +14,8 @@
+ # einem WLAN-Wecken hält bcmdhd 500 ms (OOB_WAKE_LOCK_TIMEOUT) bzw. 100 ms je Paket,
+ # länger nur, wer selbst einen Wakelock nimmt. Linux-Programme nehmen keine Wakelocks;
+ # Ersatz (bewusste Abweichung): nach der Mindestfrist schlafen, sobald im letzten Takt
+-# kein Kern über AKTIV_SCHWELLE % lief und über wlan0 keine Pakete liefen, spätestens
++# kein Kern über AKTIV_SCHWELLE % lief und über wlan0 oder Mobilfunk (rmnet*, ab
++# Gerät r60) keine Pakete liefen, spätestens
+ # nach SPAETESTENS_NACH_WECKEN bzw. SPAETESTENS_NACH_AUS s (die bisherigen festen
+ # Fristen 20/60 s). Kernel-Weckquellen wertet der Schlafweg selbst aus (wakeup_count).
+ # Messung 2026-11-27: nach einem RTC-Wecken ist Userspace nach ~0,2 s fertig.
+@@ -26,6 +27,9 @@
+ # Gauge, vom Schlaf-Hook bei pre/post gelesen); Auswertung über Zeiträume samt Wachzeit:
+ # scripts/schlafbilanz.sh im Projekt.
+ #
++# USB-Geräte (Gerät r60): In der Rolle Host (Kopfhörer, Stick am USB-C-Anschluss) bleibt
++# das Handy wach, wie unter Android mit der Wachsperre „dwc3-otg“.
++#
+ # DHCP-Lease (Gerät r40) wie Androids DhcpClient.scheduleLeaseTimers: Wecker zum Erneuern
+ # bei 1/2, zum Rebind bei 7/8 und zum Ende der Lease (WakeupMessage = AlarmManager
+ # ELAPSED_REALTIME_WAKEUP). NetworkManager rechnet mit CLOCK_BOOTTIME, weckt aber nicht;
+@@ -41,6 +45,7 @@
+ # Androids SUSPEND_DUE_TO_DHCP aus, solange wlan0 keine IPv4-Adresse hat
+ # (Verbindungsaufbau, DHCP). WLAN_IM_SCHLAF=aus schaltet das mit ab.
+ import fcntl
++import glob
+ import json
+ import os
+ import socket
+@@ -110,7 +115,7 @@ _pakete_alt = None
+ 
+ def aktivitaet():
+ 	# seit dem letzten Aufruf: höchste Auslastung eines Kerns in % (E/A-Warten zählt als
+-	# beschäftigt) und Zahl der über wlan0 gesendeten/empfangenen Pakete
++	# beschäftigt) und Zahl der über WLAN und Mobilfunk gesendeten/empfangenen Pakete
+ 	global _stat_alt, _pakete_alt
+ 	neu = {}
+ 	with open('/proc/stat') as f:
+@@ -127,12 +132,13 @@ def aktivitaet():
+ 				hoechste = max(hoechste, 100 * (dg - dr) // dg)
+ 	_stat_alt = neu
+ 	pakete = 0
+-	for zaehler in ('rx_packets', 'tx_packets'):
+-		try:
+-			with open(f'/sys/class/net/wlan0/statistics/{zaehler}') as f:
+-				pakete += int(f.read())
+-		except (OSError, ValueError):
+-			pass
++	for netz in glob.glob('/sys/class/net/wlan0') + glob.glob('/sys/class/net/rmnet*'):
++		for zaehler in ('rx_packets', 'tx_packets'):
++			try:
++				with open(f'{netz}/statistics/{zaehler}') as f:
++					pakete += int(f.read())
++			except (OSError, ValueError):
++				pass
+ 	neu_pakete = pakete - _pakete_alt if _pakete_alt is not None else 0
+ 	_pakete_alt = pakete
+ 	return hoechste, neu_pakete
+@@ -236,6 +242,17 @@ def am_kabel():
+ 	return not gefunden
+ 
+ 
++def usb_host():
++	for rolle in glob.glob('/sys/class/usb_role/*/role'):
++		try:
++			with open(rolle) as f:
++				if f.read().strip() == 'host':
++					return True
++		except OSError:
++			pass
++	return False
++
++
+ def sperren():
+ 	daten = bus('call', 'org.freedesktop.login1', '/org/freedesktop/login1',
+ 		    'org.freedesktop.login1.Manager', 'ListInhibitors')
+@@ -354,7 +371,7 @@ def main():
+ 		if (konf['AKTIV_SCHWELLE'] > 0 and jetzt - aus_seit < grenze and
+ 				(kern >= konf['AKTIV_SCHWELLE'] or pakete > 0)):
+ 			continue
+-		hemmer = sperren()
++		hemmer = ['USB-Gerät angeschlossen'] if usb_host() else sperren()
+ 		if hemmer:
+ 			if hemmer != gemeldet:
+ 				print('bleibe wach, gesperrt von: ' + ', '.join(hemmer), flush=True)
+@@ -363,7 +380,7 @@ def main():
+ 		gemeldet = None
+ 		wecker = dhcp_wecker_stellen()
+ 		print(f'schlafe ein (Display seit {jetzt - aus_seit:.0f} s aus, im letzten Takt Kern '
+-		      f'höchstens {kern} %, WLAN-Pakete {pakete}'
++		      f'höchstens {kern} %, Pakete {pakete}'
+ 		      + (f', DHCP-Wecker in {wecker / 60:.0f} min' if wecker else '') + ')', flush=True)
+ 		r = subprocess.run(['systemctl', 'suspend'], capture_output=True, text=True)
+ 		# Bis der Schlaf beginnt, vergehen einige Sekunden (Verzögerungssperren); bis dahin
+diff --git a/device/testing/device-google-oriole/oriole-lademodus b/device/testing/device-google-oriole/oriole-lademodus
+new file mode 100644
+index 0000000000..9e45b8fa2a
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-lademodus
+@@ -0,0 +1,204 @@
++#!/usr/bin/python3
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""Ladeanzeige des ausgeschalteten Handys wie Androids „charger“ (healthd_mode_charger.cpp).
++
++Steckt beim Ausschalten oder danach ein Kabel, startet der Bootloader das Handy mit androidboot.mode=charger. Statt der
++Oberfläche läuft dann nur oriole-laden.target mit diesem Programm:
++  - Akkusymbol mit Ladestand, nach kurzer Zeit geht das Display aus, Einschalttaste kurz = Anzeige an/aus
++  - Einschalttaste 2 s halten = Handy normal starten
++  - Kabel ab = nach 10 s ausschalten
++Kerne 1-3 und 5-7 sind dabei aus (init.gs101.rc, „on charger“).
++
++Abweichungen: Der normale Start läuft ohne Neustart weiter (graphical.target). Das Handy schläft nicht, es hängt ja am Kabel.
++Aus: /etc/oriole-lademodus-aus anlegen. Probe ohne Ausschalten: touch /var/lib/oriole-lademodus-probe, Neustart.
++Ansicht als Bild: oriole-lademodus bild <Datei.png> <Prozent> [laedt]"""
++import fcntl
++import glob
++import math
++import os
++import select
++import struct
++import subprocess
++import sys
++import time
++
++import cairo
++
++AKKU = "/sys/class/power_supply/max170xx_battery/"
++LADER = "/sys/class/power_supply/max77759-charger/online"
++LICHT = "/sys/class/backlight/s6e3fc3/brightness"
++FB = "/sys/class/graphics/fb0/"
++KERNE = (1, 2, 3, 5, 6, 7)
++EINSCHALTTASTE, EVIOCGRAB = 116, 0x40044590
++ANZEIGE, HALTEN, KABEL_AB, KABEL_AB_ANZEIGE, HELL = 12, 2, 10, 3, 250
++PROBE, ENDE = "/var/lib/oriole-lademodus-probe", "/run/oriole-lademodus-ende"
++
++
++def lesen(p, vorgabe=""):
++    try:
++        with open(p) as f:
++            return f.read().strip()
++    except OSError:
++        return vorgabe
++
++
++def schreiben(p, w):
++    try:
++        with open(p, "w") as f:
++            f.write(str(w))
++    except OSError as e:
++        print(p, e, flush=True)
++
++
++def bild(b, h, prozent, laedt, text=""):
++    s = cairo.ImageSurface(cairo.FORMAT_RGB24, b, h)
++    c = cairo.Context(s)
++    x, y, br, ho, r = b / 2 - 130, h / 2 - 330, 260, 460, 44
++
++    def kasten(x, y, br, ho, r):
++        c.new_sub_path()
++        for wx, wy, a in ((x + br - r, y + r, -90), (x + br - r, y + ho - r, 0), (x + r, y + ho - r, 90), (x + r, y + r, 180)):
++            c.arc(wx, wy, r, math.radians(a), math.radians(a + 90))
++        c.close_path()
++    c.set_source_rgb(0.85, 0.85, 0.85)
++    kasten(b / 2 - 50, y - 34, 100, 50, 14)
++    c.fill()
++    c.set_line_width(14)
++    kasten(x, y, br, ho, r)
++    c.stroke()
++    if prozent is not None:
++        kasten(x + 20, y + 20, br - 40, ho - 40, r - 18)
++        c.save()
++        c.clip()
++        c.set_source_rgb(*((0.9, 0.25, 0.2) if prozent < 15 else (0.3, 0.75, 0.4)))
++        voll = (ho - 40) * prozent / 100
++        c.rectangle(x + 20, y + ho - 20 - voll, br - 40, voll)
++        c.fill()
++        c.restore()
++    if laedt:
++        c.set_source_rgb(1, 1, 1)
++        for i, (dx, dy) in enumerate(((20, -110), (-60, 20), (-5, 20), (-20, 110), (60, -20), (5, -20))):
++            (c.move_to if not i else c.line_to)(b / 2 + dx, y + ho / 2 + dy)
++        c.close_path()
++        c.fill()
++    c.set_source_rgb(1, 1, 1)
++    c.select_font_face("sans")
++
++    def zeile(t, gr, yy):
++        c.set_font_size(gr)
++        e = c.text_extents(t)
++        c.move_to(b / 2 - e.width / 2 - e.x_bearing, yy)
++        c.show_text(t)
++    zeile("–" if prozent is None else "%d %%" % prozent, 110, y + ho + 190)
++    if text:
++        zeile(text, 46, y + ho + 290)
++    s.flush()
++    return s
++
++
++class Anzeige:
++    def __init__(self):
++        for _ in range(60):     # der Anzeigetreiber ist ein Modul
++            if os.path.exists("/dev/fb0") and os.path.exists(LICHT):
++                break
++            time.sleep(0.5)
++        self.b, self.h = (int(x) for x in lesen(FB + "virtual_size", "1080,2400").split(","))
++        self.zeile = int(lesen(FB + "stride", str(self.b * 4)))
++        self.an, self.zuletzt = None, None
++
++    def zeigen(self, *was):
++        if was != self.zuletzt or not self.an:
++            s = bild(self.b, self.h, *was)
++            d, n = bytes(s.get_data()), s.get_stride()
++            with open("/dev/fb0", "wb", buffering=0) as f:
++                f.write(d if n == self.zeile else b"".join(d[i * n:i * n + self.b * 4].ljust(self.zeile, b"\0") for i in range(self.h)))
++            self.zuletzt = was
++        if not self.an:
++            schreiben(FB + "blank", 0)
++            schreiben(LICHT, HELL)
++            self.an = True
++
++    def aus(self):
++        if self.an is not False:
++            schreiben(FB + "blank", 4)
++            self.an = False
++
++
++def akku():
++    try:
++        p = int(lesen(AKKU + "capacity"))
++    except ValueError:
++        p = None
++    return p, lesen(AKKU + "status") == "Charging"
++
++
++def tasten():
++    for _ in range(60):
++        for p in glob.glob("/sys/class/input/event*"):
++            if lesen(p + "/device/name") == "gpio-keys":
++                fd = os.open("/dev/input/" + os.path.basename(p), os.O_RDONLY | os.O_NONBLOCK)
++                fcntl.ioctl(fd, EVIOCGRAB, 1)       # sonst schaltet logind das Handy bei einem Tastendruck aus
++                return fd
++        time.sleep(0.5)
++    return None
++
++
++def kerne(an):
++    for k in KERNE:
++        schreiben("/sys/devices/system/cpu/cpu%d/online" % k, int(an))
++
++
++def main():
++    if os.path.exists(PROBE):
++        os.unlink(PROBE)
++    print("Lademodus: Anzeige statt Oberfläche", flush=True)
++    anzeige, fd = Anzeige(), tasten()
++    kerne(False)
++    format_ = "llHHi"
++    n = struct.calcsize(format_)
++    bis, gedrueckt, ab = time.monotonic() + ANZEIGE, None, None
++    while True:
++        jetzt = time.monotonic()
++        if lesen(LADER, "0") == "1":
++            ab = None
++        elif ab is None:
++            ab, bis = jetzt, jetzt + KABEL_AB_ANZEIGE
++        elif jetzt - ab >= KABEL_AB:
++            print("Kabel ab, ausschalten", flush=True)
++            anzeige.aus()
++            subprocess.run(["systemctl", "poweroff"])
++            return
++        if gedrueckt is not None and jetzt - gedrueckt >= HALTEN:
++            print("Einschalttaste gehalten, normal starten", flush=True)
++            kerne(True)
++            anzeige.zeigen(*akku(), "Das Handy startet …")
++            schreiben(ENDE, "")
++            subprocess.run(["systemctl", "isolate", "--no-block", "graphical.target"])
++            return
++        if jetzt < bis:
++            anzeige.zeigen(*akku())
++        else:
++            anzeige.aus()
++        warten = 1.0 if gedrueckt is None else max(0.05, HALTEN - (jetzt - gedrueckt))
++        if fd is None:
++            time.sleep(warten)
++            continue
++        if select.select([fd], [], [], warten)[0]:
++            d = os.read(fd, n * 64)
++            for i in range(0, len(d), n):
++                _, _, art, taste, wert = struct.unpack_from(format_, d, i)
++                if art == 1 and taste == EINSCHALTTASTE:
++                    if wert == 1:
++                        gedrueckt = time.monotonic()
++                        war_an = bool(anzeige.an)
++                        bis = gedrueckt + ANZEIGE
++                    elif wert == 0 and gedrueckt is not None:
++                        gedrueckt = None
++                        bis = 0 if war_an else time.monotonic() + ANZEIGE
++
++
++if __name__ == "__main__":
++    if sys.argv[1:2] == ["bild"]:
++        bild(1080, 2400, int(sys.argv[3]), len(sys.argv) > 4).write_to_png(sys.argv[2])
++    else:
++        main()
+diff --git a/device/testing/device-google-oriole/oriole-lademodus-generator b/device/testing/device-google-oriole/oriole-lademodus-generator
+new file mode 100644
+index 0000000000..832b868a22
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-lademodus-generator
+@@ -0,0 +1,9 @@
++#!/bin/sh
++# systemd-Generator: Hat der Bootloader das Handy nur zum Laden gestartet (androidboot.mode=charger, ab Kernel r314 in
++# /proc/bootconfig), wird oriole-laden.target statt der Oberfläche gestartet. $2 hat Vorrang vor /etc.
++# Aus: /etc/oriole-lademodus-aus. Probe: /var/lib/oriole-lademodus-probe (einmalig).
++[ -e /etc/oriole-lademodus-aus ] && exit 0
++[ -e /run/oriole-lademodus-ende ] && exit 0
++grep -qs '^androidboot\.mode = "charger"' /proc/bootconfig || [ -e /var/lib/oriole-lademodus-probe ] ||
++	[ -e /run/oriole-lademodus ] || exit 0
++ln -sf /usr/lib/systemd/system/oriole-laden.target "$2/default.target"
+diff --git a/device/testing/device-google-oriole/oriole-laden.service b/device/testing/device-google-oriole/oriole-laden.service
+new file mode 100644
+index 0000000000..23bd5b17ba
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-laden.service
+@@ -0,0 +1,10 @@
++[Unit]
++Description=Pixel 6: Ladeanzeige
++
++[Service]
++Type=exec
++# hält die Entscheidung des Generators auch nach daemon-reload
++ExecStartPre=/bin/touch /run/oriole-lademodus
++ExecStart=/usr/lib/oriole/oriole-lademodus
++Restart=on-failure
++RestartSec=2
+diff --git a/device/testing/device-google-oriole/oriole-laden.target b/device/testing/device-google-oriole/oriole-laden.target
+new file mode 100644
+index 0000000000..12ce9fed01
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-laden.target
+@@ -0,0 +1,8 @@
++[Unit]
++Description=Pixel 6: ausgeschaltet am Kabel, nur Ladeanzeige
++Requires=basic.target
++After=basic.target
++# SSH über USB und die Rettungsdienste wie beim normalen Start; den Start als gelungen melden (A/B-Merker)
++Wants=oriole-laden.service sshd.service unudhcpd@usb0.service oriole-mark-boot-successful.service oriole-testboot.service kaltstart-rettung.service
++Conflicts=rescue.service rescue.target
++AllowIsolate=yes
+diff --git a/device/testing/modem-google-oriole/90-oriole-modem.conf b/device/testing/modem-google-oriole/90-oriole-modem.conf
+new file mode 100644
+index 0000000000..bb007cb84e
+--- /dev/null
++++ b/device/testing/modem-google-oriole/90-oriole-modem.conf
+@@ -0,0 +1,6 @@
++# Mobile Daten bleiben wie unter Android im Schlaf verbunden: Das Modem hält die Verbindung, ankommende Pakete wecken das
++# Handy (Push-Nachrichten unterwegs). Der Schalter kommt aus unserem Patch keep-on-suspend.patch (networkmanager r100);
++# ohne ihn trennt NetworkManager das Modem vor jedem Schlaf.
++[device-oriole-modem]
++match-device=type:gsm
++keep-on-suspend=1
+diff --git a/device/testing/modem-google-oriole/APKBUILD b/device/testing/modem-google-oriole/APKBUILD
+index bac95096eb..d8eb3b44e2 100644
+--- a/device/testing/modem-google-oriole/APKBUILD
++++ b/device/testing/modem-google-oriole/APKBUILD
+@@ -3,7 +3,7 @@
+ # Quelle: tools/modem/ und scripts/export-modem.sh im Pixel6-Repo.
+ pkgname=modem-google-oriole
+ pkgver=1
+-pkgrel=7
++pkgrel=8
+ pkgdesc="Modem des Pixel 6: Telefonnetz, mobiles Internet, SMS und Anrufe (privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+@@ -35,6 +35,7 @@ source="
+ 	org.oriole.Gespraech.conf
+ 	org.mobian_project.CallAudio.service
+ 	02_rmnet.nft
++	90-oriole-modem.conf
+ "
+ 
+ package() {
+@@ -60,15 +61,16 @@ package() {
+ 		"$pkgdir"/usr/share/dbus-1/services/org.mobian_project.CallAudio.service
+ 	ln -s /dev/null "$pkgdir"/etc/systemd/system/ModemManager.service
+ 	install -Dm644 "$srcdir"/02_rmnet.nft "$pkgdir"/etc/nftables.d/02_rmnet.nft
++	install -Dm644 "$srcdir"/90-oriole-modem.conf "$pkgdir"/usr/lib/NetworkManager/conf.d/90-oriole-modem.conf
+ }
+ 
+ sha512sums="
+ 124e2f5b73dc87d0b6e9d1476911217d8e6e1bb129b422c33bcfbf58277e8c1684ab242b07fdba8f605711a06fbf120c758057d38663cfb4e2166a44e5e12d98  android-modem-root.tar.gz
+ eea7716f6c442e6313eeaa8ecb99f3d8755b95895c4e1b10ca6c4734962e27bed85ecd2a8d7832f9196c21624bd21ea0d302adf770fb6ab159a82ce9273ac029  props.vorgabe
+ e64a4b055954a9f9683cf52a8dccbea6246529ce10920dd3764f4456908ab96b0731d5b10bedaf5022b0e3205e135f067b8d6aa50d11a79a00d4033ed8eb62fd  oriole-modem
+-5e1efbd673334c51e1b2b4bfb2ba26d0011227d31702fa0f72302eb7c2e9d3e245dc2bc4d40d4dcb4dd3ec6cf3c8a2ff12476e60cd8d43bc50d5f50adc152eb8  oriole-callaudio
++7e9ad5afcec43da61b90fd0524c084b90c9809280dbcc9e63045fdd66b01c965915201bd172665014c5b6c503e8c790a11426f29ddaa6c81ff3e9ddef2ce6ef9  oriole-callaudio
+ 914dbc6079065a1432d54adfdd1abae8f7659e09f76681acf149855d77b5a0b35a881539f3235e52803b98af7109ce2d1a804a2cee26bf89fcff8e63de0128a1  oriole-ohr
+-e697921b69c3071eba0493041af117e57b64f34455b328a9c7f6cd80d86143fbac3034d3330fdfeddd9e54eef91aea6e4623eca88cf1e345816bef1cc84e4c3c  gespraech.py
++9d22314062e4a8ca2c70cbfb767eea15eb764f9f6b4a19228f7fb809df7a4381ee690f898ceca6599c2af3ba53c3b9fb1a24d4d0ee4a163f5247dae22cfb8cdf  gespraech.py
+ 0b05a97c681ea474a7a977921fd223f3c7f5cb1b4701a81b3ec86ac28cc43d805f6302786ecf3ab5aaf067e0aaadebce77de5872d5c19c71f485d546496827ca  ims.py
+ b8bd92dc86825e332c1bb871f89c06332c5f2338c64fa5384d36fae2d3eea3e4702c0c32655bd30c293b1a3f70cfad59585daec6e974417b1c9f7d5d17719d64  sit.py
+ ee5abed173ec277a025ee09d6860ddf78c218f566dc6b74568aad4027557c85c0687c71a8badaaee0fe8d5397f938fecac2871a5248eca9b02ca3dafcd656ce4  sms.py
+@@ -84,4 +86,5 @@ c1203a52da29b318d0ec73183ccce76bfeda48c12782a6de569935d2d64adcab58a0d337212c83ef
+ dccd47b8f1046dcccbfbb184ca4edf1c490d3c2cc3f60252687b1bb05265e7b5924caeca58b37e7323f46ccd0bebe93a90b1ea1926516c858f9dd953f7d57e43  org.oriole.Gespraech.conf
+ 7bed7ed4723bc1c30dc723e8d8de6c2773c197e54298f8a6bf38e9ee5079567561ccc6cec5c5ac4df39dc94e8d74ba5e812685f2ca40ac156be4e1f87ccddbfe  org.mobian_project.CallAudio.service
+ 4b08710ce50b147ab60468405ccd7446c0af8a08c01d1db0419f1ed98f08a7e7cf7312c315d113f8ddd2a1cdc1dd10c2a808accca8710f7ce8e0d236c929a79a  02_rmnet.nft
++0704ae5923253a3603d1a5ff64e5434d91e917b84a8bbaf991b706e1359901fac0d3ab200c30c1db7291b5894a619b18e0f17c59c72e406218d1826d6735add4  90-oriole-modem.conf
+ "
+diff --git a/device/testing/modem-google-oriole/gespraech.py b/device/testing/modem-google-oriole/gespraech.py
+index cdec2204b6..233123e0f3 100644
+--- a/device/testing/modem-google-oriole/gespraech.py
++++ b/device/testing/modem-google-oriole/gespraech.py
+@@ -53,6 +53,7 @@ XML = """<node><interface name="org.oriole.Gespraech">
+   <method name="Stand"><arg type="b" direction="out"/><arg type="b" direction="out"/><arg type="b" direction="out"/></method>
+   <signal name="Geaendert"><arg type="b" name="gespraech"/><arg type="b" name="lautsprecher"/><arg type="b" name="stumm"/></signal>
+   <signal name="Lautstaerke"><arg type="u" name="stufe"/><arg type="u" name="hoechste"/></signal>
++  <signal name="KlingelnStumm"/>
+ </interface></node>"""
+ A = None
+ 
+@@ -213,7 +214,8 @@ class Gespraech:
+ class Tasten:
+     """Lautstärketasten im Gespräch abfangen. Am selben Gerät hängt die Einschalttaste; sie geht über uinput unverändert weiter."""
+ 
+-    def __init__(self, gedrueckt):
++    def __init__(self, gedrueckt, einschalten=None):
++        self.einschalten = einschalten      # zusätzlich gerufen, wenn die Einschalttaste gedrückt wird
+         from evdev import InputDevice, UInput, ecodes, list_devices
+         self.gedrueckt, self.geraete, self.uhr = gedrueckt, [], None
+         self.ersatz = UInput({ecodes.EV_KEY: [EINSCHALTTASTE]}, name="oriole-gespraech Einschalttaste")
+@@ -236,6 +238,8 @@ class Tasten:
+             if e.code == EINSCHALTTASTE:
+                 self.ersatz.write(1, e.code, e.value)
+                 self.ersatz.syn()
++                if e.value == 1 and self.einschalten:
++                    self.einschalten()
+             elif e.value != 2:
+                 self.halten(None)
+                 if e.value:
+@@ -270,7 +274,7 @@ class Dienst:
+     def __init__(self, v):
+         self.v, self.g, self.anrufe = v, Gespraech(), {}
+         self.laut = self.still = self.ton = False
+-        self.sperre = self.tasten = None
++        self.sperre = self.tasten = self.abgefangen = None
+         if os.path.exists(VORHER):      # beim letzten Mal mittendrin beendet
+             with open(VORHER) as f:
+                 self.g.vorher = json.load(f)
+@@ -310,16 +314,25 @@ class Dienst:
+         n = self.g.lauter(um)
+         self.v.emit_signal(None, PFAD, NAME, "Lautstaerke", GLib.Variant("(uu)", (n + 1, 7)))
+ 
+-    def abfangen(self, an):
+-        if an and not self.tasten and self.g.modul:
++    def klingeln_stumm(self, *_):
++        """wie Androids PhoneWindowManager: jede Taste stellt das Klingeln ab, die Einschalttaste wirkt dazu wie immer"""
++        self.v.emit_signal(None, PFAD, NAME, "KlingelnStumm", None)
++
++    def abfangen(self, wofuer):
++        """None, "klingeln" oder "gespraech" """
++        if wofuer == self.abgefangen:
++            return
++        if self.tasten:
++            self.tasten.zu()
++            self.tasten = None
++            if self.abgefangen == "gespraech":
++                self.g.merken()
++        self.abgefangen = wofuer
++        if wofuer == "klingeln" or (wofuer and self.g.modul):
+             try:
+-                self.tasten = Tasten(self.taste)
++                self.tasten = Tasten(self.taste) if wofuer == "gespraech" else Tasten(self.klingeln_stumm, self.klingeln_stumm)
+             except (ImportError, OSError) as e:
+                 print("Lautstärketasten:", e, flush=True)
+-        elif not an and self.tasten:
+-            self.tasten.zu()
+-            self.tasten = None
+-            self.g.merken()
+ 
+     def weg(self):
+         self.anrufe.clear()
+@@ -354,16 +367,16 @@ class Dienst:
+                 self.g.an("lautsprecher" if self.laut else "hoerer")
+                 self.g.stumm(self.still)
+                 self.ton = True
+-                self.abfangen(True)
+                 print("Ton an", flush=True)
+             except OSError as e:
+                 print("Ton geht nicht:", e, flush=True)
+         elif self.ton and not ton:
+-            self.abfangen(False)
++            self.abfangen(None)
+             self.g.aus()
+             self.g.rate = 16000
+             self.ton = False
+             print("Ton aus", flush=True)
++        self.abfangen("gespraech" if self.ton else "klingeln" if 3 in self.anrufe.values() else None)
+         if not self.anrufe:
+             self.laut = self.still = False      # nächstes Gespräch beginnt am Hörer mit offenem Mikrofon
+         self.v.emit_signal(None, PFAD, NAME, "Geaendert", GLib.Variant("(bbb)", (self.ton, self.laut, self.still)))
+diff --git a/device/testing/modem-google-oriole/oriole-callaudio b/device/testing/modem-google-oriole/oriole-callaudio
+index a625b3bb1a..b07ffeda73 100644
+--- a/device/testing/modem-google-oriole/oriole-callaudio
++++ b/device/testing/modem-google-oriole/oriole-callaudio
+@@ -52,11 +52,29 @@ def lautstaerke(stufe, hoechste):
+         sitzung.call(ziel, pfad, iface, methode, args, None, Gio.DBusCallFlags.NO_AUTO_START, 1000, None, None)
+ 
+ 
++def klingeln_stumm():
++    """Klingelton von „Anrufe“ abstellen, der Anruf läuft weiter"""
++    ziel, schnitt = "org.gnome.Calls", "org.gnome.Calls.Call"
++
++    def da(q, erg):
++        try:
++            alle = q.call_finish(erg).unpack()[0]
++        except GLib.Error as e:
++            print("Klingeln:", e.message, flush=True)
++            return
++        for p, o in alle.items():
++            if schnitt in o:
++                sitzung.call(ziel, p, schnitt, "Silence", None, None, Gio.DBusCallFlags.NO_AUTO_START, 2000, None, None)
++    sitzung.call(ziel, "/org/gnome/Calls", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", None, None,
++                 Gio.DBusCallFlags.NO_AUTO_START, 2000, None, da)
++
++
+ sitzung, system = Gio.bus_get_sync(Gio.BusType.SESSION), Gio.bus_get_sync(Gio.BusType.SYSTEM)
+ schleife = GLib.MainLoop()
+ sitzung.register_object(PFAD, INFO, aufruf, lambda v, s, p, i, n: GLib.Variant("u", W[n]), None)
+ system.signal_subscribe(ZIEL, ZIEL, "Geaendert", ZIELPFAD, None, 0, lambda c, s, p, i, n, a: setzen(
+     SpeakerState=int(a.unpack()[1]), MicState=int(not a.unpack()[2])))
+ system.signal_subscribe(ZIEL, ZIEL, "Lautstaerke", ZIELPFAD, None, 0, lambda c, s, p, i, n, a: lautstaerke(*a.unpack()))
++system.signal_subscribe(ZIEL, ZIEL, "KlingelnStumm", ZIELPFAD, None, 0, lambda *_: klingeln_stumm())
+ Gio.bus_own_name_on_connection(sitzung, NAME, 0, None, lambda *_: schleife.quit())
+ schleife.run()
+-- 
+2.56.1
+

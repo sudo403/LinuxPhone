@@ -1,0 +1,73 @@
+From cc3754499d062fbf33c7154ce5ea9d7e2eb5b526 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 17 Oct 2026 00:00:00 +0000
+Subject: [PATCH 082/262] local: linux-postmarketos-gs101: bcmdhd Paketfilter
+ im Schlafmodus (S.1b), pkgrel 70
+
+---
+ device/testing/linux-postmarketos-gs101/APKBUILD |  4 ++--
+ .../linux-postmarketos-gs101/bcmdhd-oriole.diff  | 16 +++++++++++++---
+ 2 files changed, 15 insertions(+), 5 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 79ab675610..0fc31cbb2e 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=69
++pkgrel=70
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -121,5 +121,5 @@ c07f22c68ea08793f175986eba7406b4235aca91f6665afbe8481d74acbbedd411cc7c05bf9fa5c5
+ 8f2663d45fb2675ee079303727b6c1e4b20ca593a966488626ba57bdf6f1c592f855c769f0c32413822a5d28bbe83d2a7e4afc09ac8e34b999a4ff623a12781e  0015-rtc-s5m-s2mpg10-udr.patch
+ c5f2ba6bf3eca0b2dac2eee3ebc72d186f19a3e7ee859131eb63f97e18d4bc67eb8fad408956b5d88d9a5210069c941d318aeeaf6ba17a5bdd04ac992018092b  0016-pinctrl-gs101-s2idle-filter.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+-ea940f8aa495798f88cfe1b9ce6f773d1da9a35af6106b434fb01e8afdd5c5de1d1c4f71fbd78a020b52481a900471236351d29c283d9bcffcb2b809a0205411  bcmdhd-oriole.diff
++97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff b/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
+index a8754d78c3..29b024b667 100644
+--- a/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
++++ b/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
+@@ -1,5 +1,5 @@
+ diff --git a/Kbuild b/Kbuild
+-index 59d72d3..00fa265 100644
++index 59d72d3..2242ff0 100644
+ --- a/Kbuild
+ +++ b/Kbuild
+ @@ -33,6 +33,13 @@ else
+@@ -83,7 +83,17 @@ index 59d72d3..00fa265 100644
+  	# Tx/Rx tasklet bounds
+  	DHDCFLAGS += -DDHD_TX_CPL_BOUND=64
+  	DHDCFLAGS += -DDHD_TX_POST_BOUND=128
+-@@ -566,7 +568,7 @@ ifeq ($(CONFIG_SOC_GS201),)
++@@ -349,6 +351,9 @@ endif
++ 
++ # Android Feature
++ DHDCFLAGS += -DAPF
+++# S.1b: klassische Paketfilter – im Schlafmodus (SETSUSPENDMODE 1) nur Unicast zum Host,
+++# sonst weckt jeder Broadcast (Android nutzt dafür APF aus dem Framework)
+++DHDCFLAGS += -DPKT_FILTER_SUPPORT
++ DHDCFLAGS += -DWL_APF_PROGRAM_MAX_SIZE=4096
++ DHDCFLAGS += -DDHD_GET_VALID_CHANNELS
++ DHDCFLAGS += -DLINKSTAT_SUPPORT
++@@ -566,7 +571,7 @@ ifeq ($(CONFIG_SOC_GS201),)
+  	DHDCFLAGS += -DDHD_ALLOC_COHERENT_MEM_FROM_ATOMIC_POOL
+  endif
+  # Runtime PM feature
+@@ -92,7 +102,7 @@ index 59d72d3..00fa265 100644
+  
+  #AXI error logging
+  DHDCFLAGS += -DDNGL_AXI_ERROR_LOGGING
+-@@ -930,7 +932,7 @@ ifneq ($(CONFIG_SOC_GOOGLE),)
++@@ -930,7 +935,7 @@ ifneq ($(CONFIG_SOC_GOOGLE),)
+  	DHDCFLAGS += -DDHD_MODULE_INIT_FORCE_SUCCESS
+  	DHDCFLAGS += -DSUPPORT_MULTIPLE_NVRAM -DSUPPORT_MULTIPLE_CLMBLOB
+  	DHDCFLAGS += -DDHD_LB_TXP_DEFAULT_ENAB
+-- 
+2.56.1
+

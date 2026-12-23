@@ -1,0 +1,284 @@
+From 99a8974dcd41fcf7ffe1290e1ed7c7ba0d5c9816 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 13 Oct 2026 00:00:00 +0000
+Subject: [PATCH 026/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20GP?=
+ =?UTF-8?q?U-devfreq=20=C3=BCber=20ACPM=20(151=E2=80=93572=20MHz,=20L2/MIF?=
+ =?UTF-8?q?=20mitgezogen),=20pkgrel=2011?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../0003-dts-gs101-gpu-acpm-takt.patch        |  72 +++++++--
+ .../0004-panfrost-devfreq-gs101.patch         | 137 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   6 +-
+ 3 files changed, 201 insertions(+), 14 deletions(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0004-panfrost-devfreq-gs101.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0003-dts-gs101-gpu-acpm-takt.patch b/device/testing/linux-postmarketos-gs101/0003-dts-gs101-gpu-acpm-takt.patch
+index 6aa8400df6..33e685226a 100644
+--- a/device/testing/linux-postmarketos-gs101/0003-dts-gs101-gpu-acpm-takt.patch
++++ b/device/testing/linux-postmarketos-gs101/0003-dts-gs101-gpu-acpm-takt.patch
+@@ -1,27 +1,75 @@
+ From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+-Subject: [PATCH] arm64: dts: gs101: GPU-Takt über ACPM, fest 572 MHz, L2 572, MIF 1716 (lokal)
++Subject: [PATCH] arm64: dts: gs101: GPU-Takte über ACPM mit OPP-Tabelle (lokal)
+ 
+-Lokal für das Pixel 6, nicht für upstream. Messversuch.
++Lokal für das Pixel 6, nicht für upstream. G3D per devfreq geregelt
++(151–572 MHz), L2 und MIF zieht panfrost_devfreq mit.
+ 
+ diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+-index b521950..e706bd5 100644
++index b521950..1ea03e2 100644
+ --- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+ +++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+-@@ -1919,7 +1919,16 @@
++@@ -1919,11 +1919,63 @@
+  		gpu: gpu@1c500000 {
+  			compatible = "google,gs101-mali", "arm,mali-valhall-jm";
+  			reg = <0x1c500000 0x5000>;
+ -			clocks = <&ext_24_5m>;
+ +			/*
+-+			 * Lokal (Pixel 6): G3D-Takt über ACPM statt des 24,5-MHz-
+-+			 * Oszillators; ohne das bleibt die GPU auf 151 MHz.
+++			 * Lokal (Pixel 6): Takte über ACPM statt des 24,5-MHz-
+++			 * Oszillators. "core" = G3D (Shader-Kerne, per devfreq
+++			 * geregelt), "l2" = G3DL2 und "mif" = Speicher werden in
+++			 * panfrost_devfreq mitgezogen. Spannungen regelt ACPM.
+ +			 */
+-+			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_G3D>;
+-+			/* Messversuch: L2- und Speichertakt fest mit anheben. */
+-+			assigned-clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_G3D>,
+-+					  <&acpm_ipc GS101_CLK_ACPM_DVFS_G3DL2>,
+-+					  <&acpm_ipc GS101_CLK_ACPM_DVFS_MIF>;
+-+			assigned-clock-rates = <572000000>, <572000000>, <1716000000>;
+++			clocks = <&acpm_ipc GS101_CLK_ACPM_DVFS_G3D>,
+++				 <&acpm_ipc GS101_CLK_ACPM_DVFS_G3DL2>,
+++				 <&acpm_ipc GS101_CLK_ACPM_DVFS_MIF>;
+++			clock-names = "core", "l2", "mif";
+++			operating-points-v2 = <&gpu_opp_table>;
+  			interrupt-names = "job", "mmu", "gpu";
+  			interrupts = <GIC_SPI 420 IRQ_TYPE_LEVEL_HIGH 0>,
+  				     <GIC_SPI 421 IRQ_TYPE_LEVEL_HIGH 0>,
++ 				     <GIC_SPI 419 IRQ_TYPE_LEVEL_HIGH 0>;
+++
+++			/* Stufen aus Androids gpu_dvfs_table_v2, vorerst bis 572 MHz */
+++			gpu_opp_table: opp-table {
+++				compatible = "operating-points-v2";
+++
+++				opp-151000000 {
+++					opp-hz = /bits/ 64 <151000000>;
+++					opp-suspend;
+++				};
+++
+++				opp-202000000 {
+++					opp-hz = /bits/ 64 <202000000>;
+++				};
+++
+++				opp-251000000 {
+++					opp-hz = /bits/ 64 <251000000>;
+++				};
+++
+++				opp-302000000 {
+++					opp-hz = /bits/ 64 <302000000>;
+++				};
+++
+++				opp-351000000 {
+++					opp-hz = /bits/ 64 <351000000>;
+++				};
+++
+++				opp-400000000 {
+++					opp-hz = /bits/ 64 <400000000>;
+++				};
+++
+++				opp-471000000 {
+++					opp-hz = /bits/ 64 <471000000>;
+++				};
+++
+++				opp-510000000 {
+++					opp-hz = /bits/ 64 <510000000>;
+++				};
+++
+++				opp-572000000 {
+++					opp-hz = /bits/ 64 <572000000>;
+++				};
+++			};
++ 		};
++ 	};
++ 
+diff --git a/device/testing/linux-postmarketos-gs101/0004-panfrost-devfreq-gs101.patch b/device/testing/linux-postmarketos-gs101/0004-panfrost-devfreq-gs101.patch
+new file mode 100644
+index 0000000000..6b26511927
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0004-panfrost-devfreq-gs101.patch
+@@ -0,0 +1,137 @@
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Subject: [PATCH] drm/panfrost: devfreq für gs101 (ACPM, L2/MIF mitziehen) (lokal)
++
++Lokal für das Pixel 6, nicht für upstream.
++
++diff --git a/drivers/gpu/drm/panfrost/panfrost_devfreq.c b/drivers/gpu/drm/panfrost/panfrost_devfreq.c
++index b51c307..53c34a1 100644
++--- a/drivers/gpu/drm/panfrost/panfrost_devfreq.c
+++++ b/drivers/gpu/drm/panfrost/panfrost_devfreq.c
++@@ -5,6 +5,7 @@
++ #include <linux/devfreq.h>
++ #include <linux/devfreq_cooling.h>
++ #include <linux/nvmem-consumer.h>
+++#include <linux/of.h>
++ #include <linux/platform_device.h>
++ #include <linux/pm_opp.h>
++ 
++@@ -28,6 +29,53 @@ static void panfrost_devfreq_update_utilization(struct panfrost_devfreq *pfdevfr
++ 	pfdevfreq->time_last_update = now;
++ }
++ 
+++/*
+++ * Lokal (Pixel 6): Auf gs101 regelt die ACPM-Firmware die Spannungen; der
+++ * G3D-Takt (Shader-Kerne) kommt aus der OPP-Tabelle. L2 (G3DL2) folgt
+++ * Androids gpu_dvfs_table_v2, der Speichertakt (MIF) einer eigenen
+++ * Zuordnung, weil unter Linux sonst niemand MIF anhebt.
+++ */
+++static const struct {
+++	unsigned long g3d, l2, mif;
+++} gs101_dvfs[] = {
+++	{ 848000000, 996000000, 1716000000 },
+++	{ 762000000, 996000000, 1716000000 },
+++	{ 701000000, 885000000, 1716000000 },
+++	{ 572000000, 750000000, 1716000000 },
+++	{ 510000000, 750000000, 1352000000 },
+++	{ 471000000, 603000000, 1352000000 },
+++	{ 400000000, 603000000, 1014000000 },
+++	{ 351000000, 603000000, 1014000000 },
+++	{ 302000000, 434000000,  845000000 },
+++	{ 251000000, 434000000,  845000000 },
+++	{ 202000000, 302000000,  421000000 },
+++	{ 151000000, 302000000,  421000000 },
+++};
+++
+++static void panfrost_devfreq_gs101_follow(struct panfrost_devfreq *pfdevfreq,
+++					  struct device *dev, unsigned long freq)
+++{
+++	unsigned int i;
+++
+++	if (!pfdevfreq->gs101_l2_clk && !pfdevfreq->gs101_mif_clk)
+++		return;
+++
+++	for (i = 0; i < ARRAY_SIZE(gs101_dvfs) - 1; i++)
+++		if (freq >= gs101_dvfs[i].g3d)
+++			break;
+++
+++	if (pfdevfreq->gs101_l2_clk &&
+++	    clk_set_rate(pfdevfreq->gs101_l2_clk, gs101_dvfs[i].l2))
+++		dev_warn_once(dev, "gs101: L2-Takt nicht gesetzt\n");
+++	if (pfdevfreq->gs101_mif_clk &&
+++	    clk_set_rate(pfdevfreq->gs101_mif_clk, gs101_dvfs[i].mif))
+++		dev_warn_once(dev, "gs101: MIF-Takt nicht gesetzt\n");
+++
+++	dev_dbg(dev, "gs101: g3d %lu l2 %lu mif %lu MHz\n", freq / 1000000,
+++		clk_get_rate(pfdevfreq->gs101_l2_clk) / 1000000,
+++		clk_get_rate(pfdevfreq->gs101_mif_clk) / 1000000);
+++}
+++
++ static int panfrost_devfreq_target(struct device *dev, unsigned long *freq,
++ 				   u32 flags)
++ {
++@@ -41,8 +89,10 @@ static int panfrost_devfreq_target(struct device *dev, unsigned long *freq,
++ 	dev_pm_opp_put(opp);
++ 
++ 	err = dev_pm_opp_set_rate(dev, *freq);
++-	if (!err)
+++	if (!err) {
++ 		pfdev->pfdevfreq.current_frequency = *freq;
+++		panfrost_devfreq_gs101_follow(&pfdev->pfdevfreq, dev, *freq);
+++	}
++ 
++ 	return err;
++ }
++@@ -126,8 +176,9 @@ int panfrost_devfreq_init(struct panfrost_device *pfdev)
++ 	struct thermal_cooling_device *cooling;
++ 	struct panfrost_devfreq *pfdevfreq = &pfdev->pfdevfreq;
++ 	unsigned long freq = ULONG_MAX;
+++	bool gs101 = of_device_is_compatible(dev->of_node, "google,gs101-mali");
++ 
++-	if (pfdev->comp->num_supplies > 1) {
+++	if (pfdev->comp->num_supplies > 1 && !gs101) {
++ 		/*
++ 		 * GPUs with more than 1 supply require platform-specific handling:
++ 		 * continue without devfreq
++@@ -140,7 +191,18 @@ int panfrost_devfreq_init(struct panfrost_device *pfdev)
++ 	if (ret)
++ 		return ret;
++ 
++-	ret = devm_pm_opp_set_regulators(dev, pfdev->comp->supply_names);
+++	if (gs101) {
+++		/* Spannungen regelt die ACPM-Firmware, keine OPP-Regler. */
+++		pfdevfreq->gs101_l2_clk = devm_clk_get_optional(dev, "l2");
+++		if (IS_ERR(pfdevfreq->gs101_l2_clk))
+++			return PTR_ERR(pfdevfreq->gs101_l2_clk);
+++		pfdevfreq->gs101_mif_clk = devm_clk_get_optional(dev, "mif");
+++		if (IS_ERR(pfdevfreq->gs101_mif_clk))
+++			return PTR_ERR(pfdevfreq->gs101_mif_clk);
+++		ret = 0;
+++	} else {
+++		ret = devm_pm_opp_set_regulators(dev, pfdev->comp->supply_names);
+++	}
++ 	if (ret) {
++ 		/* Continue if the optional regulator is missing */
++ 		if (ret != -ENODEV) {
++@@ -189,6 +251,7 @@ int panfrost_devfreq_init(struct panfrost_device *pfdev)
++ 		DRM_DEV_ERROR(dev, "Couldn't set recommended OPP\n");
++ 		return ret;
++ 	}
+++	panfrost_devfreq_gs101_follow(pfdevfreq, dev, cur_freq);
++ 
++ 	/* Find the fastest defined rate  */
++ 	opp = dev_pm_opp_find_freq_floor(dev, &freq);
++diff --git a/drivers/gpu/drm/panfrost/panfrost_devfreq.h b/drivers/gpu/drm/panfrost/panfrost_devfreq.h
++index 48dbe18..603dfa3 100644
++--- a/drivers/gpu/drm/panfrost/panfrost_devfreq.h
+++++ b/drivers/gpu/drm/panfrost/panfrost_devfreq.h
++@@ -22,6 +22,10 @@ struct panfrost_devfreq {
++ 	unsigned long current_frequency;
++ 	unsigned long fast_rate;
++ 
+++	/* Lokal (Pixel 6, gs101): mitgezogene Takte, sonst NULL */
+++	struct clk *gs101_l2_clk;
+++	struct clk *gs101_mif_clk;
+++
++ 	ktime_t busy_time;
++ 	ktime_t idle_time;
++ 	ktime_t time_last_update;
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index b326c2e884..2e8317e55a 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=10
++pkgrel=11
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -36,6 +36,7 @@ source="
+ 	0001-drm-panfrost-add-Mali-G78.patch
+ 	0002-drm-sysfb-cache-sync.patch
+ 	0003-dts-gs101-gpu-acpm-takt.patch
++	0004-panfrost-devfreq-gs101.patch
+ "
+ builddir="$srcdir/linux-$_commit"
+ _outdir=".output"
+@@ -76,5 +77,6 @@ sha512sums="
+ f668b4eaeca4ae4ff67755686cfb81f97b1c276a631d889c940402eefeb3d5e6bf4caa62f50e0d0a2c91c39f065f5f1415f32785cb5b16d80cd7686c22e3bc6c  config-postmarketos-gs101.aarch64
+ 638480308b5bd515a216218b6d034ad4fc834a645e8ca0c834cde6364315a0c0dd594092e71b13b799d4cfd754d9ff4ae80fce548d7d48e1a9108140f4b6298d  0001-drm-panfrost-add-Mali-G78.patch
+ 6b5aad02af7f041d992708f2d87f1b77f0bd36302f9f2bafc3ab9140ab8905fc1454f932d521a25decf3c15ef3912712a25a4af8f6ca56b967fb46e85668a9d8  0002-drm-sysfb-cache-sync.patch
+-b04519c1c77dc0c42af3b79ee2e6d16cde236c7c48483313ab88d2921c579a02b0d8560c3e07cf517544491e010bf14f202ded5c65f604b9b8f98dd97e473889  0003-dts-gs101-gpu-acpm-takt.patch
++1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
++1cd119ecb7ac5591076e34467be3db3551662e377c6c204be5d43d51864449dfb753f2416372668f04d12ecd303525a1dfdbd9eae8c742ae169cfe1e65b684fd  0004-panfrost-devfreq-gs101.patch
+ "
+-- 
+2.56.1
+

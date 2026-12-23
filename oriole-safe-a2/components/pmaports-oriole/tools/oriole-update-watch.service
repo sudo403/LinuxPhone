@@ -1,0 +1,9 @@
+[Unit]
+Description=Compare the pmaports-oriole recipes with upstream and open issues for new versions
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStartPre=/usr/bin/git -C %h/Projekte/oriole/pmaports-oriole pull -q --ff-only
+ExecStart=%h/Projekte/oriole/pmaports-oriole/tools/update-watch.py --issues --pull-requests

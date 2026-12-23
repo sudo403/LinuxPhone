@@ -1,0 +1,241 @@
+From db55d44bbfadc59d28313a26a75e031495609202 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 19 Oct 2026 00:00:00 +0000
+Subject: [PATCH 097/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20cs?=
+ =?UTF-8?q?40l2x=20mit=20Force-Feedback-Ger=C3=A4t=20f=C3=BCr=20feedbackd?=
+ =?UTF-8?q?=20(E.1),=20pkgrel=2081?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../0018-input-cs40l2x-haptics.patch          | 125 +++++++++++++++++-
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 120 insertions(+), 9 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0018-input-cs40l2x-haptics.patch b/device/testing/linux-postmarketos-gs101/0018-input-cs40l2x-haptics.patch
+index 09419b99cd..34900c5a05 100644
+--- a/device/testing/linux-postmarketos-gs101/0018-input-cs40l2x-haptics.patch
++++ b/device/testing/linux-postmarketos-gs101/0018-input-cs40l2x-haptics.patch
+@@ -4,10 +4,10 @@ Subject: [PATCH] Input: cs40l2x – Googles Haptik-Treiber CS40L25A (Pixel 6) (P
+ Lokal für das Pixel 6, nicht für upstream.
+ 
+ diff --git a/drivers/input/misc/Kconfig b/drivers/input/misc/Kconfig
+-index 169768e3d..f1c789dbb 100644
++index 169768e3d..74b3d2958 100644
+ --- a/drivers/input/misc/Kconfig
+ +++ b/drivers/input/misc/Kconfig
+-@@ -168,6 +168,19 @@ config INPUT_CS40L50_VIBRA
++@@ -168,6 +168,22 @@ config INPUT_CS40L50_VIBRA
+  	  To compile this driver as a module, choose M here: the
+  	  module will be called cs40l50-vibra.
+  
+@@ -16,10 +16,13 @@ index 169768e3d..f1c789dbb 100644
+ +	depends on I2C && SYSFS && NEW_LEDS && LEDS_CLASS
+ +	select REGMAP_I2C
+ +	select MFD_CORE
+++	select INPUT_FF_MEMLESS
+ +	help
+ +	  Google's driver for the Cirrus Logic CS40L20/CS40L25/CS40L25A/
+ +	  CS40L25B boosted haptics driver with integrated DSP, as used in
+-+	  the Pixel 6 (local port, not for upstream).
+++	  the Pixel 6 (local port, not for upstream). Besides the LED
+++	  interface it registers a memless force-feedback input device
+++	  "cs40l2x-haptics" for feedbackd (local addition).
+ +
+ +	  To compile this driver as a module, choose M here: the
+ +	  module will be called haptics-cs40l2x.
+@@ -1228,10 +1231,10 @@ index 000000000..8e5bc0c44
+ +};
+ diff --git a/drivers/input/misc/cs40l2x/cs40l2x.c b/drivers/input/misc/cs40l2x/cs40l2x.c
+ new file mode 100644
+-index 000000000..c20689134
++index 000000000..74d291a7c
+ --- /dev/null
+ +++ b/drivers/input/misc/cs40l2x/cs40l2x.c
+-@@ -0,0 +1,11937 @@
++@@ -0,0 +1,12040 @@
+ +// SPDX-License-Identifier: GPL-2.0
+ +//
+ +// CS40L20/CS40L25/CS40L25A/CS40L25B Haptics Driver
+@@ -1268,6 +1271,7 @@ index 000000000..c20689134
+ +#ifdef CONFIG_ANDROID_TIMED_OUTPUT
+ +#include "../staging/android/timed_output.h"
+ +#else
+++#include <linux/input.h>
+ +#include <linux/leds.h>
+ +#endif /* CONFIG_ANDROID_TIMED_OUTPUT */
+ +
+@@ -9509,6 +9513,104 @@ index 000000000..c20689134
+ +
+ +	return 0;
+ +}
+++
+++/*
+++ * Force-Feedback für feedbackd (lokal, E.1): ff-memless meldet FF_RUMBLE und
+++ * bildet daraus FF_PERIODIC nach. Jede Wirkung ist hier „Dauerbrummen an/aus“
+++ * über Index 0 (wie LED mit cp_trigger_index 0), die Dauer misst ff-memless;
+++ * die Stärke wird nicht umgesetzt. Läuft auf der geordneten vibe_workqueue,
+++ * also nacheinander mit den LED-Aufträgen.
+++ */
+++static void cs40l2x_ff_worker(struct work_struct *work)
+++{
+++	struct cs40l2x_private *cs40l2x =
+++		container_of(work, struct cs40l2x_private, ff_work);
+++	bool an = READ_ONCE(cs40l2x->ff_an);
+++	int ret;
+++
+++	if (an == cs40l2x->ff_laeuft)
+++		return;
+++
+++	if (an) {
+++		pm_runtime_get_sync(cs40l2x->dev);
+++		mutex_lock(&cs40l2x->lock);
+++		ret = cs40l2x_cp_trigger_index_impl(cs40l2x, CS40L2X_INDEX_VIBE);
+++		mutex_unlock(&cs40l2x->lock);
+++		pm_runtime_mark_last_busy(cs40l2x->dev);
+++		pm_runtime_put_autosuspend(cs40l2x->dev);
+++		if (ret) {
+++			dev_err(cs40l2x->dev, "FF: Index 0 nicht wählbar: %d\n",
+++				ret);
+++			return;
+++		}
+++		cs40l2x_vibe_start_worker(&cs40l2x->vibe_start_work);
+++	} else {
+++		cs40l2x_vibe_stop_worker(&cs40l2x->vibe_stop_work);
+++	}
+++
+++	cs40l2x->ff_laeuft = an;
+++}
+++
+++/* Atomarer Kontext (ff-memless-Timer bzw. event_lock): nur merken und einreihen */
+++static int cs40l2x_ff_play(struct input_dev *input, void *data,
+++			   struct ff_effect *effect)
+++{
+++	struct cs40l2x_private *cs40l2x = input_get_drvdata(input);
+++
+++	WRITE_ONCE(cs40l2x->ff_an, effect->u.rumble.strong_magnitude ||
+++				   effect->u.rumble.weak_magnitude);
+++	queue_work(cs40l2x->vibe_workqueue, &cs40l2x->ff_work);
+++
+++	return 0;
+++}
+++
+++static int cs40l2x_create_ff(struct cs40l2x_private *cs40l2x)
+++{
+++	struct device *dev = cs40l2x->dev;
+++	struct input_dev *input;
+++	int ret;
+++
+++	INIT_WORK(&cs40l2x->ff_work, cs40l2x_ff_worker);
+++
+++	input = input_allocate_device();
+++	if (!input)
+++		return -ENOMEM;
+++
+++	input->name = "cs40l2x-haptics";
+++	input->id.bustype = BUS_I2C;
+++	input->dev.parent = dev;
+++	input_set_drvdata(input, cs40l2x);
+++	input_set_capability(input, EV_FF, FF_RUMBLE);
+++
+++	ret = input_ff_create_memless(input, NULL, cs40l2x_ff_play);
+++	if (ret) {
+++		input_free_device(input);
+++		return ret;
+++	}
+++
+++	ret = input_register_device(input);
+++	if (ret) {
+++		input_free_device(input);
+++		return ret;
+++	}
+++
+++	cs40l2x->ff_input = input;
+++
+++	return 0;
+++}
+++
+++static void cs40l2x_remove_ff(struct cs40l2x_private *cs40l2x)
+++{
+++	if (!cs40l2x->ff_input)
+++		return;
+++
+++	/* danach kommt kein play mehr; laufende Wirkung stoppen */
+++	input_unregister_device(cs40l2x->ff_input);
+++	cs40l2x->ff_input = NULL;
+++	cancel_work_sync(&cs40l2x->ff_work);
+++	if (cs40l2x->ff_laeuft)
+++		cs40l2x_vibe_stop_worker(&cs40l2x->vibe_stop_work);
+++}
+ +#endif /* CONFIG_ANDROID_TIMED_OUTPUT */
+ +
+ +static int cs40l2x_coeff_init(struct cs40l2x_private *cs40l2x)
+@@ -10686,6 +10788,8 @@ index 000000000..c20689134
+ +	ret = cs40l2x_create_timed_output(cs40l2x);
+ +#else
+ +	ret = cs40l2x_create_led(cs40l2x);
+++	if (!ret && cs40l2x_create_ff(cs40l2x))	/* lokal: LED reicht notfalls */
+++		dev_warn(cs40l2x->dev, "Kein Force-Feedback-Gerät\n");
+ +#endif /* CONFIG_ANDROID_TIMED_OUTPUT */
+ +	if (ret)
+ +		goto err_mutex;
+@@ -12979,6 +13083,8 @@ index 000000000..c20689134
+ +		sysfs_remove_group(&cs40l2x->timed_dev.dev->kobj,
+ +				&cs40l2x_dev_attr_group);
+ +#else
+++		cs40l2x_remove_ff(cs40l2x);
+++
+ +		led_classdev_unregister(&cs40l2x->led_dev);
+ +
+ +		sysfs_remove_group(&cs40l2x->dev->kobj,
+@@ -13239,10 +13345,10 @@ index 000000000..ee8b02907
+ +#endif
+ diff --git a/include/linux/mfd/cs40l2x.h b/include/linux/mfd/cs40l2x.h
+ new file mode 100644
+-index 000000000..58eb4f86a
++index 000000000..c9ea94b4b
+ --- /dev/null
+ +++ b/include/linux/mfd/cs40l2x.h
+-@@ -0,0 +1,1565 @@
++@@ -0,0 +1,1570 @@
+ +/* SPDX-License-Identifier: GPL-2.0 */
+ +/*
+ + * Internal data for CS40L20/CS40L25/CS40L25A/CS40L25B
+@@ -14771,6 +14877,11 @@ index 000000000..58eb4f86a
+ +	int vibe_timeout;
+ +#else
+ +	struct led_classdev led_dev;
+++	/* Force-Feedback für feedbackd (lokal, E.1) */
+++	struct input_dev *ff_input;
+++	struct work_struct ff_work;
+++	bool ff_an;
+++	bool ff_laeuft;
+ +#endif /* CONFIG_ANDROID_TIMED_OUTPUT */
+ +	unsigned int autosuspend_delay;
+ +	struct completion hap_done;
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 6e90fb3079..72dbe157bc 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=80
++pkgrel=81
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -122,7 +122,7 @@ c07f22c68ea08793f175986eba7406b4235aca91f6665afbe8481d74acbbedd411cc7c05bf9fa5c5
+ d1d776052ca7dcda281cbc3e05e49e1d9967e86383228a0a71e7992a5f91b72013c0c2450364efae1a0d1a36a0d6e27cb7f3b0e3de0ebd359f1c04f7aec83a0c  0014-soc-exynos-pmu-s2idle.patch
+ 8f2663d45fb2675ee079303727b6c1e4b20ca593a966488626ba57bdf6f1c592f855c769f0c32413822a5d28bbe83d2a7e4afc09ac8e34b999a4ff623a12781e  0015-rtc-s5m-s2mpg10-udr.patch
+ c5f2ba6bf3eca0b2dac2eee3ebc72d186f19a3e7ee859131eb63f97e18d4bc67eb8fad408956b5d88d9a5210069c941d318aeeaf6ba17a5bdd04ac992018092b  0016-pinctrl-gs101-s2idle-filter.patch
+-3e16756677687daaa2d7aa93c3395c3e4e2386809aa674b8451ddcb0e3411db9e5ebf76e237e6b1e0f3b3f8bde9fff4c573acd477aebf46853d5ca1abd043dc3  0018-input-cs40l2x-haptics.patch
++d3d598185c252d0a0c18d262d89b4e6d8864aeaa1aa022c0f359d58b4be954a0e4d4489a5946b91b67da98e558d6529170b8a0b7b044be3e8182dd25d70183f8  0018-input-cs40l2x-haptics.patch
+ 9e5a9ba889c11d95e6dd1170bc68036cb2816e555684c6f5f873c0121742288f49d01299bfd7e5f04207aca584da5457d4ab71cd08475311132bf248fff6fd2f  0019-i2c-exynos5-zeitlimit.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+-- 
+2.56.1
+

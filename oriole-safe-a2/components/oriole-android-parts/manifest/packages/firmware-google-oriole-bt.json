@@ -1,0 +1,15 @@
+{
+  "name": "firmware-google-oriole-bt",
+  "pkgver": "0395",
+  "pkgrel": 1,
+  "pkgdesc": "Google Pixel 6: BCM4389C1 Bluetooth firmware (stock, private)",
+  "url": "https://developers.google.com/android/images",
+  "arch": "aarch64",
+  "license": "proprietary",
+  "depends": [],
+  "provides": [],
+  "replaces": [],
+  "entries": [
+    {"path": "usr/lib/firmware/brcm/BCM4389C1.google,gs101-oriole.hcd", "copy": "vendor:/firmware/brcm/BCM.hcd", "mode": "644", "sha256": "450f8c66f76b96da65c83f5d380922f55e1e4a4e661cd61b0109c53249e0d8d1"}
+  ]
+}

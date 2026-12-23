@@ -1,0 +1,3 @@
+#!/bin/bash
+set -euo pipefail
+exec timeout 540 bwrap --unshare-all --die-with-parent --new-session --clearenv --ro-bind "$P/work/build2/hostdb" / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /vm --ro-bind "$KIT/Image" /vm/Image --ro-bind "$D/bad" /vm/ramdisk --setenv PATH /usr/bin:/bin /usr/bin/qemu-system-aarch64 -M virt,gic-version=3 -cpu max -accel tcg,thread=multi -smp 4 -m 3072 -nodefaults -no-reboot -monitor none -serial stdio -display none -nic none -kernel /vm/Image -initrd /vm/ramdisk -append "console=ttyAMA0 loglevel=5 $(cat cmd) systemd.unit=multi-user.target systemd.mask=serial-getty@ttyAMA0.service systemd.show_status=0 random.trust_cpu=on"

@@ -1,0 +1,138 @@
+From 46ed57f1d6f5d5d0b080f54a72ccad2beb85305a Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 19 Oct 2026 00:00:00 +0000
+Subject: [PATCH 099/262] local: linux-postmarketos-gs101: cs40l2x FF nur aus
+ IDLE/VIBE, Stopp-Worker-Fix (E.1, Review), pkgrel 82
+
+---
+ .../0018-input-cs40l2x-haptics.patch          | 54 ++++++++++++-------
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 37 insertions(+), 21 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0018-input-cs40l2x-haptics.patch b/device/testing/linux-postmarketos-gs101/0018-input-cs40l2x-haptics.patch
+index 34900c5a05..4faab15108 100644
+--- a/device/testing/linux-postmarketos-gs101/0018-input-cs40l2x-haptics.patch
++++ b/device/testing/linux-postmarketos-gs101/0018-input-cs40l2x-haptics.patch
+@@ -1231,10 +1231,10 @@ index 000000000..8e5bc0c44
+ +};
+ diff --git a/drivers/input/misc/cs40l2x/cs40l2x.c b/drivers/input/misc/cs40l2x/cs40l2x.c
+ new file mode 100644
+-index 000000000..74d291a7c
++index 000000000..04cc9a2a2
+ --- /dev/null
+ +++ b/drivers/input/misc/cs40l2x/cs40l2x.c
+-@@ -0,0 +1,12040 @@
++@@ -0,0 +1,12056 @@
+ +// SPDX-License-Identifier: GPL-2.0
+ +//
+ +// CS40L20/CS40L25/CS40L25A/CS40L25B Haptics Driver
+@@ -9182,6 +9182,10 @@ index 000000000..74d291a7c
+ +
+ +	if (!cs40l2x->virtual_stored) {
+ +		dev_warn(dev, "Unsafe condition encountered.\n");
+++		/* lokal: nicht mit gehaltenem Mutex/PM-Referenz zurückkehren */
+++		mutex_unlock(&cs40l2x->lock);
+++		pm_runtime_mark_last_busy(cs40l2x->dev);
+++		pm_runtime_put_autosuspend(cs40l2x->dev);
+ +		return;
+ +	}
+ +
+@@ -9519,36 +9523,45 @@ index 000000000..74d291a7c
+ + * bildet daraus FF_PERIODIC nach. Jede Wirkung ist hier „Dauerbrummen an/aus“
+ + * über Index 0 (wie LED mit cp_trigger_index 0), die Dauer misst ff-memless;
+ + * die Stärke wird nicht umgesetzt. Läuft auf der geordneten vibe_workqueue,
+-+ * also nacheinander mit den LED-Aufträgen.
+++ * also nacheinander mit den LED-Aufträgen: cp_trailer_index wechselt dort nur
+++ * in den Start-/Stopp-Workern (oder auf IDLE durch das Ende-Ereignis).
+++ * Messungen und Wiedergabelisten (sysfs, root) stört FF nicht: gestartet wird
+++ * nur aus IDLE/VIBE, gestoppt nur VIBE.
+ + */
+ +static void cs40l2x_ff_worker(struct work_struct *work)
+ +{
+ +	struct cs40l2x_private *cs40l2x =
+ +		container_of(work, struct cs40l2x_private, ff_work);
+ +	bool an = READ_ONCE(cs40l2x->ff_an);
+-+	int ret;
+++	unsigned int trailer;
+++	int ret = 0;
+ +
+ +	if (an == cs40l2x->ff_laeuft)
+ +		return;
+ +
+-+	if (an) {
+-+		pm_runtime_get_sync(cs40l2x->dev);
+-+		mutex_lock(&cs40l2x->lock);
+++	pm_runtime_get_sync(cs40l2x->dev);
+++	mutex_lock(&cs40l2x->lock);
+++	trailer = cs40l2x->cp_trailer_index;
+++	if (an && (trailer == CS40L2X_INDEX_IDLE ||
+++		   trailer == CS40L2X_INDEX_VIBE))
+ +		ret = cs40l2x_cp_trigger_index_impl(cs40l2x, CS40L2X_INDEX_VIBE);
+-+		mutex_unlock(&cs40l2x->lock);
+-+		pm_runtime_mark_last_busy(cs40l2x->dev);
+-+		pm_runtime_put_autosuspend(cs40l2x->dev);
+-+		if (ret) {
+-+			dev_err(cs40l2x->dev, "FF: Index 0 nicht wählbar: %d\n",
+-+				ret);
+-+			return;
+-+		}
+++	mutex_unlock(&cs40l2x->lock);
+++	pm_runtime_mark_last_busy(cs40l2x->dev);
+++	pm_runtime_put_autosuspend(cs40l2x->dev);
+++
+++	if (ret)
+++		dev_err(cs40l2x->dev, "FF: Index 0 nicht wählbar: %d\n", ret);
+++	else if (an && (trailer == CS40L2X_INDEX_IDLE ||
+++			trailer == CS40L2X_INDEX_VIBE))
+ +		cs40l2x_vibe_start_worker(&cs40l2x->vibe_start_work);
+-+	} else {
+++	else if (!an && trailer == CS40L2X_INDEX_VIBE)
+ +		cs40l2x_vibe_stop_worker(&cs40l2x->vibe_stop_work);
+-+	}
+ +
+-+	cs40l2x->ff_laeuft = an;
+++	/* läuft nur, wenn der Start-Worker wirklich auf VIBE gestellt hat */
+++	mutex_lock(&cs40l2x->lock);
+++	cs40l2x->ff_laeuft = an &&
+++			     cs40l2x->cp_trailer_index == CS40L2X_INDEX_VIBE;
+++	mutex_unlock(&cs40l2x->lock);
+ +}
+ +
+ +/* Atomarer Kontext (ff-memless-Timer bzw. event_lock): nur merken und einreihen */
+@@ -9604,7 +9617,10 @@ index 000000000..74d291a7c
+ +	if (!cs40l2x->ff_input)
+ +		return;
+ +
+-+	/* danach kommt kein play mehr; laufende Wirkung stoppen */
+++	/*
+++	 * evdev_cleanup löscht beim Abmelden alle Wirkungen (Flush ohne Datei),
+++	 * danach ruft ff-memless play nicht mehr auf; laufende Wirkung stoppen
+++	 */
+ +	input_unregister_device(cs40l2x->ff_input);
+ +	cs40l2x->ff_input = NULL;
+ +	cancel_work_sync(&cs40l2x->ff_work);
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 72dbe157bc..b50a801c03 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=81
++pkgrel=82
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -122,7 +122,7 @@ c07f22c68ea08793f175986eba7406b4235aca91f6665afbe8481d74acbbedd411cc7c05bf9fa5c5
+ d1d776052ca7dcda281cbc3e05e49e1d9967e86383228a0a71e7992a5f91b72013c0c2450364efae1a0d1a36a0d6e27cb7f3b0e3de0ebd359f1c04f7aec83a0c  0014-soc-exynos-pmu-s2idle.patch
+ 8f2663d45fb2675ee079303727b6c1e4b20ca593a966488626ba57bdf6f1c592f855c769f0c32413822a5d28bbe83d2a7e4afc09ac8e34b999a4ff623a12781e  0015-rtc-s5m-s2mpg10-udr.patch
+ c5f2ba6bf3eca0b2dac2eee3ebc72d186f19a3e7ee859131eb63f97e18d4bc67eb8fad408956b5d88d9a5210069c941d318aeeaf6ba17a5bdd04ac992018092b  0016-pinctrl-gs101-s2idle-filter.patch
+-d3d598185c252d0a0c18d262d89b4e6d8864aeaa1aa022c0f359d58b4be954a0e4d4489a5946b91b67da98e558d6529170b8a0b7b044be3e8182dd25d70183f8  0018-input-cs40l2x-haptics.patch
++7a39a788230869213ecda8aca8f9895d19af8a59cb443ac58040f1568b429ad4b70ae7e4a1c8eb9098a055d977cf44e085c3d192dbacfda5c895b796d5aae737  0018-input-cs40l2x-haptics.patch
+ 9e5a9ba889c11d95e6dd1170bc68036cb2816e555684c6f5f873c0121742288f49d01299bfd7e5f04207aca584da5457d4ab71cd08475311132bf248fff6fd2f  0019-i2c-exynos5-zeitlimit.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+-- 
+2.56.1
+

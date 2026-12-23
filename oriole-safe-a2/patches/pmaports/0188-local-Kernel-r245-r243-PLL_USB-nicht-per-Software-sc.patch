@@ -1,0 +1,112 @@
+From 75ff0387b144f8575264c5ae3be045f0fd3c88f7 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 00:00:00 +0000
+Subject: [PATCH 188/262] =?UTF-8?q?local:=20Kernel=20r245=20(=3D=20r243=20?=
+ =?UTF-8?q?+=20PLL=5FUSB=20nicht=20per=20Software=20schalten=20(wie=20Andr?=
+ =?UTF-8?q?oid))=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...132-clk-gs101-pll-usb-nicht-schalten.patch | 56 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 59 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0132-clk-gs101-pll-usb-nicht-schalten.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0132-clk-gs101-pll-usb-nicht-schalten.patch b/device/testing/linux-postmarketos-gs101/0132-clk-gs101-pll-usb-nicht-schalten.patch
+new file mode 100644
+index 0000000000..9972019651
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0132-clk-gs101-pll-usb-nicht-schalten.patch
+@@ -0,0 +1,56 @@
++From 7db6c56943d3419b1911a6b2410db291b19e8f26 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 23 Nov 2026 20:09:17 +0100
++Subject: [PATCH] clk: samsung: gs101: PLL_USB nicht per Software schalten
++ (lokal)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Lokal für das Pixel 6, nicht für upstream. Mit automatischer Taktsteuerung
++hält die CMU die unbenutzte PLL selbst an; das Warten auf den Lock in
++clk_enable lief nach dem Wiedereinschalten der Domäne HSI0 in die
++Zeitgrenze. Wie Android: PLL bleibt eingeschaltet.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++---
++ drivers/clk/samsung/clk-gs101.c | 16 ++++++++++++++--
++ 1 file changed, 14 insertions(+), 2 deletions(-)
++
++diff --git a/drivers/clk/samsung/clk-gs101.c b/drivers/clk/samsung/clk-gs101.c
++index 329244b8a..161107f27 100644
++--- a/drivers/clk/samsung/clk-gs101.c
+++++ b/drivers/clk/samsung/clk-gs101.c
++@@ -2443,15 +2443,27 @@ PNAME(mout_hsi0_usb31drd_p)		= { "fout_usb_pll",
++ 					    "dout_hsi0_usb31drd",
++ 					    "fout_usb_pll" };
++ 
++-static const struct samsung_pll_rate_table hsi0_usb_pll_rates[] __initconst = {
+++static const struct samsung_pll_rate_table hsi0_usb_pll_rates[] __initconst __maybe_unused = {
++ 	PLL_35XX_RATE(24576000, 19200000, 150, 6, 5),
++ 	{ /* sentinel */ }
++ };
++ 
++ static const struct samsung_pll_clock hsi0_pll_clks[] __initconst = {
+++	/*
+++	 * Lokal (Pixel 6, S.2.3): PLL_USB ohne Ratentabelle = ohne
+++	 * enable/disable/set_rate im Taktrahmen. Mit der automatischen
+++	 * Taktsteuerung der CMU (CONTROLLER_OPTION) hält die Hardware die
+++	 * unbenutzte PLL selbst an; das Lock-Bit fällt dann, obwohl das
+++	 * Freigabebit steht, und ein clk_enable, das auf den Lock wartet,
+++	 * läuft in die Zeitgrenze (nach dem Wiedereinschalten der Domäne HSI0:
+++	 * "Could not lock PLL fout_usb_pll", USB tot; Diagnose r244). Android
+++	 * schaltet PLL_USB nie per Software: sie bleibt eingeschaltet, vor dem
+++	 * Aus der Domäne geht nur der Mux auf den Oszillator, nach dem An
+++	 * stellt die Liste hsi0_save sie mit Lock-Warten wieder her (exynos-pd).
+++	 */
++ 	PLL(pll_0518x, CLK_FOUT_USB_PLL, "fout_usb_pll", "oscclk",
++ 	    PLL_LOCKTIME_PLL_USB, PLL_CON3_PLL_USB,
++-	    hsi0_usb_pll_rates),
+++	    NULL),
++ };
++ 
++ static const struct samsung_mux_clock hsi0_mux_clks[] __initconst = {
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index e36ae36d31..e656d217c6 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=243
++pkgrel=245
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -167,6 +167,7 @@ source="
+ 	0129-pmdomain-gs101-hsi0-schalten.patch
+ 	0130-pmdomain-gs101-hsi0-debugfs-live.patch
+ 	0131-gs101-hsi0-pll-usb-wie-android.patch
++	0132-clk-gs101-pll-usb-nicht-schalten.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -346,6 +347,7 @@ f006cbc9d48c01b79dde105e543ec8b85cdcfd40931e6985abfc5d7df1860613103b137803b75e1e
+ b529853235afcf59f5eaf36f56bd0ad2258ead4a7af83f9defe9fa8d48fabb6f9275c2d9694dcd51cccf6a025dc73c5d185a85073f2af5e9da6321167d20c8fa  0129-pmdomain-gs101-hsi0-schalten.patch
+ c451ff5a1e02427627010252a767073d76f7415910453ea651d9d22b474db74dd98ddba3c8d050db31273afd59efc32900bfe6e650c2e99bb69679255bb005a3  0130-pmdomain-gs101-hsi0-debugfs-live.patch
+ 734def151357c9e51f94524de681f5dff8bb4782b5fd2662edda0929901028a2022df33804de9442b6cbdae870c5c29e2b3702b58e753e77dd4b52108b29d7c9  0131-gs101-hsi0-pll-usb-wie-android.patch
++d8cec4c8fbe5c188d12c58e69ca9fa2fe2f3d2d0d3c9a30986653533782030b56d38709a3320e82c2d8665299b9c247e1f46f690fca7f381d9702424898c3a56  0132-clk-gs101-pll-usb-nicht-schalten.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

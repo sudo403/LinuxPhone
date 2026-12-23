@@ -1,0 +1,159 @@
+From ff7a17d14bb886f8d1d5b480aa7d64959c4eb907 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 11 Nov 2026 00:00:00 +0000
+Subject: [PATCH 142/262] =?UTF-8?q?local:=20Kernel=20r176=20(genpd:=20vor?=
+ =?UTF-8?q?=20dem=20Schlaf=20ausgeschaltete=20Dom=C3=A4nen=20bleiben=20bei?=
+ =?UTF-8?q?m=20Aufwachen=20aus),=20Ger=C3=A4t=20r24=20ohne=20gs101=5Fdrm.p?=
+ =?UTF-8?q?d=5Fkeep=3D1=20(S.3)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ device/testing/device-google-oriole/APKBUILD  |  4 +-
+ .../device-google-oriole/kernel-cmdline.conf  |  3 -
+ .../0086-pmdomain-core-stay-off.patch         | 67 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 4 files changed, 72 insertions(+), 6 deletions(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0086-pmdomain-core-stay-off.patch
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 8b7db9a6b8..a3271e48a1 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=23
++pkgrel=24
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -84,7 +84,7 @@ package() {
+ 
+ sha512sums="
+ 7f52c3a5d477d648dca32d4aad61e62fb625598f15a1fb254975ac5f15fe94a99783517952ddf416427e494c012e466c7033245f958656ee5e27b7117f5dc8d7  deviceinfo
+-09684f172322fbdc79760b95f4e9a74c3d0696c97c8c85075d4cc9a13884f718ecf9e27ec98b0135458f56d5da906c04ea61000e27919b53c5b25cdfaf24dd39  kernel-cmdline.conf
++5b03f71f6cced2a0fca23f20d207027738c7f486fdb9f337f6468e1b9d2b01f7266f673a35b104ec03a8a7092422366b37669f472c5174074a21069c6c29e251  kernel-cmdline.conf
+ a5171dc7a4221a5a63c02820bac1e372c557cee72db9f777099f67eb272595fad6019f876cb47dd1bf455eeb3a45a74f215f2e8c44a6e1bf7cf3d7d9f49d98ad  modules-initfs
+ cdfa963f52c21dc4defbce6186b1a5444a825b546226596450d25325e64d84586603b0ac800567cfef29559345eff08cf21679c35cd8acfcd23575de7ab5b9f8  phoc.ini
+ 72b86434432b8107594d88ccb24fa22a53233ef81d25983f267f506c646f27d2ae6c0f7f52110395d8775da1e890ef1dcc6d75642e9b9b0b713a785f3b36eb27  90_google-oriole.gschema.override
+diff --git a/device/testing/device-google-oriole/kernel-cmdline.conf b/device/testing/device-google-oriole/kernel-cmdline.conf
+index fd4a5fe80f..d3b6315b2b 100644
+--- a/device/testing/device-google-oriole/kernel-cmdline.conf
++++ b/device/testing/device-google-oriole/kernel-cmdline.conf
+@@ -4,6 +4,3 @@
+ cma=128M
+ # S.1: deep hängt (CPU-Hotplug), nur s2idle
+ mem_sleep_default=s2idle
+-# S.1: DPU/DISP bei Display aus nicht abschalten – das Wiedereinschalten nach einem
+-# s2idle friert das Gerät ein (Tests P/P2, 2026-10-16); kostet laut 5d.2 keinen Strom
+-gs101_drm.pd_keep=1
+diff --git a/device/testing/linux-postmarketos-gs101/0086-pmdomain-core-stay-off.patch b/device/testing/linux-postmarketos-gs101/0086-pmdomain-core-stay-off.patch
+new file mode 100644
+index 0000000000..d677671ce2
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0086-pmdomain-core-stay-off.patch
+@@ -0,0 +1,67 @@
++From 8e0128d03ee52a761228eeefa4806cc73c0f5dfc Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Wed, 11 Nov 2026 10:12:40 +0100
++Subject: [PATCH] =?UTF-8?q?pmdomain:=20core:=20vor=20dem=20Systemschlaf=20?=
++ =?UTF-8?q?ausgeschaltete=20Dom=C3=A4nen=20beim=20Aufwachen=20aus=20lassen?=
++ =?UTF-8?q?=20(S.3,=20lokal)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++genpd schaltet in resume_noirq jede Domäne mit Geräten ein und stellt in
++complete das Abschalten in die Warteschlange, auch wenn die Domäne vor dem
++Schlaf laufzeit-aus war. Auf gs101 endet diese Ein/Aus-Folge von
++DPU/DISP/CSIS/PDP/ITP nach echtem s2idle sporadisch im synchronous
++external abort beim Sichern der CMU_CSIS-Register bzw. im Stillstand.
++War die Domäne beim ersten suspend_noirq schon aus, bleibt sie aus.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/pmdomain/core.c   | 13 ++++++++++++-
++ include/linux/pm_domain.h |  1 +
++ 2 files changed, 13 insertions(+), 1 deletion(-)
++
++diff --git a/drivers/pmdomain/core.c b/drivers/pmdomain/core.c
++index 052ec478d..76df62a48 100644
++--- a/drivers/pmdomain/core.c
+++++ b/drivers/pmdomain/core.c
++@@ -1567,6 +1567,16 @@ static int genpd_finish_suspend(struct device *dev,
++ 	}
++ 
++ 	genpd_lock(genpd);
+++	/*
+++	 * Lokal (Pixel 6, S.3): War die Domäne schon vor dem Systemschlaf aus
+++	 * (alle Geräte laufzeit-suspendiert), bleibt sie beim Aufwachen aus;
+++	 * wer sie braucht, schaltet sie über Runtime-PM ein. Sonst schaltet
+++	 * genpd nach jedem Aufwachen alle Domänen ein und gleich wieder aus –
+++	 * auf gs101 endet diese Folge nach echtem s2idle im Busfehler bzw.
+++	 * Stillstand (DPU/DISP/CSIS/PDP/ITP).
+++	 */
+++	if (!genpd->suspended_count)
+++		genpd->stay_off = !genpd_status_on(genpd);
++ 	genpd->suspended_count++;
++ 	genpd_sync_power_off(genpd, true, 0);
++ 	genpd_unlock(genpd);
++@@ -1614,7 +1624,8 @@ static int genpd_finish_resume(struct device *dev,
++ 		return resume_noirq(dev);
++ 
++ 	genpd_lock(genpd);
++-	genpd_sync_power_on(genpd, true, 0);
+++	if (!genpd->stay_off)
+++		genpd_sync_power_on(genpd, true, 0);
++ 	genpd->suspended_count--;
++ 	genpd_unlock(genpd);
++ 
++diff --git a/include/linux/pm_domain.h b/include/linux/pm_domain.h
++index f925614ae..b67cafe14 100644
++--- a/include/linux/pm_domain.h
+++++ b/include/linux/pm_domain.h
++@@ -210,6 +210,7 @@ struct generic_pm_domain {
++ 	unsigned int device_count;	/* Number of devices */
++ 	unsigned int device_id;		/* unique device id */
++ 	unsigned int suspended_count;	/* System suspend device counter */
+++	bool stay_off;			/* Lokal (Pixel 6, S.3): vor dem Systemschlaf aus, beim Aufwachen aus lassen */
++ 	unsigned int prepared_count;	/* Suspend counter of prepared devices */
++ 	unsigned int performance_state;	/* Aggregated max performance state */
++ 	cpumask_var_t cpus;		/* A cpumask of the attached CPUs */
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 82ad9a060a..f75850a9a8 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=167
++pkgrel=176
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -121,6 +121,7 @@ source="
+ 	0083-pmdomain-gs101-debugfs.patch
+ 	0084-pmdomain-gs101-states-melden.patch
+ 	0085-gs101-csis-hal-stopp.patch
++	0086-pmdomain-core-stay-off.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -254,6 +255,7 @@ cff6216970f8e90effc222509f3dad199c5bc48997a675567b60bd6c66af25b70363409da837420f
+ af1f2121bb5ce8540d35855156ed41103154c74d6ce0f4ae0de24d377dea5604cf43d6e86c03335762eba8ff71bedc9676b5302b9a1ccbf8f6ac447cea27a0a2  0083-pmdomain-gs101-debugfs.patch
+ 5871d3c6130e9cc26eb251d79b9babd2384775bd45aa3380076b8db28ab3fb243e4e881b2b000b761aab1c5f393f9f4aab7f97c942012f83102741f3742c0f20  0084-pmdomain-gs101-states-melden.patch
+ aa6afad2572f422e4d5ec5a236e242b219e2d31ca9a4a0f0de7234166847162f4526e20311e6067555828cc89f5e14aa87028e560c9abda518cab55dad0d3b2f  0085-gs101-csis-hal-stopp.patch
++178cc08a7cb98199438aa2006d28c577d6ca7066572ef4d08f6faa86d9ca52210efc16f5097ffd82f84ef5403554a42be929faa4e38903180b724374211b3ee4  0086-pmdomain-core-stay-off.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

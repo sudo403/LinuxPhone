@@ -1,0 +1,140 @@
+From f958551ca51aedac9d21707cc7608baec84fa71f Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 18 Oct 2026 00:00:00 +0000
+Subject: [PATCH 088/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20GP?=
+ =?UTF-8?q?U-Shader-Dom=C3=A4ne=20embedded=5Fg3d=20an=20genpd=20(panfrost?=
+ =?UTF-8?q?=20schaltet=20sie=20im=20Leerlauf=20ab,=20Spike=20S.2.1),=20pkg?=
+ =?UTF-8?q?rel=2071?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../0008-dts-gs101-display.patch              | 40 ++++++++++++++-----
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 33 insertions(+), 11 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch b/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
+index 33e82f15f0..d335df6254 100644
+--- a/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
++++ b/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
+@@ -313,7 +313,7 @@ index 92fb591b3..51e7b044a 100644
+  	samsung,clkreq-on; /* needed for UART mode */
+  
+ diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+-index 1ea03e2a6..ffd71a476 100644
++index 1ea03e2a6..154cbb084 100644
+ --- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+ +++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+ @@ -574,7 +574,9 @@ soc: soc@0 {
+@@ -394,7 +394,7 @@ index 1ea03e2a6..ffd71a476 100644
+  			google,pmu-intr-gen-syscon = <&pmu_intr_gen>;
+  
+  			poweroff: syscon-poweroff {
+-@@ -1830,6 +1885,142 @@ reboot-mode {
++@@ -1830,6 +1885,156 @@ reboot-mode {
+  				mode-shutdown-thermal = <0x51>;
+  				mode-shutdown-thermal-battery = <0x51>;
+  			};
+@@ -412,6 +412,20 @@ index 1ea03e2a6..ffd71a476 100644
+ +			 * DECON, DPP, DSIM und cmu_dpu (Runtime-PM). Bei Display aus
+ +			 * geben alle ab, genpd schaltet beide ab.
+ +			 */
+++			/*
+++			 * Lokal (Phase S.2.1): Shader-Kerne der GPU („cores“ bei
+++			 * Android). panfrost schaltet sie per Runtime-PM ab, wenn
+++			 * die GPU ruht. Ohne Eltern: G3D (top, mit CMU_G3D) bleibt
+++			 * an wie vom Bootloader – Android sichert für top ~45
+++			 * CMU-Register, das fehlt hier noch.
+++			 */
+++			pd_embedded_g3d: power-domain@2000 {
+++				compatible = "google,gs101-pd";
+++				reg = <0x2000 0x80>;
+++				#power-domain-cells = <0>;
+++				label = "embedded_g3d";
+++			};
+++
+ +			pd_dpu: power-domain@2200 {
+ +				compatible = "google,gs101-pd";
+ +				reg = <0x2200 0x80>;
+@@ -537,7 +551,7 @@ index 1ea03e2a6..ffd71a476 100644
+  		};
+  
+  		pmu_intr_gen: syscon@17470000 {
+-@@ -1863,6 +2054,39 @@ wakeup-interrupt-controller {
++@@ -1863,6 +2068,39 @@ wakeup-interrupt-controller {
+  			};
+  		};
+  
+@@ -577,7 +591,7 @@ index 1ea03e2a6..ffd71a476 100644
+  		ap2apm_mailbox: mailbox@17610000 {
+  			compatible = "google,gs101-mbox";
+  			reg = <0x17610000 0x1000>;
+-@@ -1890,6 +2114,52 @@ pinctrl_gsacore: pinctrl@17a80000 {
++@@ -1890,6 +2128,52 @@ pinctrl_gsacore: pinctrl@17a80000 {
+  			status = "disabled";
+  		};
+  
+@@ -630,20 +644,20 @@ index 1ea03e2a6..ffd71a476 100644
+  		cmu_dpu: clock-controller@1c000000 {
+  			compatible = "google,gs101-cmu-dpu";
+  			reg = <0x1c000000 0x10000>;
+-@@ -1899,12 +2169,109 @@ cmu_dpu: clock-controller@1c000000 {
++@@ -1899,12 +2183,109 @@ cmu_dpu: clock-controller@1c000000 {
+  				 <&cmu_top CLK_DOUT_CMU_DPU_BUS>;
+  			clock-names = "oscclk", "bus";
+  			samsung,sysreg = <&sysreg_dpu>;
+ +			/* Lokal (Phase 5d.2): Register über Runtime-PM gesichert */
+ +			power-domains = <&pd_dpu>;
+- 		};
+- 
+++		};
+++
+ +		/* Lokal (Phase 5d.2) */
+ +		dtzpc_dpu: dtzpc@1c010000 {
+ +			compatible = "google,gs101-dtzpc";
+ +			reg = <0x1c010000 0x10000>;
+-+		};
+-+
++ 		};
++ 
+ +		/*
+ +		 * Lokal (Phase 5d.2): ohne „clocks“ – sonst hält der Syscon
+ +		 * gout_dpu_sysreg_dpu_pclk dauerhaft vorbereitet, cmu_dpu bliebe
+@@ -741,3 +755,11 @@ index 1ea03e2a6..ffd71a476 100644
+  		};
+  
+  		cmu_top: clock-controller@1e080000 {
++@@ -1919,6 +2300,7 @@ cmu_top: clock-controller@1e080000 {
++ 		gpu: gpu@1c500000 {
++ 			compatible = "google,gs101-mali", "arm,mali-valhall-jm";
++ 			reg = <0x1c500000 0x5000>;
+++			power-domains = <&pd_embedded_g3d>;
++ 			/*
++ 			 * Lokal (Pixel 6): Takte über ACPM statt des 24,5-MHz-
++ 			 * Oszillators. "core" = G3D (Shader-Kerne, per devfreq
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 0fc31cbb2e..1e5278d575 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=70
++pkgrel=71
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -111,7 +111,7 @@ sha512sums="
+ ae06db8a08157986870ec96dcbb72c4f60c96fd2dfbaf2b9ff8c9f4b0dcce2728773e0182b514a4ce95830afc282cdeed561192e71467ed567bebb1ed8ff46cc  0005-max17042-kapazitaet-oriole.patch
+ addca5bd372e7935c82003b4dfc2ce446f429a7e29ab46efb38c945c762fa7fd9ace72424d2243dd9a84d7edcef464bb8c75915cc224ab50165a2e1b93029bf9  0006-drm-gs101-display.patch
+ f1d851d8456b35fc8f69010669ac34a91f25154f4ff0bdb3ab692059fb3150d4489e284924a9a540f9f78837b862d48851d6341578a9872c369a6f404ab698ec  0007-drm-panel-samsung-s6e3fc3.patch
+-574979b408e38bf9545d2619743404a2710d83f6626cdbaba3bb9f1713dbf5d0b9610f2b1a99b6bf0069562a446b85f4cfec46f3980516804f91b0d299a3a859  0008-dts-gs101-display.patch
++e4926eac90ace2c589c8129e7dc2bf397a05af79776bb04cf4a477c92ddaefd0d7f76572c0e1b2eb9858b937964c02c2db484369a582d8f4534fa49ed42de7b2  0008-dts-gs101-display.patch
+ bbabaedb4eee22c389b1ea9e34d53960fffc5f42c12b3feeeaaa330d823250e44b3d2914afe888be92026afdc6919662cbf0b6db3ce66841d9e61aad255d5042  0009-pmdomain-gs101.patch
+ a8d696afcb204c8459371b861b88d560484996a9db1fd4536c68be18dcc984b93e28044e42eb5679d9b6ad0f7ef8c8c9b52b41a4b5da2db7bda88abf8570072f  0010-clk-gs101-cmu-dpu-pm.patch
+ c07f22c68ea08793f175986eba7406b4235aca91f6665afbe8481d74acbbedd411cc7c05bf9fa5c5e6d90acb8e605632465822b10618b424f6944b07eb2e52d8  0011-pci-gs101.patch
+-- 
+2.56.1
+

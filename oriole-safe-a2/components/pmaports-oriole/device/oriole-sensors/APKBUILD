@@ -1,0 +1,27 @@
+# Sensor service of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-sensors
+pkgname=oriole-sensors
+pkgver=1.0.1
+pkgrel=0
+pkgdesc="Google Pixel 6: AoC sensor hub, rotation, ambient light and proximity over net.hadess.SensorProxy"
+url="https://github.com/Rocho-EL-Locho/oriole-sensors"
+arch="aarch64"
+license="GPL-3.0-or-later"
+# iio-sensor-proxy only for its D-Bus and polkit policy; its own service never starts here (no IIO sensors)
+depends="python3 py3-gobject3 polkit iio-sensor-proxy kmod e2fsprogs-extra firmware-google-oriole-sensors"
+checkdepends="python3"
+source="$pkgname-$pkgver.tar.gz::https://github.com/Rocho-EL-Locho/oriole-sensors/archive/refs/tags/v$pkgver.tar.gz"
+
+check() {
+	python3 -W ignore tests/test_usf.py
+}
+
+package() {
+	make install DESTDIR="$pkgdir" PREFIX=/usr
+	mkdir -p "$pkgdir"/usr/lib/systemd/system/multi-user.target.wants
+	ln -s ../oriole-sensors.service \
+		"$pkgdir"/usr/lib/systemd/system/multi-user.target.wants/oriole-sensors.service
+}
+
+sha512sums="
+51733dba3c7147caa7d480291002e6d01587eb9fc28da0adc06d0932ce4236933b9700165e369d16d741157aa4b3cfd2d374e6d480d6a0faddab7f4c52ae9094  oriole-sensors-1.0.1.tar.gz
+"

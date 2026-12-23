@@ -1,0 +1,116 @@
+From 3273322c56eb582618cfa5975c8753ea7166756d Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 00:00:00 +0000
+Subject: [PATCH 229/262] =?UTF-8?q?local:=20Kernel=20r276=20(ulps-probe=20?=
+ =?UTF-8?q?mit=20TE=20aus,=20Messhilfe)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0160-gs101-ulps-probe-te-aus.patch        | 61 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 64 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0160-gs101-ulps-probe-te-aus.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0160-gs101-ulps-probe-te-aus.patch b/device/testing/linux-postmarketos-gs101/0160-gs101-ulps-probe-te-aus.patch
+new file mode 100644
+index 0000000000..26c583803e
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0160-gs101-ulps-probe-te-aus.patch
+@@ -0,0 +1,61 @@
++From b32fa0e44fc94005ecf06af618b103bf7030cd66 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Fri, 27 Nov 2026 09:49:11 +0100
++Subject: [PATCH] drm/gs101: ulps-probe wahlweise mit abgeschaltetem TE-Pin
++ (Messhilfe)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Modulparameter ulps_probe_te_aus: TE-Pin vor dem ULPS-Eintritt aus, nach den
++Testbefehlen wieder an. Klärt, ob die gescheiterten Austritte (DPHY_STATUS
++0x20f) mit dem TE-Takt zusammenhängen. Vorgabe aus, Normalbetrieb unberührt.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/gpu/drm/gs101/gs101_dsim.c | 14 ++++++++++++++
++ 1 file changed, 14 insertions(+)
++
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
++index d703848d7..2e0cad03f 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim.c
++@@ -61,6 +61,13 @@ MODULE_PARM_DESC(lp_cmds, "DSI-Befehle im LP- statt HS-Modus senden (Notschalter
++ 
++ static bool dsim_keep;
++ module_param(dsim_keep, bool, 0644);
+++/*
+++ * Messhilfe (2026-11-27): ulps-probe mit abgeschaltetem TE-Pin. Klärt, ob die
+++ * gescheiterten ULPS-Austritte (DPHY_STATUS 0x20f: Datenlanes übernehmen die
+++ * ULPS-Anforderung nicht) mit dem TE-Takt zusammenhängen.
+++ */
+++static bool ulps_probe_te_aus;
+++module_param(ulps_probe_te_aus, bool, 0644);
++ MODULE_PARM_DESC(dsim_keep, "DSIM bei Display aus nie stoppen (Verhalten 5a, Notschalter Spec 5b 4.8)");
++ 
++ enum gs101_dsim_state {
++@@ -594,6 +601,8 @@ static int gs101_dsim_ulps_probe(struct gs101_dsim *dsim, unsigned int ms)
++ 			break;
++ 		}
++ 		memset(&dsim->ulps, 0, sizeof(dsim->ulps));
+++		if (ulps_probe_te_aus)
+++			gs101_dsim_te_pins(dsim, false);
++ 		dsim->ulps.dphy_vor = readl(dsim->regs + DSIM_DPHY_STATUS);
++ 		t0 = ktime_get();
++ 		/* wie dsim_reg_stop_and_enter_ulps(): die CAL läuft auch nach einem Fehler weiter */
++@@ -638,6 +647,11 @@ static int gs101_dsim_ulps_probe(struct gs101_dsim *dsim, unsigned int ms)
++ 		dsim->ulps.link1_befehl = readl(dsim->regs + DSIM_LINK_STATUS1);
++ 	ret = dsim->ulps.ret_nop ?: dsim->ulps.ret_lesen;
++ unlock:
+++	/* TE-Pin erst nach den Testbefehlen wieder an: TE-an sperrt Befehle bis zum ersten Bild */
+++	if (ulps_probe_te_aus) {
+++		scoped_guard(mutex, &dsim->cmd_lock)
+++			gs101_dsim_te_pins(dsim, true);
+++	}
++ 	DRM_MODESET_LOCK_ALL_END(drm, ctx, ret);
++ 
++ 	scoped_guard(mutex, &dsim->cmd_lock) {
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 0e6c3a197b..90af546085 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=274
++pkgrel=276
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -195,6 +195,7 @@ source="
+ 	0157-gs101-nscode-decon-rettung.patch
+ 	0158-gs101-pctrlsel-protokoll.patch
+ 	0159-gs101-seq-zuletzt-gelesen.patch
++	0160-gs101-ulps-probe-te-aus.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -402,6 +403,7 @@ b66552481771fa44670f08ae9e7aa4341ded56a3dac475e6c3c0312ffb3c70751a83c15ce3bfd6ae
+ 109fcbbd82892f4e9f94fb7a3700c3080dcca202d86021b4922189675f407ddb7ce91c39082f88888bff3569432aeb40de808d5ad692c9644a10fba3c0bc4770  0157-gs101-nscode-decon-rettung.patch
+ 68270bab352895bd80eaedb58491d7e81c5daedfa84ae119d27dcf5d5e9551fe36eae2d8cfb2f04d166d98eef0162f3c54201584d38e81fbaac09ae8d9f101ac  0158-gs101-pctrlsel-protokoll.patch
+ 6f63fa828111de99b0d2d965a304fd654f90e039688ccbb61e4c576bcf4805eb7a9cbc4b67aead0adfd9eabe8f288f470a2fbf824a0a9f035e7a55aa402e360e  0159-gs101-seq-zuletzt-gelesen.patch
++5940e859e929c81ac8851497898466d1455e8325efdd6a76b9c369a5e286bd2adec3b96130de20c3ffae98d50ffb6c508737e4abd5c58bea943d75a3f16ebe64  0160-gs101-ulps-probe-te-aus.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

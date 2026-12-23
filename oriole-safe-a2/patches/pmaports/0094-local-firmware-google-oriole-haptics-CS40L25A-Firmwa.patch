@@ -1,0 +1,70 @@
+From 35a23e2fd05036823b17cdf22b08fa9d180c3d01 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 18 Oct 2026 00:00:00 +0000
+Subject: [PATCH 094/262] local: firmware-google-oriole-haptics:
+ CS40L25A-Firmware aus Stock (E.1), pkgrel 1
+
+---
+ .../firmware-google-oriole-haptics/APKBUILD   |  36 ++++++++++++++++++
+ .../cs40l20.bin                               | Bin 0 -> 884 bytes
+ .../cs40l25a_cal.bin                          | Bin 0 -> 168 bytes
+ .../cs40l25a_cal.wmfw                         | Bin 0 -> 12300 bytes
+ .../cs40l25a_clab.bin                         | Bin 0 -> 48 bytes
+ .../cs40l25a_clab.wmfw                        | Bin 0 -> 36924 bytes
+ .../cs40l25a_par.bin                          | Bin 0 -> 92 bytes
+ .../cs40l25a_par.wmfw                         | Bin 0 -> 36892 bytes
+ 8 files changed, 36 insertions(+)
+ create mode 100644 device/testing/firmware-google-oriole-haptics/APKBUILD
+ create mode 100644 device/testing/firmware-google-oriole-haptics/cs40l20.bin
+ create mode 100644 device/testing/firmware-google-oriole-haptics/cs40l25a_cal.bin
+ create mode 100644 device/testing/firmware-google-oriole-haptics/cs40l25a_cal.wmfw
+ create mode 100644 device/testing/firmware-google-oriole-haptics/cs40l25a_clab.bin
+ create mode 100644 device/testing/firmware-google-oriole-haptics/cs40l25a_clab.wmfw
+ create mode 100644 device/testing/firmware-google-oriole-haptics/cs40l25a_par.bin
+ create mode 100644 device/testing/firmware-google-oriole-haptics/cs40l25a_par.wmfw
+
+diff --git a/device/testing/firmware-google-oriole-haptics/APKBUILD b/device/testing/firmware-google-oriole-haptics/APKBUILD
+new file mode 100644
+index 0000000000..4d1231c8db
+--- /dev/null
++++ b/device/testing/firmware-google-oriole-haptics/APKBUILD
+@@ -0,0 +1,36 @@
++# Lokal und privat: Firmware des Haptik-Treibers Cirrus CS40L25A aus dem Stock-Image
++# des Pixel 6 (Android 17 CP3A.261005.002.A1, /vendor/firmware). Nicht veröffentlichen.
++pkgname=firmware-google-oriole-haptics
++pkgver=20261005
++pkgrel=1
++pkgdesc="CS40L25A-Haptik-Firmware des Pixel 6 (Stock, privat)"
++url="https://developers.google.com/android/images"
++arch="aarch64"
++license="proprietary"
++options="!check !strip !archcheck !tracedeps pmb:cross-native"
++source="
++	cs40l20.bin
++	cs40l25a_cal.bin
++	cs40l25a_cal.wmfw
++	cs40l25a_clab.bin
++	cs40l25a_clab.wmfw
++	cs40l25a_par.bin
++	cs40l25a_par.wmfw
++	"
++
++package() {
++	# cs40l2x lädt die Dateien ohne Unterverzeichnis (request_firmware("cs40l25a_clab.wmfw") usw.)
++	local f
++	for f in $source; do
++		install -Dm644 "$srcdir/$f" "$pkgdir/usr/lib/firmware/$f"
++	done
++}
++sha512sums="
++768f183e996bf01b9da79f2e2b2bf9db2bb1b58c8880f99aa7b95c669b76a22371de8c87f38bf115616e430ce9439208dbec2630da3228b605f4e161531cbef0  cs40l20.bin
++844aef236440880096aca6e4c6ccf3016a391325937982cfaa4dc0cbd7519cd688d736cb198c41ef8ca67bb45a5f631607bb00b06445cab8553514568295c43b  cs40l25a_cal.bin
++563220e277fc9416b2a6076ca91525ca5f4fc614ecb2eafe18dfecbd1b61a2ce68375095a95f631c6c79b1f142a510297fea79c86a9d3fa689f538766b2ffeda  cs40l25a_cal.wmfw
++e0dd65fbb61b779ff06ee01c31672dd74043831f08f5e3e617fe8c3e43f06a3cca7bd349e1d9916aacab15d5cbd6982c61f764111b079b7c71230f7dde7a0ba5  cs40l25a_clab.bin
++bb3135bb23ad22d5fb678e9be05c4cf48dff6feb9b72f22701ddb2abd9ddee1e679a8a2f5471e583b0fc8160043e061ccc187aa0d3b28407b14df08fc190b08a  cs40l25a_clab.wmfw
++c68f36f240c317640e67b07614f03686e11616694f0cc553798e897580405773921786367138d421330d6121fac10bc861b173b66ecc338b1a571d566a81a572  cs40l25a_par.bin
++2074377529050d6b0e3947f79217a59f8e5079f92821da7cc173a9dcf08291065dccce6c5439020cfc18f2d6705a7de1e49a284e997be88ea1fff24456bf40b6  cs40l25a_par.wmfw
++"
+-- 
+2.56.1
+

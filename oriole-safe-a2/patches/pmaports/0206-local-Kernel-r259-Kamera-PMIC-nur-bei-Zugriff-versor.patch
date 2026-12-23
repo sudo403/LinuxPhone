@@ -1,0 +1,666 @@
+From 005f029b28bfdeec7646321590dcc7b7da1d3be8 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 00:00:00 +0000
+Subject: [PATCH 206/262] =?UTF-8?q?local:=20Kernel=20r259=20(Kamera-PMIC?=
+ =?UTF-8?q?=20nur=20bei=20Zugriff=20versorgt,=20TCXO-Pr=C3=BCfung,=20bcmdh?=
+ =?UTF-8?q?d=20cpuhp-=20und=20MAC-Fix)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0145-slg51000-pci-gs101-tcxo.patch        | 480 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   6 +-
+ .../bcmdhd-oriole.diff                        | 101 +++-
+ 3 files changed, 582 insertions(+), 5 deletions(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0145-slg51000-pci-gs101-tcxo.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0145-slg51000-pci-gs101-tcxo.patch b/device/testing/linux-postmarketos-gs101/0145-slg51000-pci-gs101-tcxo.patch
+new file mode 100644
+index 0000000000..86123761bd
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0145-slg51000-pci-gs101-tcxo.patch
+@@ -0,0 +1,480 @@
++From c9fe5205fcd27a9b0848e6c320b34de789bf0a4e Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 24 Nov 2026 23:25:31 +0100
++Subject: [PATCH] =?UTF-8?q?regulator:=20slg51000,=20PCI:=20gs101:=20Kamera?=
++ =?UTF-8?q?-PMIC=20nur=20bei=20Zugriff=20versorgt,=20TCXO-Pr=C3=BCfung=20w?=
++ =?UTF-8?q?ie=20Android?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++slg51000: Googles slg51000-core (quellen/soc/gs/drivers/mfd/slg51000-core.c:
++297-450) schaltet den Kamera-PMIC samt seiner externen Wandler (Freigaben bb
++und buck am s2mpg11) nur für die Dauer von Registerzugriffen ein: jeder
++Zugriff schaltet ein (bb, buck je 2 ms, cs 10 ms, pu 1 ms) und stellt eine
++Frist von 1 s; danach wird abgeschaltet (pu, cs 10 ms, buck, bb), wenn
++MATRIX_CONF_A == 0 ist. Bei uns blieben alle vier Freigaben seit dem Probe
++dauernd an. Übernommen als Ganzes: zwei Regmaps (roh über I2C und eine
++äußere mit reg_read/reg_write, die einschaltet), Frist, Folgen und
++Wartezeiten wie Google, Prüfung von MATRIX_CONF_A. Abweichungen: statt
++slg51000_config_tuning() (reg-init) werden alle bisher geschriebenen
++Register außer MATRIX_CONF_A nach dem Einschalten wiederhergestellt (bei
++uns setzt der Regler-Kern ldo3/ldo6 = Androids reg-init 0x2300/0x2900);
++pwr_lock bleibt über den ganzen Zugriff gehalten; Probe-Folge jetzt wie
++Google bb, buck, cs, pu (vorher pu, bb, buck, cs); die Abschalt-Arbeit wird
++erst nach den Regmaps bei devres angemeldet. Notschalter
++slg51000_regulator.immer_an=1, Zähler in sysfs an_aus.
++
++PCI gs101: resumed_phydown prüft wie Android PMU 0x3C10 (TCXO_BUF_CTRL,
++Maske 0x40C) und setzt fehlende Bits (pcie-exynos-rc.c:2692-2702).
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../exynos/google/gs101-oriole-camera.dtsi    |   6 +-
++ drivers/pci/controller/dwc/pcie-gs101-drv.c   |  15 +-
++ drivers/regulator/slg51000-regulator.c        | 311 ++++++++++++++++--
++ 3 files changed, 306 insertions(+), 26 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index fdb6628a4..e0bd78a0c 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -56,8 +56,10 @@ slg51000: pmic@75 {
++ 		compatible = "dlg,slg51000";
++ 		reg = <0x75>;
++ 		/* Enable-Leitungen am Sub-PMIC s2mpg11 (Android-Werte). Der Treiber
++-		 * fährt sie sequenziert hoch: pu -> bb -> buck (je 2 ms) -> cs (10 ms).
++-		 * Ungeordnetes/gleichzeitiges Enable latcht den SLG51000. */
+++		 * schaltet sie wie Googles slg51000-core: bb, buck (je 2 ms), cs
+++		 * (10 ms), pu; aus in umgekehrter Folge, 1 s nach dem letzten
+++		 * Zugriff, wenn kein Ausgang mehr an ist. Ungeordnetes oder
+++		 * gleichzeitiges Enable latcht den SLG51000. */
++ 		dlg,pu-gpios   = <&s2mpg11_gpio 4 GPIO_ACTIVE_HIGH>;
++ 		dlg,buck-gpios = <&s2mpg11_gpio 3 GPIO_ACTIVE_HIGH>;
++ 		dlg,bb-gpios   = <&s2mpg11_gpio 1 GPIO_ACTIVE_HIGH>;
++diff --git a/drivers/pci/controller/dwc/pcie-gs101-drv.c b/drivers/pci/controller/dwc/pcie-gs101-drv.c
++index a32ad8feb..e1f36ad32 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101-drv.c
+++++ b/drivers/pci/controller/dwc/pcie-gs101-drv.c
++@@ -849,12 +849,16 @@ static int gs101_pcie_suspend_noirq(struct device *dev)
++  * abgeschalteten. Takte an, Interrupt-Freigaben 0, Bypass, OSCCLK-Gating aus,
++  * CAL phy_all_pwrdn, Takte aus. Das Gating bleibt wie bei Android aus, bis der
++  * Link aufgebaut wird; den Bypass nimmt .complete wieder zurück.
++- * TCXO_BUF_CTRL (PMU 0x3C10) prüft Android hier nur; der Wert stimmt
++- * (0xf0f, gelesen 2026-11-24).
+++ * TCXO_BUF_CTRL (PMU 0x3C10) prüft Android hier und setzt fehlende Bits
+++ * (Maske 0x40C, pcie-exynos-rc.c:2692-2702); gelesen 2026-11-24: 0xf0f.
++  */
+++#define PMU_TCXO_BUF_CTRL		0x3c10
+++#define PMU_TCXO_CHECK_MASK		0x40c
+++
++ static int gs101_pcie_resume_noirq(struct device *dev)
++ {
++ 	struct gs101_pcie *p = dev_get_drvdata(dev);
+++	unsigned int tcxo;
++ 
++ 	if (READ_ONCE(p->state) == GS101_PCIE_AN || p->powered)
++ 		return 0;
++@@ -866,6 +870,13 @@ static int gs101_pcie_resume_noirq(struct device *dev)
++ 	elbi_w(p, ELBI_IRQ1_EN, 0);
++ 	elbi_w(p, ELBI_IRQ2_EN, 0);
++ 	regmap_update_bits(p->pmu, p->pmu_off, PMU_PHY_BYPASS, PMU_PHY_BYPASS);
+++	if (!regmap_read(p->pmu, PMU_TCXO_BUF_CTRL, &tcxo) &&
+++	    (tcxo & PMU_TCXO_CHECK_MASK) != PMU_TCXO_CHECK_MASK) {
+++		dev_err(dev, "PMU TCXO_BUF_CTRL = %#x, setze %#x\n", tcxo,
+++			PMU_TCXO_CHECK_MASK);
+++		regmap_update_bits(p->pmu, PMU_TCXO_BUF_CTRL,
+++				   PMU_TCXO_CHECK_MASK, PMU_TCXO_CHECK_MASK);
+++	}
++ 	gs101_pcie_osc_gating(p, false);
++ 	gs101_pcie_seq_run(p->base, &gs101_pcie_phy_pwrdn);
++ 	clk_bulk_disable_unprepare(p->num_clks, p->clks);
++diff --git a/drivers/regulator/slg51000-regulator.c b/drivers/regulator/slg51000-regulator.c
++index 46264b923..875394165 100644
++--- a/drivers/regulator/slg51000-regulator.c
+++++ b/drivers/regulator/slg51000-regulator.c
++@@ -18,6 +18,9 @@
++ #include <linux/regulator/driver.h>
++ #include <linux/regulator/machine.h>
++ #include <linux/regulator/of_regulator.h>
+++#include <linux/delay.h>
+++#include <linux/mutex.h>
+++#include <linux/workqueue.h>
++ #include "slg51000-regulator.h"
++ 
++ #define SLG51000_SCTL_EVT               7
++@@ -36,15 +39,49 @@ enum slg51000_regulators {
++ 	SLG51000_MAX_REGULATORS,
++ };
++ 
+++/*
+++ * Lokal (Pixel 6, wie Googles slg51000-core): Der Chip und seine externen
+++ * Wandler (Freigaben bb/buck am s2mpg11) werden nur versorgt, solange auf
+++ * ihn zugegriffen wird. Jeder Registerzugriff schaltet ein und stellt eine
+++ * Frist von 1 s; danach wird abgeschaltet, wenn kein Ausgang mehr an ist
+++ * (MATRIX_CONF_A == 0). Nach dem Einschalten steht der Chip auf seinen
+++ * OTP-Werten; Android schreibt dann seine reg-init-Werte neu
+++ * (slg51000_config_tuning), hier werden alle bisher geschriebenen
+++ * Register (Spannungen) wiederhergestellt.
+++ */
+++#define SLG51000_AUS_FRIST		(1 * HZ)
+++#define SLG51000_MAX_SCHATTEN		16
+++
+++struct slg51000_schatten {
+++	unsigned int reg;
+++	unsigned int val;
+++};
+++
++ struct slg51000 {
++ 	struct device *dev;
++-	struct regmap *regmap;
+++	struct regmap *regmap;		/* schaltet bei jedem Zugriff ein */
+++	struct regmap *i2c;		/* roher Zugriff, nur mit pwr_lock */
++ 	struct regulator_desc *rdesc[SLG51000_MAX_REGULATORS];
++ 	struct regulator_dev *rdev[SLG51000_MAX_REGULATORS];
++ 	struct gpio_desc *cs_gpiod;
+++	struct gpio_desc *pu_gpiod;
+++	struct gpio_desc *bb_gpiod;
+++	struct gpio_desc *buck_gpiod;
++ 	int chip_irq;
+++
+++	struct mutex pwr_lock;
+++	bool is_power_on;
+++	struct delayed_work aus_work;
+++	struct slg51000_schatten schatten[SLG51000_MAX_SCHATTEN];
+++	unsigned int n_schatten;
+++	unsigned int n_an, n_aus;
++ };
++ 
+++static bool immer_an;
+++module_param(immer_an, bool, 0644);
+++MODULE_PARM_DESC(immer_an,
+++		 "Kamera-PMIC nie abschalten (Notschalter, Verhalten bis r258)");
+++
++ struct slg51000_evt_sta {
++ 	unsigned int ereg;
++ 	unsigned int sreg;
++@@ -170,6 +207,11 @@ static const struct regmap_access_table slg51000_volatile_table = {
++ 	.n_yes_ranges	= ARRAY_SIZE(slg51000_volatile_ranges),
++ };
++ 
+++static int slg51000_reg_read(void *context, unsigned int reg,
+++			     unsigned int *val);
+++static int slg51000_reg_write(void *context, unsigned int reg,
+++			      unsigned int val);
+++
++ static const struct regmap_config slg51000_regmap_config = {
++ 	.reg_bits = 16,
++ 	.val_bits = 8,
++@@ -177,8 +219,207 @@ static const struct regmap_config slg51000_regmap_config = {
++ 	.wr_table = &slg51000_writeable_table,
++ 	.rd_table = &slg51000_readable_table,
++ 	.volatile_table = &slg51000_volatile_table,
+++	.reg_read = slg51000_reg_read,
+++	.reg_write = slg51000_reg_write,
+++};
+++
+++static const struct regmap_config slg51000_i2c_regmap_config = {
+++	.name = "i2c",
+++	.reg_bits = 16,
+++	.val_bits = 8,
+++	.max_register = 0x8000,
+++	.cache_type = REGCACHE_NONE,
++ };
++ 
+++/* Einschalten wie Googles slg51000_power_on(): bb, buck, cs (10 ms), pu. */
+++static void slg51000_power_on_locked(struct slg51000 *chip)
+++{
+++	unsigned int i;
+++	int ret;
+++
+++	lockdep_assert_held(&chip->pwr_lock);
+++
+++	if (chip->is_power_on)
+++		return;
+++
+++	if (chip->bb_gpiod) {
+++		gpiod_set_value_cansleep(chip->bb_gpiod, 1);
+++		usleep_range(2000, 2020);
+++	}
+++	if (chip->buck_gpiod) {
+++		gpiod_set_value_cansleep(chip->buck_gpiod, 1);
+++		usleep_range(2000, 2020);
+++	}
+++	if (chip->cs_gpiod) {
+++		gpiod_set_value_cansleep(chip->cs_gpiod, 1);
+++		/* Datenblatt: CS high bis bereit ~10 ms */
+++		usleep_range(10000, 10020);
+++	}
+++
+++	chip->is_power_on = true;
+++	chip->n_an++;
+++
+++	/* an Stelle von slg51000_config_tuning(): Spannungen zurück */
+++	for (i = 0; i < chip->n_schatten; i++) {
+++		ret = regmap_write(chip->i2c, chip->schatten[i].reg,
+++				   chip->schatten[i].val);
+++		if (ret)
+++			dev_err(chip->dev,
+++				"Register 0x%04x nicht wiederhergestellt: %d\n",
+++				chip->schatten[i].reg, ret);
+++	}
+++
+++	if (chip->pu_gpiod) {
+++		gpiod_set_value_cansleep(chip->pu_gpiod, 1);
+++		usleep_range(1000, 1020);
+++	}
+++
+++	dev_dbg(chip->dev, "an\n");
+++}
+++
+++/* Abschalten wie Googles slg51000_power_off(): pu, cs (10 ms), buck, bb. */
+++static void slg51000_power_off_locked(struct slg51000 *chip)
+++{
+++	unsigned int val = 0;
+++	int ret;
+++
+++	lockdep_assert_held(&chip->pwr_lock);
+++
+++	if (!chip->is_power_on || immer_an)
+++		return;
+++
+++	ret = regmap_read(chip->i2c, SLG51000_SYSCTL_MATRIX_CONF_A, &val);
+++	if (ret < 0 || val)
+++		return;
+++
+++	if (chip->pu_gpiod) {
+++		gpiod_set_value_cansleep(chip->pu_gpiod, 0);
+++		usleep_range(1000, 1020);
+++	}
+++	if (chip->cs_gpiod) {
+++		gpiod_set_value_cansleep(chip->cs_gpiod, 0);
+++		/* zurück in den Reset-Zustand */
+++		usleep_range(10000, 10020);
+++	}
+++	if (chip->buck_gpiod) {
+++		gpiod_set_value_cansleep(chip->buck_gpiod, 0);
+++		usleep_range(1000, 1020);
+++	}
+++	if (chip->bb_gpiod) {
+++		gpiod_set_value_cansleep(chip->bb_gpiod, 0);
+++		usleep_range(1000, 1020);
+++	}
+++
+++	chip->is_power_on = false;
+++	chip->n_aus++;
+++	dev_dbg(chip->dev, "aus\n");
+++}
+++
+++static void slg51000_aus_work(struct work_struct *work)
+++{
+++	struct slg51000 *chip = container_of(to_delayed_work(work),
+++					     struct slg51000, aus_work);
+++
+++	mutex_lock(&chip->pwr_lock);
+++	slg51000_power_off_locked(chip);
+++	mutex_unlock(&chip->pwr_lock);
+++}
+++
+++static void slg51000_schatten_merken(struct slg51000 *chip, unsigned int reg,
+++				     unsigned int val)
+++{
+++	unsigned int i;
+++
+++	/* Ausgänge schaltet der Regler-Kern, nicht die Wiederherstellung */
+++	if (reg == SLG51000_SYSCTL_MATRIX_CONF_A)
+++		return;
+++
+++	for (i = 0; i < chip->n_schatten; i++) {
+++		if (chip->schatten[i].reg == reg) {
+++			chip->schatten[i].val = val;
+++			return;
+++		}
+++	}
+++	if (chip->n_schatten == SLG51000_MAX_SCHATTEN) {
+++		dev_warn_once(chip->dev,
+++			      "Schattenliste voll, 0x%04x geht beim Abschalten verloren\n",
+++			      reg);
+++		return;
+++	}
+++	chip->schatten[chip->n_schatten].reg = reg;
+++	chip->schatten[chip->n_schatten].val = val;
+++	chip->n_schatten++;
+++}
+++
+++/*
+++ * Anders als Googles Fassung bleibt pwr_lock über den ganzen Zugriff
+++ * gehalten, damit die Abschaltung nicht zwischen Einschalten und Zugriff
+++ * fallen kann.
+++ */
+++static int slg51000_reg_read(void *context, unsigned int reg,
+++			     unsigned int *val)
+++{
+++	struct slg51000 *chip = context;
+++	int ret;
+++
+++	mutex_lock(&chip->pwr_lock);
+++	slg51000_power_on_locked(chip);
+++	ret = regmap_read(chip->i2c, reg, val);
+++	mod_delayed_work(system_wq, &chip->aus_work, SLG51000_AUS_FRIST);
+++	mutex_unlock(&chip->pwr_lock);
+++
+++	return ret;
+++}
+++
+++static int slg51000_reg_write(void *context, unsigned int reg,
+++			      unsigned int val)
+++{
+++	struct slg51000 *chip = context;
+++	int ret;
+++
+++	mutex_lock(&chip->pwr_lock);
+++	slg51000_power_on_locked(chip);
+++	ret = regmap_write(chip->i2c, reg, val);
+++	if (!ret)
+++		slg51000_schatten_merken(chip, reg, val);
+++	mod_delayed_work(system_wq, &chip->aus_work, SLG51000_AUS_FRIST);
+++	mutex_unlock(&chip->pwr_lock);
+++
+++	return ret;
+++}
+++
+++static ssize_t an_aus_show(struct device *dev, struct device_attribute *attr,
+++			   char *buf)
+++{
+++	struct slg51000 *chip = dev_get_drvdata(dev);
+++	ssize_t n;
+++
+++	mutex_lock(&chip->pwr_lock);
+++	n = sysfs_emit(buf, "Zustand %s\nan %u\naus %u\nSchatten %u\n",
+++		       chip->is_power_on ? "an" : "aus", chip->n_an,
+++		       chip->n_aus, chip->n_schatten);
+++	mutex_unlock(&chip->pwr_lock);
+++
+++	return n;
+++}
+++static DEVICE_ATTR_RO(an_aus);
+++
+++static struct attribute *slg51000_attrs[] = {
+++	&dev_attr_an_aus.attr,
+++	NULL,
+++};
+++
+++static const struct attribute_group slg51000_attr_group = {
+++	.attrs = slg51000_attrs,
+++};
+++
+++static void slg51000_aus_abbrechen(void *data)
+++{
+++	struct slg51000 *chip = data;
+++
+++	cancel_delayed_work_sync(&chip->aus_work);
+++}
+++
++ static const struct regulator_ops slg51000_regl_ops = {
++ 	.enable = regulator_enable_regmap,
++ 	.disable = regulator_disable_regmap,
++@@ -503,26 +744,23 @@ static int slg51000_i2c_probe(struct i2c_client *client)
++ 		return -ENOMEM;
++ 
++ 	/*
++-	 * REA (Google slg51000-core): sequenzierter Power-up
++-	 * pu -> bb -> buck (je 2 ms) VOR cs; gleichzeitiges/ungeordnetes
++-	 * Enable (z. B. GPIO-Hogs) latcht den SLG51000.
+++	 * Einschalten wie Googles slg51000_i2c_probe(): bb, buck (je 2 ms),
+++	 * cs (10 ms), danach pu (1 ms). Gleichzeitiges/ungeordnetes Setzen
+++	 * (z. B. GPIO-Hogs) latcht den SLG51000 bis zu einem Kaltstart.
+++	 * (Bis r258 stand hier pu, bb, buck, cs.)
++ 	 */
++-	{
++-		static const char * const slg_pwr_seq[] = {
++-			"dlg,pu", "dlg,bb", "dlg,buck"
++-		};
++-		struct gpio_desc *g;
++-		int i;
++-
++-		for (i = 0; i < ARRAY_SIZE(slg_pwr_seq); i++) {
++-			g = devm_gpiod_get_optional(dev, slg_pwr_seq[i],
++-						    GPIOD_OUT_HIGH);
++-			if (IS_ERR(g))
++-				return PTR_ERR(g);
++-			if (g)
++-				usleep_range(2000, 2020);
++-		}
++-	}
+++	chip->bb_gpiod = devm_gpiod_get_optional(dev, "dlg,bb", GPIOD_OUT_HIGH);
+++	if (IS_ERR(chip->bb_gpiod))
+++		return PTR_ERR(chip->bb_gpiod);
+++	if (chip->bb_gpiod)
+++		usleep_range(2000, 2020);
+++
+++	chip->buck_gpiod = devm_gpiod_get_optional(dev, "dlg,buck",
+++						   GPIOD_OUT_HIGH);
+++	if (IS_ERR(chip->buck_gpiod))
+++		return PTR_ERR(chip->buck_gpiod);
+++	if (chip->buck_gpiod)
+++		usleep_range(2000, 2020);
++ 
++ 	cs_gpiod = devm_gpiod_get_optional(dev, "dlg,cs",
++ 					   GPIOD_OUT_HIGH |
++@@ -537,10 +775,26 @@ static int slg51000_i2c_probe(struct i2c_client *client)
++ 
++ 	usleep_range(10000, 11000);
++ 
+++	chip->pu_gpiod = devm_gpiod_get_optional(dev, "dlg,pu", GPIOD_OUT_HIGH);
+++	if (IS_ERR(chip->pu_gpiod))
+++		return PTR_ERR(chip->pu_gpiod);
+++	if (chip->pu_gpiod)
+++		usleep_range(1000, 1020);
+++
+++	mutex_init(&chip->pwr_lock);
+++	INIT_DELAYED_WORK(&chip->aus_work, slg51000_aus_work);
+++	chip->is_power_on = true;
+++
++ 	i2c_set_clientdata(client, chip);
++ 	chip->chip_irq = client->irq;
++ 	chip->dev = dev;
++-	chip->regmap = devm_regmap_init_i2c(client, &slg51000_regmap_config);
+++	chip->i2c = devm_regmap_init_i2c(client, &slg51000_i2c_regmap_config);
+++	if (IS_ERR(chip->i2c))
+++		return dev_err_probe(dev, PTR_ERR(chip->i2c),
+++				     "Failed to allocate i2c register map\n");
+++
+++	chip->regmap = devm_regmap_init(dev, NULL, chip,
+++					&slg51000_regmap_config);
++ 	if (IS_ERR(chip->regmap)) {
++ 		error = PTR_ERR(chip->regmap);
++ 		dev_err(dev, "Failed to allocate register map: %d\n",
++@@ -548,6 +802,15 @@ static int slg51000_i2c_probe(struct i2c_client *client)
++ 		return error;
++ 	}
++ 
+++	/*
+++	 * Erst nach den Regmaps anmelden: devres räumt in umgekehrter Folge
+++	 * auf, die Abschalt-Arbeit muss vor der Freigabe der Regmaps beendet
+++	 * sein (und nach dem Abmelden der Regler, die sie neu stellen können).
+++	 */
+++	error = devm_add_action_or_reset(dev, slg51000_aus_abbrechen, chip);
+++	if (error)
+++		return error;
+++
++ 	ret = slg51000_regulator_init(chip);
++ 	if (ret < 0) {
++ 		dev_err(chip->dev, "Failed to init regulator(%d)\n", ret);
++@@ -571,7 +834,11 @@ static int slg51000_i2c_probe(struct i2c_client *client)
++ 		dev_info(dev, "No IRQ configured\n");
++ 	}
++ 
++-	return ret;
+++	ret = devm_device_add_group(dev, &slg51000_attr_group);
+++	if (ret)
+++		dev_warn(dev, "sysfs-Gruppe nicht angelegt: %d\n", ret);
+++
+++	return 0;
++ }
++ 
++ static const struct i2c_device_id slg51000_i2c_id[] = {
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 3da628712b..78516214fc 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=258
++pkgrel=259
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -180,6 +180,7 @@ source="
+ 	0142-spi-s3c64xx-usi-runtime-resume-wie-android.patch
+ 	0143-exynos-pmu-gs101-sicd-nur-in-der-s2idle-schleife.patch
+ 	0144-pci-gs101-spi-befunde-der-durchsicht.patch
++	0145-slg51000-pci-gs101-tcxo.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -372,6 +373,7 @@ bc9bce695249a263f1eef85993f9f85f8ada6941b505e5e97a32dd320e1d4a5196a2c384702a67e1
+ 6b4be2aa6c9e005bdfabca186fc270a0d588bf5cf1f04179f10bd694c28c744c4cce236f72578043db073a44da5f0f5e05e3feb6c07d82de55919c84774c1f99  0142-spi-s3c64xx-usi-runtime-resume-wie-android.patch
+ 418f58536b159dc6571fc0eeec9c6c87a60db16bb44bbdcec8f639009f9ffa9cb9e849a10798797350598f86ab15df9d431173d7999beb4dd256373146ba7ee8  0143-exynos-pmu-gs101-sicd-nur-in-der-s2idle-schleife.patch
+ 2af6e483e3bab979e5d81ce4c82c6ca23297031cf42dea64facb38f918fa6af83f304f6074862337ae9317c7cc899c0eb65d61c7e5652a84fd3d418cf852dd04  0144-pci-gs101-spi-befunde-der-durchsicht.patch
++af237d8de3e4c52e466e5f35ce0a26afb6f860a5bbe68e034ee3c45d5973422a1ac8e2b20491b46936e86dc4c0a11e209388c5db0396d1c945222937a6df7e31  0145-slg51000-pci-gs101-tcxo.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+-a0ac95361f442898412f8a4a089fadc20c08bf885ac1e9f1f2ff224752f1b9f96b0690bbf199bf3ea8dba72503c171ecff3d03ee13445f3fc92f7f1930c39afe  bcmdhd-oriole.diff
++e2dce1f43e7f81e80c618ac6bf5ec8efd269acdd87efaea4ed3d889e0f4e9243d80ebcb58603d72e47bb646d39fa15d0d2f642a460725d79c0d6302752fae8fa  bcmdhd-oriole.diff
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff b/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
+index 952120ca34..74357eea77 100644
+--- a/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
++++ b/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
+@@ -185,10 +185,61 @@ index c10f23e..1a7e9cd 100644
+  dhd_wlan_reset(int onoff)
+  {
+ diff --git a/dhd_linux.c b/dhd_linux.c
+-index cfe031a..a9c445d 100644
++index cfe031a..61145ed 100644
+ --- a/dhd_linux.c
+ +++ b/dhd_linux.c
+-@@ -9634,7 +9634,8 @@ dhd_attach(osl_t *osh, struct dhd_bus *bus, uint bus_hdrlen)
++@@ -3579,6 +3579,20 @@ dhd_set_mac_address(struct net_device *dev, void *addr)
++ 			return ret;
++ 		}
++ #endif /* WL_STATIC_IF */
+++		/*
+++		 * Pixel 6/pmOS: NetworkManager setzt die Adresse bei
+++		 * heruntergefahrener Schnittstelle. Dann ruht der Bus (WLAN_ACCEL_BOOT),
+++		 * cur_etheraddr scheitert mit "bus is in suspend" und die Adresse
+++		 * ginge verloren. Wie im WL_STATIC_IF-Zweig nur merken; dhd_open
+++		 * wendet sie nach dem Hochfahren an. (Androids HAL setzt die Adresse
+++		 * bei hochgefahrener Schnittstelle, dort tritt der Fall nicht auf.)
+++		 */
+++		if (!(dev->flags & IFF_UP)) {
+++			NETDEV_ADDR_SET(dev, ETH_ALEN, dhdif->mac_addr, ETH_ALEN);
+++			if (addr_chngd == TRUE)
+++				netdev_state_change(dev);
+++			return ret;
+++		}
++ 		wl_cfg80211_handle_macaddr_change(dev, dhdif->mac_addr);
++ 		ret = _dhd_set_mac_address(dhd, ifidx, dhdif->mac_addr);
++ 		if ((ret == BCME_OK) && (addr_chngd == TRUE)) {
++@@ -7188,6 +7202,29 @@ dhd_open(struct net_device *net)
++ 		dhd->pub.is_bt_recovery_required = FALSE;
++ #endif
++ 
+++		/*
+++		 * Pixel 6/pmOS: eine bei heruntergefahrener Schnittstelle gemerkte
+++		 * Adresse (dhd_set_mac_address) jetzt in die Firmware schreiben;
+++		 * dhd_sync_with_dongle hat dhd->pub.mac auf die Werksadresse gesetzt.
+++		 * Scheitert es, schlägt das Öffnen fehl (wie die übrigen Fehler nach
+++		 * dem Busstart), statt still mit der Werksadresse zu senden; die
+++		 * gemerkte Adresse bleibt für den nächsten Versuch erhalten.
+++		 */
+++		if (dhd->iflist[ifidx] && dhd->iflist[ifidx]->set_macaddress &&
+++		    memcmp(dhd->iflist[ifidx]->mac_addr, dhd->pub.mac.octet,
+++		           ETHER_ADDR_LEN) != 0) {
+++			if (_dhd_set_mac_address(dhd, ifidx,
+++					dhd->iflist[ifidx]->mac_addr) != 0) {
+++				DHD_ERROR(("%s: gemerkte MAC nicht anwendbar, Abbruch\n",
+++					__FUNCTION__));
+++				ret = -1;
+++				goto exit;
+++			}
+++			DHD_ERROR(("%s: gemerkte MAC "MACDBG" angewendet\n",
+++				__FUNCTION__,
+++				MAC2STRDBG(dhd->iflist[ifidx]->mac_addr)));
+++		}
+++
++ 		/* dhd_sync_with_dongle has been called in dhd_bus_start or wl_android_wifi_on */
++ 		NETDEV_ADDR_SET(net, ETHER_ADDR_LEN, dhd->pub.mac.octet, ETHER_ADDR_LEN);
++ #ifdef TOE
++@@ -9634,7 +9671,8 @@ dhd_attach(osl_t *osh, struct dhd_bus *bus, uint bus_hdrlen)
+  #ifdef DHD_COREDUMP
+  	dhd->pub.memdump_enabled = DUMP_MEMFILE;
+  #else
+@@ -198,7 +249,7 @@ index cfe031a..a9c445d 100644
+  #endif /* DHD_COREDUMP */
+  #endif /* CUSTOMER_HW4_DEBUG */
+  	/* Check the memdump capability */
+-@@ -10144,8 +10145,9 @@ dhd_bus_start(dhd_pub_t *dhdp)
++@@ -10144,8 +10182,9 @@ dhd_bus_start(dhd_pub_t *dhdp)
+  
+  #if defined(BCMPCIE_OOB_HOST_WAKE)
+  	dhd_bus_oob_intr_set(dhdp, TRUE);
+@@ -209,6 +260,50 @@ index cfe031a..a9c445d 100644
+  	dhd_enable_oob_intr(dhd->pub.bus, TRUE);
+  #endif /* BCMPCIE_OOB_HOST_WAKE */
+  #ifdef PCIE_FULL_DONGLE
++diff --git a/dhd_linux_lb.c b/dhd_linux_lb.c
++index a165806..dd6a9d2 100644
++--- a/dhd_linux_lb.c
+++++ b/dhd_linux_lb.c
++@@ -323,6 +323,18 @@ dhd_cpu_callback(struct notifier_block *nfb, unsigned long action, void *hcpu)
++ }
++ #endif /* LINUX_VERSION_CODE < 4.10.0 */
++ 
+++#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 10, 0))
+++/*
+++ * Pixel 6/pmOS: cpuhp_setup_state(CPUHP_AP_ONLINE_DYN, …) vergibt einen
+++ * dynamischen Zustand und liefert dessen Nummer zurück; entfernt werden muss
+++ * genau dieser. Google entfernte fest CPUHP_AP_ONLINE_DYN – der Eintrag „dhd“
+++ * blieb nach rmmod mit Zeigern ins entladene Modul stehen, und der nächste
+++ * CPU-Hotplug (deep schaltet die Nebenkerne ab) sprang ins Leere: Handy hing
+++ * bei „rmmod bcmdhd4389, dann deep“ (14.11., 20.11., 24.11.).
+++ */
+++static int dhd_cpuhp_state = -1;
+++#endif
+++
++ int dhd_register_cpuhp_callback(dhd_info_t *dhd)
++ {
++ 	int cpuhp_ret = 0;
++@@ -333,6 +345,8 @@ int dhd_register_cpuhp_callback(dhd_info_t *dhd)
++ 	if (cpuhp_ret < 0) {
++ 		DHD_ERROR(("%s(): cpuhp_setup_state failed %d RX LB won't happen \r\n",
++ 			__FUNCTION__, cpuhp_ret));
+++	} else {
+++		dhd_cpuhp_state = cpuhp_ret;
++ 	}
++ #else
++ 	/*
++@@ -351,7 +365,10 @@ int dhd_unregister_cpuhp_callback(dhd_info_t *dhd)
++ 	int ret = 0;
++ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 10, 0))
++ 	/* Don't want to call tear down while unregistering */
++-	cpuhp_remove_state_nocalls(CPUHP_AP_ONLINE_DYN);
+++	if (dhd_cpuhp_state > 0) {
+++		cpuhp_remove_state_nocalls(dhd_cpuhp_state);
+++		dhd_cpuhp_state = -1;
+++	}
++ #else
++ 	if (dhd->cpu_notifier.notifier_call != NULL) {
++ 		unregister_cpu_notifier(&dhd->cpu_notifier);
+ diff --git a/dhd_log_dump.c b/dhd_log_dump.c
+ index f2c6e8e..c278ed3 100644
+ --- a/dhd_log_dump.c
+-- 
+2.56.1
+

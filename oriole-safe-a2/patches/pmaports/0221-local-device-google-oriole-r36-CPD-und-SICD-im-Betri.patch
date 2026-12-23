@@ -1,0 +1,64 @@
+From 8988f3d52daec003d435fefd3ceb8c50717b217f Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 00:00:00 +0000
+Subject: [PATCH 221/262] =?UTF-8?q?local:=20device-google-oriole=20r36=20?=
+ =?UTF-8?q?=E2=80=93=20CPD=20und=20SICD=20im=20Betrieb=20als=20Vorgabe=20(?=
+ =?UTF-8?q?wie=20Android)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Kernel-Zeile exynos_pmu.gs101_cpd_betrieb=6 exynos_pmu.gs101_sicd_betrieb=1
+(ab Kernel r271): CPU-Leerlauf wie Androids exynos-cpupm – Cluster-
+Abschaltung beider großen Cluster und System-Leerlauf SICD im Betrieb.
+Abgenommen auf r271 im RAM: Notifier, Abbruch-Merker, 60 s echtes SICD
+(Timer-Probe 0/120 verspätet), deep-Zyklus und Display an/aus mit
+Schaltern an; wach mit Display aus −21 mW an den Bucks (ODPM, 2 Runden).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ device/testing/device-google-oriole/APKBUILD            | 4 ++--
+ device/testing/device-google-oriole/kernel-cmdline.conf | 7 +++++++
+ 2 files changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 68638f0f25..39e77a6760 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=35
++pkgrel=36
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -111,7 +111,7 @@ package() {
+ 
+ sha512sums="
+ 7f52c3a5d477d648dca32d4aad61e62fb625598f15a1fb254975ac5f15fe94a99783517952ddf416427e494c012e466c7033245f958656ee5e27b7117f5dc8d7  deviceinfo
+-6ae29b1f58fc184f505a5eed98ec518d2dc7da5504222eb8ad283576a66e638bdc0ece8ffad3d4ff06033874f77ad9a8d63edb5b4c98dad58fd85796c1972e63  kernel-cmdline.conf
++3d70eea76a9f97a4475e976ec3309a1ddb19dcf62f05357315dc49d9036225d262d0d2dc6e26cfa20d12573a114a0d783e38e94b09bae5d077e9cf0ccd8251cf  kernel-cmdline.conf
+ a5171dc7a4221a5a63c02820bac1e372c557cee72db9f777099f67eb272595fad6019f876cb47dd1bf455eeb3a45a74f215f2e8c44a6e1bf7cf3d7d9f49d98ad  modules-initfs
+ cdfa963f52c21dc4defbce6186b1a5444a825b546226596450d25325e64d84586603b0ac800567cfef29559345eff08cf21679c35cd8acfcd23575de7ab5b9f8  phoc.ini
+ 72b86434432b8107594d88ccb24fa22a53233ef81d25983f267f506c646f27d2ae6c0f7f52110395d8775da1e890ef1dcc6d75642e9b9b0b713a785f3b36eb27  90_google-oriole.gschema.override
+diff --git a/device/testing/device-google-oriole/kernel-cmdline.conf b/device/testing/device-google-oriole/kernel-cmdline.conf
+index cbd930be55..825411f58c 100644
+--- a/device/testing/device-google-oriole/kernel-cmdline.conf
++++ b/device/testing/device-google-oriole/kernel-cmdline.conf
+@@ -14,3 +14,10 @@ pcie_aspm=off
+ # Notschalter: diese Zeile entfernen bzw. zur Laufzeit 0 in /sys/module/pcie_gs101/parameters/l1ss
+ # und bcmdhd4389 neu laden.
+ pcie_gs101.l1ss=1
++# S.2.3 (r36): CPU-Leerlauf wie Androids exynos-cpupm im Betrieb – Cluster-Abschaltung (CPD)
++# beider großen Cluster und System-Leerlauf SICD (ab Kernel r271; wach mit Display aus −21 mW an
++# den Bucks). Reihenfolge nötig: gs101_sicd_betrieb verlangt gs101_cpd_betrieb=6.
++# Notschalter: beide Zeilen entfernen bzw. zur Laufzeit erst gs101_sicd_betrieb, dann
++# gs101_cpd_betrieb auf 0 in /sys/module/exynos_pmu/parameters/.
++exynos_pmu.gs101_cpd_betrieb=6
++exynos_pmu.gs101_sicd_betrieb=1
+-- 
+2.56.1
+

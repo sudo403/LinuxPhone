@@ -1,0 +1,147 @@
+From b612d0a9391a90705bad0803740045b1c2785fc3 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: plasma-camera r102 (Tonaufnahme verliert nichts mehr)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ temp/plasma-camera/9006-keep-the-sound.patch | 37 ++++++++++++++++++++
+ temp/plasma-camera/APKBUILD                  |  7 ++--
+ temp/plasma-camera/fork.conf                 |  2 +-
+ temp/plasma-camera/fork.diff                 | 10 +++---
+ 4 files changed, 49 insertions(+), 7 deletions(-)
+ create mode 100644 temp/plasma-camera/9006-keep-the-sound.patch
+
+diff --git a/temp/plasma-camera/9006-keep-the-sound.patch b/temp/plasma-camera/9006-keep-the-sound.patch
+new file mode 100644
+index 0000000000..f7fa8051fb
+--- /dev/null
++++ b/temp/plasma-camera/9006-keep-the-sound.patch
+@@ -0,0 +1,37 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 22 Dec 2026 03:33:32 +0100
++Subject: [PATCH] Do not lose sound while recording
++
++Qt's PulseAudio source sets maxlength of the record stream to the size of one
++fragment (1024 samples). If the server gets the next block before the last one
++is on its way to the client, it drops it. About one video in four lost up to
++half of its sound, and the picture ran away from it.
++
++Set PULSE_LATENCY_MSEC: libpulse then replaces the buffer attributes of the
++application, with the largest maxlength and blocks of 50 ms.
++
++Local change for the Pixel 6.
++---
++ src/main.cpp | 5 +++++
++ 1 file changed, 5 insertions(+)
++
++diff --git a/src/main.cpp b/src/main.cpp
++index 8247af2..6bb06ac 100644
++--- a/src/main.cpp
+++++ b/src/main.cpp
++@@ -57,6 +57,11 @@ Q_DECL_EXPORT int main(int argc, char *argv[])
++      *  - ffmpeg -i file.mp4 -vf scale=1280x720 -c:v libx264 -preset ultrafast -crf 28 test.mp4
++      */
++     qputenv("QT_MEDIA_BACKEND", "ffmpeg");
+++    // Qt asks PulseAudio for a recording buffer of a single block. The server drops the next one if it comes too early,
+++    // which cut seconds out of the sound of some videos. This makes libpulse ask for the largest buffer instead.
+++    if (!qEnvironmentVariableIsSet("PULSE_LATENCY_MSEC")) {
+++        qputenv("PULSE_LATENCY_MSEC", "50");
+++    }
++     // Qt prefers libx264 to the V4L2 encoders. The one of the Google gs101 (Pixel 6) works well, use it.
++     if (!qEnvironmentVariableIsSet("QT_FFMPEG_EXCLUDE_ENCODERS") && hasV4l2Device("gs101-mfc-enc")) {
++         qputenv("QT_FFMPEG_EXCLUDE_ENCODERS", "libx264,libx264rgb,libx265");
++-- 
++2.56.1
++
+diff --git a/temp/plasma-camera/APKBUILD b/temp/plasma-camera/APKBUILD
+index f507e3f948..447753d66d 100644
+--- a/temp/plasma-camera/APKBUILD
++++ b/temp/plasma-camera/APKBUILD
+@@ -5,14 +5,15 @@
+ # patch 9002 records the frames of the camera with their own times (files were broken),
+ # patch 9003 uses the hardware encoder (driver gs101-mfc),
+ # patch 9004 writes the rotation of videos to the file,
+-# patch 9005 records sound as AAC instead of MP3.
++# patch 9005 records sound as AAC instead of MP3,
++# patch 9006 asks PulseAudio for a larger recording buffer (videos lost sound).
+ # The OpenMP values only matter for our cross build (pmbootstrap): CMake's OpenMP test fails there, and
+ # Kirigami's CMake config needs OpenMP.
+ # Contributor: Bart Ribbers <bribbers@disroot.org>
+ maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=plasma-camera
+ pkgver=26.08.3
+-pkgrel=101
++pkgrel=102
+ pkgdesc="Camera application for Plasma Mobile"
+ # armhf blocked by qt6-qtdeclarative
+ arch="all !armhf"
+@@ -51,6 +52,7 @@ source="https://download.kde.org/stable/release-service/$pkgver/src/plasma-camer
+ 	9003-hardware-encoder.patch
+ 	9004-video-rotation.patch
+ 	9005-aac.patch
++	9006-keep-the-sound.patch
+ 	"
+ 
+ build() {
+@@ -81,4 +83,5 @@ a3393dde177ca8ba505702140920cc6b3c70981b56a3ae06dd0cc04b4bb8ac206b1034254ed3edfb
+ 12b07870dabd6f989435521953cdc239411c08483e11ae8b8df9009db1c405270f42b69f308e2fcae8af7b7f10d9c24b9b27443f6c49f90fdcf2f21b5b13ee87  9003-hardware-encoder.patch
+ 459f32279af23d51d5129b4e1fe3a7d53317d642b0a4c1cb07dfc1176a1f478fa0117f910359679869ea523a64ce4eed39bef463855ffb1a33c00aec23ba6dd1  9004-video-rotation.patch
+ dd906a97d93a1d69a59b94e7eb33defc5a255a21ac80b2f7269f9cb6c1345865b12af0f4a374f190e8730b1085707764f0ce16f1805bcd806dadad44b7fe0638  9005-aac.patch
++b2d60058568ececfe4931dd7f3a5d47593a45782be7f7a1f53b24b44511a4fe68fdca3ff3ab442e1dee4ecb9780e830070e6413a9d911a7add6ab7b0735bedfe  9006-keep-the-sound.patch
+ "
+diff --git a/temp/plasma-camera/fork.conf b/temp/plasma-camera/fork.conf
+index 6be601a092..67dfc86952 100644
+--- a/temp/plasma-camera/fork.conf
++++ b/temp/plasma-camera/fork.conf
+@@ -1,3 +1,3 @@
+ # upstream recipe this fork follows, and our own files kept as they are (see tools/refresh-fork.py)
+ upstream=alpine:community/plasma-camera
+-ours=9001-video-size-stream.patch 9002-record-camera-frames.patch 9003-hardware-encoder.patch 9004-video-rotation.patch 9005-aac.patch
++ours=9001-video-size-stream.patch 9002-record-camera-frames.patch 9003-hardware-encoder.patch 9004-video-rotation.patch 9005-aac.patch 9006-keep-the-sound.patch
+diff --git a/temp/plasma-camera/fork.diff b/temp/plasma-camera/fork.diff
+index 69a8fad94c..830e575c0f 100644
+--- a/temp/plasma-camera/fork.diff
++++ b/temp/plasma-camera/fork.diff
+@@ -1,6 +1,6 @@
+ --- a/APKBUILD
+ +++ b/APKBUILD
+-@@ -1,5 +1,13 @@
++@@ -1,5 +1,14 @@
+  # The group tag is just to easily find this APKBUILD by some scripts for automation
+  # group=kde-applications
+ +# Fork of Alpine community/plasma-camera (local change for the Pixel 6, not for upstream):
+@@ -8,13 +8,14 @@
+ +# patch 9002 records the frames of the camera with their own times (files were broken),
+ +# patch 9003 uses the hardware encoder (driver gs101-mfc),
+ +# patch 9004 writes the rotation of videos to the file,
+-+# patch 9005 records sound as AAC instead of MP3.
+++# patch 9005 records sound as AAC instead of MP3,
+++# patch 9006 asks PulseAudio for a larger recording buffer (videos lost sound).
+ +# The OpenMP values only matter for our cross build (pmbootstrap): CMake's OpenMP test fails there, and
+ +# Kirigami's CMake config needs OpenMP.
+  pkgname=plasma-camera
+  pkgver=26.08.3
+  pkgdesc="Camera application for Plasma Mobile"
+-@@ -39,6 +47,11 @@
++@@ -39,6 +48,12 @@
+  _repo_url="https://invent.kde.org/plasma-mobile/plasma-camera.git"
+  source="https://download.kde.org/stable/release-service/$pkgver/src/plasma-camera-$pkgver.tar.xz
+  	0001-Libcamera-0.8-support.patch
+@@ -23,10 +24,11 @@
+ +	9003-hardware-encoder.patch
+ +	9004-video-rotation.patch
+ +	9005-aac.patch
+++	9006-keep-the-sound.patch
+  	"
+  
+  build() {
+-@@ -46,7 +59,10 @@
++@@ -46,7 +61,10 @@
+  		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  		-DCMAKE_INSTALL_PREFIX=/usr \
+  		-DCMAKE_INSTALL_LIBDIR=lib \
+-- 
+2.56.1
+

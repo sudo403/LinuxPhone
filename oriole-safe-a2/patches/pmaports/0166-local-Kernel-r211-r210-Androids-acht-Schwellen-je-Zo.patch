@@ -1,0 +1,391 @@
+From 33f867553fe375780b830b6e6a528f3d13d83a98 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 13 Nov 2026 00:00:00 +0000
+Subject: [PATCH 166/262] =?UTF-8?q?local:=20Kernel=20r211=20(=3D=20r210=20?=
+ =?UTF-8?q?+=20Androids=20acht=20Schwellen=20je=20Zone=20in=20Androids=20R?=
+ =?UTF-8?q?eihenfolge)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0106-thermal-gs101-tmu-interrupt.patch    | 270 +++++++++++++++++-
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 259 insertions(+), 15 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0106-thermal-gs101-tmu-interrupt.patch b/device/testing/linux-postmarketos-gs101/0106-thermal-gs101-tmu-interrupt.patch
+index 89cb957270..2bee54e8e0 100644
+--- a/device/testing/linux-postmarketos-gs101/0106-thermal-gs101-tmu-interrupt.patch
++++ b/device/testing/linux-postmarketos-gs101/0106-thermal-gs101-tmu-interrupt.patch
+@@ -1,4 +1,4 @@
+-From 87c9c97b3e42f022089303e761808f4ee13727c3 Mon Sep 17 00:00:00 2001
++From 99ea70ef0f0be28578dbea981078d76f0e566c00 Mon Sep 17 00:00:00 2001
+ From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Fri, 13 Nov 2026 09:05:30 +0100
+ Subject: [PATCH] thermal: samsung: gs101-acpm-tmu: Schwellen an die Firmware,
+@@ -7,19 +7,19 @@ Subject: [PATCH] thermal: samsung: gs101-acpm-tmu: Schwellen an die Firmware,
+ Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+ Claude-Session: (entfernt)
+ ---
+- arch/arm64/boot/dts/exynos/google/gs101.dtsi  |   3 +
++ arch/arm64/boot/dts/exynos/google/gs101.dtsi  | 141 +++++++++++++++---
+  drivers/firmware/samsung/exynos-acpm-tmu.c    |  26 ++++
+  drivers/firmware/samsung/exynos-acpm-tmu.h    |   3 +
+  drivers/firmware/samsung/exynos-acpm.c        |   1 +
+- drivers/thermal/samsung/gs101-acpm-tmu.c      | 124 ++++++++++++++++--
++ drivers/thermal/samsung/gs101-acpm-tmu.c      | 125 ++++++++++++++--
+  .../firmware/samsung/exynos-acpm-protocol.h   |   3 +
+- 6 files changed, 151 insertions(+), 9 deletions(-)
++ 6 files changed, 268 insertions(+), 31 deletions(-)
+ 
+ diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+-index 0cbc123e2..0820301ed 100644
++index 0cbc123e2..27826813c 100644
+ --- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+ +++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+-@@ -507,6 +507,9 @@ acpm_ipc: power-management {
++@@ -507,22 +507,29 @@ acpm_ipc: power-management {
+  			/* Lokal (Pixel 6): SoC-Temperaturen über den TMU-Kanal */
+  			tmu: tmu {
+  				compatible = "google,gs101-acpm-tmu";
+@@ -29,6 +29,249 @@ index 0cbc123e2..0820301ed 100644
+  				#thermal-sensor-cells = <1>;
+  			};
+  		};
++ 	};
++ 
++ 	/*
++-	 * Lokal (Pixel 6): Schwellen aus Androids gs101.dtsi – „passive“
++-	 * 90/90/95/90 °C (dort Regelziel der Firmware), „hot“ 115 °C.
++-	 * Linux drosselt ab der passiven Schwelle schrittweise. Dazu Androids
++-	 * „hardlimit“ (BIG 103, MID/G3D 98 °C, Freigabe 5 °C darunter): die
++-	 * höchste Drosselstufe (Zahl = max_state des Kühlgeräts: cpu6 16,
++-	 * cpu4 13, GPU 11 – bei geänderten OPP-Tabellen anpassen). Androids
++-	 * Abschalten der Kerne bei 108 °C („pause“) ist nicht umgesetzt.
++-	 * Die passive Schwelle hat 15 °C Hysterese: step_wise hält die
++-	 * Drosselstufe, bis die Zone 15 °C unter der Schwelle liegt. Mit
++-	 * 5 °C gab es volle Freigabe und Spitzen bis 120 °C (gemessen, r200).
+++	 * Lokal (Pixel 6): je Zone genau Androids acht Schwellen in Androids
+++	 * Reihenfolge (gs101.dtsi). Der Treiber gibt sie in dieser Reihenfolge
+++	 * an die ACPM-Firmware; der Platz hat dort Bedeutung (Platz 0 ist die
+++	 * Kälteschwelle der Firmware – stehen Plätze auf 0 °C oder vertauscht,
+++	 * bremst die Firmware die Kerne dauerhaft, gemessen r210). Plätze nie
+++	 * umsortieren oder weglassen.
+++	 * Abweichungen von Android, weil Linux statt Androids PI-Regler
+++	 * step_wise nutzt: Platz 1 (70 °C) ist „passive“, damit Linux ab dort
+++	 * alle 50 ms abfragt; die Regelschwelle (Platz 2) hat 15 °C Hysterese
+++	 * (step_wise hält die Stufe bis dahin; mit 5 °C pendelte die Zone);
+++	 * „hardlimit“ (BIG 103, MID/G3D 98 °C) setzt sofort die höchste
+++	 * Drosselstufe (Zahl = max_state des Kühlgeräts: cpu6 16, cpu4 13,
+++	 * GPU 11 – bei geänderten OPP-Tabellen anpassen). Androids Stilllegen
+++	 * der Kerne bei 108 °C („pause“) ist nicht umgesetzt.
++ 	 */
++ 	thermal-zones {
++ 		big-thermal {
++@@ -531,7 +538,12 @@ big-thermal {
++ 			thermal-sensors = <&tmu 0>;
++ 
++ 			trips {
++-				/* Androids Einschaltschwelle: ab hier Abfrage alle 50 ms */
+++				cold {
+++					temperature = <20000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
++ 				switch-on {
++ 					temperature = <70000>;
++ 					hysteresis = <2000>;
++@@ -544,12 +556,30 @@ big_passive: passive {
++ 					type = "passive";
++ 				};
++ 
+++				pre-switch-on {
+++					temperature = <55000>;
+++					hysteresis = <2000>;
+++					type = "active";
+++				};
+++
+++				alert2 {
+++					temperature = <95000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
++ 				big_hardlimit: hardlimit {
++ 					temperature = <103000>;
++ 					hysteresis = <5000>;
++ 					type = "passive";
++ 				};
++ 
+++				pause {
+++					temperature = <108000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
++ 				hot {
++ 					temperature = <115000>;
++ 					hysteresis = <3000>;
++@@ -560,16 +590,10 @@ hot {
++ 			cooling-maps {
++ 				map0 {
++ 					trip = <&big_passive>;
++-					/*
++-					 * Eine Mindeststufe (8 von 16) senkte die Spitze
++-					 * beim Lastbeginn nicht (108–112 °C) und drosselte
++-					 * unter Dauerlast zu stark (gemessen, r204).
++-					 */
++ 					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
++ 							 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++ 				};
++ 
++-				/* Androids hardlimit: sofort die höchste Drosselstufe */
++ 				map1 {
++ 					trip = <&big_hardlimit>;
++ 					cooling-device = <&cpu6 16 16>,
++@@ -584,7 +608,12 @@ mid-thermal {
++ 			thermal-sensors = <&tmu 1>;
++ 
++ 			trips {
++-				/* Androids Einschaltschwelle: ab hier Abfrage alle 50 ms */
+++				cold {
+++					temperature = <20000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
++ 				switch-on {
++ 					temperature = <70000>;
++ 					hysteresis = <2000>;
++@@ -597,12 +626,30 @@ mid_passive: passive {
++ 					type = "passive";
++ 				};
++ 
+++				pre-switch-on {
+++					temperature = <55000>;
+++					hysteresis = <2000>;
+++					type = "active";
+++				};
+++
+++				alert2 {
+++					temperature = <95000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
++ 				mid_hardlimit: hardlimit {
++ 					temperature = <98000>;
++ 					hysteresis = <5000>;
++ 					type = "passive";
++ 				};
++ 
+++				pause {
+++					temperature = <108000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
++ 				hot {
++ 					temperature = <115000>;
++ 					hysteresis = <3000>;
++@@ -617,7 +664,6 @@ map0 {
++ 							 <&cpu5 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++ 				};
++ 
++-				/* Androids hardlimit: sofort die höchste Drosselstufe */
++ 				map1 {
++ 					trip = <&mid_hardlimit>;
++ 					cooling-device = <&cpu4 13 13>,
++@@ -632,7 +678,12 @@ little-thermal {
++ 			thermal-sensors = <&tmu 2>;
++ 
++ 			trips {
++-				/* Androids Einschaltschwelle: ab hier Abfrage alle 50 ms */
+++				cold {
+++					temperature = <20000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
++ 				switch-on {
++ 					temperature = <70000>;
++ 					hysteresis = <2000>;
++@@ -645,6 +696,30 @@ little_passive: passive {
++ 					type = "passive";
++ 				};
++ 
+++				pre-switch-on {
+++					temperature = <55000>;
+++					hysteresis = <2000>;
+++					type = "active";
+++				};
+++
+++				alert2 {
+++					temperature = <100000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
+++				alert3 {
+++					temperature = <103000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
+++				alert4 {
+++					temperature = <110000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
++ 				hot {
++ 					temperature = <115000>;
++ 					hysteresis = <3000>;
++@@ -669,7 +744,12 @@ g3d-thermal {
++ 			thermal-sensors = <&tmu 3>;
++ 
++ 			trips {
++-				/* Androids Einschaltschwelle: ab hier Abfrage alle 50 ms */
+++				cold {
+++					temperature = <20000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
++ 				switch-on {
++ 					temperature = <70000>;
++ 					hysteresis = <2000>;
++@@ -682,12 +762,30 @@ g3d_passive: passive {
++ 					type = "passive";
++ 				};
++ 
+++				alert1 {
+++					temperature = <95000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
++ 				g3d_hardlimit: hardlimit {
++ 					temperature = <98000>;
++ 					hysteresis = <5000>;
++ 					type = "passive";
++ 				};
++ 
+++				alert3 {
+++					temperature = <104000>;
+++					hysteresis = <4000>;
+++					type = "active";
+++				};
+++
+++				alert4 {
+++					temperature = <108000>;
+++					hysteresis = <3000>;
+++					type = "active";
+++				};
+++
++ 				hot {
++ 					temperature = <115000>;
++ 					hysteresis = <3000>;
++@@ -701,7 +799,6 @@ map0 {
++ 					cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++ 				};
++ 
++-				/* Androids hardlimit: sofort die höchste Drosselstufe */
++ 				map1 {
++ 					trip = <&g3d_hardlimit>;
++ 					cooling-device = <&gpu 11 11>;
+ diff --git a/drivers/firmware/samsung/exynos-acpm-tmu.c b/drivers/firmware/samsung/exynos-acpm-tmu.c
+ index c68d60b4c..ff46cead6 100644
+ --- a/drivers/firmware/samsung/exynos-acpm-tmu.c
+@@ -100,7 +343,7 @@ index 942a2e9f0..bfd6063a6 100644
+  		.tz_control = acpm_tmu_tz_control,
+  		.clear_tz_irq = acpm_tmu_clear_tz_irq,
+ diff --git a/drivers/thermal/samsung/gs101-acpm-tmu.c b/drivers/thermal/samsung/gs101-acpm-tmu.c
+-index 0d50cb141..b4fcb3417 100644
++index 0d50cb141..3c2ae91da 100644
+ --- a/drivers/thermal/samsung/gs101-acpm-tmu.c
+ +++ b/drivers/thermal/samsung/gs101-acpm-tmu.c
+ @@ -1,12 +1,15 @@
+@@ -153,7 +396,7 @@ index 0d50cb141..b4fcb3417 100644
+  };
+  
+  static int gs101_tmu_get_temp(struct thermal_zone_device *tz, int *temp)
+-@@ -43,6 +58,60 @@ static const struct thermal_zone_device_ops gs101_tmu_ops = {
++@@ -43,6 +58,61 @@ static const struct thermal_zone_device_ops gs101_tmu_ops = {
+  	.get_temp = gs101_tmu_get_temp,
+  };
+  
+@@ -161,7 +404,7 @@ index 0d50cb141..b4fcb3417 100644
+ +{
+ +	struct gs101_tmu_sensor *s = arg;
+ +
+-+	if (s->n >= GS101_TMU_SCHWELLEN || trip->temperature <= 0)
+++	if (s->n >= GS101_TMU_SCHWELLEN)
+ +		return 0;
+ +	s->schwelle[s->n] = trip->temperature / 1000;
+ +	s->hysterese[s->n] = trip->hysteresis / 1000;
+@@ -180,7 +423,8 @@ index 0d50cb141..b4fcb3417 100644
+ +{
+ +	const struct acpm_tmu_ops *ops = &tmu->handle->ops->tmu;
+ +
+-+	if (!tmu->irq || !s->tz || !s->n) {
+++	/* nur vollständige Tabellen: der Platz hat in der Firmware Bedeutung */
+++	if (!tmu->irq || !s->tz || s->n != GS101_TMU_SCHWELLEN) {
+ +		ops->tz_control(tmu->handle, GS101_TMU_KANAL, s->id, true);
+ +		return;
+ +	}
+@@ -214,7 +458,7 @@ index 0d50cb141..b4fcb3417 100644
+  static int gs101_tmu_probe(struct platform_device *pdev)
+  {
+  	struct device *dev = &pdev->dev;
+-@@ -62,6 +131,14 @@ static int gs101_tmu_probe(struct platform_device *pdev)
++@@ -62,6 +132,14 @@ static int gs101_tmu_probe(struct platform_device *pdev)
+  	sensoren = tmu->sensor;
+  	platform_set_drvdata(pdev, tmu);
+  
+@@ -229,7 +473,7 @@ index 0d50cb141..b4fcb3417 100644
+  	for (i = 0; i < GS101_TMU_ZONEN; i++) {
+  		struct thermal_zone_device *tz;
+  
+-@@ -77,10 +154,40 @@ static int gs101_tmu_probe(struct platform_device *pdev)
++@@ -77,10 +155,40 @@ static int gs101_tmu_probe(struct platform_device *pdev)
+  			return dev_err_probe(dev, PTR_ERR(tz),
+  					     "Zone %u nicht angemeldet\n", i);
+  		}
+@@ -272,7 +516,7 @@ index 0d50cb141..b4fcb3417 100644
+  	return 0;
+  }
+  
+-@@ -111,8 +218,7 @@ static int gs101_tmu_resume(struct device *dev)
++@@ -111,8 +219,7 @@ static int gs101_tmu_resume(struct device *dev)
+  	if (ret)
+  		dev_warn(dev, "ACPM_TMU_RESUME: %d\n", ret);
+  	for (i = 0; i < GS101_TMU_ZONEN; i++)
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index b123f9cad1..492c6b7d16 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=210
++pkgrel=211
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -295,7 +295,7 @@ c730ab54d2d3dd1d40f3e51b2bf2388412f4054aa8b0756bfe1f5060892be54ca1543913d696de84
+ ada281ca8263280870ee86947e8cac3f990a917ac5a515242a43085e9c14a9fb7b453855822d5c255371f9d8ee7392a0be8aa21e9b15252f7a16bf71c863d7be  0103-dts-gs101-thermal-einschaltschwelle.patch
+ cc758f1f957c29e8633ca9665c3041bdb7b91bcf9bc8ad4fd2e17798f134c68db52c72c91de36f819966199a55053f3aa640e3f13718ffbf01a0b61a77107b66  0104-dts-gs101-gpu-848mhz.patch
+ 5e2068ee81476a711a58936b58f9891c8635350c343e3ab6243e70b650b7482339084bc8626cc980bf74b868994ccdda2ba06982f7610c63248a64661299df2c  0105-dts-oriole-taschenlampe-125ma.patch
+-c58c6e03365c103cbc6cbb131ef5a3d2cf0a12fc30c090efd701e9efb6a5ed8eacfe90a3f3b68d07077c852a1d6a30c78003e67113f7f28d34bf4a42132a39e3  0106-thermal-gs101-tmu-interrupt.patch
++e507b6080d9d8ad401f1f94373ff9912c9e84ee717b6d7042a89cf17275e90ba60def32d60e8c1235bf94de1bf6d3801f5d65eb7f7251a685a966654dcb4771a  0106-thermal-gs101-tmu-interrupt.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

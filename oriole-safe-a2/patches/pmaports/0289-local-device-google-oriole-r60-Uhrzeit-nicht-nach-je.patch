@@ -1,0 +1,99 @@
+From 214c9f2095a6c690420225e27c3f7d1211b37bce Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH 289/293] local: device-google-oriole r60: Uhrzeit nicht nach
+ jedem Aufwachen abfragen
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/device-google-oriole/APKBUILD         | 12 ++++++++++++
+ device/testing/device-google-oriole/oriole-zeit      | 12 ++++++++++++
+ .../testing/device-google-oriole/oriole-zeit.service |  7 +++++++
+ .../testing/device-google-oriole/oriole-zeit.timer   |  7 +++++++
+ 4 files changed, 38 insertions(+)
+ create mode 100644 device/testing/device-google-oriole/oriole-zeit
+ create mode 100644 device/testing/device-google-oriole/oriole-zeit.service
+ create mode 100644 device/testing/device-google-oriole/oriole-zeit.timer
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index e824adac22..da7ad62cc6 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -75,6 +75,9 @@ source="
+ 	oriole-lademodus-generator
+ 	oriole-laden.target
+ 	oriole-laden.service
++	oriole-zeit
++	oriole-zeit.service
++	oriole-zeit.timer
+ "
+ 
+ build() {
+@@ -168,6 +171,12 @@ package() {
+ 		"$pkgdir"/usr/lib/systemd/system-generators/oriole-lademodus-generator
+ 	install -Dm644 "$srcdir"/oriole-laden.target "$pkgdir"/usr/lib/systemd/system/oriole-laden.target
+ 	install -Dm644 "$srcdir"/oriole-laden.service "$pkgdir"/usr/lib/systemd/system/oriole-laden.service
++	# Uhrzeit nicht nach jedem Aufwachen abfragen
++	install -Dm755 "$srcdir"/oriole-zeit "$pkgdir"/usr/lib/oriole/oriole-zeit
++	install -Dm644 "$srcdir"/oriole-zeit.service "$pkgdir"/usr/lib/systemd/system/oriole-zeit.service
++	install -Dm644 "$srcdir"/oriole-zeit.timer "$pkgdir"/usr/lib/systemd/system/oriole-zeit.timer
++	mkdir -p "$pkgdir"/usr/lib/systemd/system/timers.target.wants
++	ln -s ../oriole-zeit.timer "$pkgdir"/usr/lib/systemd/system/timers.target.wants/oriole-zeit.timer
+ }
+ 
+ # Bedienung wie Android (Plasma Mobile): Zurück-Geste mit Pfeil und Haptik-Tick
+@@ -242,4 +251,7 @@ b31cd0445f3fac8529d910974441c8575228247aac196a5869f7de10030ea6a800d58e0be3c962d3
+ 04a0312ea7137800719c504d615ff73a9449bc684284ff90913da00cae9a28874287961403b2f2e96b1e601a2fe9d128d55bd42a60e80d222f5b64cdf892bf95  oriole-lademodus-generator
+ 4c4caad4976d40044ff4c3451761386daa8760d29fb7fbe1e414cdd2e8cb1c6ba81da33797787da14a65d8b40c94c70cb5919ef6c2c42de58fb88d4057305973  oriole-laden.target
+ 697ec0fcca687d07bc1500297f04b495016bb162d953aa1ad1d81681d59c9344cd40034d889c8a8aa14408022e7d6f9b26ed59ce2502abaca7a7dc21d6426c2d  oriole-laden.service
++d2d6f6766004c2687629e16f4bfd38989482533e1f1e18841dca9ce1895392efde3e10355f8a78382f65441fb7568b74964eb4282d205f23744cf056fce56ad5  oriole-zeit
++9a4b81325ae30866dc0d835949cfb9643a59ecaa7893cd98651ad293f931712a5b4f21162bacbee0ad2f63ef1ff5cfd0f87844b4be02076a98549b43fe181878  oriole-zeit.service
++73d2d330d582661d679351b10e8ade2dd9dec3e6bcd19e56dbc6ec7b66a3fc88f875b094e865abc644d2d92b879e429fd5b151db1a18b799664008b991da474f  oriole-zeit.timer
+ "
+diff --git a/device/testing/device-google-oriole/oriole-zeit b/device/testing/device-google-oriole/oriole-zeit
+new file mode 100644
+index 0000000000..f9add082fa
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-zeit
+@@ -0,0 +1,12 @@
++#!/bin/sh
++# Uhrzeit aus dem Netz nur beim Start und zweimal täglich, wie Androids NetworkTimeUpdateService (alle 18 h).
++# systemd-timesyncd fragt sonst nach jedem Aufwachen: Mit Mobilfunk weckte die Folge davon (Abbau des Funkkanals nach 10 s)
++# das Handy gleich wieder, alle 7 bis 10 s (2026-12-17). Deshalb läuft timesyncd nur, bis die Uhr einmal gestellt ist.
++S=/run/systemd/timesync/synchronized; M=/run/oriole-zeit
++touch $M; sleep 1
++systemctl start systemd-timesyncd
++i=0; while [ $i -lt 900 ]; do		# höchstens 30 min wach, sonst beim nächsten Mal
++	[ $S -nt $M ] && { echo "Uhr gestellt"; break; }
++	sleep 2; i=$((i + 1))
++done
++systemctl stop systemd-timesyncd
+diff --git a/device/testing/device-google-oriole/oriole-zeit.service b/device/testing/device-google-oriole/oriole-zeit.service
+new file mode 100644
+index 0000000000..ab3c926ede
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-zeit.service
+@@ -0,0 +1,7 @@
++[Unit]
++Description=Pixel 6: Uhrzeit aus dem Netz stellen, danach Ruhe
++After=systemd-timesyncd.service
++
++[Service]
++Type=exec
++ExecStart=/usr/lib/oriole/oriole-zeit
+diff --git a/device/testing/device-google-oriole/oriole-zeit.timer b/device/testing/device-google-oriole/oriole-zeit.timer
+new file mode 100644
+index 0000000000..e9070783cb
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-zeit.timer
+@@ -0,0 +1,7 @@
++[Unit]
++Description=Pixel 6: Uhrzeit aus dem Netz nach dem Start und zweimal täglich
++
++[Timer]
++OnBootSec=60
++OnCalendar=*-*-* 05,17:00
++AccuracySec=10min
+-- 
+2.56.1
+

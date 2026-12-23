@@ -1,0 +1,127 @@
+# Contributor: Lukas Timmermann <foss@timmermann.space>
+# Contributor: Ingo Reitz <9l@9lo.re>
+maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+pkgname=linux-postmarketos-gs101
+pkgver=7.3.10
+pkgrel=338
+pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+arch="aarch64"
+_carch="arm64"
+_flavor="postmarketos-gs101"
+url="https://kernel.org"
+license="GPL-2.0-only"
+# older versions lack 10-oriole-keep-names.link: wlan0 would get another name
+depends="!oriole-system<1.5.0"
+install="$pkgname.pre-upgrade"
+triggers="$pkgname.trigger=/usr/lib/modules/*"
+options="!strip !check !tracedeps pmb:cross-native pmb:kconfigcheck-community"
+makedepends="
+	bison
+	clang
+	elfutils-dev
+	findutils
+	flex
+	linux-headers
+	lld
+	llvm
+	lz4
+	openssl-dev
+	pahole
+	patch
+	perl
+	python3
+	zstd
+"
+
+# Source: https://github.com/Rocho-EL-Locho/linux-gs101 (Linux 7.3.10 + the gs101 parts of the postmarketOS SoC tree
+# tensor-master e8f42849 + our changes, one commit each), out-of-tree: Google's bcmdhd for the BCM4389 (Wi-Fi) from
+# bcmdhd-gs101 and Google's cpif (modem) from cpif-gs101, each with our changes.
+_config="config-$_flavor.$arch"
+# tag of linux-gs101 the code comes from (pkgrel can be higher for packaging changes)
+_tag="7.3.10-r335"
+_bcmdhd_ver="1.2"
+_cpif_ver="1.1"
+source="
+	linux-gs101-$_tag.tar.gz::https://github.com/Rocho-EL-Locho/linux-gs101/archive/refs/tags/v$_tag.tar.gz
+	bcmdhd-gs101-$_bcmdhd_ver.tar.gz::https://github.com/Rocho-EL-Locho/bcmdhd-gs101/archive/refs/tags/v$_bcmdhd_ver.tar.gz
+	cpif-gs101-$_cpif_ver.tar.gz::https://github.com/Rocho-EL-Locho/cpif-gs101/archive/refs/tags/v$_cpif_ver.tar.gz
+	$_config
+	0001-immutable-storage.patch
+	0002-touch-sensing-only.patch
+	0003-guard-resume-state.patch
+	0004-oriole-lab-no-ufs.patch
+	0005-scope-usb-guards.patch
+	0006-sysmmu-sleep-only.patch
+"
+builddir="$srcdir/linux-gs101-$_tag"
+_bcmdhd_dir="$srcdir/bcmdhd-gs101-$_bcmdhd_ver"
+_cpif_dir="$srcdir/cpif-gs101-$_cpif_ver"
+_outdir=".output"
+
+# the kernel shows both in /proc/version, by default the name of the machine that built it
+export KBUILD_BUILD_USER="pmos"
+export KBUILD_BUILD_HOST="oriole"
+
+prepare() {
+	default_prepare
+	cp "$srcdir/config-$_flavor.$CARCH" .config
+	# own module folder per build (7.3.9-gs101-r325 …): after an A/B fallback the old kernel keeps its modules
+	sed -i 's/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-gs101-r'"$pkgrel"'"/' .config
+	make ARCH="$_carch" LLVM=1 olddefconfig
+}
+
+build() {
+	unset LDFLAGS
+	make all Image.lz4 ARCH="$_carch" LLVM=1 \
+		KBUILD_BUILD_VERSION="$((pkgrel + 1 ))-postmarketOS"
+
+	# BCMDHD_ROOT explicitly: otherwise Kbuild derives it from $(src), which on 7.x is not the source directory
+	make -C "$builddir" ARCH="$_carch" LLVM=1 \
+		M="$_bcmdhd_dir" BCMDHD_ROOT="$_bcmdhd_dir" modules
+
+	# Google's modem driver
+	make -C "$builddir" ARCH="$_carch" LLVM=1 \
+		M="$_cpif_dir" CPIF_ROOT="$_cpif_dir" modules
+}
+
+package() {
+	install -Dm644 "$builddir/arch/$_carch/boot/vmlinuz.efi" \
+		"$pkgdir/boot/linux.efi"
+
+	install -Dm644 "$builddir/arch/$_carch/boot/Image.lz4" \
+		"$pkgdir/boot/vmlinuz"
+
+	make modules_install dtbs_install \
+		ARCH="$_carch" \
+		LLVM=1 \
+		INSTALL_PATH="$pkgdir"/boot \
+		INSTALL_MOD_PATH="$pkgdir"/usr \
+		INSTALL_MOD_STRIP=1 \
+		INSTALL_DTBS_PATH="$pkgdir"/boot/dtbs
+	make -C "$builddir" ARCH="$_carch" LLVM=1 \
+		M="$_bcmdhd_dir" BCMDHD_ROOT="$_bcmdhd_dir" \
+		INSTALL_MOD_PATH="$pkgdir"/usr INSTALL_MOD_STRIP=1 modules_install
+	make -C "$builddir" ARCH="$_carch" LLVM=1 \
+		M="$_cpif_dir" CPIF_ROOT="$_cpif_dir" \
+		INSTALL_MOD_PATH="$pkgdir"/usr INSTALL_MOD_STRIP=1 modules_install
+	# not loaded on their own: useless without the modem services (modprobe cpif loads them)
+	mkdir -p "$pkgdir"/usr/lib/modprobe.d
+	printf 'blacklist %s\n' cpif cpif_page shm_ipc boot_device_spi > "$pkgdir"/usr/lib/modprobe.d/oriole-modem.conf
+	rm -f "$pkgdir"/usr/lib/modules/*/build "$pkgdir"/usr/lib/modules/*/source
+
+	install -Dm644 "$builddir"/include/config/kernel.release \
+		"$pkgdir"/usr/share/kernel/$_flavor/kernel.release
+}
+
+sha512sums="
+fd4ea094c63def82538f71c20ff979cc2a03b6770605761a654ea14a22ac12de83c73abb1701b7433ebf61478684c7e7b64a3f125d16430c21216429f56dbfa0  0006-sysmmu-sleep-only.patch
+40d60ed58fb42315111b738da320fab4feeb973796615b334b1ca26f2c0115fe0b193768c96a17724a6601bcc8b52b778760f0cf528299d27e4122ff31db5ed7  0005-scope-usb-guards.patch
+9aa47eaca0e125374325059dfa71a941b59f28ec2c445b5e8661c262aefa62d05dd3331deeaa42c6287f100ef66f0db07e434012541d901066a4354fa0dedcc8  0004-oriole-lab-no-ufs.patch
+33f17d5613ed1d283e1e12b503a6685aa1fc4a9289d6749a729201d31173c0d2afb46d594a77474a9e17db08a132b508b86afcf9f1298231b147f72d5636f212  0003-guard-resume-state.patch
+0ca5c36a89da759c51c84846b88918ce30c97eb7f64fa07ca9101689e46e13ba6234178a583468a5c46560c34bcd8d03e00e8abae8d9fa1010d9f07538c22641  0002-touch-sensing-only.patch
+d3ddbe2bae9fbe6b7da4f6bd6ec84b7892ebf93aa9629918fd202f331828613d3b914306c5d67ddddc35bf5cfb36248a7c7ced1a55f0a2f8508987cbaa793055  0001-immutable-storage.patch
+4583c6e7258ee9203591b00d22bc4443c70751f63ee47605878c37dfeddfbbcc24f50e8a1436bfc72fe56a91dfee7997d96b47a9a07a0e9a51fa4bb848ed2a8d  linux-gs101-7.3.10-r335.tar.gz
+fb2fd21b21fdc6886e58cdfd3b3139cb7155a0f17f7090ff5f5179d43fe381cc204465c91a172c825325dcb0301df0925cdfe7f0174931d5247a7cb9124ab311  bcmdhd-gs101-1.2.tar.gz
+b99d072c4e6220c881246320274e0d3764fb9dc71bc22c569eef18e9027f1e355282d5e7884c8cd7eaf155ee71516e60727adbdc6723d2120372d005618b8d55  cpif-gs101-1.1.tar.gz
+fc31eeabe8c4f902e430acf9d8253026fd645fbd8856234f5b0d6b11617eabcdeb28208bc46de12f195abd476325f85ef9bcab178dafc90bcbc7f4b1e105f02a  config-postmarketos-gs101.aarch64
+"

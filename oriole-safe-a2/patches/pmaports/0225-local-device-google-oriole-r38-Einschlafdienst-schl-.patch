@@ -1,0 +1,212 @@
+From 7f457c049d6304543942f73b147b1bdcb7b8268a Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 00:00:00 +0000
+Subject: [PATCH 225/262] =?UTF-8?q?local:=20device-google-oriole=20r38=20?=
+ =?UTF-8?q?=E2=80=93=20Einschlafdienst=20schl=C3=A4ft=20wie=20Android,=20s?=
+ =?UTF-8?q?obald=20nichts=20mehr=20wach=20h=C3=A4lt?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Statt fester 20 s nach jedem Wecken und 60 s nach Display aus: Mindestfrist 2 bzw. 5 s,
+danach schlafen, sobald im letzten 2-s-Takt kein Kern über 10 % lief und über wlan0
+keine Pakete liefen (Ersatz für Androids Wakelocks, die Linux-Programme nicht nehmen);
+spätestens nach den bisherigen 20 bzw. 60 s. Messung: nach einem RTC-Wecken ist
+Userspace nach ~0,2 s fertig, der feste Nachlauf kostete ~0,5 mAh je Wecken.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ device/testing/device-google-oriole/APKBUILD  |  6 +-
+ .../testing/device-google-oriole/einschlafen  | 66 ++++++++++++++++---
+ .../device-google-oriole/oriole-s2idle.conf   | 14 ++--
+ 3 files changed, 71 insertions(+), 15 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 5d872e8b26..8fb5a06fe7 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=37
++pkgrel=38
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -119,9 +119,9 @@ f5d6570ddeb3c0e3879ec3d16bba30e1456e8a958c7f0cd7cb15e3d5dd53004466cc7667e52b812e
+ a131db05ae5d65f9cd68dcb4d809136a9af62fb5634dd936547f50ef324495aa8a5811652ef5775d221319a4b4d04665213b0fba38ae5e16d04f741b2b1874f1  90-oriole-wakeup.rules
+ 1a0da65244353dad516406885f288c176843387ab4460ca16c2574c36c42119a48c8503e807942dcd50075c618768291bf613c6be2b543f8ef61d6c5daee568b  71-oriole-haptik.rules
+ 548c40253bcdf738ce47463ccbcab2d315e8f4f15e21422609f218caa9303e4809985c4aa0aa65619db51ddfe6296ddae48746cbbeb6112e060dbbd77a186585  oriole-s2idle.sleep
+-9e6ff8278180579ebf0ad18b70434d5217b1dab41c7b67be40fcf0da8732619312945d3ed5aab47a91456bbe7f9ccde1cc95f7f8a41712b424e6abaa501a4132  oriole-s2idle.conf
++72896263a087cbdd940b552628ac21df87419261fec61be847bc08d78a063db74dbdf57a957446a5643e3c5a4c1047c0ed7ad9f4fa1fbb92a9f86eae20af222d  oriole-s2idle.conf
+ 92ba55bcbc394f5a2de166849a791df26fb02c7f9fee49c7ae44be9e9b1a4155ff892674f71daf24a438e72478cd6725006b405c6861a50d8f24da24e9cc2d23  wlan-schlafmodus
+-b9c7e1e5133c88277421934ef40911dfe61bdc4d26eae104e7d896049af024efd1baf0fd3c7fe9f06f5c90e19342838d70765924c63cb3eac7749ecb3c58fac8  einschlafen
++597e4462d56d537171fc5764b77c1cdb09438559ca03d965f19f71c9d89adb4c2b6fa3c704b6c612acf4105b1af8e239f0efa4e800f44baed85849f5ec385dcb  einschlafen
+ 8119d55475330c9c1685cca4d57b8cb89e1be2f3ab2a4a36f2fab9f48d2622d368f2d8c1fc0b3d897b95495989696fc27889eb5b7c7bcff3eddcb19afbe30c38  oriole-einschlafen.service
+ e0dd4bb2afa043d6695e19cc14dac3b7288675872284aa444ecce87e81c63098f98bc3468b811172e0a86cae70fe9535ce07ef98b2299e93f9a4d9fc5e0f73d7  oriole-mark-boot-successful
+ b202857bc330e79f45e80ec06f4c3779369e2bcb58061c8e2452a457a6179afffab2f1ff3107603c803ec9f1e90332260f3db03f0ddee2b69ce01a4a1092d90d  oriole-mark-boot-successful.service
+diff --git a/device/testing/device-google-oriole/einschlafen b/device/testing/device-google-oriole/einschlafen
+index 99aa7c45f8..a55bed1abe 100644
+--- a/device/testing/device-google-oriole/einschlafen
++++ b/device/testing/device-google-oriole/einschlafen
+@@ -4,11 +4,20 @@
+ # gsd-power schläft erst nach 15 min Leerlauf ein; nach jedem Hintergrund-Wecken
+ # (WLAN, Wecker) blieb das Handy dann wieder ≥ 15 min wach. Dieser Dienst schickt
+ # das Handy im Akkubetrieb schlafen, wenn das Display
+-#   - nach dem Aufwachen aus bleibt (Hintergrund-Wecken): nach SCHLAF_NACH_WECKEN s,
+-#   - vom Nutzer/Leerlauf ausgeschaltet wurde:            nach SCHLAF_NACH_AUS s,
++#   - nach dem Aufwachen aus bleibt (Hintergrund-Wecken): frühestens nach SCHLAF_NACH_WECKEN s,
++#   - vom Nutzer/Leerlauf ausgeschaltet wurde:            frühestens nach SCHLAF_NACH_AUS s,
+ # außer ein Programm hält eine logind-Sperre („sleep“, block; z. B. offene SSH-Sitzung,
+ # Medienwiedergabe über gnome-session). Am Kabel nie (wie gsd-power; zum Testen
+ # SCHLAF_AM_KABEL=ja).
++#
++# S.2.3 (Gerät r38): Android schläft, sobald niemand mehr einen Wakelock hält – nach
++# einem WLAN-Wecken hält bcmdhd 500 ms (OOB_WAKE_LOCK_TIMEOUT) bzw. 100 ms je Paket,
++# länger nur, wer selbst einen Wakelock nimmt. Linux-Programme nehmen keine Wakelocks;
++# Ersatz (bewusste Abweichung): nach der Mindestfrist schlafen, sobald im letzten Takt
++# kein Kern über AKTIV_SCHWELLE % lief und über wlan0 keine Pakete liefen, spätestens
++# nach SPAETESTENS_NACH_WECKEN bzw. SPAETESTENS_NACH_AUS s (die bisherigen festen
++# Fristen 20/60 s). Kernel-Weckquellen wertet der Schlafweg selbst aus (wakeup_count).
++# Messung 2026-11-27: nach einem RTC-Wecken ist Userspace nach ~0,2 s fertig.
+ # Einstellungen in /etc/oriole-s2idle.conf (0 = aus), Notschalter:
+ #   systemctl mask --now oriole-einschlafen.service
+ #
+@@ -38,7 +47,8 @@ ANLAUF = 120		# s nach dem Start: nie (Phosh startet, Display-Zustand unklar)
+ 
+ 
+ def einstellungen():
+-	werte = {'SCHLAF_NACH_WECKEN': 20, 'SCHLAF_NACH_AUS': 60, 'SCHLAF_AM_KABEL': 'nein',
++	werte = {'SCHLAF_NACH_WECKEN': 2, 'SCHLAF_NACH_AUS': 5, 'SPAETESTENS_NACH_WECKEN': 20,
++		 'SPAETESTENS_NACH_AUS': 60, 'AKTIV_SCHWELLE': 10, 'SCHLAF_AM_KABEL': 'nein',
+ 		 'WLAN_IM_SCHLAF': 'an'}
+ 	try:
+ 		with open(KONF) as f:
+@@ -71,6 +81,40 @@ def display_aus():
+ 	return False
+ 
+ 
++_stat_alt = {}
++_pakete_alt = None
++
++
++def aktivitaet():
++	# seit dem letzten Aufruf: höchste Auslastung eines Kerns in % (E/A-Warten zählt als
++	# beschäftigt) und Zahl der über wlan0 gesendeten/empfangenen Pakete
++	global _stat_alt, _pakete_alt
++	neu = {}
++	with open('/proc/stat') as f:
++		for zeile in f:
++			teile = zeile.split()
++			if teile[0].startswith('cpu') and teile[0] != 'cpu':
++				werte = [int(x) for x in teile[1:9]]	# user … steal
++				neu[teile[0]] = (sum(werte), werte[3])	# gesamt, idle
++	hoechste = 0
++	for kern, (gesamt, ruhe) in neu.items():
++		if kern in _stat_alt:
++			dg, dr = gesamt - _stat_alt[kern][0], ruhe - _stat_alt[kern][1]
++			if dg > 0:
++				hoechste = max(hoechste, 100 * (dg - dr) // dg)
++	_stat_alt = neu
++	pakete = 0
++	for zaehler in ('rx_packets', 'tx_packets'):
++		try:
++			with open(f'/sys/class/net/wlan0/statistics/{zaehler}') as f:
++				pakete += int(f.read())
++		except (OSError, ValueError):
++			pass
++	neu_pakete = pakete - _pakete_alt if _pakete_alt is not None else 0
++	_pakete_alt = pakete
++	return hoechste, neu_pakete
++
++
+ def wlan_oben():
+ 	# Schnittstelle administrativ oben (IFF_UP); unten nimmt bcmdhd keine Privatbefehle an
+ 	try:
+@@ -175,13 +219,14 @@ def main():
+ 	versuche = schlafversuche()
+ 	marke = wachmarke()
+ 	aus_seit = None		# monotone Zeit, seit der das Display aus ist
+-	frist = 0
++	frist = grenze = 0	# frühestens/spätestens (s nach aus_seit)
+ 	gemeldet = None
+ 	wlan_modus = None	# zuletzt gesetzter WLAN-Suspend-Modus (None = unbekannt)
+ 	while True:
+ 		time.sleep(TAKT)
+ 		jetzt = time.monotonic()
+ 		konf = einstellungen()
++		kern, pakete = aktivitaet()	# jeden Takt: die Werte gelten für den letzten Takt
+ 		if schlaf_laeuft():
+ 			continue
+ 		if wachmarke() != marke:
+@@ -190,7 +235,7 @@ def main():
+ 			print(f'aufgewacht (Schlaf +{neu[0] - versuche[0]}, gescheitert +{neu[1] - versuche[1]})',
+ 			      flush=True)
+ 			versuche = neu
+-			aus_seit, frist = jetzt, konf['SCHLAF_NACH_WECKEN']
++			aus_seit, frist, grenze = jetzt, konf['SCHLAF_NACH_WECKEN'], konf['SPAETESTENS_NACH_WECKEN']
+ 			# der Hook setzt vor dem Schlaf 1 (wlan0 oben); im Zweifel 1 annehmen,
+ 			# dann setzt der nächste Takt ggf. auf 0 (Display an, keine Verbindung)
+ 			wlan_modus = 1
+@@ -213,9 +258,13 @@ def main():
+ 			aus_seit = None
+ 			continue
+ 		if aus_seit is None:
+-			aus_seit, frist = jetzt, konf['SCHLAF_NACH_AUS']
++			aus_seit, frist, grenze = jetzt, konf['SCHLAF_NACH_AUS'], konf['SPAETESTENS_NACH_AUS']
+ 		if frist <= 0 or jetzt - aus_seit < frist or (konf['SCHLAF_AM_KABEL'] != 'ja' and am_kabel()):
+ 			continue
++		# Wakelock-Ersatz: noch Aktivität im letzten Takt → bis zur Obergrenze weiter wach
++		if (konf['AKTIV_SCHWELLE'] > 0 and jetzt - aus_seit < grenze and
++				(kern >= konf['AKTIV_SCHWELLE'] or pakete > 0)):
++			continue
+ 		hemmer = sperren()
+ 		if hemmer:
+ 			if hemmer != gemeldet:
+@@ -223,13 +272,14 @@ def main():
+ 				gemeldet = hemmer
+ 			continue
+ 		gemeldet = None
+-		print(f'schlafe ein (Display seit {jetzt - aus_seit:.0f} s aus)', flush=True)
++		print(f'schlafe ein (Display seit {jetzt - aus_seit:.0f} s aus, im letzten Takt Kern '
++		      f'höchstens {kern} %, WLAN-Pakete {pakete})', flush=True)
+ 		subprocess.run(['systemctl', 'suspend'])
+ 		# Bis der Schlaf beginnt, vergehen einige Sekunden; danach erkennt die
+ 		# Wachmarke das Aufwachen (auch nach einem gescheiterten Versuch, z. B. wegen
+ 		# einer bcmdhd-Wecksperre) und es wird erneut SCHLAF_NACH_WECKEN gewartet.
+ 		# Lehnt logind ab, gilt die Frist ebenso.
+-		aus_seit, frist = time.monotonic(), konf['SCHLAF_NACH_WECKEN']
++		aus_seit, frist, grenze = time.monotonic(), konf['SCHLAF_NACH_WECKEN'], konf['SPAETESTENS_NACH_WECKEN']
+ 
+ 
+ if __name__ == '__main__':
+diff --git a/device/testing/device-google-oriole/oriole-s2idle.conf b/device/testing/device-google-oriole/oriole-s2idle.conf
+index 5ee3166333..7067003dbb 100644
+--- a/device/testing/device-google-oriole/oriole-s2idle.conf
++++ b/device/testing/device-google-oriole/oriole-s2idle.conf
+@@ -5,10 +5,16 @@ WLAN_IM_SCHLAF=an
+ 
+ # Pixel 6 (S.1c): Dienst oriole-einschlafen – im Akkubetrieb schlafen, wenn das
+ # Display aus ist und keine logind-Sperre („sleep“, block) besteht. Sekunden, 0 = nie.
+-# Nach einem Hintergrund-Wecken (WLAN, Wecker), wenn das Display aus bleibt:
+-SCHLAF_NACH_WECKEN=20
+-# Nachdem das Display ausgeschaltet wurde (Power-Taste, Leerlauf):
+-SCHLAF_NACH_AUS=60
++# Frühestens nach einem Hintergrund-Wecken (WLAN, Wecker), wenn das Display aus bleibt:
++SCHLAF_NACH_WECKEN=2
++# Frühestens nachdem das Display ausgeschaltet wurde (Power-Taste, Leerlauf):
++SCHLAF_NACH_AUS=5
++# S.2.3 (Gerät r38), Ersatz für Androids Wakelocks: nach der Frist erst schlafen, wenn im
++# letzten 2-s-Takt kein Kern über AKTIV_SCHWELLE % lief und über wlan0 keine Pakete liefen
++# (0 = Aktivität nicht beachten), spätestens aber nach diesen Sekunden:
++AKTIV_SCHWELLE=10
++SPAETESTENS_NACH_WECKEN=20
++SPAETESTENS_NACH_AUS=60
+ # Nur für Tests: auch am Kabel einschlafen (ja/nein)
+ SCHLAF_AM_KABEL=nein
+ # S.2.2: CPU-Leerlauf C2 im Schlaf (an = C2, nötig für CPD/SICD; aus = nur WFI)
+-- 
+2.56.1
+

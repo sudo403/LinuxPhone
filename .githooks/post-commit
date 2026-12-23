@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+ref=$(git symbolic-ref -q HEAD) || {
+    echo "Автопуш пропущен — HEAD вне ветки." >&2
+    exit 0
+}
+git -c push.followTags=false push --no-recurse-submodules origin "$ref:$ref" || {
+    echo "Коммит сохранён локально. Проверьте ошибку и повторите git push origin HEAD." >&2
+    exit 1
+}

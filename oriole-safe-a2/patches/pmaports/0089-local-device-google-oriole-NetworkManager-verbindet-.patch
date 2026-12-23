@@ -1,0 +1,46 @@
+From 6dd88c5cc7a633cde40f69df261b72926ccbfde4 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 18 Oct 2026 00:00:00 +0000
+Subject: [PATCH 089/262] local: device-google-oriole: NetworkManager verbindet
+ nach AP-Ausfall unbegrenzt neu (connection.autoconnect-retries=0), pkgrel 20
+
+---
+ device/testing/device-google-oriole/90-oriole-wlan.conf | 4 ++++
+ device/testing/device-google-oriole/APKBUILD            | 4 ++--
+ 2 files changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/90-oriole-wlan.conf b/device/testing/device-google-oriole/90-oriole-wlan.conf
+index 78c2254568..7567dfddd6 100644
+--- a/device/testing/device-google-oriole/90-oriole-wlan.conf
++++ b/device/testing/device-google-oriole/90-oriole-wlan.conf
+@@ -6,3 +6,7 @@ unmanaged-devices=interface-name:p2p-dev-*;interface-name:aware_nmi*;interface-n
+ # Gerät mit WoWLAN beim Einschlafen verbunden; der Chip weckt über wl_host_wake (gpa7-0)
+ [connection]
+ wifi.wake-on-wlan=2
++# Nach einem Ausfall des Access Points (2026-10-18 02:00: „ssid-not-found“) gab
++# NetworkManager nach vier Versuchen auf und verband bis zum Morgen nicht neu –
++# auf dem Handy unbegrenzt weiter versuchen
++connection.autoconnect-retries=0
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 5b078ac06e..166a0f6efb 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=19
++pkgrel=20
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -93,5 +93,5 @@ ed4b8bed92e4c5c4bb805194f922ab704453b9da9c9c99cb1ac88aaf050bcdb48b4c32d7825e2d7e
+ 8119d55475330c9c1685cca4d57b8cb89e1be2f3ab2a4a36f2fab9f48d2622d368f2d8c1fc0b3d897b95495989696fc27889eb5b7c7bcff3eddcb19afbe30c38  oriole-einschlafen.service
+ e0dd4bb2afa043d6695e19cc14dac3b7288675872284aa444ecce87e81c63098f98bc3468b811172e0a86cae70fe9535ce07ef98b2299e93f9a4d9fc5e0f73d7  oriole-mark-boot-successful
+ b202857bc330e79f45e80ec06f4c3779369e2bcb58061c8e2452a457a6179afffab2f1ff3107603c803ec9f1e90332260f3db03f0ddee2b69ce01a4a1092d90d  oriole-mark-boot-successful.service
+-3da8d3f3db5297fd0a30fec06a33018d403ce713f822480d145a56bc946c631ec2bc53bcb0aaad3f3202b9a26816e90a62ce4fdff26ef97dcf261340ac40b136  90-oriole-wlan.conf
++6cd40a5ddb1c57f611fbd869e56bd6c245bbc29f136bf30c4b613fd2f4f56b1596c68acb98b9657b27e828eb776c366ba505104d0e27941fffeff3b8bd0a1b05  90-oriole-wlan.conf
+ "
+-- 
+2.56.1
+

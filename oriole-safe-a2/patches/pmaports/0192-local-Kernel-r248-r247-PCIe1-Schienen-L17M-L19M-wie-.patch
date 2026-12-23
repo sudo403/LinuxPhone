@@ -1,0 +1,130 @@
+From a12b80741e7db287deb7985b4b40dfa0f3fed214 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 00:00:00 +0000
+Subject: [PATCH 192/262] =?UTF-8?q?local:=20Kernel=20r248=20(=3D=20r247=20?=
+ =?UTF-8?q?+=20PCIe1-Schienen=20L17M/L19M=20wie=20Android=20dauernd=20an,?=
+ =?UTF-8?q?=20vom=20PMIC=20geschaltet)=20=E2=80=93=20RAM-Test=20bestanden?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...dts-gs101-pcie1-schienen-wie-android.patch | 74 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 77 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0135-dts-gs101-pcie1-schienen-wie-android.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0135-dts-gs101-pcie1-schienen-wie-android.patch b/device/testing/linux-postmarketos-gs101/0135-dts-gs101-pcie1-schienen-wie-android.patch
+new file mode 100644
+index 0000000000..a1ab878496
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0135-dts-gs101-pcie1-schienen-wie-android.patch
+@@ -0,0 +1,74 @@
++From e5d5a1f173bfb7f816bee7d8a6a17265235520e6 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 24 Nov 2026 07:55:38 +0100
++Subject: [PATCH] arm64: dts: gs101: PCIe1-Schienen wie Android dauernd an, vom
++ PMIC geschaltet (lokal)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Lokal für das Pixel 6, nicht für upstream. Android führt LDO17M/LDO19M
++(vdd085/vdd18 der PCIe1-PHY, WLAN) als regulator-always-on mit
++regulator-initial-mode = SEC_OPMODE_SUSPEND: der PMIC schaltet sie mit
++dem Schlafsignal, der PCIe-Treiber fasst keine Regler an.
++
++Bisher schaltete unser Treiber sie; nach deep standen sie durch den PMIC
++wieder an, das Regler-Aufräumen (Patch 0099) nahm sie weg und der
++Treiber schaltete sie ~24 ms später wieder ein und trainierte sofort.
++Am 2026-11-24 kam der Link danach nicht hoch (10 Versuche, CDR-Lock 0,
++LTSSM DETECT_QUIET), WLAN bis zum Neuladen des Treibers tot.
++
++PCIe0 (LDO16M/LDO18M, Modem, im Port ungenutzt) bleibt abschaltbar -
++bewusste Abweichung von Android.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../dts/exynos/google/gs101-pixel-common.dtsi | 24 +++++++++++++++++++
++ 1 file changed, 24 insertions(+)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++index a427d23b6..9d1e167f4 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++@@ -393,6 +393,18 @@ vdd085_pcie1: ldo17m {
++ 				regulator-name = "vdd085_pcie1";
++ 				regulator-min-microvolt = <725000>;
++ 				regulator-max-microvolt = <1300000>;
+++				/*
+++				 * Lokal (S.2.3): wie Android (LDO17M/LDO19M
+++				 * regulator-always-on, regulator-initial-mode =
+++				 * SEC_OPMODE_SUSPEND): die PHY-Schienen von PCIe1
+++				 * (WLAN) schaltet der PMIC mit dem Schlafsignal,
+++				 * nicht der Treiber. Sonst nimmt das Regler-
+++				 * Aufräumen nach deep sie wenige ms vor dem
+++				 * Link-Training weg (kein Link, 2026-11-24).
+++				 * PCIe0 (Modem, ungenutzt) bleibt abschaltbar.
+++				 */
+++				regulator-always-on;
+++				google,opmode-suspend;
++ 			};
++ 
++ 			ldo18m {
++@@ -405,6 +417,18 @@ vdd18_pcie1: ldo19m {
++ 				regulator-name = "vdd18_pcie1";
++ 				regulator-min-microvolt = <1600000>;
++ 				regulator-max-microvolt = <1950000>;
+++				/*
+++				 * Lokal (S.2.3): wie Android (LDO17M/LDO19M
+++				 * regulator-always-on, regulator-initial-mode =
+++				 * SEC_OPMODE_SUSPEND): die PHY-Schienen von PCIe1
+++				 * (WLAN) schaltet der PMIC mit dem Schlafsignal,
+++				 * nicht der Treiber. Sonst nimmt das Regler-
+++				 * Aufräumen nach deep sie wenige ms vor dem
+++				 * Link-Training weg (kein Link, 2026-11-24).
+++				 * PCIe0 (Modem, ungenutzt) bleibt abschaltbar.
+++				 */
+++				regulator-always-on;
+++				google,opmode-suspend;
++ 			};
++ 
++ 			ldo20m {
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 234e5b56c4..da1824d6d9 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=247
++pkgrel=248
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -170,6 +170,7 @@ source="
+ 	0132-clk-gs101-pll-usb-nicht-schalten.patch
+ 	0133-pmdomain-gs101-hsi0-schienen.patch
+ 	0134-mfd-sec-acpm-meter-debugfs.patch
++	0135-dts-gs101-pcie1-schienen-wie-android.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -352,6 +353,7 @@ c451ff5a1e02427627010252a767073d76f7415910453ea651d9d22b474db74dd98ddba3c8d050db
+ d8cec4c8fbe5c188d12c58e69ca9fa2fe2f3d2d0d3c9a30986653533782030b56d38709a3320e82c2d8665299b9c247e1f46f690fca7f381d9702424898c3a56  0132-clk-gs101-pll-usb-nicht-schalten.patch
+ b423d54aae5f56deff75296a019be3da61a3044d782fa3840e3fd3107a15c7adaad4125e34bc678e70a59216d691fa5a5204b3cdae781e61d3b0c59a6a94524e  0133-pmdomain-gs101-hsi0-schienen.patch
+ aa091f992b28786b7c893cd4475a0ac51f3cfb4376a5d24f1f58d875d49e5f85427b9bc4c58f9fc0fc40cf01cdddcb4b729ba86b6e4d96dfbb70857fff6add3c  0134-mfd-sec-acpm-meter-debugfs.patch
++d90085eb1afbba7f04a1635f0ce8f285587edc6b86dbbfe445e49f07075a23b093d8536aa3941e17b888248e244d1f164ab2c7f638e7a934afa3763886dc542b  0135-dts-gs101-pcie1-schienen-wie-android.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

@@ -1,0 +1,1318 @@
+From 0dc1ac48c39608156d69ac75d7e46d353de223c7 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 13 Oct 2026 00:00:00 +0000
+Subject: [PATCH 033/262] local: linux-postmarketos-gs101: gs101-drm
+ DSIM-Ressourcen und dsim-regs (5b), pkgrel 19
+
+---
+ .../0006-drm-gs101-display.patch              | 1096 ++++++++++++++++-
+ .../0008-dts-gs101-display.patch              |   20 +-
+ .../testing/linux-postmarketos-gs101/APKBUILD |    6 +-
+ 3 files changed, 1100 insertions(+), 22 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch b/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
+index df4107c7e7..b5725cc295 100644
+--- a/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
++++ b/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
+@@ -70,13 +70,13 @@ index 000000000..a6a3c38ce
+ +	default KUNIT_ALL_TESTS
+ diff --git a/drivers/gpu/drm/gs101/Makefile b/drivers/gpu/drm/gs101/Makefile
+ new file mode 100644
+-index 000000000..224368894
++index 000000000..2e43d88db
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/Makefile
+ @@ -0,0 +1,4 @@
+ +# SPDX-License-Identifier: GPL-2.0-only
+-+gs101-drm-y := gs101_drm_drv.o gs101_decon.o gs101_dpp.o gs101_dsim.o gs101_hw.o
+-+gs101-drm-$(CONFIG_DRM_GS101_KUNIT_TEST) += gs101_hw_test.o
+++gs101-drm-y := gs101_drm_drv.o gs101_decon.o gs101_dpp.o gs101_dsim.o gs101_dsim_seq.o gs101_hw.o
+++gs101-drm-$(CONFIG_DRM_GS101_KUNIT_TEST) += gs101_hw_test.o gs101_dsim_seq_test.o
+ +obj-$(CONFIG_DRM_GS101) += gs101-drm.o
+ diff --git a/drivers/gpu/drm/gs101/gs101_decon.c b/drivers/gpu/drm/gs101/gs101_decon.c
+ new file mode 100644
+@@ -1033,17 +1033,20 @@ index 000000000..d7c5d2b4f
+ +MODULE_LICENSE("GPL");
+ diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
+ new file mode 100644
+-index 000000000..5030d17c0
++index 000000000..0663dfb23
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_dsim.c
+-@@ -0,0 +1,349 @@
++@@ -0,0 +1,522 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * DSIM0 – MIPI-DSI-Controller des gs101, DSI-Host für das Panel.
+ + * Befehle gehen wie bei Android im HS-Modus über die SFR-FIFOs
+ + * (DSIM_PAYLOAD/DSIM_PKTHDR); der DSIM verschachtelt sie selbst mit den
+-+ * Bildübertragungen. CMU_DISP hat keinen Mainline-Treiber; die Takte und
+-+ * die PLL bleiben, wie der Bootloader sie gesetzt hat (eigene Init in 5b).
+++ * Bildübertragungen. Beim Boot wird der Bootloader-Zustand übernommen;
+++ * ab dem ersten Aus/An stoppt und initialisiert der Treiber DSIM und
+++ * D-PHY selbst (Phase 5b, Abläufe in gs101_dsim_seq.c). CMU_DISP hat
+++ * keinen Mainline-Treiber; die Takte bleiben, wie der Bootloader sie
+++ * gesetzt hat.
+ + *
+ + * Lokal für das Pixel 6, nicht für upstream.
+ + */
+@@ -1051,11 +1054,16 @@ index 000000000..5030d17c0
+ +#include <linux/debugfs.h>
+ +#include <linux/io.h>
+ +#include <linux/iopoll.h>
+++#include <linux/mfd/syscon.h>
+ +#include <linux/module.h>
+ +#include <linux/mutex.h>
+ +#include <linux/of.h>
+++#include <linux/pinctrl/consumer.h>
+ +#include <linux/platform_device.h>
+++#include <linux/regmap.h>
+ +#include <linux/seq_file.h>
+++#include <linux/soc/samsung/exynos-pmu.h>
+++#include <linux/soc/samsung/exynos-regs-pmu.h>
+ +
+ +#include <drm/drm_bridge.h>
+ +#include <drm/drm_bridge_connector.h>
+@@ -1068,6 +1076,7 @@ index 000000000..5030d17c0
+ +#include <video/mipi_display.h>
+ +
+ +#include "gs101_drm.h"
+++#include "gs101_dsim_seq.h"
+ +#include "gs101_hw.h"
+ +#include "gs101_regs.h"
+ +
+@@ -1079,10 +1088,42 @@ index 000000000..5030d17c0
+ +module_param(lp_cmds, bool, 0644);
+ +MODULE_PARM_DESC(lp_cmds, "DSI-Befehle im LP- statt HS-Modus senden (Notschalter, Spec 4.3)");
+ +
+++enum gs101_dsim_state {
+++	GS101_DSIM_ADOPTED,	/* Bootloader-Zustand übernommen (Boot) */
+++	GS101_DSIM_ON,		/* selbst initialisiert */
+++	GS101_DSIM_OFF,		/* gestoppt: PLL aus, PHY isoliert */
+++	GS101_DSIM_ERROR,	/* Init gescheitert */
+++};
+++
+++static const char * const gs101_dsim_state_name[] = {
+++	[GS101_DSIM_ADOPTED] = "übernommen",
+++	[GS101_DSIM_ON] = "an",
+++	[GS101_DSIM_OFF] = "aus",
+++	[GS101_DSIM_ERROR] = "fehler",
+++};
+++
+ +struct gs101_dsim {
+ +	struct device *dev;
+ +	void __iomem *regs;
+-+	struct mutex cmd_lock;		/* SFR-FIFOs, ESCMODE */
+++	void __iomem *dphy;
+++	void __iomem *bias;
+++	phys_addr_t regs_phys;
+++	phys_addr_t dphy_phys;
+++	phys_addr_t bias_phys;
+++	struct regmap *pmu;		/* PHY-Isolation über SMC, optional */
+++	struct regmap *sysreg;		/* D-PHY-Reset (SYSREG_DISP), optional */
+++	struct pinctrl *pins;		/* TE-Pin, optional */
+++	struct pinctrl_state *te_on;
+++	struct pinctrl_state *te_off;
+++	struct mutex cmd_lock;		/* SFR-FIFOs, ESCMODE, Zustand, Abläufe */
+++	enum gs101_dsim_state state;
+++	unsigned int inits;
+++	unsigned int stops;
+++	unsigned int init_errors;
+++	struct gs101_seq_op init_ops[GS101_SEQ_MAX_OPS];
+++	struct gs101_seq_op stop_ops[GS101_SEQ_MAX_OPS];
+++	int n_init;
+++	int n_stop;
+ +	struct mipi_dsi_host host;
+ +	struct drm_panel *panel;
+ +	struct drm_encoder encoder;
+@@ -1093,6 +1134,24 @@ index 000000000..5030d17c0
+ +	return container_of(host, struct gs101_dsim, host);
+ +}
+ +
+++/*
+++ * PMU MIPI_DCPHY_M4M4 Bit 0 (Android phy-exynos-mipi.c, ISO_BYPASS):
+++ * 1 = PHY an, 0 = isoliert. Nur per regmap_update_bits – das läuft bei
+++ * gs101 als SMC-RMW in EL3 ohne non-secure Lesezugriff auf die PMU.
+++ */
+++static void gs101_dsim_phy_power(struct gs101_dsim *dsim, bool on)
+++{
+++	int ret;
+++
+++	if (!dsim->pmu)
+++		return;
+++	ret = regmap_update_bits(dsim->pmu, GS101_PHY_CTRL_MIPI_DCPHY_M4M4,
+++				 MIPI_PHY_ISO_BYPASS, on ? MIPI_PHY_ISO_BYPASS : 0);
+++	if (ret)
+++		dev_warn(dsim->dev, "PMU: PHY %s fehlgeschlagen: %d\n",
+++			 on ? "einschalten" : "isolieren", ret);
+++}
+++
+ +static int gs101_dsim_show(struct seq_file *s, void *data)
+ +{
+ +	struct gs101_dsim *dsim = dev_get_drvdata(s->private);
+@@ -1106,19 +1165,86 @@ index 000000000..5030d17c0
+ +		{ "LINK_STATUS2", DSIM_LINK_STATUS2 },
+ +		{ "LINK_STATUS3", DSIM_LINK_STATUS3 },
+ +		{ "MIPI_STATUS ", DSIM_MIPI_STATUS },
+++		{ "DPHY_STATUS ", DSIM_DPHY_STATUS },
+++		{ "CLK_CTRL    ", DSIM_CLK_CTRL },
+ +		{ "ESCMODE     ", DSIM_ESCMODE },
+++		{ "CONFIG      ", DSIM_CONFIG },
+ +		{ "INTSRC      ", DSIM_INTSRC },
+ +		{ "FIFOCTRL    ", DSIM_FIFOCTRL },
+ +	};
+ +	unsigned int i;
+ +
+++	guard(mutex)(&dsim->cmd_lock);
+++	seq_printf(s, "Zustand      %s\n", gs101_dsim_state_name[dsim->state]);
+++	seq_printf(s, "Inits        %u (Fehler %u)\n", dsim->inits, dsim->init_errors);
+++	seq_printf(s, "Stopps       %u\n", dsim->stops);
+++	seq_printf(s, "Abläufe      Init %d, Stopp %d Schritte\n", dsim->n_init, dsim->n_stop);
+++	seq_printf(s, "PMU/SYSREG/TE %s/%s/%s\n", dsim->pmu ? "ja" : "nein",
+++		   dsim->sysreg ? "ja" : "nein", dsim->pins ? "ja" : "nein");
+ +	for (i = 0; i < ARRAY_SIZE(regs); i++)
+ +		seq_printf(s, "%s 0x%08x\n", regs[i].name,
+ +			   readl(dsim->regs + regs[i].reg));
+++	/* isolierte PHY nicht lesen (Spec 5b 4.8) */
+++	if (dsim->state == GS101_DSIM_OFF) {
+++		seq_puts(s, "D-PHY        isoliert, nicht gelesen\n");
+++	} else {
+++		seq_printf(s, "PLL_CON0     0x%08x\n", readl(dsim->dphy + DPHY_PLL_CON(0)));
+++		seq_printf(s, "PLL_STAT0    0x%08x\n", readl(dsim->dphy + DPHY_PLL_STAT0));
+++	}
+ +	seq_printf(s, "Panel        %s\n", dsim->panel ? "angemeldet" : "-");
+ +	return 0;
+ +}
+ +
+++static void gs101_dsim_reg_line(struct seq_file *s, const char *blk,
+++				phys_addr_t base, u32 off, u32 val)
+++{
+++	seq_printf(s, "%-14s 0x%08llX +0x%04X = 0x%08X\n", blk,
+++		   (unsigned long long)base + off, off, val);
+++}
+++
+++/*
+++ * Alle DSIM- und D-PHY-Register im Zeilenformat von scripts/dpu-regdump.py,
+++ * damit sie sich direkt mit docs/phase5/2026-10-13-regdump-2.txt
+++ * vergleichen lassen. FIFOs (PKTHDR, PAYLOAD, RXFIFO) werden wie dort
+++ * ausgelassen; RXFIFO zu lesen entnähme Daten.
+++ */
+++static int gs101_dsim_regs_show(struct seq_file *s, void *data)
+++{
+++	struct gs101_dsim *dsim = dev_get_drvdata(s->private);
+++	u32 off;
+++
+++	guard(mutex)(&dsim->cmd_lock);
+++	for (off = 0; off <= DSIM_REGS_END; off += 4) {
+++		if (off == DSIM_PKTHDR || off == DSIM_PAYLOAD || off == DSIM_RXFIFO)
+++			continue;
+++		gs101_dsim_reg_line(s, "DSIM0", dsim->regs_phys, off,
+++				    readl(dsim->regs + off));
+++	}
+++	if (dsim->state == GS101_DSIM_OFF) {
+++		seq_puts(s, "# D-PHY isoliert (Zustand aus): nicht gelesen\n");
+++		return 0;
+++	}
+++	for (off = 0; off < DPHY_BIAS_SIZE; off += 4)
+++		gs101_dsim_reg_line(s, "DCPHY", dsim->bias_phys, off,
+++				    readl(dsim->bias + off));
+++	for (off = 0; off < DPHY_REGS_SIZE; off += 4)
+++		gs101_dsim_reg_line(s, "DCPHY", dsim->bias_phys, DPHY_BIAS_SIZE + off,
+++				    readl(dsim->dphy + off));
+++	return 0;
+++}
+++
+++static int gs101_dsim_map(struct platform_device *pdev, const char *name,
+++			  void __iomem **base, phys_addr_t *phys)
+++{
+++	struct resource *res = platform_get_resource_byname(pdev, IORESOURCE_MEM, name);
+++
+++	*base = devm_ioremap_resource(&pdev->dev, res);
+++	if (IS_ERR(*base))
+++		return PTR_ERR(*base);
+++	*phys = res->start;
+++	return 0;
+++}
+++
+ +static void gs101_dsim_dump(struct gs101_dsim *dsim, const char *what)
+ +{
+ +	dev_err_ratelimited(dsim->dev,
+@@ -1347,9 +1473,48 @@ index 000000000..5030d17c0
+ +	if (ret)
+ +		return ret;
+ +
+-+	dsim->regs = devm_platform_ioremap_resource_byname(pdev, "dsi");
+-+	if (IS_ERR(dsim->regs))
+-+		return PTR_ERR(dsim->regs);
+++	ret = gs101_dsim_map(pdev, "dsi", &dsim->regs, &dsim->regs_phys);
+++	if (!ret)
+++		ret = gs101_dsim_map(pdev, "dphy", &dsim->dphy, &dsim->dphy_phys);
+++	if (!ret)
+++		ret = gs101_dsim_map(pdev, "dphy-bias", &dsim->bias, &dsim->bias_phys);
+++	if (ret)
+++		return dev_err_probe(dev, ret, "Registerbereiche\n");
+++
+++	dsim->pmu = exynos_get_pmu_regmap_by_phandle(dev->of_node, "samsung,pmu-syscon");
+++	if (IS_ERR(dsim->pmu)) {
+++		if (PTR_ERR(dsim->pmu) == -EPROBE_DEFER)
+++			return -EPROBE_DEFER;
+++		dev_warn(dev, "keine PMU (%pe): D-PHY wird bei Display aus nicht isoliert\n",
+++			 dsim->pmu);
+++		dsim->pmu = NULL;
+++	}
+++	dsim->sysreg = syscon_regmap_lookup_by_phandle_optional(dev->of_node,
+++								 "samsung,disp-sysreg");
+++	if (IS_ERR(dsim->sysreg))
+++		return dev_err_probe(dev, PTR_ERR(dsim->sysreg), "SYSREG_DISP\n");
+++
+++	/* TE-Pin: Zustände heißen nicht „default“, also wählt der Kern beim Probe nichts */
+++	dsim->pins = devm_pinctrl_get(dev);
+++	if (!IS_ERR_OR_NULL(dsim->pins)) {
+++		dsim->te_on = pinctrl_lookup_state(dsim->pins, "hw_te_on");
+++		dsim->te_off = pinctrl_lookup_state(dsim->pins, "hw_te_off");
+++	}
+++	if (IS_ERR_OR_NULL(dsim->pins) || IS_ERR(dsim->te_on) || IS_ERR(dsim->te_off)) {
+++		dev_warn(dev, "kein TE-pinctrl: TE-Pin bleibt, wie der Bootloader ihn gesetzt hat\n");
+++		dsim->pins = NULL;
+++	}
+++
+++	ret = gs101_dsim_init_seq(dsim->sysreg != NULL, dsim->init_ops,
+++				  ARRAY_SIZE(dsim->init_ops));
+++	if (ret < 0)
+++		return dev_err_probe(dev, ret, "Init-Ablauf\n");
+++	dsim->n_init = ret;
+++	ret = gs101_dsim_stop_seq(dsim->sysreg != NULL, dsim->stop_ops,
+++				  ARRAY_SIZE(dsim->stop_ops));
+++	if (ret < 0)
+++		return dev_err_probe(dev, ret, "Stopp-Ablauf\n");
+++	dsim->n_stop = ret;
+ +
+ +	status1 = readl(dsim->regs + DSIM_LINK_STATUS1);
+ +	ret = gs101_dsim_check_boot(status1, &why);
+@@ -1358,10 +1523,18 @@ index 000000000..5030d17c0
+ +			"Bootzustand passt nicht: %s (LINK_STATUS1 0x%08x) - simpledrm bleibt\n",
+ +			why, status1);
+ +
+-+	dev_info(dev, "DSIM0 Version 0x%08x übernommen (Command-Mode)\n",
+-+		 readl(dsim->regs + DSIM_VERSION));
+++	dsim->state = GS101_DSIM_ADOPTED;
+++	/* SMC-Weg prüfen: Die PHY ist an (Bootloader), Bit 0 bleibt 1 */
+++	gs101_dsim_phy_power(dsim, true);
+++
+++	dev_info(dev, "DSIM0 Version 0x%08x übernommen (Command-Mode), D-PHY %pa, PMU %s, SYSREG %s, TE-pinctrl %s, Init %d/Stopp %d Schritte\n",
+++		 readl(dsim->regs + DSIM_VERSION), &dsim->dphy_phys,
+++		 dsim->pmu ? "ja" : "nein", dsim->sysreg ? "ja" : "nein",
+++		 dsim->pins ? "ja" : "nein", dsim->n_init, dsim->n_stop);
+ +	debugfs_create_devm_seqfile(dev, "dsim", gs101_debugfs_root,
+ +				    gs101_dsim_show);
+++	debugfs_create_devm_seqfile(dev, "dsim-regs", gs101_debugfs_root,
+++				    gs101_dsim_regs_show);
+ +
+ +	/* legt das Panel (DT-Kind panel@0) als DSI-Gerät an */
+ +	dsim->host.dev = dev;
+@@ -1386,6 +1559,808 @@ index 000000000..5030d17c0
+ +		.suppress_bind_attrs = true,
+ +	},
+ +};
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim_seq.c b/drivers/gpu/drm/gs101/gs101_dsim_seq.c
++new file mode 100644
++index 000000000..e3574dc38
++--- /dev/null
+++++ b/drivers/gpu/drm/gs101/gs101_dsim_seq.c
++@@ -0,0 +1,323 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * Init- und Stoppablauf von DSIM0 + D-PHY als Daten (gs101_dsim_seq.h).
+++ * Reihenfolge und Werte nach Android cal_9845/dsim_reg.c: dsim_reg_init()
+++ * → dsim_reg_set_clocks() → dsim_reg_set_lanes_dphy() →
+++ * dsim_reg_set_config() → dsim_reg_start() bzw. dsim_reg_stop(). Wo der
+++ * Bootloader von der CAL-Formel abweicht, gilt sein Wert (Spec 5b,
+++ * Abschnitt 3; Dump docs/phase5/2026-10-13-regdump-2.txt).
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++#include <linux/bitfield.h>
+++#include <linux/errno.h>
+++#include <linux/kernel.h>
+++#include <linux/minmax.h>
+++
+++#include "gs101_dsim_seq.h"
+++#include "gs101_regs.h"
+++
+++/* PMSK aus dem Android-DT (gs101-display-timing.dtsi, Modus 1080x2400) */
+++#define GS101_PLL_P		2
+++#define GS101_PLL_M		0xB6
+++#define GS101_PLL_S		2
+++#define GS101_PLL_K		0x4AAB
+++#define GS101_PLL_LOCK_CNT	(500 * GS101_PLL_P)	/* PLL_LOCK_CNT_MUL × P */
+++#define GS101_WCLK_BUF_SFT	3
+++#define GS101_T_PHY_READY	0x1450
+++
+++/* Link: 2400 Zeilen, DSC 2 Slices à 540 Pixel bei 8 bpp → 2 × 180 */
+++#define GS101_LINK_LINES	2400
+++#define GS101_LINK_WIDTH	360
+++#define GS101_SLICE_W		540
+++#define GS101_DSIM_LANES	4
+++#define GS101_DSIM_PIXFMT_RGB24	0x3E
+++
+++/* Bootloader-Werte, wo die CAL-Formel abweicht (Spec 5b, Abschnitt 3) */
+++#define GS101_DSIM_UNDERRUN	0x00001DA7	/* CAL dsim_calc_underrun(): 0x1E79 */
+++#define GS101_DSIM_TE_CTRL0	0x00000040	/* CAL: 1080 × 2 / 100 = 0x15 */
+++#define GS101_DSIM_TE_CTRL1	0x2B343138	/* CAL dsim_reg_get_cmd_timer(): 0x2B4B3221 */
+++#define GS101_DSIM_INTMSK	0xFFFFE447	/* CAL entmaskt IRQs; der Treiber pollt */
+++#define GS101_DSIM_SLICE23	0x00180018	/* CAL schreibt es bei 2 Slices nicht */
+++/* 0x04887CFF: CAL-Felder plus Bit 26/23 (Video-Mode-Bits, im Command-Mode ohne Wirkung) */
+++#define GS101_DSIM_CONFIG	(DSIM_CFG_BURST_MODE | DSIM_CFG_HSE_DISABLE |		\
+++				 DSIM_CFG_CPRS_EN |					\
+++				 FIELD_PREP(DSIM_CFG_PIXEL_FORMAT, GS101_DSIM_PIXFMT_RGB24) | \
+++				 DSIM_CFG_EOTP_EN |					\
+++				 FIELD_PREP(DSIM_CFG_NUM_OF_DATA_LANE, GS101_DSIM_LANES - 1) | \
+++				 DSIM_CFG_LANES_EN)
+++
+++/* Tabellen aus cal_9845/dsim_reg.c */
+++static const u32 gs101_bias_con[] = { 0x10, 0x110, 0x3223, 0, 0 };
+++static const u32 gs101_pll_con[] = { 0, 0, 0, 0, 0, 0x500, 0x8E, 0x1450, 0xA28 };
+++static const u32 gs101_mc_ana_con[] = { 0x7033, 0 };
+++static const u32 gs101_md_ana_con[] = { 0x7033, 0, 0, 0 };
+++/* b_dphyctl[]: ULPS-Ausstiegszeit je Escape-Takt 7–20 MHz */
+++static const u16 gs101_b_dphyctl[] = {
+++	0x0af, 0x0c8, 0x0e1, 0x0fa, 0x113, 0x12c, 0x145,
+++	0x15e, 0x177, 0x190, 0x1a9, 0x1c2, 0x1db, 0x1f4,
+++};
+++/* dphy_timing[], Zeile 1120 Mbit/s; weitere Takte erst bei Bedarf (5e) */
+++static const struct gs101_dphy_timing gs101_timing_1120 = {
+++	.clk_prepare = 44, .clk_zero = 18, .clk_post = 4, .clk_trail = 64,
+++	.hs_prepare = 44, .hs_zero = 7, .hs_trail = 57, .lpx = 33, .hs_exit = 6,
+++};
+++
+++/* Escape-Teiler wie dsim_reg_set_clocks(): einmal aufrunden, wenn zu schnell */
+++u32 gs101_dsim_esc_div(u32 hs_mbps, u32 esc_mhz)
+++{
+++	u32 word = hs_mbps / 16, div;
+++
+++	if (!esc_mhz)
+++		return 0;
+++	div = max(word / esc_mhz, 1U);
+++	if (word / div > esc_mhz)
+++		div++;
+++	return div;
+++}
+++
+++int gs101_dphy_b_dphyctl(u32 esc_mhz)
+++{
+++	if (esc_mhz < 7 || esc_mhz > 20)
+++		return -EINVAL;
+++	return gs101_b_dphyctl[esc_mhz - 7];
+++}
+++
+++int gs101_dphy_timing(u32 hs_mbps, struct gs101_dphy_timing *t)
+++{
+++	if (hs_mbps != 1120)
+++		return -EINVAL;
+++	*t = gs101_timing_1120;
+++	return 0;
+++}
+++
+++struct gs101_seq {
+++	struct gs101_seq_op *ops;
+++	size_t n;
+++	size_t max;
+++};
+++
+++static void seq_op(struct gs101_seq *s, u8 rg, u8 kind, u16 off, u32 mask, u32 val)
+++{
+++	if (s->n < s->max)
+++		s->ops[s->n] = (struct gs101_seq_op){
+++			.region = rg, .kind = kind, .off = off, .mask = mask, .val = val,
+++		};
+++	s->n++;		/* zählt weiter: seq_end() erkennt den Überlauf */
+++}
+++
+++static void seq_w(struct gs101_seq *s, u8 rg, u16 off, u32 val)
+++{
+++	seq_op(s, rg, GS101_OP_WRITE, off, ~0U, val);
+++}
+++
+++static void seq_rmw(struct gs101_seq *s, u8 rg, u16 off, u32 mask, u32 val)
+++{
+++	seq_op(s, rg, GS101_OP_RMW, off, mask, val);
+++}
+++
+++static void seq_poll(struct gs101_seq *s, u8 rg, u16 off, u32 mask, u32 val)
+++{
+++	seq_op(s, rg, GS101_OP_POLL, off, mask, val);
+++}
+++
+++static int seq_end(const struct gs101_seq *s)
+++{
+++	return s->n > s->max ? -E2BIG : (int)s->n;
+++}
+++
+++/* dsim_reg_set_dphy_timing_values(): HS < 1500 Mbit/s → HSTX_CLK_SEL, kein Skew-Abgleich */
+++static void seq_dphy_timing(struct gs101_seq *s, const struct gs101_dphy_timing *t,
+++			    u32 b_dphyctl)
+++{
+++	u32 con0 = TIME_CON0_HSTX_CLK_SEL | TIME_CON0_TLPX(t->lpx);
+++	unsigned int l;
+++
+++	seq_w(s, GS101_RG_DPHY, DPHY_MC_TIME_CON(4), b_dphyctl);
+++	seq_w(s, GS101_RG_DPHY, DPHY_MC_TIME_CON(0), con0);
+++	seq_w(s, GS101_RG_DPHY, DPHY_MC_DESKEW_CON0, 0);
+++	seq_w(s, GS101_RG_DPHY, DPHY_MC_TIME_CON(1),
+++	      TIME_CON1_ZERO(t->clk_zero) | t->clk_prepare);
+++	seq_w(s, GS101_RG_DPHY, DPHY_MC_TIME_CON(2),
+++	      TIME_CON2_THS_EXIT(t->hs_exit) | t->clk_trail);
+++	seq_w(s, GS101_RG_DPHY, DPHY_MC_TIME_CON(3), t->clk_post);
+++	for (l = 0; l < DPHY_LANES; l++) {
+++		seq_w(s, GS101_RG_DPHY, DPHY_MD_TIME_CON(l, 4), b_dphyctl);
+++		seq_w(s, GS101_RG_DPHY, DPHY_MD_TIME_CON(l, 0), con0);
+++		seq_w(s, GS101_RG_DPHY, DPHY_MD_TIME_CON(l, 1),
+++		      TIME_CON1_ZERO(t->hs_zero) | t->hs_prepare);
+++		seq_w(s, GS101_RG_DPHY, DPHY_MD_TIME_CON(l, 2),
+++		      TIME_CON2_THS_EXIT(t->hs_exit) | t->hs_trail);
+++		seq_w(s, GS101_RG_DPHY, DPHY_MD_TIME_CON(l, 3), TIME_CON3_TTA_GET(3));
+++	}
+++}
+++
+++/* dsim_reg_set_clocks(…, 1): Bias, PLL, Escape-Takt, Timings, Lanes analog, PMS, PLL an */
+++static void seq_clocks(struct gs101_seq *s, u32 esc_div,
+++		       const struct gs101_dphy_timing *t, u32 b_dphyctl)
+++{
+++	unsigned int i, l;
+++
+++	for (i = 0; i < ARRAY_SIZE(gs101_bias_con); i++)
+++		seq_w(s, GS101_RG_BIAS, DPHY_BIAS_CON(i), gs101_bias_con[i]);
+++	for (i = 0; i < ARRAY_SIZE(gs101_pll_con); i++)
+++		seq_w(s, GS101_RG_DPHY, DPHY_PLL_CON(i), gs101_pll_con[i]);
+++	seq_rmw(s, GS101_RG_DSIM, DSIM_CLK_CTRL,
+++		CLK_CTRL_ESCCLK_EN | CLK_CTRL_ESC_PRESCALER,
+++		CLK_CTRL_ESCCLK_EN | FIELD_PREP(CLK_CTRL_ESC_PRESCALER, esc_div));
+++	seq_dphy_timing(s, t, b_dphyctl);
+++	seq_w(s, GS101_RG_DPHY, DPHY_MC_GNR_CON0, 0);
+++	seq_w(s, GS101_RG_DPHY, DPHY_MC_GNR_CON1, GS101_T_PHY_READY);
+++	for (i = 0; i < ARRAY_SIZE(gs101_mc_ana_con); i++)
+++		seq_w(s, GS101_RG_DPHY, DPHY_MC_ANA_CON(i), gs101_mc_ana_con[i]);
+++	for (l = 0; l < DPHY_LANES; l++) {
+++		seq_w(s, GS101_RG_DPHY, DPHY_MD_GNR_CON0(l), 0);
+++		seq_w(s, GS101_RG_DPHY, DPHY_MD_GNR_CON1(l), GS101_T_PHY_READY);
+++	}
+++	for (l = 0; l < DPHY_LANES; l++)
+++		for (i = 0; i < ARRAY_SIZE(gs101_md_ana_con); i++)
+++			seq_w(s, GS101_RG_DPHY, DPHY_MD_ANA_CON(l, i), gs101_md_ana_con[i]);
+++	/* dsim_reg_set_pll_freq(), WCLK-Puffer, Lock-Zeit */
+++	seq_w(s, GS101_RG_DPHY, DPHY_PLL_CON(1), GS101_PLL_K);
+++	seq_rmw(s, GS101_RG_DPHY, DPHY_PLL_CON(0), PLL_CON0_PMS_P | PLL_CON0_PMS_S,
+++		FIELD_PREP(PLL_CON0_PMS_P, GS101_PLL_P) |
+++		FIELD_PREP(PLL_CON0_PMS_S, GS101_PLL_S));
+++	seq_rmw(s, GS101_RG_DPHY, DPHY_PLL_CON(2), PLL_CON2_PMS_M, GS101_PLL_M);
+++	seq_rmw(s, GS101_RG_DPHY, DPHY_PLL_CON(6), PLL_CON6_WCLK_BUF_SFT,
+++		FIELD_PREP(PLL_CON6_WCLK_BUF_SFT, GS101_WCLK_BUF_SFT));
+++	seq_w(s, GS101_RG_DPHY, DPHY_PLL_CON(7), GS101_PLL_LOCK_CNT);
+++	/* dsim_reg_enable_pll() */
+++	seq_w(s, GS101_RG_DSIM, DSIM_INTSRC, INTSRC_PLL_STABLE);
+++	seq_rmw(s, GS101_RG_DPHY, DPHY_PLL_CON(0), PLL_CON0_PLL_EN, PLL_CON0_PLL_EN);
+++	seq_poll(s, GS101_RG_DPHY, DPHY_PLL_STAT0, PLL_STAT0_LOCK, PLL_STAT0_LOCK);
+++}
+++
+++/*
+++ * dsim_reg_set_lanes_dphy(): Takt- und Datenlanes an bzw. aus und auf
+++ * „bereit“ warten. Die CAL schreibt ~0; nur Bit 0 schaltet, Bit 1 meldet
+++ * die PHY (Dump: 0x3).
+++ */
+++static void seq_lanes(struct gs101_seq *s, bool on)
+++{
+++	u32 en = on ? GNR_CON0_PHY_ENABLE : 0;
+++	u32 ready = on ? GNR_CON0_PHY_READY : 0;
+++	unsigned int l;
+++
+++	seq_w(s, GS101_RG_DPHY, DPHY_MC_GNR_CON0, en);
+++	for (l = 0; l < DPHY_LANES; l++)
+++		seq_w(s, GS101_RG_DPHY, DPHY_MD_GNR_CON0(l), en);
+++	seq_poll(s, GS101_RG_DPHY, DPHY_MC_GNR_CON0, GNR_CON0_PHY_READY, ready);
+++	for (l = 0; l < DPHY_LANES; l++)
+++		seq_poll(s, GS101_RG_DPHY, DPHY_MD_GNR_CON0(l), GNR_CON0_PHY_READY, ready);
+++}
+++
+++/* dsim_reg_set_config() für Command-Mode mit DSC */
+++static void seq_config(struct gs101_seq *s)
+++{
+++	seq_rmw(s, GS101_RG_DSIM, DSIM_SFR_CTRL, SFR_CTRL_SHADOW_REG_READ_EN,
+++		SFR_CTRL_SHADOW_REG_READ_EN);
+++	seq_rmw(s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_NONCONT_CLOCK_LANE,
+++		CLK_CTRL_NONCONT_CLOCK_LANE);
+++	seq_rmw(s, GS101_RG_DSIM, DSIM_DESKEW_CTRL, DESKEW_CTRL_HW_EN, 0);
+++	seq_w(s, GS101_RG_DSIM, DSIM_TIMEOUT, 0x00ffffff);	/* BTA 0xFF, LP-RX 0xFFFF */
+++	seq_rmw(s, GS101_RG_DSIM, DSIM_ESCMODE, ESCMODE_CMD_LPDT, 0);
+++	seq_rmw(s, GS101_RG_DSIM, DSIM_ESCMODE, ESCMODE_STOP_STATE_CNT,
+++		FIELD_PREP(ESCMODE_STOP_STATE_CNT, 0xa));
+++	seq_w(s, GS101_RG_DSIM, DSIM_UNDERRUN_CTRL, GS101_DSIM_UNDERRUN);
+++	seq_w(s, GS101_RG_DSIM, DSIM_THRESHOLD, GS101_LINK_WIDTH);
+++	seq_w(s, GS101_RG_DSIM, DSIM_RESOL, (GS101_LINK_LINES << 16) | GS101_LINK_WIDTH);
+++	/* DSC: genau eine Zeile je Übertragung */
+++	seq_w(s, GS101_RG_DSIM, DSIM_NUM_OF_TRANSFER, GS101_LINK_LINES);
+++	seq_rmw(s, GS101_RG_DSIM, DSIM_CONFIG,
+++		DSIM_CFG_NUM_OF_DATA_LANE | DSIM_CFG_EOTP_EN |
+++		DSIM_CFG_PER_FRAME_READ_EN | DSIM_CFG_PIXEL_FORMAT | DSIM_CFG_VC_ID,
+++		FIELD_PREP(DSIM_CFG_NUM_OF_DATA_LANE, GS101_DSIM_LANES - 1) |
+++		DSIM_CFG_EOTP_EN |
+++		FIELD_PREP(DSIM_CFG_PIXEL_FORMAT, GS101_DSIM_PIXFMT_RGB24));
+++	/* CAL: „CPSR & VIDEO MODE can be set when shadow enable on“ */
+++	seq_rmw(s, GS101_RG_DSIM, DSIM_SFR_CTRL, SFR_CTRL_SHADOW_EN, SFR_CTRL_SHADOW_EN);
+++	seq_w(s, GS101_RG_DSIM, DSIM_CONFIG, GS101_DSIM_CONFIG);
+++	seq_w(s, GS101_RG_DSIM, DSIM_CPRS_CTRL,
+++	      CPRS_CTRL_MULTI_SLICE | FIELD_PREP(CPRS_CTRL_NUM_SLICE, 2));
+++	seq_w(s, GS101_RG_DSIM, DSIM_SLICE01, (GS101_SLICE_W << 16) | GS101_SLICE_W);
+++	seq_w(s, GS101_RG_DSIM, DSIM_SLICE23, GS101_DSIM_SLICE23);
+++	seq_rmw(s, GS101_RG_DSIM, DSIM_CMD_CONFIG, CMD_CONFIG_PKT_GO_EN, 0);
+++	seq_w(s, GS101_RG_DSIM, DSIM_CMD_TE_CTRL0, GS101_DSIM_TE_CTRL0);
+++	seq_w(s, GS101_RG_DSIM, DSIM_CMD_TE_CTRL1, GS101_DSIM_TE_CTRL1);
+++}
+++
+++/*
+++ * dsim_reg_init() + dsim_reg_start(). Die PMU-Isolation schaltet der
+++ * Treiber vorher selbst aus (phy_power_on, gs101_dsim.c).
+++ */
+++int gs101_dsim_init_seq(bool sysreg, struct gs101_seq_op *ops, size_t max)
+++{
+++	u32 esc_div = gs101_dsim_esc_div(GS101_DSI_HS_MBPS, GS101_DSI_ESC_MHZ);
+++	struct gs101_seq s = { .ops = ops, .max = max };
+++	struct gs101_dphy_timing t;
+++	int b;
+++
+++	if (!esc_div || gs101_dphy_timing(GS101_DSI_HS_MBPS, &t))
+++		return -EINVAL;
+++	b = gs101_dphy_b_dphyctl(GS101_DSI_HS_MBPS / 16 / esc_div);
+++	if (b < 0)
+++		return b;
+++
+++	if (sysreg)	/* D-PHY-Reset kommt aus dem SYSREG */
+++		seq_rmw(&s, GS101_RG_SYSREG, SYSREG_DISP_MIPI_PHY_CON,
+++			MIPI_PHY_CON_SEL_RESET_DPHY0, 0);
+++	seq_rmw(&s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_CLOCK_SEL, 0);	/* OSC */
+++	seq_w(&s, GS101_RG_DSIM, DSIM_SWRST, SWRST_RESET);
+++	seq_poll(&s, GS101_RG_DSIM, DSIM_SWRST, SWRST_RESET, 0);
+++	seq_rmw(&s, GS101_RG_DSIM, DSIM_CONFIG, DSIM_CFG_LANES_EN, DSIM_CFG_LANES_EN);
+++	/* dsim_reg_set_esc_clk_on_lane(): (0x1F >> 1) | Taktlane = alle fünf */
+++	seq_rmw(&s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_LANE_ESCCLK_EN,
+++		CLK_CTRL_LANE_ESCCLK_EN);
+++	seq_rmw(&s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_WORDCLK_EN, CLK_CTRL_WORDCLK_EN);
+++	if (sysreg)
+++		seq_rmw(&s, GS101_RG_SYSREG, SYSREG_DISP_MIPI_PHY_CON,
+++			MIPI_PHY_CON_M_RESETN_M0, 0);
+++	seq_clocks(&s, esc_div, &t, b);
+++	seq_lanes(&s, true);
+++	if (sysreg)
+++		seq_rmw(&s, GS101_RG_SYSREG, SYSREG_DISP_MIPI_PHY_CON,
+++			MIPI_PHY_CON_M_RESETN_M0, MIPI_PHY_CON_M_RESETN_M0);
+++	seq_rmw(&s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_CLOCK_SEL, CLK_CTRL_CLOCK_SEL);
+++	seq_config(&s);
+++	/* dsim_reg_start(): HS-Takt anfordern (nicht-kontinuierlich: ohne Warten) */
+++	seq_rmw(&s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_TX_REQUEST_HSCLK,
+++		CLK_CTRL_TX_REQUEST_HSCLK);
+++	seq_w(&s, GS101_RG_DSIM, DSIM_INTMSK, GS101_DSIM_INTMSK);
+++	seq_w(&s, GS101_RG_DSIM, DSIM_INTSRC, ~0U);
+++	return seq_end(&s);
+++}
+++
+++/*
+++ * dsim_reg_stop() im Command-Mode (kein Warten auf Video-Leerlauf). Die
+++ * PMU-Isolation schaltet der Treiber danach selbst ein (phy_power_off).
+++ */
+++int gs101_dsim_stop_seq(bool sysreg, struct gs101_seq_op *ops, size_t max)
+++{
+++	struct gs101_seq s = { .ops = ops, .max = max };
+++
+++	seq_w(&s, GS101_RG_DSIM, DSIM_INTSRC, ~0U);
+++	seq_rmw(&s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_TX_REQUEST_HSCLK, 0);
+++	seq_poll(&s, GS101_RG_DSIM, DSIM_DPHY_STATUS, DPHY_STATUS_STOPSTATE_CLK,
+++		 DPHY_STATUS_STOPSTATE_CLK);
+++	seq_rmw(&s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_CLOCK_SEL, 0);	/* OSC */
+++	if (sysreg)
+++		seq_rmw(&s, GS101_RG_SYSREG, SYSREG_DISP_MIPI_PHY_CON,
+++			MIPI_PHY_CON_M_RESETN_M0, 0);
+++	seq_lanes(&s, false);
+++	seq_rmw(&s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_LANE_ESCCLK_EN, 0);
+++	seq_rmw(&s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_ESCCLK_EN, 0);
+++	/* dsim_reg_set_clocks(…, 0): Teiler 0xFF, PLL aus */
+++	seq_rmw(&s, GS101_RG_DSIM, DSIM_CLK_CTRL,
+++		CLK_CTRL_ESCCLK_EN | CLK_CTRL_ESC_PRESCALER,
+++		FIELD_PREP(CLK_CTRL_ESC_PRESCALER, 0xff));
+++	seq_rmw(&s, GS101_RG_DPHY, DPHY_PLL_CON(0), PLL_CON0_PLL_EN, 0);
+++	seq_poll(&s, GS101_RG_DPHY, DPHY_PLL_STAT0, PLL_STAT0_LOCK, 0);
+++	seq_w(&s, GS101_RG_DSIM, DSIM_SWRST, SWRST_RESET);
+++	seq_poll(&s, GS101_RG_DSIM, DSIM_SWRST, SWRST_RESET, 0);
+++	return seq_end(&s);
+++}
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim_seq.h b/drivers/gpu/drm/gs101/gs101_dsim_seq.h
++new file mode 100644
++index 000000000..1b4c3ea24
++--- /dev/null
+++++ b/drivers/gpu/drm/gs101/gs101_dsim_seq.h
++@@ -0,0 +1,62 @@
+++/* SPDX-License-Identifier: GPL-2.0-only */
+++/*
+++ * Init- und Stoppablauf von DSIM0 + D-PHY als Daten (Phase 5b), nach
+++ * Android cal_9845/dsim_reg.c (dsim_reg_init, dsim_reg_start,
+++ * dsim_reg_stop). Rein, ohne Hardwarezugriff: gs101_dsim.c führt die
+++ * Schritte aus, KUnit (gs101_dsim_seq_test.c) spielt sie gegen ein
+++ * Registermodell ab und vergleicht mit dem Bootloader-Dump.
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++#ifndef __GS101_DSIM_SEQ_H__
+++#define __GS101_DSIM_SEQ_H__
+++
+++#include <linux/types.h>
+++
+++enum gs101_seq_region {
+++	GS101_RG_DSIM,		/* „dsi“, 0x1C2C0000 */
+++	GS101_RG_DPHY,		/* „dphy“, 0x1C2E0100 */
+++	GS101_RG_BIAS,		/* „dphy-bias“, 0x1C2E0000 */
+++	GS101_RG_SYSREG,	/* SYSREG_DISP (Regmap), nur RMW, optional */
+++	GS101_RG_COUNT,
+++};
+++
+++enum gs101_seq_kind {
+++	GS101_OP_WRITE,		/* reg = val */
+++	GS101_OP_RMW,		/* reg = (reg & ~mask) | (val & mask) */
+++	GS101_OP_POLL,		/* warten, bis (reg & mask) == val */
+++};
+++
+++struct gs101_seq_op {
+++	u8 region;		/* enum gs101_seq_region */
+++	u8 kind;		/* enum gs101_seq_kind */
+++	u16 off;
+++	u32 mask;
+++	u32 val;
+++};
+++
+++/* Link des S6E3FC3: 1080×2400 bei 60 Hz, 4 Lanes, DSC 2 × 540 Pixel */
+++#define GS101_DSI_HS_MBPS	1120
+++#define GS101_DSI_ESC_MHZ	20	/* angefordert; wirksam 17,5 MHz (Teiler 4) */
+++#define GS101_SEQ_POLL_US	2000	/* wie die CAL: höchstens 2 ms je Warteschritt */
+++#define GS101_SEQ_MAX_OPS	160
+++
+++struct gs101_dphy_timing {
+++	u8 clk_prepare;
+++	u8 clk_zero;
+++	u8 clk_post;
+++	u8 clk_trail;
+++	u8 hs_prepare;
+++	u8 hs_zero;
+++	u8 hs_trail;
+++	u8 lpx;
+++	u8 hs_exit;
+++};
+++
+++u32 gs101_dsim_esc_div(u32 hs_mbps, u32 esc_mhz);
+++int gs101_dphy_b_dphyctl(u32 esc_mhz);
+++int gs101_dphy_timing(u32 hs_mbps, struct gs101_dphy_timing *t);
+++int gs101_dsim_init_seq(bool sysreg, struct gs101_seq_op *ops, size_t max);
+++int gs101_dsim_stop_seq(bool sysreg, struct gs101_seq_op *ops, size_t max);
+++
+++#endif
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c b/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c
++new file mode 100644
++index 000000000..81730e02e
++--- /dev/null
+++++ b/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c
++@@ -0,0 +1,399 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * KUnit-Tests der DSIM/D-PHY-Abläufe (gs101_dsim_seq.c). Die Abläufe laufen
+++ * gegen ein einfaches Registermodell (PLL-Lock, Lane-Bereit, Stop-Zustand
+++ * der Taktlane und Software-Reset nachgebildet). Danach muss jedes
+++ * Konfigurationsregister dem Bootloader-Dump entsprechen (Pixel6-Repo,
+++ * docs/phase5/2026-10-13-regdump-2.txt, Spec 5b Abschnitt 3).
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++#include <kunit/test.h>
+++#include <linux/errno.h>
+++#include <linux/string.h>
+++
+++#include "gs101_dsim_seq.h"
+++#include "gs101_regs.h"
+++
+++static const u32 gs101_rg_size[GS101_RG_COUNT] = {
+++	[GS101_RG_DSIM] = 0x300,
+++	[GS101_RG_DPHY] = DPHY_REGS_SIZE,
+++	[GS101_RG_BIAS] = DPHY_BIAS_SIZE,
+++	[GS101_RG_SYSREG] = SYSREG_DISP_SIZE,
+++};
+++
+++struct gs101_model {
+++	u32 rg[GS101_RG_COUNT][DPHY_REGS_SIZE / 4];
+++};
+++
+++/* Lane meldet „bereit“, wenn sie an ist und die PLL läuft */
+++static void model_ready(u32 *gnr, bool pll)
+++{
+++	if ((*gnr & GNR_CON0_PHY_ENABLE) && pll)
+++		*gnr |= GNR_CON0_PHY_READY;
+++	else
+++		*gnr &= ~GNR_CON0_PHY_READY;
+++}
+++
+++/* Hardware-Antworten, auf die die Abläufe warten */
+++static void model_hw(struct gs101_model *m)
+++{
+++	u32 *dsim = m->rg[GS101_RG_DSIM], *dphy = m->rg[GS101_RG_DPHY];
+++	u32 con0 = dphy[DPHY_PLL_CON(0) / 4];
+++	bool lock = (con0 & PLL_CON0_PLL_EN) && (con0 & PLL_CON0_PMS_P) &&
+++		    (dphy[DPHY_PLL_CON(2) / 4] & PLL_CON2_PMS_M);
+++	unsigned int l;
+++
+++	if (lock)
+++		dphy[DPHY_PLL_STAT0 / 4] |= PLL_STAT0_LOCK;
+++	else
+++		dphy[DPHY_PLL_STAT0 / 4] &= ~PLL_STAT0_LOCK;
+++	model_ready(&dphy[DPHY_MC_GNR_CON0 / 4], lock);
+++	for (l = 0; l < DPHY_LANES; l++)
+++		model_ready(&dphy[DPHY_MD_GNR_CON0(l) / 4], lock);
+++	if (dsim[DSIM_CLK_CTRL / 4] & CLK_CTRL_TX_REQUEST_HSCLK)
+++		dsim[DSIM_DPHY_STATUS / 4] &= ~DPHY_STATUS_STOPSTATE_CLK;
+++	else
+++		dsim[DSIM_DPHY_STATUS / 4] |= DPHY_STATUS_STOPSTATE_CLK;
+++}
+++
+++static void model_run(struct kunit *test, struct gs101_model *m,
+++		      const struct gs101_seq_op *ops, int n)
+++{
+++	int i;
+++
+++	KUNIT_ASSERT_GT(test, n, 0);
+++	for (i = 0; i < n; i++) {
+++		const struct gs101_seq_op *op = &ops[i];
+++		u32 *r;
+++
+++		KUNIT_ASSERT_LT_MSG(test, op->region, GS101_RG_COUNT, "Schritt %d", i);
+++		KUNIT_ASSERT_LT_MSG(test, op->off, gs101_rg_size[op->region], "Schritt %d", i);
+++		KUNIT_ASSERT_EQ_MSG(test, op->off % 4, 0, "Schritt %d", i);
+++		if (op->region == GS101_RG_SYSREG)
+++			KUNIT_EXPECT_EQ_MSG(test, op->kind, GS101_OP_RMW,
+++					    "Schritt %d: SYSREG nur per regmap_update_bits", i);
+++		r = &m->rg[op->region][op->off / 4];
+++		switch (op->kind) {
+++		case GS101_OP_WRITE:
+++			*r = op->val;
+++			break;
+++		case GS101_OP_RMW:
+++			*r = (*r & ~op->mask) | (op->val & op->mask);
+++			break;
+++		case GS101_OP_POLL:
+++			KUNIT_EXPECT_EQ_MSG(test, *r & op->mask, op->val,
+++					    "Schritt %d wartet vergeblich (Bereich %u +0x%03x)",
+++					    i, op->region, op->off);
+++			break;
+++		default:
+++			KUNIT_FAIL(test, "Schritt %d: unbekannte Art %u", i, op->kind);
+++		}
+++		/* Software-Reset: DSIM-Register auf Reset-Werte (Modell: 0) */
+++		if (op->region == GS101_RG_DSIM && op->off == DSIM_SWRST &&
+++		    op->kind == GS101_OP_WRITE && (op->val & SWRST_RESET))
+++			memset(m->rg[GS101_RG_DSIM], 0, sizeof(m->rg[GS101_RG_DSIM]));
+++		model_hw(m);
+++	}
+++}
+++
+++struct gs101_dump_val {
+++	u8 region;
+++	u16 off;
+++	u32 val;
+++};
+++
+++/* regdump-2.txt; D-PHY-Offsets relativ zu 0x1C2E0100, Bias zu 0x1C2E0000 */
+++static const struct gs101_dump_val gs101_dump[] = {
+++	{ GS101_RG_DSIM, 0x020, 0x06131F04 },	/* CLK_CTRL */
+++	{ GS101_RG_DSIM, 0x024, 0x00000000 },	/* DESKEW_CTRL */
+++	{ GS101_RG_DSIM, 0x028, 0x00FFFFFF },	/* TIMEOUT */
+++	{ GS101_RG_DSIM, 0x02C, 0x01400000 },	/* ESCMODE */
+++	{ GS101_RG_DSIM, 0x030, 0x00000960 },	/* NUM_OF_TRANSFER */
+++	{ GS101_RG_DSIM, 0x034, 0x00001DA7 },	/* UNDERRUN_CTRL */
+++	{ GS101_RG_DSIM, 0x038, 0x00000168 },	/* THRESHOLD */
+++	{ GS101_RG_DSIM, 0x03C, 0x09600168 },	/* RESOL */
+++	{ GS101_RG_DSIM, 0x04C, 0x04887CFF },	/* CONFIG */
+++	{ GS101_RG_DSIM, 0x054, 0xFFFFE447 },	/* INTMSK */
+++	{ GS101_RG_DSIM, 0x064, 0x00000003 },	/* SFR_CTRL */
+++	{ GS101_RG_DSIM, 0x074, 0x0000000A },	/* CPRS_CTRL */
+++	{ GS101_RG_DSIM, 0x078, 0x021C021C },	/* SLICE01 */
+++	{ GS101_RG_DSIM, 0x07C, 0x00180018 },	/* SLICE23 */
+++	{ GS101_RG_DSIM, 0x080, 0x00000000 },	/* CMD_CONFIG */
+++	{ GS101_RG_DSIM, 0x084, 0x00000040 },	/* CMD_TE_CTRL0 */
+++	{ GS101_RG_DSIM, 0x088, 0x2B343138 },	/* CMD_TE_CTRL1 */
+++	{ GS101_RG_BIAS, 0x000, 0x00000010 },	/* BIAS_CON0–4 */
+++	{ GS101_RG_BIAS, 0x004, 0x00000110 },
+++	{ GS101_RG_BIAS, 0x008, 0x00003223 },
+++	{ GS101_RG_BIAS, 0x00C, 0x00000000 },
+++	{ GS101_RG_BIAS, 0x010, 0x00000000 },
+++	{ GS101_RG_DPHY, 0x000, 0x00001202 },	/* PLL_CON0–8 */
+++	{ GS101_RG_DPHY, 0x004, 0x00004AAB },
+++	{ GS101_RG_DPHY, 0x008, 0x000000B6 },
+++	{ GS101_RG_DPHY, 0x00C, 0x00000000 },
+++	{ GS101_RG_DPHY, 0x010, 0x00000000 },
+++	{ GS101_RG_DPHY, 0x014, 0x00000500 },
+++	{ GS101_RG_DPHY, 0x018, 0x0000038E },
+++	{ GS101_RG_DPHY, 0x01C, 0x000003E8 },
+++	{ GS101_RG_DPHY, 0x020, 0x00000A28 },
+++	{ GS101_RG_DPHY, 0x040, 0x00000001 },	/* PLL_STAT0 (Lock) */
+++	{ GS101_RG_DPHY, 0x200, 0x00000003 },	/* MC_GNR_CON0 (an + bereit) */
+++	{ GS101_RG_DPHY, 0x204, 0x00001450 },	/* MC_GNR_CON1 */
+++	{ GS101_RG_DPHY, 0x208, 0x00007033 },	/* MC_ANA_CON0/1 */
+++	{ GS101_RG_DPHY, 0x20C, 0x00000000 },
+++	{ GS101_RG_DPHY, 0x230, 0x00001210 },	/* MC_TIME_CON0–4 */
+++	{ GS101_RG_DPHY, 0x234, 0x0000122C },
+++	{ GS101_RG_DPHY, 0x238, 0x00000640 },
+++	{ GS101_RG_DPHY, 0x23C, 0x00000004 },
+++	{ GS101_RG_DPHY, 0x240, 0x000001A9 },
+++	{ GS101_RG_DPHY, 0x250, 0x00000000 },	/* MC_DESKEW_CON0 */
+++};
+++
+++/* Datenlane 0; die Lanes 1–3 liegen je 0x100 weiter (Dump 0x1C2E0400 …0700) */
+++static const struct { u16 off; u32 val; } gs101_dump_md[] = {
+++	{ 0x300, 0x00000003 }, { 0x304, 0x00001450 },
+++	{ 0x308, 0x00007033 }, { 0x30C, 0x00000000 },
+++	{ 0x310, 0x00000000 }, { 0x314, 0x00000000 },
+++	{ 0x330, 0x00001210 }, { 0x334, 0x0000072C },
+++	{ 0x338, 0x00000639 }, { 0x33C, 0x00000030 },
+++	{ 0x340, 0x000001A9 },
+++};
+++
+++static void expect_dump(struct kunit *test, const struct gs101_model *m)
+++{
+++	unsigned int i, l;
+++
+++	for (i = 0; i < ARRAY_SIZE(gs101_dump); i++)
+++		KUNIT_EXPECT_EQ_MSG(test,
+++			m->rg[gs101_dump[i].region][gs101_dump[i].off / 4],
+++			gs101_dump[i].val, "Bereich %u +0x%03x",
+++			gs101_dump[i].region, gs101_dump[i].off);
+++	for (l = 0; l < DPHY_LANES; l++)
+++		for (i = 0; i < ARRAY_SIZE(gs101_dump_md); i++)
+++			KUNIT_EXPECT_EQ_MSG(test,
+++				m->rg[GS101_RG_DPHY][(gs101_dump_md[i].off + 0x100 * l) / 4],
+++				gs101_dump_md[i].val, "Datenlane %u +0x%03x",
+++				l, gs101_dump_md[i].off);
+++}
+++
+++static struct gs101_model *model_new(struct kunit *test)
+++{
+++	struct gs101_model *m = kunit_kzalloc(test, sizeof(*m), GFP_KERNEL);
+++
+++	KUNIT_ASSERT_NOT_NULL(test, m);
+++	return m;
+++}
+++
+++static int seq_build(struct kunit *test, bool init, bool sysreg,
+++		     struct gs101_seq_op **ops)
+++{
+++	int n;
+++
+++	*ops = kunit_kcalloc(test, GS101_SEQ_MAX_OPS, sizeof(**ops), GFP_KERNEL);
+++	KUNIT_ASSERT_NOT_NULL(test, *ops);
+++	n = init ? gs101_dsim_init_seq(sysreg, *ops, GS101_SEQ_MAX_OPS) :
+++		   gs101_dsim_stop_seq(sysreg, *ops, GS101_SEQ_MAX_OPS);
+++	KUNIT_ASSERT_GT(test, n, 0);
+++	return n;
+++}
+++
+++/* erster Schritt mit Bereich/Art/Offset, dessen Maske @mask abdeckt und unter @mask @val schreibt bzw. erwartet */
+++static int find_op(const struct gs101_seq_op *ops, int n, u8 rg, u8 kind,
+++		   u16 off, u32 mask, u32 val)
+++{
+++	int i;
+++
+++	for (i = 0; i < n; i++)
+++		if (ops[i].region == rg && ops[i].kind == kind &&
+++		    ops[i].off == off && (ops[i].mask & mask) == mask &&
+++		    (ops[i].val & mask) == (val & mask))
+++			return i;
+++	return -1;
+++}
+++
+++static void gs101_test_esc(struct kunit *test)
+++{
+++	/* Wort-Takt 70 MHz: Teiler 3 ergäbe 23 MHz > 20 → 4 (17,5 MHz) */
+++	KUNIT_EXPECT_EQ(test, gs101_dsim_esc_div(1120, 20), 4U);
+++	KUNIT_EXPECT_EQ(test, gs101_dsim_esc_div(1120, 0), 0U);
+++	/* Wort-Takt unter dem Wunsch: Teiler 1 statt Division durch 0 */
+++	KUNIT_EXPECT_EQ(test, gs101_dsim_esc_div(160, 20), 1U);
+++	KUNIT_EXPECT_EQ(test, gs101_dphy_b_dphyctl(17), 0x1A9);	/* Dump MC_TIME_CON4 */
+++	KUNIT_EXPECT_EQ(test, gs101_dphy_b_dphyctl(7), 0x0AF);
+++	KUNIT_EXPECT_EQ(test, gs101_dphy_b_dphyctl(20), 0x1F4);
+++	KUNIT_EXPECT_EQ(test, gs101_dphy_b_dphyctl(6), -EINVAL);
+++	KUNIT_EXPECT_EQ(test, gs101_dphy_b_dphyctl(21), -EINVAL);
+++}
+++
+++static void gs101_test_dphy_timing(struct kunit *test)
+++{
+++	struct gs101_dphy_timing t;
+++
+++	KUNIT_ASSERT_EQ(test, gs101_dphy_timing(1120, &t), 0);
+++	KUNIT_EXPECT_EQ(test, t.clk_prepare, 44);
+++	KUNIT_EXPECT_EQ(test, t.clk_zero, 18);
+++	KUNIT_EXPECT_EQ(test, t.clk_post, 4);
+++	KUNIT_EXPECT_EQ(test, t.clk_trail, 64);
+++	KUNIT_EXPECT_EQ(test, t.hs_prepare, 44);
+++	KUNIT_EXPECT_EQ(test, t.hs_zero, 7);
+++	KUNIT_EXPECT_EQ(test, t.hs_trail, 57);
+++	KUNIT_EXPECT_EQ(test, t.lpx, 33);
+++	KUNIT_EXPECT_EQ(test, t.hs_exit, 6);
+++	/* nur die eine benutzte Zeile ist hinterlegt */
+++	KUNIT_EXPECT_EQ(test, gs101_dphy_timing(1100, &t), -EINVAL);
+++}
+++
+++/* Init ohne SYSREG vom Reset-Zustand: jedes Register wie im Dump */
+++static void gs101_test_init_dump(struct kunit *test)
+++{
+++	struct gs101_model *m = model_new(test);
+++	struct gs101_seq_op *ops;
+++	int n = seq_build(test, true, false, &ops), i;
+++
+++	for (i = 0; i < n; i++)
+++		KUNIT_EXPECT_NE_MSG(test, ops[i].region, GS101_RG_SYSREG,
+++				    "Schritt %d nutzt SYSREG ohne SYSREG", i);
+++	model_run(test, m, ops, n);
+++	expect_dump(test, m);
+++}
+++
+++/* mit SYSREG: Reset vor „PLL an“ gesetzt, erst nach „Lanes bereit“ gelöst */
+++static void gs101_test_init_sysreg(struct kunit *test)
+++{
+++	struct gs101_model *m = model_new(test);
+++	struct gs101_seq_op *ops;
+++	int n = seq_build(test, true, true, &ops);
+++	int i_rst, i_pll, i_ready, i_rel;
+++
+++	model_run(test, m, ops, n);
+++	expect_dump(test, m);
+++	KUNIT_EXPECT_EQ(test, m->rg[GS101_RG_SYSREG][SYSREG_DISP_MIPI_PHY_CON / 4],
+++			(u32)MIPI_PHY_CON_M_RESETN_M0);
+++	i_rst = find_op(ops, n, GS101_RG_SYSREG, GS101_OP_RMW, SYSREG_DISP_MIPI_PHY_CON,
+++			MIPI_PHY_CON_M_RESETN_M0, 0);
+++	i_pll = find_op(ops, n, GS101_RG_DPHY, GS101_OP_RMW, DPHY_PLL_CON(0),
+++			PLL_CON0_PLL_EN, PLL_CON0_PLL_EN);
+++	i_ready = find_op(ops, n, GS101_RG_DPHY, GS101_OP_POLL,
+++			  DPHY_MD_GNR_CON0(DPHY_LANES - 1), GNR_CON0_PHY_READY,
+++			  GNR_CON0_PHY_READY);
+++	i_rel = find_op(ops, n, GS101_RG_SYSREG, GS101_OP_RMW, SYSREG_DISP_MIPI_PHY_CON,
+++			MIPI_PHY_CON_M_RESETN_M0, MIPI_PHY_CON_M_RESETN_M0);
+++	KUNIT_EXPECT_GE(test, i_rst, 0);
+++	KUNIT_EXPECT_GT(test, i_pll, i_rst);
+++	KUNIT_EXPECT_GT(test, i_ready, i_pll);
+++	KUNIT_EXPECT_GT(test, i_rel, i_ready);
+++}
+++
+++/* Reihenfolge wie dsim_reg_init/dsim_reg_set_config/dsim_reg_start */
+++static void gs101_test_init_order(struct kunit *test)
+++{
+++	struct gs101_seq_op *ops;
+++	int n = seq_build(test, true, false, &ops);
+++	int i_m = find_op(ops, n, GS101_RG_DPHY, GS101_OP_RMW, DPHY_PLL_CON(2),
+++			  PLL_CON2_PMS_M, 0xB6);
+++	int i_en = find_op(ops, n, GS101_RG_DPHY, GS101_OP_RMW, DPHY_PLL_CON(0),
+++			   PLL_CON0_PLL_EN, PLL_CON0_PLL_EN);
+++	int i_ready = find_op(ops, n, GS101_RG_DPHY, GS101_OP_POLL,
+++			      DPHY_MD_GNR_CON0(DPHY_LANES - 1), GNR_CON0_PHY_READY,
+++			      GNR_CON0_PHY_READY);
+++	int i_word = find_op(ops, n, GS101_RG_DSIM, GS101_OP_RMW, DSIM_CLK_CTRL,
+++			     CLK_CTRL_CLOCK_SEL, CLK_CTRL_CLOCK_SEL);
+++	int i_shadow = find_op(ops, n, GS101_RG_DSIM, GS101_OP_RMW, DSIM_SFR_CTRL,
+++			       SFR_CTRL_SHADOW_EN, SFR_CTRL_SHADOW_EN);
+++	int i_cfg = find_op(ops, n, GS101_RG_DSIM, GS101_OP_WRITE, DSIM_CONFIG,
+++			    ~0U, 0x04887CFF);
+++	int i_te = find_op(ops, n, GS101_RG_DSIM, GS101_OP_WRITE, DSIM_CMD_TE_CTRL1,
+++			   ~0U, 0x2B343138);
+++	int i_hs = find_op(ops, n, GS101_RG_DSIM, GS101_OP_RMW, DSIM_CLK_CTRL,
+++			   CLK_CTRL_TX_REQUEST_HSCLK, CLK_CTRL_TX_REQUEST_HSCLK);
+++
+++	KUNIT_EXPECT_GE(test, i_m, 0);
+++	KUNIT_EXPECT_GE(test, i_shadow, 0);
+++	KUNIT_EXPECT_GE(test, i_te, 0);
+++	KUNIT_EXPECT_GT(test, i_en, i_m);	/* PMS vor PLL an */
+++	KUNIT_EXPECT_GT(test, i_word, i_ready);	/* Wort-Takt erst mit bereiten Lanes */
+++	KUNIT_EXPECT_GT(test, i_cfg, i_shadow);	/* Command-Mode/DSC nur mit Shadow */
+++	KUNIT_EXPECT_GT(test, i_hs, i_te);	/* HS-Takt erst nach der Konfiguration */
+++}
+++
+++/* Stopp nach Init (mit SYSREG): PLL, Lanes aus, Software-Reset zuletzt */
+++static void gs101_test_stop(struct kunit *test)
+++{
+++	struct gs101_model *m = model_new(test);
+++	struct gs101_seq_op *init, *stop;
+++	int ni = seq_build(test, true, true, &init);
+++	int ns = seq_build(test, false, true, &stop);
+++	u32 *dphy = m->rg[GS101_RG_DPHY];
+++	int i_stop, i_osc, i_lane, i_pll;
+++	unsigned int l;
+++
+++	model_run(test, m, init, ni);
+++	model_run(test, m, stop, ns);
+++	KUNIT_EXPECT_EQ(test, dphy[DPHY_PLL_CON(0) / 4] & PLL_CON0_PLL_EN, 0U);
+++	KUNIT_EXPECT_EQ(test, dphy[DPHY_PLL_STAT0 / 4], 0U);
+++	KUNIT_EXPECT_EQ(test, dphy[DPHY_MC_GNR_CON0 / 4], 0U);
+++	for (l = 0; l < DPHY_LANES; l++)
+++		KUNIT_EXPECT_EQ(test, dphy[DPHY_MD_GNR_CON0(l) / 4], 0U);
+++	KUNIT_EXPECT_EQ(test, m->rg[GS101_RG_DSIM][DSIM_CLK_CTRL / 4], 0U);
+++	KUNIT_EXPECT_EQ(test, stop[ns - 1].kind, GS101_OP_POLL);
+++	KUNIT_EXPECT_EQ(test, stop[ns - 1].off, DSIM_SWRST);
+++	KUNIT_EXPECT_EQ(test, m->rg[GS101_RG_SYSREG][SYSREG_DISP_MIPI_PHY_CON / 4] &
+++			MIPI_PHY_CON_M_RESETN_M0, 0U);
+++	/* dsim_reg_stop(): HS aus → Stop-Zustand → OSC → Lanes aus → PLL aus */
+++	i_stop = find_op(stop, ns, GS101_RG_DSIM, GS101_OP_POLL, DSIM_DPHY_STATUS,
+++			 DPHY_STATUS_STOPSTATE_CLK, DPHY_STATUS_STOPSTATE_CLK);
+++	i_osc = find_op(stop, ns, GS101_RG_DSIM, GS101_OP_RMW, DSIM_CLK_CTRL,
+++			CLK_CTRL_CLOCK_SEL, 0);
+++	i_lane = find_op(stop, ns, GS101_RG_DPHY, GS101_OP_WRITE, DPHY_MC_GNR_CON0,
+++			 ~0U, 0);
+++	i_pll = find_op(stop, ns, GS101_RG_DPHY, GS101_OP_RMW, DPHY_PLL_CON(0),
+++			PLL_CON0_PLL_EN, 0);
+++	KUNIT_EXPECT_GE(test, i_stop, 0);
+++	KUNIT_EXPECT_GT(test, i_osc, i_stop);
+++	KUNIT_EXPECT_GT(test, i_lane, i_osc);
+++	KUNIT_EXPECT_GT(test, i_pll, i_lane);
+++}
+++
+++/* zweites Einschalten: Init aus dem gestoppten Zustand ergibt wieder den Dump */
+++static void gs101_test_reinit(struct kunit *test)
+++{
+++	struct gs101_model *m = model_new(test);
+++	struct gs101_seq_op *init, *stop;
+++	int ni = seq_build(test, true, false, &init);
+++	int ns = seq_build(test, false, false, &stop);
+++
+++	model_run(test, m, init, ni);
+++	model_run(test, m, stop, ns);
+++	model_run(test, m, init, ni);
+++	expect_dump(test, m);
+++}
+++
+++/* zu kleiner Puffer: Fehler statt Überlauf */
+++static void gs101_test_overflow(struct kunit *test)
+++{
+++	struct gs101_seq_op ops[11];
+++
+++	memset(ops, 0xa5, sizeof(ops));
+++	KUNIT_EXPECT_EQ(test, gs101_dsim_init_seq(false, ops, 10), -E2BIG);
+++	KUNIT_EXPECT_EQ(test, gs101_dsim_stop_seq(true, ops, 10), -E2BIG);
+++	KUNIT_EXPECT_EQ(test, ops[10].region, (u8)0xa5);
+++	KUNIT_EXPECT_EQ(test, ops[10].off, (u16)0xa5a5);
+++}
+++
+++static struct kunit_case gs101_dsim_seq_cases[] = {
+++	KUNIT_CASE(gs101_test_esc),
+++	KUNIT_CASE(gs101_test_dphy_timing),
+++	KUNIT_CASE(gs101_test_init_dump),
+++	KUNIT_CASE(gs101_test_init_sysreg),
+++	KUNIT_CASE(gs101_test_init_order),
+++	KUNIT_CASE(gs101_test_stop),
+++	KUNIT_CASE(gs101_test_reinit),
+++	KUNIT_CASE(gs101_test_overflow),
+++	{ }
+++};
+++
+++static struct kunit_suite gs101_dsim_seq_suite = {
+++	.name = "gs101-drm-dsim-seq",
+++	.test_cases = gs101_dsim_seq_cases,
+++};
+++kunit_test_suite(gs101_dsim_seq_suite);
+ diff --git a/drivers/gpu/drm/gs101/gs101_hw.c b/drivers/gpu/drm/gs101/gs101_hw.c
+ new file mode 100644
+ index 000000000..97f2a5d5a
+@@ -1909,10 +2884,10 @@ index 000000000..2f92efef5
+ +kunit_test_suite(gs101_hw_suite);
+ diff --git a/drivers/gpu/drm/gs101/gs101_regs.h b/drivers/gpu/drm/gs101/gs101_regs.h
+ new file mode 100644
+-index 000000000..50111cd79
++index 000000000..1a13545e0
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_regs.h
+-@@ -0,0 +1,88 @@
++@@ -0,0 +1,179 @@
+ +/* SPDX-License-Identifier: GPL-2.0-only */
+ +/*
+ + * Register der gs101-Anzeigekette – nur die benutzten.
+@@ -2000,4 +2975,95 @@ index 000000000..50111cd79
+ +#define  FIFOCTRL_FULL_PL_SFR		BIT(9)
+ +#define  FIFOCTRL_EMPTY_PL_SFR		BIT(8)
+ +
+++/*
+++ * Phase 5b: zusätzlich für Init und Stopp von DSIM0 und D-PHY
+++ * (cal_9845/regs-dsim.h, dsim_reg.c). Feldnamen mit DSIM_CFG_ statt
+++ * CONFIG_, damit sie nicht wie Kconfig-Symbole aussehen.
+++ */
+++#define DSIM_SWRST			0x0004
+++#define  SWRST_RESET			BIT(0)
+++#define DSIM_DPHY_STATUS		0x001C
+++#define  DPHY_STATUS_STOPSTATE_CLK	BIT(8)
+++#define DSIM_CLK_CTRL			0x0020
+++#define  CLK_CTRL_CLOCK_SEL		BIT(26)	/* 1 = Wort-Takt, 0 = OSC */
+++#define  CLK_CTRL_NONCONT_CLOCK_LANE	BIT(25)
+++#define  CLK_CTRL_TX_REQUEST_HSCLK	BIT(20)
+++#define  CLK_CTRL_WORDCLK_EN		BIT(17)
+++#define  CLK_CTRL_ESCCLK_EN		BIT(16)
+++#define  CLK_CTRL_LANE_ESCCLK_EN	GENMASK(12, 8)
+++#define  CLK_CTRL_ESC_PRESCALER		GENMASK(7, 0)
+++#define DSIM_DESKEW_CTRL		0x0024
+++#define  DESKEW_CTRL_HW_EN		BIT(15)
+++#define DSIM_TIMEOUT			0x0028
+++#define  ESCMODE_STOP_STATE_CNT		GENMASK(31, 21)
+++#define DSIM_NUM_OF_TRANSFER		0x0030
+++#define DSIM_UNDERRUN_CTRL		0x0034
+++#define DSIM_THRESHOLD			0x0038
+++#define DSIM_RESOL			0x003C
+++#define DSIM_CONFIG			0x004C
+++#define  DSIM_CFG_BURST_MODE		BIT(26)	/* nur Video-Mode */
+++#define  DSIM_CFG_HSE_DISABLE		BIT(23)	/* nur Video-Mode */
+++#define  DSIM_CFG_CPRS_EN		BIT(19)
+++#define  DSIM_CFG_VIDEO_MODE		BIT(18)
+++#define  DSIM_CFG_VC_ID			GENMASK(16, 15)
+++#define  DSIM_CFG_PIXEL_FORMAT		GENMASK(14, 9)
+++#define  DSIM_CFG_PER_FRAME_READ_EN	BIT(8)
+++#define  DSIM_CFG_EOTP_EN		BIT(7)
+++#define  DSIM_CFG_NUM_OF_DATA_LANE	GENMASK(6, 5)
+++#define  DSIM_CFG_LANES_EN		GENMASK(4, 0)	/* Bit 0 = Taktlane */
+++#define  INTSRC_PLL_STABLE		BIT(31)
+++#define DSIM_INTMSK			0x0054
+++#define DSIM_SFR_CTRL			0x0064
+++#define  SFR_CTRL_SHADOW_REG_READ_EN	BIT(1)
+++#define  SFR_CTRL_SHADOW_EN		BIT(0)
+++#define DSIM_CPRS_CTRL			0x0074
+++#define  CPRS_CTRL_MULTI_SLICE		BIT(3)
+++#define  CPRS_CTRL_NUM_SLICE		GENMASK(2, 0)
+++#define DSIM_SLICE01			0x0078
+++#define DSIM_SLICE23			0x007C
+++#define DSIM_CMD_CONFIG			0x0080
+++#define  CMD_CONFIG_PKT_GO_EN		BIT(16)
+++#define DSIM_CMD_TE_CTRL0		0x0084
+++#define DSIM_CMD_TE_CTRL1		0x0088
+++#define DSIM_REGS_END			0x011C	/* letztes Register im Regdump */
+++
+++/* D-PHY von DSIM0 („dphy“, 0x1C2E0100) und Bias („dphy-bias“, 0x1C2E0000) */
+++#define DPHY_BIAS_CON(n)		(0x0000 + 4 * (n))
+++#define DPHY_PLL_CON(n)			(0x0000 + 4 * (n))
+++#define  PLL_CON0_PLL_EN		BIT(12)
+++#define  PLL_CON0_PMS_S			GENMASK(10, 8)
+++#define  PLL_CON0_PMS_P			GENMASK(5, 0)
+++#define  PLL_CON2_PMS_M			GENMASK(9, 0)
+++#define  PLL_CON6_WCLK_BUF_SFT		GENMASK(11, 8)
+++#define DPHY_PLL_STAT0			0x0040
+++#define  PLL_STAT0_LOCK			BIT(0)
+++#define DPHY_MC_GNR_CON0		0x0200
+++#define DPHY_MC_GNR_CON1		0x0204
+++#define  GNR_CON0_PHY_READY		BIT(1)
+++#define  GNR_CON0_PHY_ENABLE		BIT(0)
+++#define DPHY_MC_ANA_CON(n)		(0x0208 + 4 * (n))
+++#define DPHY_MC_TIME_CON(n)		(0x0230 + 4 * (n))
+++#define DPHY_MC_DESKEW_CON0		0x0250
+++#define DPHY_MD_GNR_CON0(l)		(0x0300 + 0x100 * (l))
+++#define DPHY_MD_GNR_CON1(l)		(0x0304 + 0x100 * (l))
+++#define DPHY_MD_ANA_CON(l, n)		(0x0308 + 0x100 * (l) + 4 * (n))
+++#define DPHY_MD_TIME_CON(l, n)		(0x0330 + 0x100 * (l) + 4 * (n))
+++#define  TIME_CON0_HSTX_CLK_SEL		BIT(12)
+++#define  TIME_CON0_TLPX(x)		((x) << 4)
+++#define  TIME_CON1_ZERO(x)		((x) << 8)	/* TCLK_ZERO bzw. THS_ZERO */
+++#define  TIME_CON2_THS_EXIT(x)		((x) << 8)
+++#define  TIME_CON3_TTA_GET(x)		((x) << 4)
+++#define DPHY_LANES			4
+++#define DPHY_REGS_SIZE			0x0700
+++#define DPHY_BIAS_SIZE			0x0100
+++
+++/* PMU GS101_PHY_CTRL_MIPI_DCPHY_M4M4 (Android phy-exynos-mipi.c) */
+++#define MIPI_PHY_ISO_BYPASS		BIT(0)	/* 1 = PHY an, 0 = isoliert */
+++
+++/* SYSREG_DISP (0x1C221000), DISP_DPU_MIPI_PHY_CON */
+++#define SYSREG_DISP_MIPI_PHY_CON	0x0008
+++#define  MIPI_PHY_CON_SEL_RESET_DPHY0	BIT(4)	/* 0 = Reset kommt aus dem SYSREG */
+++#define  MIPI_PHY_CON_M_RESETN_M0	BIT(0)	/* 0 = D-PHY von DSIM0 im Reset */
+++#define SYSREG_DISP_SIZE		0x0010
+++
+ +#endif
+diff --git a/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch b/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
+index f01314cd45..2616ce4302 100644
+--- a/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
++++ b/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
+@@ -4,10 +4,10 @@ Subject: [PATCH] arm64: dts: gs101: Anzeigekette und Panel (lokal)
+ Lokal für das Pixel 6, nicht für upstream.
+ 
+ diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
+-index 6df720304..d88553c43 100644
++index 6df720304..07b820a39 100644
+ --- a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
+ +++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
+-@@ -73,3 +73,23 @@ &spitouch {
++@@ -73,3 +73,27 @@ &spitouch {
+  	fts,x-max = <1080>;
+  	fts,y-max = <2400>;
+  };
+@@ -22,6 +22,10 @@ index 6df720304..d88553c43 100644
+ +
+ +&dsim0 {
+ +	status = "okay";
+++	/* TE vom Panel: EINT bei Display an, Eingang bei Display aus (Android hw_te_on/off) */
+++	pinctrl-names = "hw_te_on", "hw_te_off";
+++	pinctrl-0 = <&disp_te_pri_on>;
+++	pinctrl-1 = <&disp_te_pri_off>;
+ +
+ +	panel@0 {
+ +		compatible = "samsung,s6e3fc3";
+@@ -32,10 +36,10 @@ index 6df720304..d88553c43 100644
+ +	};
+ +};
+ diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+-index 1ea03e2a6..fa64cb549 100644
++index 1ea03e2a6..e2008aa2b 100644
+ --- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+ +++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+-@@ -1907,6 +1907,51 @@ sysreg_dpu: syscon@1c020000 {
++@@ -1907,6 +1907,59 @@ sysreg_dpu: syscon@1c020000 {
+  			clocks = <&cmu_dpu CLK_GOUT_DPU_SYSREG_DPU_PCLK>;
+  		};
+  
+@@ -55,12 +59,20 @@ index 1ea03e2a6..fa64cb549 100644
+ +			status = "disabled";
+ +		};
+ +
+++		/* DISP_DPU_MIPI_PHY_CON (+0x8): D-PHY-Reset, Android disp_ss */
+++		sysreg_disp: syscon@1c221000 {
+++			compatible = "google,gs101-disp-sysreg", "syscon";
+++			reg = <0x1c221000 0x10>;
+++		};
+++
+ +		dsim0: dsi@1c2c0000 {
+ +			compatible = "google,gs101-dsim";
+ +			reg = <0x1c2c0000 0x300>, <0x1c2e0100 0x700>,
+ +			      <0x1c2e0000 0x100>;
+ +			reg-names = "dsi", "dphy", "dphy-bias";
+ +			interrupts = <GIC_SPI 345 IRQ_TYPE_LEVEL_HIGH 0>;
+++			samsung,pmu-syscon = <&pmu_system_controller>;
+++			samsung,disp-sysreg = <&sysreg_disp>;
+ +			#address-cells = <1>;
+ +			#size-cells = <0>;
+ +			status = "disabled";
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index c04d6b94f9..700b1a5119 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=18
++pkgrel=19
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -84,7 +84,7 @@ sha512sums="
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+ 1cd119ecb7ac5591076e34467be3db3551662e377c6c204be5d43d51864449dfb753f2416372668f04d12ecd303525a1dfdbd9eae8c742ae169cfe1e65b684fd  0004-panfrost-devfreq-gs101.patch
+ ae06db8a08157986870ec96dcbb72c4f60c96fd2dfbaf2b9ff8c9f4b0dcce2728773e0182b514a4ce95830afc282cdeed561192e71467ed567bebb1ed8ff46cc  0005-max17042-kapazitaet-oriole.patch
+-5657c87dda1e58173fb3770956b1546943ba98b74631ae4fa6359b0601fd9b3056fbdf07afb9352c4c3e0e2f46fcebce863e991fb0967a4cf508f2a98cdaf76d  0006-drm-gs101-display.patch
++f06639e40c56e893f86eecaf654aeb2a19cdc5bcbc7e447d484cee2f4c57a3dd639517fe359577bd5e2a0a4f909372238dd9ed03ea79e23fe8e81c336f403a93  0006-drm-gs101-display.patch
+ b825c3151b29da57ac493776a14a8c5bfb3d138a713f24bb3c63f03806fd2b7c3b75058a42e32160cf70f0b9be9580063edacc8c0a2a8bd3edd84dfa9d5f56bc  0007-drm-panel-samsung-s6e3fc3.patch
+-bbb7f87f1f66f7da7666463253abdf5439f12b21fedbb28078b8ec3a307091cbd1891c493cc91af22ae80d04878bef60dd9f2697dd8fb21d223a809106d77b47  0008-dts-gs101-display.patch
++88a1e9f8c984556200553314efb5fe4665ebd7b15d3250efa911d1ca5f9e3a20ff585c27c3ca36ad50487a79b48b1a8a8f316bccf3cc118fb077d85d32c3c3ef  0008-dts-gs101-display.patch
+ "
+-- 
+2.56.1
+

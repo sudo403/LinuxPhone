@@ -1,0 +1,189 @@
+From 73327a13230654da74da558d8e5531e9e77a6bab Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 00:00:00 +0000
+Subject: [PATCH 218/262] =?UTF-8?q?local:=20device-google-oriole=20r35=20?=
+ =?UTF-8?q?=E2=80=93=20WLAN-Suspend-Modus=20folgt=20dem=20Display=20wie=20?=
+ =?UTF-8?q?Android?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Wie Androids ClientModeImpl.handleScreenStateChanged
+(setSuspendModeEnabled → wpa_supplicant SETSUSPENDMODE): Der Dienst
+oriole-einschlafen setzt den bcmdhd-Suspend-Modus (Paketfilter,
+DTIM-Sparen, ARP-Offload) auf 1, solange das Display aus ist – auch
+zwischen zwei Schlafphasen und nach einem Hintergrund-Wecken –, und auf
+0 bei Display an. Ohne IPv4-Adresse (Verbindungsaufbau, DHCP) aus wie
+Androids SUSPEND_DUE_TO_DHCP. Der Schlaf-Hook setzt vor dem Schlaf
+weiter 1 und schaltet danach nur noch ohne den Dienst auf 0.
+
+Gemessen bei Display aus, wach (60 s): Modus 0 – 539 Pakete, 16
+WLAN-Weck-Interrupts, 17 Linkwechsel; Modus 1 – 0 bis 6 Pakete, 0
+Weck-Interrupts, 10 Linkwechsel.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ device/testing/device-google-oriole/APKBUILD  |  6 +-
+ .../testing/device-google-oriole/einschlafen  | 58 ++++++++++++++++++-
+ .../device-google-oriole/oriole-s2idle.sleep  |  6 +-
+ 3 files changed, 65 insertions(+), 5 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 8769cbaa93..68638f0f25 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=34
++pkgrel=35
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -118,10 +118,10 @@ cdfa963f52c21dc4defbce6186b1a5444a825b546226596450d25325e64d84586603b0ac800567cf
+ f5d6570ddeb3c0e3879ec3d16bba30e1456e8a958c7f0cd7cb15e3d5dd53004466cc7667e52b812e0de7680300b865faebf88d2acffb7d4a694292019dcd5e83  90-google-oriole-suspend.conf
+ a131db05ae5d65f9cd68dcb4d809136a9af62fb5634dd936547f50ef324495aa8a5811652ef5775d221319a4b4d04665213b0fba38ae5e16d04f741b2b1874f1  90-oriole-wakeup.rules
+ 1a0da65244353dad516406885f288c176843387ab4460ca16c2574c36c42119a48c8503e807942dcd50075c618768291bf613c6be2b543f8ef61d6c5daee568b  71-oriole-haptik.rules
+-7dc7349d28e2c699f9e4b88c11b50ad676c2254af92cf5d1c6e4aee484caf97fb3928eccc32863763ffb1d5f10191499f3ff26dda37e4d55a6a8a01b91076c87  oriole-s2idle.sleep
++548c40253bcdf738ce47463ccbcab2d315e8f4f15e21422609f218caa9303e4809985c4aa0aa65619db51ddfe6296ddae48746cbbeb6112e060dbbd77a186585  oriole-s2idle.sleep
+ 9e6ff8278180579ebf0ad18b70434d5217b1dab41c7b67be40fcf0da8732619312945d3ed5aab47a91456bbe7f9ccde1cc95f7f8a41712b424e6abaa501a4132  oriole-s2idle.conf
+ 92ba55bcbc394f5a2de166849a791df26fb02c7f9fee49c7ae44be9e9b1a4155ff892674f71daf24a438e72478cd6725006b405c6861a50d8f24da24e9cc2d23  wlan-schlafmodus
+-793220b52cee484f6be7a665000c8c3f958d227a7ade0e6fc3c17785139798abc9e7f9ec2561228c8b13ecf300e445018af48fed5b289cf716a893525dae9a46  einschlafen
++54accace1528d63f5eb88144ee0e0b8c971a2ef89e497b0233ed4cbfa9f4883a30695f33336779a0fdabebbb8444bd648006baca4a18560a65f3b44ff1d4df8f  einschlafen
+ 8119d55475330c9c1685cca4d57b8cb89e1be2f3ab2a4a36f2fab9f48d2622d368f2d8c1fc0b3d897b95495989696fc27889eb5b7c7bcff3eddcb19afbe30c38  oriole-einschlafen.service
+ e0dd4bb2afa043d6695e19cc14dac3b7288675872284aa444ecce87e81c63098f98bc3468b811172e0a86cae70fe9535ce07ef98b2299e93f9a4d9fc5e0f73d7  oriole-mark-boot-successful
+ b202857bc330e79f45e80ec06f4c3779369e2bcb58061c8e2452a457a6179afffab2f1ff3107603c803ec9f1e90332260f3db03f0ddee2b69ce01a4a1092d90d  oriole-mark-boot-successful.service
+diff --git a/device/testing/device-google-oriole/einschlafen b/device/testing/device-google-oriole/einschlafen
+index de20ce3e0e..64ce9dcb88 100644
+--- a/device/testing/device-google-oriole/einschlafen
++++ b/device/testing/device-google-oriole/einschlafen
+@@ -11,8 +11,18 @@
+ # SCHLAF_AM_KABEL=ja).
+ # Einstellungen in /etc/oriole-s2idle.conf (0 = aus), Notschalter:
+ #   systemctl mask --now oriole-einschlafen.service
++#
++# Außerdem (S.2.3, Gerät r35) wie Androids ClientModeImpl.handleScreenStateChanged:
++# WLAN-Suspend-Modus des Treibers (SETSUSPENDMODE: Paketfilter, DTIM-Sparen,
++# ARP-Offload) folgt dem Display – an, solange das Display aus ist, auch zwischen
++# zwei Schlafphasen und nach einem Hintergrund-Wecken; aus bei Display an. Wie
++# Androids SUSPEND_DUE_TO_DHCP aus, solange wlan0 keine IPv4-Adresse hat
++# (Verbindungsaufbau, DHCP). WLAN_IM_SCHLAF=aus schaltet das mit ab.
++import fcntl
+ import json
+ import os
++import socket
++import struct
+ import subprocess
+ import time
+ 
+@@ -20,13 +30,16 @@ KONF = '/etc/oriole-s2idle.conf'
+ # Marken des Sleep-Hooks (/usr/lib/systemd/system-sleep/oriole-s2idle): „schläft“
+ # besteht von pre bis post, „aufgewacht“ wird bei post neu geschrieben
+ SCHLAEFT = '/run/oriole-schlaeft'
++SCHLAFMODUS = '/usr/lib/oriole/wlan-schlafmodus'
++SIOCGIFADDR = 0x8915
+ AUFGEWACHT = '/run/oriole-aufgewacht'
+ TAKT = 2
+ ANLAUF = 120		# s nach dem Start: nie (Phosh startet, Display-Zustand unklar)
+ 
+ 
+ def einstellungen():
+-	werte = {'SCHLAF_NACH_WECKEN': 20, 'SCHLAF_NACH_AUS': 60, 'SCHLAF_AM_KABEL': 'nein'}
++	werte = {'SCHLAF_NACH_WECKEN': 20, 'SCHLAF_NACH_AUS': 60, 'SCHLAF_AM_KABEL': 'nein',
++		 'WLAN_IM_SCHLAF': 'an'}
+ 	try:
+ 		with open(KONF) as f:
+ 			for zeile in f:
+@@ -58,6 +71,36 @@ def display_aus():
+ 	return False
+ 
+ 
++def wlan_verbunden():
++	# oben und mit IPv4-Adresse (Android: Suspend-Modus erst nach DHCP)
++	try:
++		with open('/sys/class/net/wlan0/operstate') as f:
++			if f.read().strip() != 'up':
++				return False
++		with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
++			fcntl.ioctl(s.fileno(), SIOCGIFADDR, struct.pack('256s', b'wlan0'))
++		return True
++	except OSError:
++		return False
++
++
++_naechster_versuch = 0.0
++
++
++def wlan_schlafmodus(soll, ist):
++	# liefert den neuen Stand (None = unbekannt); nach einem Fehler frühestens
++	# nach 60 s erneut (kein Dauerversuch alle 2 s)
++	global _naechster_versuch
++	if soll == ist or time.monotonic() < _naechster_versuch:
++		return ist
++	r = subprocess.run(['python3', SCHLAFMODUS, str(soll)], capture_output=True, text=True)
++	if r.returncode != 0:
++		print(f'WLAN-Suspend-Modus {soll} fehlgeschlagen: {r.stderr.strip()[-200:]}', flush=True)
++		_naechster_versuch = time.monotonic() + 60
++		return None
++	return soll
++
++
+ def bus(*argumente):
+ 	r = subprocess.run(['busctl', '--json=short', *argumente], capture_output=True, text=True)
+ 	return json.loads(r.stdout)['data'] if r.returncode == 0 else None
+@@ -125,6 +168,7 @@ def main():
+ 	aus_seit = None		# monotone Zeit, seit der das Display aus ist
+ 	frist = 0
+ 	gemeldet = None
++	wlan_modus = None	# zuletzt gesetzter WLAN-Suspend-Modus (None = unbekannt)
+ 	while True:
+ 		time.sleep(TAKT)
+ 		jetzt = time.monotonic()
+@@ -138,6 +182,18 @@ def main():
+ 			      flush=True)
+ 			versuche = neu
+ 			aus_seit, frist = jetzt, konf['SCHLAF_NACH_WECKEN']
++			# der Hook setzt vor dem Schlaf 1 (wlan0 oben); im Zweifel 1 annehmen,
++			# dann setzt der nächste Takt ggf. auf 0 (Display an, keine Verbindung)
++			wlan_modus = 1
++		if konf['WLAN_IM_SCHLAF'] == 'aus':
++			wlan_modus = None
++		elif wlan_verbunden():
++			wlan_modus = wlan_schlafmodus(1 if display_aus() else 0, wlan_modus)
++		elif wlan_modus == 1:
++			# Verbindung weg (neuer Aufbau mit DHCP): aus wie Androids SUSPEND_DUE_TO_DHCP
++			print('WLAN ohne Verbindung: Suspend-Modus aus', flush=True)
++			wlan_schlafmodus(0, 1)
++			wlan_modus = None
+ 		if jetzt < ANLAUF or not display_aus():
+ 			aus_seit = None
+ 			continue
+diff --git a/device/testing/device-google-oriole/oriole-s2idle.sleep b/device/testing/device-google-oriole/oriole-s2idle.sleep
+index b5d73159fc..b66ae598ed 100644
+--- a/device/testing/device-google-oriole/oriole-s2idle.sleep
++++ b/device/testing/device-google-oriole/oriole-s2idle.sleep
+@@ -12,6 +12,9 @@
+ #    NetworkManager „Wake-on-LAN-Geräte“ nach dem Aufwachen und verbindet neu; 3 s
+ #    später wieder an (NM prüft WoWLAN beim nächsten Einschlafen; Timer-Genauigkeit
+ #    100 ms, Standard wäre 1 min – dann trennte NM bei frühem Wiedereinschlafen).
++#    Den Schlafmodus nach dem Aufwachen setzt oriole-einschlafen nach dem Display
++#    (S.2.3, Gerät r35, wie Android: an, solange das Display aus ist); nur ohne
++#    den Dienst schaltet der Hook ihn hier wieder aus.
+ #    WLAN_IM_SCHLAF=aus in /etc/oriole-s2idle.conf = Verhalten S.1: wlan0 vorher
+ #    herunterfahren, danach wieder hoch.
+ # 3. Marken für oriole-einschlafen (S.1c): /run/oriole-schlaeft von pre bis post,
+@@ -75,7 +78,8 @@ post)
+ 			iw phy "$phy" wowlan disable
+ 			systemd-run --quiet --on-active=3 --timer-property=AccuracySec=100ms iw phy "$phy" wowlan enable any
+ 		fi
+-		python3 "$schlafmodus" 0 >/dev/null 2>&1
++		systemctl is-active --quiet oriole-einschlafen.service ||
++			python3 "$schlafmodus" 0 >/dev/null 2>&1
+ 	fi
+ 	touch /run/oriole-aufgewacht
+ 	rm -f /run/oriole-schlaeft
+-- 
+2.56.1
+

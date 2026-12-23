@@ -1,0 +1,1442 @@
+From d162d2f03619f9a6e0c627a24e9668b2d0b38c50 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 00:00:00 +0000
+Subject: [PATCH 119/262] local: gcam-google-oriole r1 (HDRnet-Gewichte) +
+ temp/libcamera r20, lokale Tonwertanpassung (K.5c)
+
+libcamera r20: 0020 Algorithmus Ltm (Googles HDRnet-Netz Modell 0 aus
+libgoog_catpipe, Vorwaertsrechnung in C++ mit Vektortypen, eigener
+Arbeits-Thread, Nachbearbeitung wie die HAL), Gitter im GPU-Debayer;
+0021 DelayedControls::get() liest ohne frameStart keine leeren
+Eintraege mehr (Absturz bei langsamer IPA). imx355.yaml mit Ltm.
+gcam-google-oriole r1: hdrnet0.hdrw im Tarball.
+---
+ device/testing/gcam-google-oriole/APKBUILD    |    4 +-
+ .../gcam-google-oriole/gcam-oriole.tar.gz     |  Bin 1763913 -> 3297749 bytes
+ ...-local-tone-mapping-with-an-HDRnet-g.patch | 1308 +++++++++++++++++
+ ...d_controls-Do-not-read-unqueued-slot.patch |   39 +
+ temp/libcamera/APKBUILD                       |    8 +-
+ temp/libcamera/imx355.yaml                    |    3 +
+ 6 files changed, 1358 insertions(+), 4 deletions(-)
+ create mode 100644 temp/libcamera/0020-software_isp-Add-local-tone-mapping-with-an-HDRnet-g.patch
+ create mode 100644 temp/libcamera/0021-libcamera-delayed_controls-Do-not-read-unqueued-slot.patch
+
+diff --git a/device/testing/gcam-google-oriole/APKBUILD b/device/testing/gcam-google-oriole/APKBUILD
+index 2debb0cbca..c30d914381 100644
+--- a/device/testing/gcam-google-oriole/APKBUILD
++++ b/device/testing/gcam-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@
+ # Quellen erzeugt scripts/export-gcam.sh im Projekt-Repo.
+ pkgname=gcam-google-oriole
+ pkgver=1
+-pkgrel=0
++pkgrel=1
+ pkgdesc="Googles Belichtungsregelung (gcam AE) der Pixel-6-Kamera für libcamera (privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+@@ -25,7 +25,7 @@ package() {
+ 	ln -s ../gcam-ae.socket "$s"/sockets.target.wants/gcam-ae.socket
+ }
+ sha512sums="
+-da64051425c49a4eb84da3d27484d6ae056a365768b3b54a22aa33bfb59988ca63312206bf27e4c1d797583e9ecb3bf3e75756c1b4b9c40fff2ce3e1769e8549  gcam-oriole.tar.gz
++1f41bd1654bf83be273966b967f28e454c3527e29a287e48889a6a236cfdec7d0cb589998be1222a9657b947217a6f5b4c5b8c4348df1b28366eba83da24b9f5  gcam-oriole.tar.gz
+ f31c3dd89b5a9e6baa259aa5b01a3c66f3a1fe01d1c1d700a092c08fa7983ee8bbb9be8f3973f33d765fc53f7ff6a8048146474fe1546d4a0e1ecd904dbe95d2  gcam-ae.socket
+ c9a572701581f4a3f31e85fb7a95c0068ddf39a45b16de76c16a2691788453591af098ae302092df3a4daa992dde2da36b66a621f9c41693dc8bbf18f29f5f0f  gcam-ae.service
+ "
+diff --git a/temp/libcamera/0020-software_isp-Add-local-tone-mapping-with-an-HDRnet-g.patch b/temp/libcamera/0020-software_isp-Add-local-tone-mapping-with-an-HDRnet-g.patch
+new file mode 100644
+index 0000000000..07132641a3
+--- /dev/null
++++ b/temp/libcamera/0020-software_isp-Add-local-tone-mapping-with-an-HDRnet-g.patch
+@@ -0,0 +1,1308 @@
++From 8e8a476fc354b8f0ab0ff12c93849642e8023634 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 07:17:53 +0100
++Subject: [PATCH 20/21] software_isp: Add local tone mapping with an HDRnet
++ grid (local)
++
++The Ltm algorithm of the simple IPA runs an HDRnet coefficient network
++(hdrnet.cpp: forward pass of the fixed HDRnet layout, weights from a file,
++TensorFlow semantics with SAME padding) on the downscaled image of the
++statistics (black level, lens shading, white balance and CCM applied,
++normalised to the short TET, luminance times the hdr ratio as fourth
++channel), as the Pixel 6 camera HAL does for its local tone mapping. The grid
++of affine coefficients (16x12 cells, 8 depth bins, slope and offset) is
++post-processed like the HAL does it: slope = s (hdr ratio - 1) + 1, 3x3
++Gaussian, temporal blending with the previous grid rescaled to the new
++ratio. GcamAe now also records the TET of the statistics frame.
++
++The GPU debayer uploads the grid as a float texture (OES_texture_float with
++linear filtering, depth slices side by side) and applies it in the linear
++colour after the CCM: Y = luma, g = ln(1 + 64 Y) / ln 65, (A, B) trilinear,
++colour scaled by (A Y + B) / Y. Without float textures or a model there is
++no local tone mapping.
++---
++ .../internal/software_isp/debayer_params.h    |  13 +
++ src/ipa/simple/algorithms/gcam_ae.cpp         |   2 +
++ src/ipa/simple/algorithms/hdrnet.cpp          | 386 ++++++++++++++++++
++ src/ipa/simple/algorithms/hdrnet.h            |  79 ++++
++ src/ipa/simple/algorithms/ltm.cpp             | 356 ++++++++++++++++
++ src/ipa/simple/algorithms/ltm.h               |  95 +++++
++ src/ipa/simple/algorithms/meson.build         |   2 +
++ src/ipa/simple/ipa_context.h                  |   2 +
++ src/ipa/simple/soft_simple.cpp                |   1 +
++ src/libcamera/shaders/bayer_1x_packed.frag    |  29 ++
++ src/libcamera/shaders/bayer_unpacked.frag     |  29 ++
++ src/libcamera/software_isp/debayer_egl.cpp    |  65 +++
++ src/libcamera/software_isp/debayer_egl.h      |   8 +
++ 13 files changed, 1067 insertions(+)
++ create mode 100644 src/ipa/simple/algorithms/hdrnet.cpp
++ create mode 100644 src/ipa/simple/algorithms/hdrnet.h
++ create mode 100644 src/ipa/simple/algorithms/ltm.cpp
++ create mode 100644 src/ipa/simple/algorithms/ltm.h
++
++diff --git a/include/libcamera/internal/software_isp/debayer_params.h b/include/libcamera/internal/software_isp/debayer_params.h
++index f41d953..9fd1560 100644
++--- a/include/libcamera/internal/software_isp/debayer_params.h
+++++ b/include/libcamera/internal/software_isp/debayer_params.h
++@@ -60,6 +60,19 @@ struct DebayerParams {
++ 	float clutLsb = 0.0f;
++ 	float clutStrength = 0.0f;
++ 	std::array<int8_t, kClutSize * kClutSize * kClutSize * 2> clutDelta;
+++
+++	/*
+++	 * Local tone mapping: a bilateral grid of affine coefficients (slope
+++	 * A, offset B) over the frame and the guide g(Y) = ln(1 + 64 Y) / ln 65
+++	 * of the linear luminance, indexed [y][x][depth][A, B]. The colour
+++	 * after the CCM is scaled by (A Y + B) / Y. 0 in ltmSequence means no
+++	 * tone mapping; the GPU debayer uploads the grid when it changes.
+++	 */
+++	static constexpr unsigned int kLtmGridWidth = 16;
+++	static constexpr unsigned int kLtmGridHeight = 12;
+++	static constexpr unsigned int kLtmGridDepth = 8;
+++	uint32_t ltmSequence = 0;
+++	std::array<float, kLtmGridWidth * kLtmGridHeight * kLtmGridDepth * 2> ltmGrid;
++ };
++ 
++ } /* namespace libcamera */
++diff --git a/src/ipa/simple/algorithms/gcam_ae.cpp b/src/ipa/simple/algorithms/gcam_ae.cpp
++index b515548..8525605 100644
++--- a/src/ipa/simple/algorithms/gcam_ae.cpp
+++++ b/src/ipa/simple/algorithms/gcam_ae.cpp
++@@ -343,6 +343,7 @@ void GcamAe::process(IPAContext &context,
++ 	/* Without the service the fallback controls the exposure. */
++ 	auto fallback = [&]() {
++ 		context.activeState.gcamAe.shortTet = 0.0;
+++		context.activeState.gcamAe.statsTet = 0.0;
++ 		context.activeState.gcamAe.hdrRatio = 1.0;
++ 		context.activeState.agc.dgain = 1.0;
++ 		fallback_.process(context, frame, frameContext, stats, metadata);
++@@ -382,6 +383,7 @@ void GcamAe::process(IPAContext &context,
++ 	 * by (target / current)^kp, not at all within the tolerance.
++ 	 */
++ 	auto &ae = context.activeState.gcamAe;
+++	ae.statsTet = request.exposure_time_ms * request.gain_applied_so_far;
++ 	const double current = ae.shortTet > 0.0
++ 				       ? ae.shortTet
++ 				       : request.exposure_time_ms * request.gain_applied_so_far;
++diff --git a/src/ipa/simple/algorithms/hdrnet.cpp b/src/ipa/simple/algorithms/hdrnet.cpp
++new file mode 100644
++index 0000000..18f98fb
++--- /dev/null
+++++ b/src/ipa/simple/algorithms/hdrnet.cpp
++@@ -0,0 +1,386 @@
+++/* SPDX-License-Identifier: LGPL-2.1-or-later */
+++/*
+++ * Forward pass of an HDRnet coefficient network (local tone mapping grid)
+++ */
+++
+++#include "hdrnet.h"
+++
+++#include <algorithm>
+++#include <errno.h>
+++#include <fstream>
+++#include <stdint.h>
+++#include <string.h>
+++
+++#include <libcamera/base/log.h>
+++
+++namespace libcamera {
+++
+++LOG_DEFINE_CATEGORY(IPASoftHdrnet)
+++
+++namespace ipa::soft::algorithms {
+++
+++namespace {
+++
+++/*
+++ * Four floats per operation. Packages are built with -Os, which does not
+++ * vectorise, so the inner loops use vector types explicitly; the output
+++ * channels of convolutions are multiples of eight, those of fully connected
+++ * layers multiples of four (checked when loading).
+++ */
+++typedef float Float4 __attribute__((vector_size(16)));
+++
+++/* Four floats anywhere in a float array. */
+++typedef float Float4Unaligned __attribute__((vector_size(16), aligned(4), may_alias));
+++
+++/*
+++ * Forced inline: -Os otherwise keeps some of these as functions, and the
+++ * calls push the accumulators out of the vector registers.
+++ */
+++[[gnu::always_inline]] inline Float4 load4(const float *p)
+++{
+++	return *reinterpret_cast<const Float4Unaligned *>(p);
+++}
+++
+++[[gnu::always_inline]] inline void store4(float *p, Float4 v)
+++{
+++	*reinterpret_cast<Float4Unaligned *>(p) = v;
+++}
+++
+++[[gnu::always_inline]] inline Float4 splat4(float x)
+++{
+++	return Float4{ x, x, x, x };
+++}
+++
+++[[gnu::always_inline]] inline Float4 bias4(const float *biases, unsigned int i)
+++{
+++	return biases ? load4(biases + i * 4) : splat4(0.0f);
+++}
+++
+++[[gnu::always_inline]] inline void put4(float *dst, unsigned int i, Float4 a, bool relu)
+++{
+++	const Float4 zero = splat4(0.0f);
+++	store4(dst + i * 4, relu ? (a > zero ? a : zero) : a);
+++}
+++
+++/*
+++ * The input pixels under the kernel for one output pixel: pixel (0, 0) of
+++ * the kernel at in, valid kernel rows [ky0, ky1) and columns [kx0, kx1).
+++ */
+++struct Window {
+++	const float *in;
+++	unsigned int width;
+++	unsigned int ci;
+++	unsigned int co;
+++	unsigned int kw;
+++	int ky0, ky1, kx0, kx1;
+++};
+++
+++/*
+++ * N * 4 output channels of one output pixel. The accumulators are separate
+++ * variables, so that they stay in registers at -Os too and the additions of
+++ * different channels do not wait for each other.
+++ */
+++template<unsigned int N>
+++void accumulate(const Window &win, const float *w, const float *biases,
+++		bool relu, float *dst)
+++{
+++	static_assert(N == 2 || N == 4 || N == 8);
+++
+++	const Float4 zero = splat4(0.0f);
+++	Float4 a0 = bias4(biases, 0), a1 = bias4(biases, 1), a2 = zero, a3 = zero;
+++	Float4 a4 = zero, a5 = zero, a6 = zero, a7 = zero;
+++	if constexpr (N >= 4) {
+++		a2 = bias4(biases, 2);
+++		a3 = bias4(biases, 3);
+++	}
+++	if constexpr (N == 8) {
+++		a4 = bias4(biases, 4);
+++		a5 = bias4(biases, 5);
+++		a6 = bias4(biases, 6);
+++		a7 = bias4(biases, 7);
+++	}
+++
+++	for (int ky = win.ky0; ky < win.ky1; ky++) {
+++		for (int kx = win.kx0; kx < win.kx1; kx++) {
+++			const float *px = win.in + (ky * win.width + kx) * win.ci;
+++			const float *wr = w + (ky * win.kw + kx) * win.ci * win.co;
+++			for (unsigned int c = 0; c < win.ci; c++, wr += win.co) {
+++				const Float4 v = splat4(px[c]);
+++				a0 += v * load4(wr);
+++				a1 += v * load4(wr + 4);
+++				if constexpr (N >= 4) {
+++					a2 += v * load4(wr + 8);
+++					a3 += v * load4(wr + 12);
+++				}
+++				if constexpr (N == 8) {
+++					a4 += v * load4(wr + 16);
+++					a5 += v * load4(wr + 20);
+++					a6 += v * load4(wr + 24);
+++					a7 += v * load4(wr + 28);
+++				}
+++			}
+++		}
+++	}
+++
+++	put4(dst, 0, a0, relu);
+++	put4(dst, 1, a1, relu);
+++	if constexpr (N >= 4) {
+++		put4(dst, 2, a2, relu);
+++		put4(dst, 3, a3, relu);
+++	}
+++	if constexpr (N == 8) {
+++		put4(dst, 4, a4, relu);
+++		put4(dst, 5, a5, relu);
+++		put4(dst, 6, a6, relu);
+++		put4(dst, 7, a7, relu);
+++	}
+++}
+++
+++} /* namespace */
+++
+++/*
+++ * Weights file: "HDRW", u32 version 1, u32 count; per tensor u32 name length,
+++ * name, u32 rank, u32 dimensions[rank], float32 data in TensorFlow order
+++ * (convolutions [kh, kw, ci, co], fully connected [in, out]), little endian.
+++ */
+++int Hdrnet::load(const std::string &path)
+++{
+++	tensors_.clear();
+++
+++	std::ifstream file(path, std::ios::binary);
+++	auto read = [&](void *p, size_t n) {
+++		file.read(static_cast<char *>(p), n);
+++		return file.good();
+++	};
+++
+++	char magic[4];
+++	uint32_t version, count;
+++	if (!read(magic, 4) || memcmp(magic, "HDRW", 4) || !read(&version, 4) ||
+++	    version != 1 || !read(&count, 4) || count > 256) {
+++		LOG(IPASoftHdrnet, Error) << "Invalid weights file " << path;
+++		return -EINVAL;
+++	}
+++
+++	for (uint32_t i = 0; i < count; i++) {
+++		uint32_t length, rank;
+++		if (!read(&length, 4) || length > 256)
+++			return -EINVAL;
+++		std::string name(length, '\0');
+++		if (!read(name.data(), length) || !read(&rank, 4) || rank > 4)
+++			return -EINVAL;
+++
+++		Tensor tensor;
+++		size_t size = 1;
+++		for (uint32_t d = 0; d < rank; d++) {
+++			uint32_t dim;
+++			if (!read(&dim, 4) || !dim || dim > 4096)
+++				return -EINVAL;
+++			tensor.dims.push_back(dim);
+++			size *= dim;
+++		}
+++		if (size > (1u << 22))
+++			return -EINVAL;
+++		tensor.data.resize(size);
+++		if (!read(tensor.data.data(), size * sizeof(float)))
+++			return -EINVAL;
+++		tensors_[name] = std::move(tensor);
+++	}
+++
+++	/* Channel counts as the weights give them, checked layer by layer. */
+++	int ret = 0;
+++	ret |= layer("splat/conv1", { 3, 3, kInputChannels, 0 }, true, splat_[0]);
+++	for (unsigned int l = 1; l < 4 && !ret; l++)
+++		ret |= layer("splat/conv" + std::to_string(l + 1),
+++			     { 3, 3, splat_[l - 1].weights->dims[3], 0 }, true, splat_[l]);
+++	if (ret)
+++		goto invalid;
+++
+++	{
+++		const unsigned int splat = splat_[3].weights->dims[3];
+++		ret |= layer("local/conv1", { 3, 3, splat, 0 }, true, local_[0]);
+++		if (ret)
+++			goto invalid;
+++		const unsigned int local = local_[0].weights->dims[3];
+++		ret |= layer("local/conv2", { 3, 3, local, local }, false, local_[1]);
+++		ret |= layer("global/conv1", { 3, 3, splat, 0 }, true, global_[0]);
+++		if (ret)
+++			goto invalid;
+++		const unsigned int global = global_[0].weights->dims[3];
+++		ret |= layer("global/conv2", { 3, 3, global, global }, true, global_[1]);
+++
+++		/* Two stride 2 convolutions from the 12x16 splat output: 3x4. */
+++		const unsigned int flat = (kGridHeight / 4) * (kGridWidth / 4) * global;
+++		ret |= layer("global/fc1", { flat, 0 }, true, fc_[0]);
+++		if (ret)
+++			goto invalid;
+++		ret |= layer("global/fc2", { fc_[0].weights->dims[1], 0 }, true, fc_[1]);
+++		if (ret)
+++			goto invalid;
+++		ret |= layer("global/fc3", { fc_[1].weights->dims[1], local }, true, fc_[2]);
+++		ret |= layer("prediction/conv1", { 1, 1, local, kGridDepth * 2 }, true, prediction_);
+++	}
+++	if (ret)
+++		goto invalid;
+++
+++	LOG(IPASoftHdrnet, Debug) << "Loaded " << count << " tensors from " << path;
+++	return 0;
+++
+++invalid:
+++	LOG(IPASoftHdrnet, Error) << "Unexpected network layout in " << path;
+++	tensors_.clear();
+++	return -EINVAL;
+++}
+++
+++/* A layer's weights must match dims (0 = any), its biases the output channels. */
+++int Hdrnet::layer(const std::string &name, std::vector<unsigned int> dims, bool biases,
+++		  Layer &layer)
+++{
+++	auto weights = tensors_.find(name + "/weights");
+++	if (weights == tensors_.end() || weights->second.dims.size() != dims.size() ||
+++	    weights->second.dims.back() % (dims.size() == 4 ? 8 : 4))
+++		return -EINVAL;
+++	for (unsigned int i = 0; i < dims.size(); i++)
+++		if (dims[i] && weights->second.dims[i] != dims[i])
+++			return -EINVAL;
+++	layer.weights = &weights->second;
+++
+++	layer.biases = nullptr;
+++	if (biases) {
+++		auto b = tensors_.find(name + "/biases");
+++		if (b == tensors_.end() || b->second.dims.size() != 1 ||
+++		    b->second.dims[0] != weights->second.dims.back())
+++			return -EINVAL;
+++		layer.biases = &b->second;
+++	}
+++
+++	return 0;
+++}
+++
+++/* Convolution with TensorFlow's SAME padding (the extra row/column at the end). */
+++void Hdrnet::conv(const float *in, unsigned int height, unsigned int width,
+++		  const Layer &layer, unsigned int stride, bool relu, float *out,
+++		  unsigned int &outHeight, unsigned int &outWidth)
+++{
+++	const auto &dims = layer.weights->dims;
+++	const unsigned int kh = dims[0], kw = dims[1], ci = dims[2], co = dims[3];
+++	const float *w = layer.weights->data.data();
+++	const float *biases = layer.biases ? layer.biases->data.data() : nullptr;
+++
+++	outHeight = (height + stride - 1) / stride;
+++	outWidth = (width + stride - 1) / stride;
+++	const int padTop = std::max<int>((outHeight - 1) * stride + kh - height, 0) / 2;
+++	const int padLeft = std::max<int>((outWidth - 1) * stride + kw - width, 0) / 2;
+++
+++	/* Output channels per pass, in vectors of four. */
+++	const unsigned int vectors = co % 32 == 0 ? 8 : co % 16 == 0 ? 4 : 2;
+++
+++	for (unsigned int oy = 0; oy < outHeight; oy++) {
+++		const int iy = static_cast<int>(oy * stride) - padTop;
+++		const int ky0 = std::max(-iy, 0);
+++		const int ky1 = std::min<int>(kh, static_cast<int>(height) - iy);
+++
+++		for (unsigned int ox = 0; ox < outWidth; ox++) {
+++			const int ix = static_cast<int>(ox * stride) - padLeft;
+++			const Window win = {
+++				in + (iy * static_cast<int>(width) + ix) * static_cast<int>(ci),
+++				width, ci, co, kw,
+++				ky0, ky1, std::max(-ix, 0),
+++				std::min<int>(kw, static_cast<int>(width) - ix),
+++			};
+++			float *dst = out + (oy * outWidth + ox) * co;
+++
+++			for (unsigned int o = 0; o < co; o += vectors * 4) {
+++				const float *b = biases ? biases + o : nullptr;
+++				switch (vectors) {
+++				case 8:
+++					accumulate<8>(win, w + o, b, relu, dst + o);
+++					break;
+++				case 4:
+++					accumulate<4>(win, w + o, b, relu, dst + o);
+++					break;
+++				default:
+++					accumulate<2>(win, w + o, b, relu, dst + o);
+++					break;
+++				}
+++			}
+++		}
+++	}
+++}
+++
+++void Hdrnet::dense(const float *in, const Layer &layer, bool relu, float *out)
+++{
+++	const unsigned int n = layer.weights->dims[0], m = layer.weights->dims[1];
+++	const float *w = layer.weights->data.data();
+++
+++	memcpy(out, layer.biases->data.data(), m * sizeof(float));
+++	for (unsigned int i = 0; i < n; i++) {
+++		const Float4 v = splat4(in[i]);
+++		const float *wr = w + i * m;
+++		for (unsigned int j = 0; j < m; j += 4)
+++			store4(out + j, load4(out + j) + v * load4(wr + j));
+++	}
+++	if (relu)
+++		for (unsigned int j = 0; j < m; j++)
+++			out[j] = std::max(out[j], 0.0f);
+++}
+++
+++void Hdrnet::run(const float *input, float *grid)
+++{
+++	unsigned int h = kInputHeight, w = kInputWidth, oh, ow;
+++
+++	/* The splat outputs halve in size, the local path stays at the last one. */
+++	size_t largest = 0;
+++	for (unsigned int l = 0; l < 4; l++)
+++		largest = std::max<size_t>(largest, (kInputHeight >> (l + 1)) * (kInputWidth >> (l + 1)) *
+++							    splat_[l].weights->dims[3]);
+++	largest = std::max<size_t>(largest, (kInputHeight >> 4) * (kInputWidth >> 4) *
+++						    local_[0].weights->dims[3]);
+++	a_.resize(largest);
+++	b_.resize(largest);
+++
+++	/* Splat: four stride 2 convolutions down to the grid resolution. */
+++	conv(input, h, w, splat_[0], 2, true, a_.data(), oh, ow);
+++	h = oh;
+++	w = ow;
+++	float *src = a_.data(), *dst = b_.data();
+++	for (unsigned int l = 1; l < 4; l++) {
+++		conv(src, h, w, splat_[l], 2, true, dst, oh, ow);
+++		h = oh;
+++		w = ow;
+++		std::swap(src, dst);
+++	}
+++	const float *splat = src;
+++	const unsigned int sh = h, sw = w;
+++
+++	/* Local path, the second convolution without bias and relu. */
+++	const unsigned int local = local_[0].weights->dims[3];
+++	localOut_.resize(sh * sw * local);
+++	conv(splat, sh, sw, local_[0], 1, true, dst, oh, ow);
+++	conv(dst, sh, sw, local_[1], 1, false, localOut_.data(), oh, ow);
+++
+++	/* Global path: two stride 2 convolutions, three fully connected layers. */
+++	std::vector<float> g1, g2;
+++	g1.resize(sh * sw * global_[0].weights->dims[3]);
+++	conv(splat, sh, sw, global_[0], 2, true, g1.data(), oh, ow);
+++	g2.resize(oh * ow * global_[1].weights->dims[3]);
+++	unsigned int gh = oh, gw = ow;
+++	conv(g1.data(), gh, gw, global_[1], 2, true, g2.data(), oh, ow);
+++
+++	std::vector<float> f1(fc_[0].weights->dims[1]), f2(fc_[1].weights->dims[1]),
+++		f3(fc_[2].weights->dims[1]);
+++	dense(g2.data(), fc_[0], true, f1.data());
+++	dense(f1.data(), fc_[1], true, f2.data());
+++	dense(f2.data(), fc_[2], false, f3.data());
+++
+++	/* Fusion: relu(local + global), the global features for every cell. */
+++	for (unsigned int i = 0; i < sh * sw; i++)
+++		for (unsigned int c = 0; c < local; c++)
+++			localOut_[i * local + c] = std::max(localOut_[i * local + c] + f3[c], 0.0f);
+++
+++	/* Prediction: 1x1 convolution to depth x (slope, offset) per cell. */
+++	conv(localOut_.data(), sh, sw, prediction_, 1, false, grid, oh, ow);
+++}
+++
+++} /* namespace ipa::soft::algorithms */
+++
+++} /* namespace libcamera */
++diff --git a/src/ipa/simple/algorithms/hdrnet.h b/src/ipa/simple/algorithms/hdrnet.h
++new file mode 100644
++index 0000000..98c1de1
++--- /dev/null
+++++ b/src/ipa/simple/algorithms/hdrnet.h
++@@ -0,0 +1,79 @@
+++/* SPDX-License-Identifier: LGPL-2.1-or-later */
+++/*
+++ * Forward pass of an HDRnet coefficient network (local tone mapping grid)
+++ */
+++
+++#pragma once
+++
+++#include <map>
+++#include <string>
+++#include <vector>
+++
+++namespace libcamera {
+++
+++namespace ipa::soft::algorithms {
+++
+++/*
+++ * The network of HDRnet (Gharbi et al., "Deep bilateral learning for
+++ * real-time image enhancement"), as the Pixel 6 camera HAL uses it for its
+++ * local tone mapping: from a downscaled image (RGB and the luminance times the
+++ * HDR ratio) it predicts a bilateral grid of affine coefficients. Layers:
+++ * splat (4 x 3x3 conv, stride 2), local (2 x 3x3 conv), global (2 x 3x3 conv
+++ * stride 2, 3 fully connected), fusion (relu(local + global)), prediction (1x1
+++ * conv). The weights come from a file (see load()); TensorFlow semantics, NHWC,
+++ * SAME padding.
+++ */
+++class Hdrnet
+++{
+++public:
+++	static constexpr unsigned int kInputWidth = 256;
+++	static constexpr unsigned int kInputHeight = 192;
+++	static constexpr unsigned int kInputChannels = 4;
+++	static constexpr unsigned int kGridWidth = 16;
+++	static constexpr unsigned int kGridHeight = 12;
+++	static constexpr unsigned int kGridDepth = 8;
+++	static constexpr unsigned int kGridSize = kGridWidth * kGridHeight * kGridDepth * 2;
+++
+++	int load(const std::string &path);
+++	bool loaded() const { return !tensors_.empty(); }
+++
+++	/*
+++	 * input: kInputHeight x kInputWidth x kInputChannels (row-major, HWC);
+++	 * grid: [y][x][depth][2] with the slope and the offset.
+++	 */
+++	void run(const float *input, float *grid);
+++
+++private:
+++	struct Tensor {
+++		std::vector<unsigned int> dims;
+++		std::vector<float> data;
+++	};
+++
+++	struct Layer {
+++		const Tensor *weights = nullptr;
+++		const Tensor *biases = nullptr;
+++	};
+++
+++	int layer(const std::string &name, std::vector<unsigned int> dims,
+++		  bool biases, Layer &layer);
+++
+++	static void conv(const float *in, unsigned int height, unsigned int width,
+++			 const Layer &layer, unsigned int stride, bool relu, float *out,
+++			 unsigned int &outHeight, unsigned int &outWidth);
+++	static void dense(const float *in, const Layer &layer, bool relu, float *out);
+++
+++	std::map<std::string, Tensor> tensors_;
+++	Layer splat_[4];
+++	Layer local_[2];
+++	Layer global_[2];
+++	Layer fc_[3];
+++	Layer prediction_;
+++
+++	std::vector<float> a_;
+++	std::vector<float> b_;
+++	std::vector<float> localOut_;
+++};
+++
+++} /* namespace ipa::soft::algorithms */
+++
+++} /* namespace libcamera */
++diff --git a/src/ipa/simple/algorithms/ltm.cpp b/src/ipa/simple/algorithms/ltm.cpp
++new file mode 100644
++index 0000000..69153d3
++--- /dev/null
+++++ b/src/ipa/simple/algorithms/ltm.cpp
++@@ -0,0 +1,356 @@
+++/* SPDX-License-Identifier: LGPL-2.1-or-later */
+++/*
+++ * Local tone mapping with an HDRnet grid
+++ */
+++
+++#include "ltm.h"
+++
+++#include <algorithm>
+++#include <chrono>
+++#include <cmath>
+++#include <pthread.h>
+++
+++#include <libcamera/base/log.h>
+++#include <libcamera/base/utils.h>
+++
+++#include "simple/ipa_context.h"
+++
+++namespace libcamera {
+++
+++LOG_DEFINE_CATEGORY(IPASoftLtm)
+++
+++namespace ipa::soft::algorithms {
+++
+++/*
+++ * The local tone mapping of the Pixel 6 camera HAL: the sensor is exposed with
+++ * the short TET of the gcam AE, an HDRnet network predicts from a downscaled
+++ * image a bilateral grid that brightens the image locally towards the long TET
+++ * (hdr ratio = long / short). The grid is post-processed like the HAL does it
+++ * (slope A = s (hdr ratio - 1) + 1, 3x3 Gaussian, temporal blending with the
+++ * previous grid rescaled to the new ratio) and applied by the GPU debayer.
+++ *
+++ *   - Ltm:
+++ *       model: /usr/lib/gcam-oriole/hdrnet0.hdrw
+++ *       gridFilter: 0.75       # weight of the previous grid
+++ *
+++ * Without the model file there is no local tone mapping. The algorithm must
+++ * come after GcamAe, which provides the hdr ratio.
+++ *
+++ * The network takes tens of milliseconds on a small core, so it runs in a
+++ * worker thread: a statistics frame starts a grid when the worker is idle, and
+++ * the next frame after it has finished picks the grid up.
+++ */
+++Ltm::~Ltm()
+++{
+++	if (!thread_.joinable())
+++		return;
+++
+++	{
+++		std::lock_guard<std::mutex> lock(mutex_);
+++		abort_ = true;
+++	}
+++	cv_.notify_all();
+++	thread_.join();
+++}
+++
+++int Ltm::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningData)
+++{
+++	gridFilter_ = std::clamp(tuningData["gridFilter"].get<double>(0.75), 0.0, 0.99);
+++
+++	std::string model = tuningData["model"].get<std::string>("");
+++	if (model.empty() || net_.load(model)) {
+++		LOG(IPASoftLtm, Warning)
+++			<< "No HDRnet model, no local tone mapping";
+++		return 0;
+++	}
+++
+++	input_.resize(Hdrnet::kInputWidth * Hdrnet::kInputHeight * Hdrnet::kInputChannels);
+++	raw_.resize(Hdrnet::kGridSize);
+++	result_.resize(Hdrnet::kGridSize);
+++	previous_.resize(Hdrnet::kGridSize);
+++	grid_.resize(Hdrnet::kGridSize);
+++
+++	thread_ = std::thread(&Ltm::worker, this);
+++	pthread_setname_np(thread_.native_handle(), "IPASoftLtm");
+++
+++	return 0;
+++}
+++
+++int Ltm::configure([[maybe_unused]] IPAContext &context,
+++		   [[maybe_unused]] const IPAConfigInfo &configInfo)
+++{
+++	/* Drop a grid of the previous configuration. */
+++	std::unique_lock<std::mutex> lock(mutex_);
+++	cv_.wait(lock, [&] { return !busy_ || done_; });
+++	busy_ = false;
+++	done_ = false;
+++
+++	havePrevious_ = false;
+++	written_ = 0;
+++	return 0;
+++}
+++
+++/*
+++ * The network input: the downscaled image in linear RGB after black level,
+++ * lens shading, white balance and colour correction, normalised to the short
+++ * TET, and the luminance times the hdr ratio.
+++ *
+++ * The IPA thread copies the downscaled image and folds white balance,
+++ * normalisation and exposure into the colour correction matrix; the per pixel
+++ * loop in the worker works on plain floats (packages are built with -Os), with
+++ * the lens shading interpolation positions computed per column and per row.
+++ */
+++void Ltm::setUpJob(const IPAContext &context, const IPAFrameContext &frameContext,
+++		   const SwIspStats *stats)
+++{
+++	constexpr unsigned int w = Hdrnet::kInputWidth, h = Hdrnet::kInputHeight;
+++	const auto &lsc = context.activeState.lsc;
+++	const auto &awb = context.activeState.awb.gains;
+++	const auto &ae = context.activeState.gcamAe;
+++	const double exposureGain = ae.shortTet > 0.0 && ae.statsTet > 0.0
+++					    ? ae.shortTet / ae.statsTet
+++					    : 1.0;
+++
+++	job_.black = context.activeState.blc.level;
+++	job_.hdrRatio = std::max(ae.hdrRatio, 1.0);
+++
+++	const float scale = exposureGain / (255.0 - job_.black);
+++	for (unsigned int i = 0; i < 3; i++) {
+++		for (unsigned int j = 0; j < 3; j++) {
+++			const float ccm = context.ccmEnabled ? frameContext.ccm[i][j]
+++							     : (i == j ? 1.0f : 0.0f);
+++			job_.matrix[i][j] = ccm * awb[j] * scale;
+++		}
+++	}
+++
+++	const unsigned int gw = lsc.grid.width, gh = lsc.grid.height;
+++	job_.shading = gw >= 2 && gh >= 2 && lsc.gains.size() == gw * gh;
+++	job_.gridWidth = gw;
+++	if (job_.shading) {
+++		job_.lscGains.resize(lsc.gains.size() * 3);
+++		for (unsigned int i = 0; i < lsc.gains.size(); i++)
+++			for (unsigned int c = 0; c < 3; c++)
+++				job_.lscGains[i * 3 + c] = lsc.gains[i][c];
+++
+++		auto taps = [](unsigned int n, unsigned int cells, std::vector<Tap> &out) {
+++			out.resize(n);
+++			for (unsigned int k = 0; k < n; k++) {
+++				const float g = (k + 0.5f) / n * (cells - 1);
+++				const unsigned int i = std::min<unsigned int>(g, cells - 2);
+++				out[k] = { i, g - i };
+++			}
+++		};
+++		taps(w, gw, job_.columns);
+++		taps(h, gh, job_.rows);
+++	}
+++
+++	for (unsigned int c = 0; c < 3; c++)
+++		job_.sum[c].assign(stats->thumbSum[c].begin(), stats->thumbSum[c].end());
+++	job_.count.assign(stats->thumbCount.begin(), stats->thumbCount.end());
+++}
+++
+++void Ltm::buildInput()
+++{
+++	constexpr unsigned int w = Hdrnet::kInputWidth, h = Hdrnet::kInputHeight;
+++	const float black = job_.black;
+++	const float (&m)[3][3] = job_.matrix;
+++	const bool shading = job_.shading;
+++	const unsigned int gw = job_.gridWidth;
+++	const float hdrRatio = job_.hdrRatio;
+++
+++	const uint16_t *sumR = job_.sum[0].data();
+++	const uint16_t *sumG = job_.sum[1].data();
+++	const uint16_t *sumB = job_.sum[2].data();
+++	const uint8_t *count = job_.count.data();
+++	const float *gains = job_.lscGains.data();
+++	const Tap *columns = job_.columns.data();
+++	const Tap *rows = job_.rows.data();
+++	float *out = input_.data();
+++
+++	for (unsigned int y = 0; y < h; y++) {
+++		const float *gainRow = shading ? gains + rows[y].index * gw * 3 : nullptr;
+++		const float fy = shading ? rows[y].weight : 0.0f;
+++
+++		for (unsigned int x = 0; x < w; x++, out += Hdrnet::kInputChannels) {
+++			const unsigned int t = y * w + x;
+++			const unsigned int n = count[t];
+++			if (!n) {
+++				out[0] = out[1] = out[2] = out[3] = 0.0f;
+++				continue;
+++			}
+++
+++			const float inv = 1.0f / n;
+++			float v[3] = { sumR[t] * inv - black, sumG[t] * inv - black,
+++				       sumB[t] * inv - black };
+++
+++			if (shading) {
+++				const float fx = columns[x].weight;
+++				const float *g00 = gainRow + columns[x].index * 3;
+++				const float *g01 = g00 + 3;
+++				const float *g10 = g00 + gw * 3;
+++				const float *g11 = g10 + 3;
+++				for (unsigned int c = 0; c < 3; c++) {
+++					const float top = g00[c] + (g01[c] - g00[c]) * fx;
+++					const float bottom = g10[c] + (g11[c] - g10[c]) * fx;
+++					v[c] *= top + (bottom - top) * fy;
+++				}
+++			}
+++
+++			for (unsigned int c = 0; c < 3; c++)
+++				out[c] = std::clamp(m[c][0] * v[0] + m[c][1] * v[1] + m[c][2] * v[2],
+++						    0.0f, 1.0f);
+++			const float luma = 0.298828f * out[0] + 0.586914f * out[1] + 0.114258f * out[2];
+++			out[3] = luma * hdrRatio;
+++		}
+++	}
+++}
+++
+++void Ltm::postProcess()
+++{
+++	constexpr unsigned int gw = Hdrnet::kGridWidth, gh = Hdrnet::kGridHeight;
+++	constexpr unsigned int depth = Hdrnet::kGridDepth * 2;
+++	const double hdrRatio = job_.hdrRatio;
+++
+++	/* Slope relative to the hdr ratio, offset as predicted. */
+++	for (unsigned int i = 0; i < Hdrnet::kGridSize; i += 2) {
+++		raw_[i] = raw_[i] * (hdrRatio - 1.0) + 1.0;
+++	}
+++
+++	/* 3x3 Gaussian over the cells, edges repeated. */
+++	static constexpr float kWeights[3] = { 0.1221f, 0.3319f, 0.1221f };
+++	static constexpr float kCorner = 0.0449f;
+++	const float total = 4 * kCorner + 4 * 0.1221f + 0.3319f;
+++	for (unsigned int y = 0; y < gh; y++) {
+++		for (unsigned int x = 0; x < gw; x++) {
+++			for (unsigned int k = 0; k < depth; k++) {
+++				float sum = 0.0f;
+++				for (int dy = -1; dy <= 1; dy++) {
+++					const unsigned int yy = std::clamp<int>(y + dy, 0, gh - 1);
+++					for (int dx = -1; dx <= 1; dx++) {
+++						const unsigned int xx = std::clamp<int>(x + dx, 0, gw - 1);
+++						const float wgt = (dx && dy) ? kCorner
+++							       : (dx || dy) ? kWeights[0]
+++									    : kWeights[1];
+++						sum += wgt * raw_[(yy * gw + xx) * depth + k];
+++					}
+++				}
+++				result_[(y * gw + x) * depth + k] = sum / total;
+++			}
+++		}
+++	}
+++
+++	/* Temporal blending, the previous slope rescaled to the new ratio. */
+++	if (havePrevious_ && previousHdrRatio_ > 1.0) {
+++		const float rescale = (hdrRatio - 1.0) / (previousHdrRatio_ - 1.0);
+++		for (unsigned int i = 0; i < Hdrnet::kGridSize; i += 2) {
+++			const float oldA = (previous_[i] - 1.0f) * rescale + 1.0f;
+++			result_[i] = result_[i] * (1.0f - gridFilter_) + oldA * gridFilter_;
+++			result_[i + 1] = result_[i + 1] * (1.0f - gridFilter_) +
+++					 previous_[i + 1] * gridFilter_;
+++		}
+++	}
+++
+++	previous_ = result_;
+++	previousHdrRatio_ = hdrRatio;
+++	havePrevious_ = true;
+++}
+++
+++void Ltm::worker()
+++{
+++	while (true) {
+++		{
+++			std::unique_lock<std::mutex> lock(mutex_);
+++			cv_.wait(lock, [&] { return start_ || abort_; });
+++			if (abort_)
+++				return;
+++			start_ = false;
+++		}
+++
+++		const auto start = utils::clock::now();
+++		buildInput();
+++		const auto built = utils::clock::now();
+++		net_.run(input_.data(), raw_.data());
+++		postProcess();
+++		const auto end = utils::clock::now();
+++
+++		{
+++			std::lock_guard<std::mutex> lock(mutex_);
+++			inputMs_ = std::chrono::duration<double, std::milli>(built - start).count();
+++			networkMs_ = std::chrono::duration<double, std::milli>(end - built).count();
+++			done_ = true;
+++		}
+++		cv_.notify_all();
+++	}
+++}
+++
+++/* Take over the finished grid of the worker, with mutex_ held. */
+++void Ltm::fetchResult()
+++{
+++	grid_ = result_;
+++	if (++sequence_ == 0)
+++		sequence_ = 1;
+++
+++	float minA = grid_[0], maxA = grid_[0];
+++	for (unsigned int i = 0; i < Hdrnet::kGridSize; i += 2) {
+++		minA = std::min(minA, grid_[i]);
+++		maxA = std::max(maxA, grid_[i]);
+++	}
+++	LOG(IPASoftLtm, Debug)
+++		<< "Grid " << sequence_ << " for hdr ratio " << job_.hdrRatio
+++		<< ", slope " << minA << ".." << maxA << ", input " << inputMs_
+++		<< " ms, network " << networkMs_ << " ms";
+++}
+++
+++void Ltm::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
+++		  IPAFrameContext &frameContext, const SwIspStats *stats,
+++		  [[maybe_unused]] ControlList &metadata)
+++{
+++	if (!net_.loaded())
+++		return;
+++
+++	{
+++		std::lock_guard<std::mutex> lock(mutex_);
+++		if (done_) {
+++			fetchResult();
+++			busy_ = false;
+++			done_ = false;
+++		}
+++		if (busy_)
+++			return;
+++	}
+++
+++	if (!stats->valid || !stats->aeValid)
+++		return;
+++
+++	/* The worker is idle and does not touch the job until started. */
+++	setUpJob(context, frameContext, stats);
+++	{
+++		std::lock_guard<std::mutex> lock(mutex_);
+++		busy_ = true;
+++		start_ = true;
+++	}
+++	cv_.notify_all();
+++}
+++
+++void Ltm::prepare([[maybe_unused]] IPAContext &context,
+++		  [[maybe_unused]] const uint32_t frame,
+++		  [[maybe_unused]] IPAFrameContext &frameContext,
+++		  DebayerParams *params)
+++{
+++	if (!net_.loaded() || !sequence_) {
+++		params->ltmSequence = 0;
+++		return;
+++	}
+++	if (written_ == sequence_)
+++		return;
+++
+++	std::copy(grid_.begin(), grid_.end(), params->ltmGrid.begin());
+++	params->ltmSequence = sequence_;
+++	written_ = sequence_;
+++}
+++
+++REGISTER_IPA_ALGORITHM(Ltm, "Ltm")
+++
+++} /* namespace ipa::soft::algorithms */
+++
+++} /* namespace libcamera */
++diff --git a/src/ipa/simple/algorithms/ltm.h b/src/ipa/simple/algorithms/ltm.h
++new file mode 100644
++index 0000000..dec82b5
++--- /dev/null
+++++ b/src/ipa/simple/algorithms/ltm.h
++@@ -0,0 +1,95 @@
+++/* SPDX-License-Identifier: LGPL-2.1-or-later */
+++/*
+++ * Local tone mapping with an HDRnet grid
+++ */
+++
+++#pragma once
+++
+++#include <condition_variable>
+++#include <mutex>
+++#include <stdint.h>
+++#include <string>
+++#include <thread>
+++#include <vector>
+++
+++#include "algorithm.h"
+++#include "hdrnet.h"
+++
+++namespace libcamera {
+++
+++namespace ipa::soft::algorithms {
+++
+++class Ltm : public Algorithm
+++{
+++public:
+++	Ltm() = default;
+++	~Ltm();
+++
+++	int init(IPAContext &context, const ValueNode &tuningData) override;
+++	int configure(IPAContext &context, const IPAConfigInfo &configInfo) override;
+++	void prepare(IPAContext &context, const uint32_t frame,
+++		     IPAFrameContext &frameContext, DebayerParams *params) override;
+++	void process(IPAContext &context, const uint32_t frame,
+++		     IPAFrameContext &frameContext, const SwIspStats *stats,
+++		     ControlList &metadata) override;
+++
+++private:
+++	/* Interpolation position in the lens shading grid: cell and weight. */
+++	struct Tap {
+++		unsigned int index;
+++		float weight;
+++	};
+++
+++	/* Everything the worker needs for one grid, set up by the IPA thread. */
+++	struct Job {
+++		std::vector<uint16_t> sum[3];
+++		std::vector<uint8_t> count;
+++		float black;
+++		float matrix[3][3];
+++		bool shading;
+++		unsigned int gridWidth;
+++		std::vector<float> lscGains;
+++		std::vector<Tap> columns;
+++		std::vector<Tap> rows;
+++		double hdrRatio;
+++	};
+++
+++	void setUpJob(const IPAContext &context, const IPAFrameContext &frameContext,
+++		      const SwIspStats *stats);
+++	void buildInput();
+++	void postProcess();
+++	void worker();
+++	void fetchResult();
+++
+++	Hdrnet net_;
+++	double gridFilter_;
+++
+++	/* The worker thread; the flags are protected by mutex_. */
+++	std::thread thread_;
+++	std::mutex mutex_;
+++	std::condition_variable cv_;
+++	bool start_ = false;
+++	bool abort_ = false;
+++	bool busy_ = false;
+++	bool done_ = false;
+++
+++	/* Used by the worker while busy_ is set, by the IPA thread otherwise. */
+++	Job job_;
+++	std::vector<float> input_;
+++	std::vector<float> raw_;
+++	std::vector<float> result_;
+++	std::vector<float> previous_;
+++	double previousHdrRatio_ = 1.0;
+++	bool havePrevious_ = false;
+++	double inputMs_ = 0.0;
+++	double networkMs_ = 0.0;
+++
+++	/* Used by the IPA thread only. */
+++	std::vector<float> grid_;
+++	uint32_t sequence_ = 0;
+++	uint32_t written_ = 0;
+++};
+++
+++} /* namespace ipa::soft::algorithms */
+++
+++} /* namespace libcamera */
++diff --git a/src/ipa/simple/algorithms/meson.build b/src/ipa/simple/algorithms/meson.build
++index abc514e..e95c45d 100644
++--- a/src/ipa/simple/algorithms/meson.build
+++++ b/src/ipa/simple/algorithms/meson.build
++@@ -7,6 +7,8 @@ soft_simple_ipa_algorithms = files([
++     'blc.cpp',
++     'ccm.cpp',
++     'gcam_ae.cpp',
+++    'hdrnet.cpp',
++     'look.cpp',
+++    'ltm.cpp',
++     'lsc.cpp',
++ ])
++diff --git a/src/ipa/simple/ipa_context.h b/src/ipa/simple/ipa_context.h
++index 26825ff..4052edd 100644
++--- a/src/ipa/simple/ipa_context.h
+++++ b/src/ipa/simple/ipa_context.h
++@@ -64,6 +64,8 @@ struct IPAActiveState {
++ 	struct {
++ 		double shortTet;
++ 		double longTet;
+++		/* TET of the frame the statistics come from */
+++		double statsTet;
++ 		/* Long over short TET: digital gain of the tone mapping */
++ 		double hdrRatio;
++ 	} gcamAe;
++diff --git a/src/ipa/simple/soft_simple.cpp b/src/ipa/simple/soft_simple.cpp
++index 945354e..19f6555 100644
++--- a/src/ipa/simple/soft_simple.cpp
+++++ b/src/ipa/simple/soft_simple.cpp
++@@ -169,6 +169,7 @@ int IPASoftSimple::init(const IPASettings &settings,
++ 		params_->toneCurveSequence = 0;
++ 		params_->clutSequence = 0;
++ 		params_->clutStrength = 0.0f;
+++		params_->ltmSequence = 0;
++ 		/* combinedMatrix is reset for each frame. */
++ 	}
++ 
++diff --git a/src/libcamera/shaders/bayer_1x_packed.frag b/src/libcamera/shaders/bayer_1x_packed.frag
++index 1fcb36c..f9a07d9 100644
++--- a/src/libcamera/shaders/bayer_1x_packed.frag
+++++ b/src/libcamera/shaders/bayer_1x_packed.frag
++@@ -78,6 +78,8 @@ uniform float tone_enable;
++ uniform sampler2D tex_clut;
++ uniform float clut_lsb;
++ uniform float clut_strength;
+++uniform sampler2D tex_ltm;
+++uniform float ltm_enable;
++ 
++ #if defined (QUAD_BAYER)
++ vec2 quad_cell(vec2 pixel)
++@@ -139,6 +141,29 @@ vec3 apply_clut(vec3 rgb)
++ 	            y + 1.772 * uv.x);
++ }
++ 
+++/*
+++ * Local tone mapping: bilateral grid of (A, B) over the frame (LTM_W x LTM_H)
+++ * and the guide g(Y) = ln(1 + 64 Y) / ln 65 (LTM_D depth bins); the depth
+++ * slices lie side by side in the texture. Y' = A Y + B scales the colour.
+++ */
+++#define LTM_W 16.0
+++#define LTM_H 12.0
+++#define LTM_D 8.0
+++
+++vec3 apply_ltm(vec3 rgb, vec2 pos)
+++{
+++	float y = dot(rgb, vec3(0.298828, 0.586914, 0.114258));
+++	float g = log(1.0 + 64.0 * clamp(y, 0.0, 1.0)) / log(65.0);
+++	float z = clamp(g * LTM_D - 0.5, 0.0, LTM_D - 1.0);
+++	float z0 = min(floor(z), LTM_D - 2.0);
+++	vec2 cell = clamp(pos * vec2(LTM_W, LTM_H) - 0.5, vec2(0.0), vec2(LTM_W - 1.0, LTM_H - 1.0));
+++	vec2 tc = vec2((z0 * LTM_W + cell.x + 0.5) / (LTM_W * LTM_D), (cell.y + 0.5) / LTM_H);
+++	vec2 ab0 = texture2D(tex_ltm, tc).rg;
+++	vec2 ab1 = texture2D(tex_ltm, tc + vec2(1.0 / LTM_D, 0.0)).rg;
+++	vec2 ab = mix(ab0, ab1, z - z0);
+++	return rgb * ((ab.x * y + ab.y) / (y + 1e-6));
+++}
+++
++ void main(void)
++ {
++ 	vec3 rgb;
++@@ -329,6 +354,10 @@ void main(void)
++ 	/* Colour Correction Matrix */
++ 	rgb = ccm * rgb;
++ 
+++	/* Local tone mapping in the linear colour after the CCM */
+++	if (ltm_enable > 0.5)
+++		rgb = apply_ltm(max(rgb, vec3(0.0)), lsc_pos);
+++
++ 	/*
++ 	 * Contrast
++ 	 * contrastExp 0..2 contrast to 0..infinity; avoid actual infinity at tan(pi/2)
++diff --git a/src/libcamera/shaders/bayer_unpacked.frag b/src/libcamera/shaders/bayer_unpacked.frag
++index 8f62d48..6fc329c 100644
++--- a/src/libcamera/shaders/bayer_unpacked.frag
+++++ b/src/libcamera/shaders/bayer_unpacked.frag
++@@ -38,6 +38,8 @@ uniform float           tone_enable;
++ uniform sampler2D       tex_clut;
++ uniform float           clut_lsb;
++ uniform float           clut_strength;
+++uniform sampler2D       tex_ltm;
+++uniform float           ltm_enable;
++ 
++ float apply_contrast(float value)
++ {
++@@ -79,6 +81,29 @@ vec3 apply_clut(vec3 rgb)
++                 y + 1.772 * uv.x);
++ }
++ 
+++/*
+++ * Local tone mapping: bilateral grid of (A, B) over the frame (LTM_W x LTM_H)
+++ * and the guide g(Y) = ln(1 + 64 Y) / ln 65 (LTM_D depth bins); the depth
+++ * slices lie side by side in the texture. Y' = A Y + B scales the colour.
+++ */
+++#define LTM_W 16.0
+++#define LTM_H 12.0
+++#define LTM_D 8.0
+++
+++vec3 apply_ltm(vec3 rgb, vec2 pos)
+++{
+++    float y = dot(rgb, vec3(0.298828, 0.586914, 0.114258));
+++    float g = log(1.0 + 64.0 * clamp(y, 0.0, 1.0)) / log(65.0);
+++    float z = clamp(g * LTM_D - 0.5, 0.0, LTM_D - 1.0);
+++    float z0 = min(floor(z), LTM_D - 2.0);
+++    vec2 cell = clamp(pos * vec2(LTM_W, LTM_H) - 0.5, vec2(0.0), vec2(LTM_W - 1.0, LTM_H - 1.0));
+++    vec2 tc = vec2((z0 * LTM_W + cell.x + 0.5) / (LTM_W * LTM_D), (cell.y + 0.5) / LTM_H);
+++    vec2 ab0 = texture2D(tex_ltm, tc).rg;
+++    vec2 ab1 = texture2D(tex_ltm, tc + vec2(1.0 / LTM_D, 0.0)).rg;
+++    vec2 ab = mix(ab0, ab1, z - z0);
+++    return rgb * ((ab.x * y + ab.y) / (y + 1e-6));
+++}
+++
++ void main(void) {
++     vec3 rgb;
++ 
++@@ -187,6 +212,10 @@ void main(void) {
++     /* Colour Correction Matrix */
++     rgb = ccm * rgb;
++ 
+++    /* Local tone mapping in the linear colour after the CCM */
+++    if (ltm_enable > 0.5)
+++        rgb = apply_ltm(max(rgb, vec3(0.0)), lscPos);
+++
++     /*
++      * Contrast
++      */
++diff --git a/src/libcamera/software_isp/debayer_egl.cpp b/src/libcamera/software_isp/debayer_egl.cpp
++index bececca..8fa5899 100644
++--- a/src/libcamera/software_isp/debayer_egl.cpp
+++++ b/src/libcamera/software_isp/debayer_egl.cpp
++@@ -14,6 +14,7 @@
++ #include <cmath>
++ #include <memory>
++ #include <stdlib.h>
+++#include <string.h>
++ #include <string>
++ #include <tuple>
++ #include <vector>
++@@ -133,6 +134,8 @@ int DebayerEGL::getShaderVariableLocations(void)
++ 	clutUniformDataIn_ = glGetUniformLocation(programId_, "tex_clut");
++ 	clutLsbUniform_ = glGetUniformLocation(programId_, "clut_lsb");
++ 	clutStrengthUniform_ = glGetUniformLocation(programId_, "clut_strength");
+++	ltmUniformDataIn_ = glGetUniformLocation(programId_, "tex_ltm");
+++	ltmEnableUniform_ = glGetUniformLocation(programId_, "ltm_enable");
++ 
++ 	textureUniformStep_ = glGetUniformLocation(programId_, "tex_step");
++ 	textureUniformSize_ = glGetUniformLocation(programId_, "tex_size");
++@@ -560,9 +563,64 @@ void DebayerEGL::setShaderVariableValues(eGLImage &eglImageIn, const DebayerPara
++ 	glUniform1f(clutLsbUniform_, params.clutLsb);
++ 	glUniform1f(clutStrengthUniform_, params.clutSequence ? params.clutStrength : 0.0f);
++ 
+++	/*
+++	 * Local tone mapping
+++	 */
+++	updateLtm(params);
+++	glUniform1i(ltmUniformDataIn_, ltmImage_->texture_unit_uniform_id_);
+++	glUniform1f(ltmEnableUniform_, ltmSupported_ && params.ltmSequence ? 1.0f : 0.0f);
+++
++ 	return;
++ }
++ 
+++/*
+++ * The grid needs more than 8 bits: a float texture (OES_texture_float with
+++ * linear filtering). The depth slices of kLtmGridWidth x kLtmGridHeight lie
+++ * side by side, A and B in red and green.
+++ */
+++void DebayerEGL::updateLtm(const DebayerParams &params)
+++{
+++	if (ltmImage_ && params.ltmSequence == ltmSequence_)
+++		return;
+++	ltmSequence_ = params.ltmSequence;
+++
+++	constexpr unsigned int gw = DebayerParams::kLtmGridWidth;
+++	constexpr unsigned int gh = DebayerParams::kLtmGridHeight;
+++	constexpr unsigned int gd = DebayerParams::kLtmGridDepth;
+++	const bool grid = ltmSupported_ && ltmSequence_;
+++	const unsigned int width = grid ? gw * gd : 1;
+++	const unsigned int height = grid ? gh : 1;
+++
+++	std::vector<float> texels(width * height * 4, 0.0f);
+++	if (grid) {
+++		for (unsigned int y = 0; y < gh; y++) {
+++			for (unsigned int x = 0; x < gw; x++) {
+++				for (unsigned int d = 0; d < gd; d++) {
+++					const float *ab = &params.ltmGrid[((y * gw + x) * gd + d) * 2];
+++					float *t = &texels[(y * width + d * gw + x) * 4];
+++					t[0] = ab[0];
+++					t[1] = ab[1];
+++					t[3] = 1.0f;
+++				}
+++			}
+++		}
+++	} else {
+++		texels[0] = 1.0f;
+++		texels[3] = 1.0f;
+++	}
+++
+++	if (!ltmImage_ || ltmImage_->width_ != width)
+++		ltmImage_ = std::make_unique<eGLImage>(GL_RGBA, width, height, width * 16,
+++						       GL_TEXTURE5, 5);
+++	egl_.activateBindTexture(*ltmImage_);
+++	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_FLOAT,
+++		     texels.data());
+++	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, ltmSupported_ ? GL_LINEAR : GL_NEAREST);
+++	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, ltmSupported_ ? GL_LINEAR : GL_NEAREST);
+++	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+++	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+++}
+++
++ void DebayerEGL::updateLook(const DebayerParams &params)
++ {
++ 	/*
++@@ -849,6 +907,12 @@ int DebayerEGL::start()
++ 
++ 	LOG(Debayer, Debug) << "Available fragment shader texture units " << maxTextureImageUnits;
++ 
+++	const char *extensions = reinterpret_cast<const char *>(glGetString(GL_EXTENSIONS));
+++	ltmSupported_ = extensions && strstr(extensions, "GL_OES_texture_float") &&
+++			strstr(extensions, "GL_OES_texture_float_linear");
+++	if (!ltmSupported_)
+++		LOG(Debayer, Info) << "No float textures, no local tone mapping";
+++
++ 	if (initBayerShaders(inputPixelFormat_, outputPixelFormat_))
++ 		return -EINVAL;
++ 
++@@ -862,6 +926,7 @@ void DebayerEGL::stop()
++ 	lscImage_.reset();
++ 	toneImage_.reset();
++ 	clutImage_.reset();
+++	ltmImage_.reset();
++ 
++ 	if (programId_)
++ 		glDeleteProgram(programId_);
++diff --git a/src/libcamera/software_isp/debayer_egl.h b/src/libcamera/software_isp/debayer_egl.h
++index 3c6268a..934efa3 100644
++--- a/src/libcamera/software_isp/debayer_egl.h
+++++ b/src/libcamera/software_isp/debayer_egl.h
++@@ -71,6 +71,7 @@ private:
++ 	void setShaderVariableValues(eGLImage &eGLImageIn, const DebayerParams &params);
++ 	void updateLensShading(const DebayerParams &params);
++ 	void updateLook(const DebayerParams &params);
+++	void updateLtm(const DebayerParams &params);
++ 	int debayerGPU(FrameBuffer *input, FrameBuffer *output, const DebayerParams &params, std::optional<MappedFrameBuffer> *mappedInputBuffer, std::optional<DmaSyncer> *inputBufferDmaSyncer);
++ 
++ 	eGLImage *getCachedInputFrameBuffer(FrameBuffer *input, std::optional<MappedFrameBuffer> *inMapped, std::optional<DmaSyncer> *inDmaSyncer);
++@@ -136,6 +137,13 @@ private:
++ 	uint32_t toneCurveSequence_ = 0;
++ 	uint32_t clutSequence_ = 0;
++ 
+++	/* Local tone mapping grid (texture unit 5, float), if supported */
+++	GLint ltmUniformDataIn_;
+++	GLint ltmEnableUniform_;
+++	std::unique_ptr<eGLImage> ltmImage_;
+++	uint32_t ltmSequence_ = 0;
+++	bool ltmSupported_ = false;
+++
++ 	Size nativeOutputSize_;
++ 	Rectangle window_;
++ 	std::unique_ptr<SwStatsCpu> stats_;
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/0021-libcamera-delayed_controls-Do-not-read-unqueued-slot.patch b/temp/libcamera/0021-libcamera-delayed_controls-Do-not-read-unqueued-slot.patch
+new file mode 100644
+index 0000000000..113e8d0a7e
+--- /dev/null
++++ b/temp/libcamera/0021-libcamera-delayed_controls-Do-not-read-unqueued-slot.patch
+@@ -0,0 +1,39 @@
++From 58f4ea9a2aedd528af97d92b742e0ec4ee63a1a6 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 07:27:38 +0100
++Subject: [PATCH 21/21] libcamera: delayed_controls: Do not read unqueued slots
++ (local)
++
++Without frame start events applyControls() never runs and only push()
++fills the queue. When the IPA lags behind the frames, get() read slots
++that were never queued (a ControlValue without type after reset(), which
++aborts in ControlValue::get<int32_t>() in the simple IPA) or, after the
++ring buffer wrapped, values of 16 frames ago. Use the last queued values
++instead.
++---
++ src/libcamera/delayed_controls.cpp | 9 +++++++++
++ 1 file changed, 9 insertions(+)
++
++diff --git a/src/libcamera/delayed_controls.cpp b/src/libcamera/delayed_controls.cpp
++index 5b3ced4..92e9534 100644
++--- a/src/libcamera/delayed_controls.cpp
+++++ b/src/libcamera/delayed_controls.cpp
++@@ -204,6 +204,15 @@ ControlList DelayedControls::get(uint32_t sequence)
++ {
++ 	unsigned int index = std::max<int>(0, sequence - maxDelay_);
++ 
+++	/*
+++	 * Without frame start events applyControls() never runs, and the queue
+++	 * is only filled by push(). A caller lagging behind the frames reads
+++	 * slots that have not been queued yet (no value at all after reset(),
+++	 * stale ones after the ring wrapped): the last queued values are the
+++	 * ones applied last.
+++	 */
+++	index = std::min(index, queueCount_ - 1);
+++
++ 	ControlList out(device_->controls());
++ 	for (const auto &ctrl : values_) {
++ 		const ControlId *id = ctrl.first;
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/APKBUILD b/temp/libcamera/APKBUILD
+index bb7e066b18..d7071aef02 100644
+--- a/temp/libcamera/APKBUILD
++++ b/temp/libcamera/APKBUILD
+@@ -3,7 +3,7 @@ maintainer="Robert Mader <robert.mader@collabora.com>"
+ pkgname=libcamera
+ _pkgver=0.7.2
+ pkgver=9999$_pkgver
+-pkgrel=15
++pkgrel=20
+ pkgdesc="Linux camera framework"
+ url="https://libcamera.org/"
+ arch="all"
+@@ -77,6 +77,8 @@ source="https://gitlab.freedesktop.org/camera/libcamera/-/archive/v$_pkgver/libc
+ 	0017-ipa-simple-Add-exposure-control-by-the-Pixel-6-gcam-.patch
+ 	0018-ipa-simple-Use-the-digital-gain-of-the-sensor-local.patch
+ 	0019-ipa-simple-gcam_ae-Fall-back-to-the-Agc-algorithm-wi.patch
++	0020-software_isp-Add-local-tone-mapping-with-an-HDRnet-g.patch
++	0021-libcamera-delayed_controls-Do-not-read-unqueued-slot.patch
+ 	qcam.desktop
+ 	$_tuning_files
+ 	"
+@@ -210,9 +212,11 @@ aec3d24ea9be2701d7ad325ea506268c5e9a24411d3919cb78d88f7a04a702853b24e7f329854dc3
+ 799298888ccd22913cae8692c07019859a93c890013f54844a75e3f752791b7355ebcd06fc01c9558aa3d1a24960f28448f17b79555a1817daa58975a412567f  0017-ipa-simple-Add-exposure-control-by-the-Pixel-6-gcam-.patch
+ ff2db063f6fe9eb7ed9c291dd55bc8c9840c1f6567c9af23bab611603b4056fcf0dd97f53b7eaf4669e5e459ff8d624bba581f5c4e07574424acda2ab7875efb  0018-ipa-simple-Use-the-digital-gain-of-the-sensor-local.patch
+ 1614e543e21de354609deae764a2e5387bb38d196e5030ab61df40c8d34e77011b6bf8bb2a19aefd7318c57ece4ee56ef94edb0922c0218d69dd6a806865123f  0019-ipa-simple-gcam_ae-Fall-back-to-the-Agc-algorithm-wi.patch
++886c0d2b24446fe14eec8b7af6ca2a31d6e2fadbc24febe9e9a931ec7fdcf9fddbf5a47e6da36187b96b71fff132a706cef371636b47fdbdedb72e5bed8a5319  0020-software_isp-Add-local-tone-mapping-with-an-HDRnet-g.patch
++7dc345a2311ee2220041ba0f72c384abb50e17041fe3df86713030faae7ae636335e4c5aaa015b5377c36a8c65082207aedf948aae9386935d59f2c175cfda28  0021-libcamera-delayed_controls-Do-not-read-unqueued-slot.patch
+ 22167a4eceb6d1b40b0b7c45fdf116c71684f5340de7f767535cb8e160ad9d2ae0f00cb3d461f73a344520a48a4641cf46226841d78bee06bfbfd2a91337f754  qcam.desktop
+ 2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+-e92b567c8835b9a6df25832515f86856717761382dbf3250e4090c5691bea52cd8702b86cc98851246719b3759427d2d21ee7a5f3da2463cc37e6fe77e95d0a9  imx355.yaml
++f5af5e74e442e9beb8cba9c79ad63c36187ea148fc142c2ca268136d73d00d2a97c9e788d265ddce73bef7781caee6633d88282c183e3e3ba30b8ae15881cc92  imx355.yaml
+ 285c6d0d712df341c0117c3762ddc139f53f44e6be36c3388d1a62696429175e2916f392163131e21f410c3676f02f5d125f375171f45f8d82ad278aa5076c62  imx363.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx371.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx376.yaml
+-- 
+2.56.1
+

@@ -1,0 +1,455 @@
+From 89be6e4d5d8bbc46269a92ee272a5a25ba6f491a Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 00:00:00 +0000
+Subject: [PATCH 253/262] local: linux-postmarketos-gs101: r293 SysMMU:
+ CTRL-Reset-Bits beim Einschalten, Diagnose mit VERSION
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Patch 0173 (vor 5e.3 Schritt 5): In r292 lasen je SysMMU die beiden
+Resumes beim Start MMU_CTRL = 0 statt 0x24 – pd_dpu ist dann noch im
+Zustand des Bootloaders (nie aus- und eingeschaltet), der Block aber
+erreichbar (VERSION/CAPA1 im selben Fenster richtig). Androids
+Einschaltfolge schriebe dort 0x01 statt 0x25. Die Einschaltfolge ergänzt
+deshalb fehlende Bits des Reset-Werts 0x24 (Schalter
+samsung_iommu.ctrl_reset=0 = wörtlich Android). Diagnose: bei
+unerwartetem CTRL zusätzlich CTRL ein zweites Mal und MMU_VERSION lesen
+und mit der Resume-Nummer melden, auch mit Übersetzungsdomäne; debugfs
+status: "CTRL unerwartet", "CTRL-Reset-Bits ergänzt". Im Durchlass
+(Vorgabe) weiterhin kein Schreibzugriff.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ ...msung-iommu-ctrl-reset-bits-diagnose.patch | 389 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 392 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0173-samsung-iommu-ctrl-reset-bits-diagnose.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0173-samsung-iommu-ctrl-reset-bits-diagnose.patch b/device/testing/linux-postmarketos-gs101/0173-samsung-iommu-ctrl-reset-bits-diagnose.patch
+new file mode 100644
+index 0000000000..425f957f04
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0173-samsung-iommu-ctrl-reset-bits-diagnose.patch
+@@ -0,0 +1,389 @@
++From a51b32ada03d491a7e8f596c1c1c9bfbdb56554d Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 14 Dec 2026 01:09:40 +0100
++Subject: [PATCH] iommu: samsung-iommu: CTRL-Reset-Bits beim Einschalten,
++ Diagnose mit VERSION
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Befund aus Schritt 4 (r292): Je SysMMU lasen genau zwei Resumes
++MMU_CTRL = 0 statt 0x24, beide beim Start (Probe der SysMMU bei 0,58 s
++und Probe von gs101-drm bei 16,78 s), danach 311× 0x24. In beiden Fällen
++ist pd_dpu noch im Zustand des Bootloaders: an seit dem Start, von Linux
++nie aus- und eingeschaltet (genpd schaltet erst in sync_state ab, und das
++Bootbild läuft). Der Block ist dabei erreichbar – im selben Resume-Fenster
++liest der Probe VERSION 0x80200001 und CAPA1 0xE0A1 richtig (r290: dort
++war VERSION sogar der allererste Zugriff). Die Kette davor ist vollständig
++wie bei Android: CMU_DPU ist geprobt (Auto-Gating, CONTROLLER_OPTION),
++hängt mit Runtime-PM in pd_dpu und wird über den Takt "gate" geweckt; die
++Q-Kanal-Register der SysMMU sichert exynos-pd aus genau diesem Zustand
++und schreibt sie nach jedem An zurück, sie sind vor und nach dem ersten
++Aus/An dieselben. 0 ist also der Inhalt von CTRL im Bootloader-Zustand,
++0x24 der Reset-Wert nach dem Einschalten der Domäne.
++
++Folge für Schritt 5: Androids __sysmmu_enable() schreibt zuletzt
++"gelesener Wert | An". Das erste Einschalten läuft beim Probe von
++gs101-drm, bei laufendem Bootbild und im Bootloader-Zustand – wörtlich
++entstünde 0x01 statt 0x25: Übersetzung an ohne Bit 2 (CTRL_INT_ENABLE,
++ein Seitenfehler bliebe im Stall-Modus stumm) und ohne Bit 5. Android
++hat dieselbe Lage (exynos-pd hält eine beim Start eingeschaltete Domäne
++bis sync_state an, need_sync), dort liest der DMA in dem Augenblick aber
++nichts (Trigger maskiert).
++
++Änderung, nur im Port:
++- __sysmmu_enable() ergänzt in CTRL die Bits des Reset-Werts 0x24, wenn
++  sie fehlen; fremde Bits bleiben. Damit steht CTRL in der ersten Sitzung
++  wie in jeder späteren (0x25), unabhängig davon, was der Bootloader
++  hinterlässt. Schalter samsung_iommu.ctrl_reset=0 = wörtlich Android.
++  Zähler "CTRL-Reset-Bits ergänzt" in debugfs status. Im Durchlass
++  (Vorgabe) wird weiterhin nichts geschrieben.
++- Diagnose im Resume: Bei unerwartetem CTRL (alles außer 0x24, mit
++  Kunde außer 0x25) zusätzlich CTRL ein zweites Mal und MMU_VERSION
++  lesen und mit der Nummer des Resume melden ("Block erreichbar", wenn
++  VERSION 0x80200001); gemeldet wird jetzt auch mit angebundener
++  Übersetzungsdomäne. debugfs status: Zeile "CTRL unerwartet".
++
++KUnit: 19 Tests (neu: Einschalten bei CTRL 0, 0x20, fremden Bits und mit
++Schalter aus; Diagnose im Durchlass, bei stummem Block und mit Kunde).
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++---
++ drivers/iommu/samsung-iommu-test.c | 140 ++++++++++++++++++++++++++++-
++ drivers/iommu/samsung-iommu.c      |  72 +++++++++++++--
++ drivers/iommu/samsung-iommu.h      |  11 +++
++ 3 files changed, 213 insertions(+), 10 deletions(-)
++
++diff --git a/drivers/iommu/samsung-iommu-test.c b/drivers/iommu/samsung-iommu-test.c
++index a1300024d..362c9ed6b 100644
++--- a/drivers/iommu/samsung-iommu-test.c
+++++ b/drivers/iommu/samsung-iommu-test.c
++@@ -674,8 +674,136 @@ static void sysmmu_test_rpm_mit_kunde(struct kunit *test)
++ 	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_runtime_resume(t->dev));
++ 	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_runtime_suspend(t->dev));
++ 	KUNIT_EXPECT_EQ(test, modell.n_schreiben, 0);
++-	/* nur die CTRL-Diagnose des Resume */
++-	KUNIT_EXPECT_EQ(test, modell.n_lesen, 1);
+++	/*
+++	 * nur die CTRL-Diagnose des Resume: CTRL steht noch auf 0x25, ohne
+++	 * Kunden unerwartet, also CTRL zweimal und VERSION
+++	 */
+++	KUNIT_EXPECT_EQ(test, modell.n_lesen, 3);
+++	KUNIT_EXPECT_EQ(test, data->n_ctrl_unerwartet, 1);
+++	/* 0x25 nach dem Suspend ohne Aus der Domäne war mit Kunde erwartet */
+++	KUNIT_EXPECT_EQ(test, data->n_ctrl_ergaenzt, 0);
+++}
+++
+++/*
+++ * Zustand des Bootloaders (r292): CTRL liest 0 statt 0x24. Die
+++ * Einschaltfolge ergänzt die Reset-Bits und schreibt zuletzt 0x25 wie in
+++ * jeder späteren Sitzung; mit samsung_iommu.ctrl_reset=0 wörtlich Android
+++ * (0 | An = 0x01). Alle übrigen Schreibzugriffe sind dieselben.
+++ */
+++static void sysmmu_test_einschalten_ctrl_null(struct kunit *test)
+++{
+++	struct sysmmu_test *t = test->priv;
+++	struct sysmmu_drvdata *data = t->data;
+++
+++	sysmmu_test_hw(test, DPU_CAPA1, dpu01_tlb, ARRAY_SIZE(dpu01_tlb));
+++	modell.reg[REG_MMU_CTRL / 4] = 0;
+++
+++	KUNIT_ASSERT_TRUE(test, ctrl_reset);
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_attach_client(t->domain, &t->client, t->dev));
+++	KUNIT_EXPECT_EQ(test, modell.n_schreiben, DPU01_N_EIN);
+++	sysmmu_erwarte_einschaltfolge(test, 0);
+++	KUNIT_EXPECT_EQ(test, modell.reg[REG_MMU_CTRL / 4], 0x25U);
+++	KUNIT_EXPECT_EQ(test, data->n_ctrl_ergaenzt, 1);
+++	samsung_sysmmu_detach_client(&t->client, t->dev);
+++
+++	/* Nur ein Bit fehlt (0x20): ebenfalls auf 0x25 */
+++	modell.reg[REG_MMU_CTRL / 4] = 0x20;
+++	modell_log_leeren();
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_attach_client(t->domain, &t->client, t->dev));
+++	ERWARTE_SCHREIBEN(test, DPU01_N_EIN - 1, REG_MMU_CTRL, 0x25);
+++	KUNIT_EXPECT_EQ(test, data->n_ctrl_ergaenzt, 2);
+++	samsung_sysmmu_detach_client(&t->client, t->dev);
+++
+++	/* Fremde Bits bleiben, wie bei Android */
+++	modell.reg[REG_MMU_CTRL / 4] = 0x124;
+++	modell_log_leeren();
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_attach_client(t->domain, &t->client, t->dev));
+++	ERWARTE_SCHREIBEN(test, DPU01_N_EIN - 1, REG_MMU_CTRL, 0x125);
+++	KUNIT_EXPECT_EQ(test, data->n_ctrl_ergaenzt, 2);
+++	samsung_sysmmu_detach_client(&t->client, t->dev);
+++
+++	/* Schalter aus: wörtlich Android */
+++	modell.reg[REG_MMU_CTRL / 4] = 0;
+++	modell_log_leeren();
+++	ctrl_reset = false;
+++	KUNIT_EXPECT_EQ(test, 0,
+++			samsung_sysmmu_attach_client(t->domain, &t->client, t->dev));
+++	ctrl_reset = true;
+++	KUNIT_ASSERT_EQ(test, modell.n_schreiben, DPU01_N_EIN);
+++	ERWARTE_SCHREIBEN(test, DPU01_N_EIN - 1, REG_MMU_CTRL, 0x01);
+++	KUNIT_EXPECT_EQ(test, data->n_ctrl_ergaenzt, 2);
+++	samsung_sysmmu_detach_client(&t->client, t->dev);
+++}
+++
+++/*
+++ * Diagnose im Resume: Ein unerwartetes CTRL (hier 0 wie in r292) wird
+++ * gezählt und mit einem zweiten Lesen und MMU_VERSION näher bestimmt; im
+++ * Durchlass bleibt es beim Lesen. Mit Kunde ist 0x25 erwartet (kein
+++ * Zusatzlesen), 0 nicht – dann meldet die Diagnose, und die Einschaltfolge
+++ * ergänzt die Reset-Bits.
+++ */
+++static void sysmmu_test_diagnose_ctrl_null(struct kunit *test)
+++{
+++	struct sysmmu_test *t = test->priv;
+++	struct sysmmu_drvdata *data = t->data;
+++
+++	sysmmu_test_hw(test, DPU_CAPA1, dpu01_tlb, ARRAY_SIZE(dpu01_tlb));
+++	modell.reg[REG_MMU_CTRL / 4] = 0;
+++
+++	/* Durchlass, Block erreichbar: drei Lesezugriffe, kein Schreiben */
+++	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_runtime_resume(t->dev));
+++	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_runtime_suspend(t->dev));
+++	KUNIT_EXPECT_EQ(test, modell.n_schreiben, 0);
+++	KUNIT_EXPECT_EQ(test, modell.n_lesen, 3);
+++	KUNIT_EXPECT_EQ(test, data->n_ctrl_abweichend, 1);
+++	KUNIT_EXPECT_EQ(test, data->n_ctrl_unerwartet, 1);
+++	KUNIT_EXPECT_EQ(test, data->resume_unerwartet, 1);
+++	KUNIT_EXPECT_EQ(test, data->ctrl_abweichend, 0U);
+++	KUNIT_EXPECT_EQ(test, data->ctrl_zweit, 0U);
+++	KUNIT_EXPECT_EQ(test, data->version_unerwartet, (u32)MMU_VERSION_DPU);
+++	KUNIT_EXPECT_EQ(test, modell.reg[REG_MMU_CTRL / 4], 0U);
+++
+++	/* Block antwortet nicht: auch VERSION liest 0 */
+++	modell.reg[REG_MMU_VERSION / 4] = 0;
+++	modell_log_leeren();
+++	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_runtime_resume(t->dev));
+++	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_runtime_suspend(t->dev));
+++	KUNIT_EXPECT_EQ(test, modell.n_schreiben, 0);
+++	KUNIT_EXPECT_EQ(test, data->n_ctrl_unerwartet, 2);
+++	KUNIT_EXPECT_EQ(test, data->resume_unerwartet, 2);
+++	KUNIT_EXPECT_EQ(test, data->version_unerwartet, 0U);
+++	modell.reg[REG_MMU_VERSION / 4] = DPU_VERSION;
+++
+++	/* Mit Kunde (Runtime-PM an, ruhend): Anbinden merkt nur die Tabelle */
+++	pm_runtime_enable(t->dev);
+++	KUNIT_ASSERT_EQ(test, 0,
+++			kunit_add_action_or_reset(test, sysmmu_test_rpm_aus, t->dev));
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_attach_client(t->domain, &t->client, t->dev));
+++
+++	/* erstes Resume im Bootloader-Zustand: gemeldet, 0x25 geschrieben */
+++	modell_log_leeren();
+++	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_runtime_resume(t->dev));
+++	KUNIT_EXPECT_EQ(test, data->n_ctrl_unerwartet, 3);
+++	KUNIT_EXPECT_EQ(test, data->resume_unerwartet, 3);
+++	KUNIT_EXPECT_EQ(test, modell.n_schreiben, DPU01_N_EIN);
+++	sysmmu_erwarte_einschaltfolge(test, 0);
+++	KUNIT_EXPECT_EQ(test, data->n_ctrl_ergaenzt, 1);
+++
+++	/* Suspend/Resume ohne Aus der Domäne: 0x25 ist erwartet, ein Lesen mehr */
+++	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_runtime_suspend(t->dev));
+++	modell_log_leeren();
+++	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_runtime_resume(t->dev));
+++	KUNIT_EXPECT_EQ(test, data->n_ctrl_abweichend, 4);
+++	KUNIT_EXPECT_EQ(test, data->n_ctrl_unerwartet, 3);
+++	KUNIT_EXPECT_EQ(test, data->n_ctrl_ergaenzt, 1);
+++	sysmmu_erwarte_einschaltfolge(test, 0);
+++	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_runtime_suspend(t->dev));
+++
+++	samsung_sysmmu_detach_client(&t->client, t->dev);
++ }
++ 
++ /* Zwei Kunden derselben Domäne zählen; eine fremde Tabelle wird abgewiesen */
++@@ -898,10 +1026,14 @@ static void sysmmu_test_durchlass_mit_kunde(struct kunit *test)
++ 	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_runtime_resume(t->dev));
++ 	KUNIT_EXPECT_EQ(test, 0, samsung_sysmmu_runtime_suspend(t->dev));
++ 	KUNIT_EXPECT_EQ(test, modell.n_schreiben, 0);
++-	KUNIT_EXPECT_EQ(test, modell.n_lesen, 1);
+++	/* unerwartet: CTRL zweimal und VERSION gelesen */
+++	KUNIT_EXPECT_EQ(test, modell.n_lesen, 3);
++ 	KUNIT_EXPECT_EQ(test, data->n_ctrl_gleich, 50);
++ 	KUNIT_EXPECT_EQ(test, data->n_ctrl_abweichend, 1);
+++	KUNIT_EXPECT_EQ(test, data->n_ctrl_unerwartet, 1);
++ 	KUNIT_EXPECT_EQ(test, data->ctrl_abweichend, 0x25U);
+++	KUNIT_EXPECT_EQ(test, data->ctrl_zweit, 0x25U);
+++	KUNIT_EXPECT_EQ(test, data->version_unerwartet, (u32)MMU_VERSION_DPU);
++ 	KUNIT_EXPECT_EQ(test, modell.reg[REG_MMU_CTRL / 4], 0x25U);
++ 
++ 	/* Erneutes Anbinden der Identitätsdomäne (Kern nach Fehlern): weiter nichts */
++@@ -969,6 +1101,8 @@ static struct kunit_case sysmmu_test_cases[] = {
++ 	KUNIT_CASE(sysmmu_test_abschnitt_ueber_leerer_tabelle),
++ 	KUNIT_CASE(sysmmu_test_einschalten_dpu),
++ 	KUNIT_CASE(sysmmu_test_einschalten_block),
+++	KUNIT_CASE(sysmmu_test_einschalten_ctrl_null),
+++	KUNIT_CASE(sysmmu_test_diagnose_ctrl_null),
++ 	KUNIT_CASE(sysmmu_test_cfg_bitweise),
++ 	KUNIT_CASE(sysmmu_test_ohne_kunden_kein_zugriff),
++ 	KUNIT_CASE(sysmmu_test_rpm_mit_kunde),
++diff --git a/drivers/iommu/samsung-iommu.c b/drivers/iommu/samsung-iommu.c
++index ef2b8e623..02a79153e 100644
++--- a/drivers/iommu/samsung-iommu.c
+++++ b/drivers/iommu/samsung-iommu.c
++@@ -118,6 +118,15 @@ module_param(lesen, bool, 0644);
++ MODULE_PARM_DESC(lesen,
++ 		 "Registerlesen über debugfs und CTRL-Diagnose im Resume erlauben (Vorgabe 1)");
++ 
+++/*
+++ * Nur im Port: Die Einschaltfolge ergänzt in MMU_CTRL die Bits des
+++ * Reset-Werts (0x24), wenn sie fehlen. 0 = wörtlich Android (CTRL | An).
+++ */
+++static bool ctrl_reset = true;
+++module_param(ctrl_reset, bool, 0444);
+++MODULE_PARM_DESC(ctrl_reset,
+++		 "Einschaltfolge ergänzt fehlende Reset-Bits 0x24 in MMU_CTRL (Vorgabe 1; 0 = wie Android)");
+++
++ static const unsigned int sysmmu_reg_set[MAX_SET_IDX][MAX_REG_IDX] = {
++ 	/* Default without VM */
++ 	{
++@@ -284,6 +293,23 @@ static inline void __sysmmu_enable(struct sysmmu_drvdata *data)
++ 	unsigned int vid;
++ 	u32 ctrl_val = readl_relaxed(data->sfrbase + REG_MMU_CTRL);
++ 
+++	/*
+++	 * Nur im Port. Android schreibt am Ende „gelesener Wert | An“ und
+++	 * verlässt sich darauf, dass CTRL auf dem Reset-Wert 0x24 steht (so
+++	 * nach jedem Einschalten der Energiedomäne, am Gerät 311× gelesen).
+++	 * Solange die Domäne noch im Zustand des Bootloaders ist – das erste
+++	 * Resume beim Probe von gs101-drm, bei laufendem Bootbild –, liest
+++	 * CTRL aber 0 (r292), und die wörtliche Folge schriebe 0x01 statt
+++	 * 0x25: Übersetzung an ohne Bit 2 (CTRL_INT_ENABLE, der Seitenfehler
+++	 * bliebe im Stall-Modus stumm) und ohne Bit 5. Deshalb die Bits des
+++	 * Reset-Werts ergänzen; so steht CTRL in der ersten Sitzung wie in
+++	 * jeder späteren. Schalter samsung_iommu.ctrl_reset=0 = wie Android.
+++	 */
+++	if (ctrl_reset && (ctrl_val & MMU_CTRL_RESET) != MMU_CTRL_RESET) {
+++		ctrl_val |= MMU_CTRL_RESET;
+++		data->n_ctrl_ergaenzt++;
+++	}
+++
++ 	if (!data->no_block_mode)
++ 		writel_relaxed(ctrl_val | CTRL_MMU_BLOCK, data->sfrbase + REG_MMU_CTRL);
++ 
++@@ -1380,6 +1406,16 @@ static int sysmmu_status_show(struct seq_file *s, void *unused)
++ 	if (data->n_ctrl_abweichend)
++ 		seq_printf(s, ", zuletzt abweichend 0x%08x", data->ctrl_abweichend);
++ 	seq_puts(s, ")\n");
+++	seq_printf(s, "CTRL unerwartet: %u", data->n_ctrl_unerwartet);
+++	if (data->n_ctrl_unerwartet)
+++		seq_printf(s, " (zuletzt Resume Nr. %u: zweites Lesen 0x%08x, VERSION 0x%08x = %s)",
+++			   data->resume_unerwartet, data->ctrl_zweit,
+++			   data->version_unerwartet,
+++			   data->version_unerwartet == MMU_VERSION_DPU ?
+++			   "erreichbar" : "nicht erreichbar");
+++	seq_putc(s, '\n');
+++	seq_printf(s, "CTRL-Reset-Bits ergänzt: %u (Schalter ctrl_reset=%d)\n",
+++		   data->n_ctrl_ergaenzt, ctrl_reset);
++ 	seq_printf(s, "Fehler: %u\n", data->n_fehler);
++ 	seq_printf(s, "unerwartete Interrupts: %u%s\n", data->n_irq_unerwartet,
++ 		   data->irq_gesperrt ? " (Leitung gesperrt)" : "");
++@@ -1538,8 +1574,13 @@ static int __maybe_unused samsung_sysmmu_runtime_suspend(struct device *sysmmu)
++  * einem Suspend ohne Aus der Domäne der erwartete Wert, weil Androids
++  * Abschaltfolge ohne Blockmodus das An-Bit stehen lässt. Gelesen wird vor
++  * der Einschaltfolge; __sysmmu_enable() liest CTRL danach selbst.
++- * Rückgabe: true, wenn im Durchlass ein anderer Wert als der Reset-Wert
++- * gelesen wurde.
+++ *
+++ * Jeder andere Wert ist unerwartet (r292: 0 in den beiden Resumes beim
+++ * Start). Dann zusätzlich CTRL ein zweites Mal und MMU_VERSION lesen –
+++ * beides Register, die Android im selben Zustand auch liest: Liefert
+++ * VERSION 0x80200001, ist der Block erreichbar und getaktet, und der Wert
+++ * ist der Inhalt von CTRL; lesen alle drei 0, antwortet der Block nicht.
+++ * Rückgabe: true bei einem unerwarteten Wert.
++  */
++ static bool sysmmu_pruefe_ctrl(struct sysmmu_drvdata *drvdata)
++ {
++@@ -1557,14 +1598,24 @@ static bool sysmmu_pruefe_ctrl(struct sysmmu_drvdata *drvdata)
++ 	drvdata->n_ctrl_abweichend++;
++ 	drvdata->ctrl_abweichend = ctrl;
++ 
++-	return drvdata->attached_count[0] == 0;
+++	if (drvdata->attached_count[0] > 0 &&
+++	    ctrl == (MMU_CTRL_RESET | CTRL_MMU_ENABLE))
+++		return false;
+++
+++	drvdata->n_ctrl_unerwartet++;
+++	drvdata->resume_unerwartet = drvdata->n_resume;
+++	drvdata->ctrl_zweit = readl_relaxed(drvdata->sfrbase + REG_MMU_CTRL);
+++	drvdata->version_unerwartet = readl_relaxed(drvdata->sfrbase +
+++						    REG_MMU_VERSION);
+++
+++	return true;
++ }
++ 
++ static int __maybe_unused samsung_sysmmu_runtime_resume(struct device *sysmmu)
++ {
++ 	unsigned long flags;
++ 	struct sysmmu_drvdata *drvdata = dev_get_drvdata(sysmmu);
++-	bool abweichend;
+++	bool abweichend, kunde;
++ 	int ret;
++ 
++ 	/* Nur im Port: Takt „gate“, siehe Probe */
++@@ -1578,7 +1629,8 @@ static int __maybe_unused samsung_sysmmu_runtime_resume(struct device *sysmmu)
++ 	drvdata->rpm_resume = true;
++ 	drvdata->n_resume++;
++ 	abweichend = sysmmu_pruefe_ctrl(drvdata);
++-	if (drvdata->attached_count[0] > 0) {
+++	kunde = drvdata->attached_count[0] > 0;
+++	if (kunde) {
++ 		__sysmmu_enable(drvdata);
++ 		drvdata->n_enable++;
++ 	}
++@@ -1586,8 +1638,14 @@ static int __maybe_unused samsung_sysmmu_runtime_resume(struct device *sysmmu)
++ 
++ 	if (abweichend)
++ 		dev_warn_ratelimited(sysmmu,
++-				     "Durchlass, aber CTRL 0x%08x statt 0x%02x nach dem Resume\n",
++-				     drvdata->ctrl_abweichend, MMU_CTRL_RESET);
+++				     "%s, aber CTRL 0x%08x statt 0x%02x nach dem Resume Nr. %u (zweites Lesen 0x%08x, VERSION 0x%08x: Block %s)\n",
+++				     kunde ? "Übersetzung" : "Durchlass",
+++				     drvdata->ctrl_abweichend, MMU_CTRL_RESET,
+++				     drvdata->resume_unerwartet,
+++				     drvdata->ctrl_zweit,
+++				     drvdata->version_unerwartet,
+++				     drvdata->version_unerwartet == MMU_VERSION_DPU ?
+++				     "erreichbar" : "nicht erreichbar");
++ 
++ 	return 0;
++ }
++diff --git a/drivers/iommu/samsung-iommu.h b/drivers/iommu/samsung-iommu.h
++index 194908f4e..d75a8b455 100644
++--- a/drivers/iommu/samsung-iommu.h
+++++ b/drivers/iommu/samsung-iommu.h
++@@ -81,6 +81,13 @@ struct sysmmu_drvdata {
++ 	unsigned int n_ctrl_abweichend;
++ 	u32 ctrl_resume;	/* zuletzt im Resume gelesen */
++ 	u32 ctrl_abweichend;	/* zuletzt abweichend gelesen */
+++	/* Diagnose (vor Schritt 5): unerwartetes CTRL näher bestimmen */
+++	unsigned int n_ctrl_unerwartet;
+++	unsigned int resume_unerwartet;	/* Nummer des Resume dazu */
+++	u32 ctrl_zweit;		/* zweites Lesen von CTRL im selben Resume */
+++	u32 version_unerwartet;	/* VERSION (roh) im selben Resume */
+++	/* Einschaltfolgen, die fehlende Reset-Bits in CTRL ergänzt haben */
+++	unsigned int n_ctrl_ergaenzt;
++ 
++ 	/* debugfs „lesen“ (Schritt 1) */
++ 	struct mutex lesen_lock;	/* ein Lesebefehl zur Zeit */
++@@ -244,8 +251,12 @@ static inline sysmmu_pte_t *section_entry(sysmmu_pte_t *pgtable,
++ /*
++  * Im Port: MMU_CTRL nach Reset bzw. nach jedem Einschalten der
++  * Energiedomäne, am Gerät gelesen (DPU0–2, Schritt 1). An-Bit 0 = Durchlass.
+++ * Im Zustand, den der Bootloader hinterlässt (Domäne noch nie von Linux
+++ * aus- und eingeschaltet), liest CTRL dagegen 0 (r292).
++  */
++ #define MMU_CTRL_RESET			0x24
+++/* MMU_VERSION (roh) der DPU-SysMMUs, am Gerät gelesen: Block erreichbar */
+++#define MMU_VERSION_DPU			0x80200001
++ 
++ #define CFG_MASK_GLOBAL			0x00000F80 /* Bit 11, 10-7 */
++ #define CFG_MASK_VM			0xB00F1004 /* Bit 31, 29, 28, 19-16, 12, 2 */
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index e0a5aa440a..5033dd73e5 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=292
++pkgrel=293
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -208,6 +208,7 @@ source="
+ 	0170-samsung-iommu-vollstaendiger-treiber-ohne-kunden.patch
+ 	0171-gs101-drm-dma-geraet-decon.patch
+ 	0172-samsung-iommu-decon-kunde-durchlass.patch
++	0173-samsung-iommu-ctrl-reset-bits-diagnose.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -428,6 +429,7 @@ e34367ce5ceaafe97d8a47e5f8d6de8ba1e2ffd7dff3dab8706b7c185f362831b3b7f1b661a6263c
+ 773940bd2eb30038180e2cbf3a103e5ba81837c5b096b49f52c86feab391597ca36f95bfa7393936d85f0f919305777d101f669e7731c06684187e9c72a76f0f  0170-samsung-iommu-vollstaendiger-treiber-ohne-kunden.patch
+ f02cc053fea30110ac25a9b377d3e2bd384601be43eb5131fbd2166f8190f0fdf1edb8d04252353cddd5654a29c8d405990537f2f13b54151ed74cc4be4d03d8  0171-gs101-drm-dma-geraet-decon.patch
+ c30e2625e5cedb1f4e68ec78dc5bba3cf36cb39633519260d63615a8bc6b157499326d7b021c91a037d3b73169032c07bc14cb1d698f4bbbd8cd8cf82ca14bdb  0172-samsung-iommu-decon-kunde-durchlass.patch
++8d6e4edbbb9210135cb00022a9e2cc26a98be053182f7241db02836ebc3968a4b42601660a6e8f0b661f09c908df58e474912303957d016c3adcc5109a67c2cc  0173-samsung-iommu-ctrl-reset-bits-diagnose.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

@@ -1,0 +1,38 @@
+From 050bd608e11766925e4180b2d462c91af4d41b53 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: oriole-modem 1.2.0 (Warnmeldungen)
+
+---
+ device/testing/oriole-modem/APKBUILD | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/device/testing/oriole-modem/APKBUILD b/device/testing/oriole-modem/APKBUILD
+index a88825791a..822e6786cb 100644
+--- a/device/testing/oriole-modem/APKBUILD
++++ b/device/testing/oriole-modem/APKBUILD
+@@ -1,12 +1,12 @@
+ # Telephony of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-modem
+ pkgname=oriole-modem
+-pkgver=1.1.0
++pkgver=1.2.0
+ pkgrel=0
+ pkgdesc="Google Pixel 6: modem start, ModemManager-compatible service, LTE data, SMS, VoLTE calls, eSIM, headset"
+ url="https://github.com/Rocho-EL-Locho/oriole-modem"
+ arch="noarch"
+ license="GPL-3.0-or-later"
+-depends="python3 py3-gobject3 modemmanager mobile-broadband-provider-info iproute2 nftables setpriv lpac alsa-utils callaudiod py3-evdev oriole-audio"
++depends="python3 py3-gobject3 modemmanager mobile-broadband-provider-info iproute2 nftables setpriv lpac alsa-utils callaudiod py3-evdev oriole-audio pulseaudio-utils"
+ # callaudiod: own D-Bus activation file org.mobian_project.CallAudio.service
+ replaces="modem-google-oriole callaudiod"
+ source="$pkgname-$pkgver.tar.gz::https://github.com/Rocho-EL-Locho/oriole-modem/archive/refs/tags/v$pkgver.tar.gz"
+@@ -17,5 +17,5 @@ package() {
+ }
+ 
+ sha512sums="
+-19d2a8ce7ebc202c4aff00efffd62cdd44b81f29ff999a91ef92eb9a5ce36b880ce1728ee8a829294221a23683eceb48e3ca8755a7858e8c026dc4ec30382500  oriole-modem-1.1.0.tar.gz
++d622cb7ce2db3039a9b189423fa1a25c7600c5bad87a163e0332c4556eb13421175c5986cf5f023f864ed1d703304a4c528bff447190d233d9824135d3def575  oriole-modem-1.2.0.tar.gz
+ "
+-- 
+2.56.1
+

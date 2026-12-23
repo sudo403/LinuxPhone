@@ -1,0 +1,260 @@
+From 4aa9ede25e0beb4d4992093c439d7956b8edc561 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 00:00:00 +0000
+Subject: [PATCH 134/262] local: libcamera r37 (Fokus-Kalibrierung der GN1,
+ gAF-Flachkurve und Fehlschlagposition) (K.6d)
+
+---
+ ...at-curve-check-and-fail-position-lik.patch | 203 ++++++++++++++++++
+ temp/libcamera/APKBUILD                       |   6 +-
+ temp/libcamera/s5kgn1.yaml                    |   9 +-
+ 3 files changed, 213 insertions(+), 5 deletions(-)
+ create mode 100644 temp/libcamera/0039-ipa-simple-af-Flat-curve-check-and-fail-position-lik.patch
+
+diff --git a/temp/libcamera/0039-ipa-simple-af-Flat-curve-check-and-fail-position-lik.patch b/temp/libcamera/0039-ipa-simple-af-Flat-curve-check-and-fail-position-lik.patch
+new file mode 100644
+index 0000000000..867a7b8677
+--- /dev/null
++++ b/temp/libcamera/0039-ipa-simple-af-Flat-curve-check-and-fail-position-lik.patch
+@@ -0,0 +1,203 @@
++From 0a3b037d0c13fe8d96a9c41dfca980d48d167f7c Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 17:54:29 +0100
++Subject: [PATCH] ipa: simple: af: Flat curve check and fail position like
++ Google's gAF (local)
++
++At the end of the search range turn around once. At the second end the
++search has a peak only if max/min of the focus values reaches
++thres_flat_curve_ratio (1.18), otherwise it fails and parks the lens at
++the hyperfocal anchor (enable_infinite_fail_position), like
++gaf_contrast_algo_legacy.cc in libg3a. Log every sample.
++---
++ src/ipa/simple/algorithms/af.cpp | 71 ++++++++++++++++++++++++++------
++ src/ipa/simple/algorithms/af.h   |  8 +++-
++ 2 files changed, 66 insertions(+), 13 deletions(-)
++
++diff --git a/src/ipa/simple/algorithms/af.cpp b/src/ipa/simple/algorithms/af.cpp
++index 716c54b..669d08d 100644
++--- a/src/ipa/simple/algorithms/af.cpp
+++++ b/src/ipa/simple/algorithms/af.cpp
++@@ -12,6 +12,12 @@
++  * over five statistics. The focus value is the energy of gAF's band-pass
++  * filters (SwStatsCpu).
++  *
+++ * At the end of the search range the search turns around once; at the second
+++ * end it has a peak only if max/min of the focus values reaches
+++ * thres_flat_curve_ratio, otherwise it fails and parks the lens at the fail
+++ * position (enable_infinite_fail_position: the hyperfocal anchor) like
+++ * gaf_contrast_algo_legacy.cc (libg3a 0x7dfc40, 0x7e2860).
+++ *
++  * Not Android: no phase detection (the PD data of the GN1 would force the
++  * CSIS to 8 bits without the PDP behind it), no face/gyro logic.
++  *
++@@ -46,6 +52,8 @@ int Af::init(IPAContext &context, const ValueNode &tuningData)
++ 	range_ = tuningData["range"].get<int>(range_);
++ 	macroLogical_ = tuningData["macroLogical"].get<int>(macroLogical_);
++ 	infinityLogical_ = tuningData["infinityLogical"].get<int>(infinityLogical_);
+++	hyperfocalLogical_ = tuningData["hyperfocalLogical"].get<int>(hyperfocalLogical_);
+++	flatRatio_ = tuningData["flatCurveRatio"].get<double>(flatRatio_);
++ 	macroDistance_ = tuningData["macroDistance"].get<float>(macroDistance_);
++ 	searchMin_ = tuningData["searchMin"].get<int>(searchMin_);
++ 	searchMax_ = tuningData["searchMax"].get<int>(searchMax_);
++@@ -216,6 +224,9 @@ void Af::startSearch(IPAContext &context)
++ 	origin_ = std::clamp(position_, searchMin_, searchMax_);
++ 	direction_ = origin_ < centre_ ? 1 : -1;
++ 	reversed_ = false;
+++	turned_ = false;
+++	fvMin_ = 0.0;
+++	fvMax_ = 0.0;
++ 	phase_ = Phase::Coarse;
++ 	state_ = controls::AfStateScanning;
++ 	changed_ = 0;
++@@ -233,6 +244,14 @@ void Af::startFine(IPAContext &context)
++ 	moveTo(context, std::max(centre - span, searchMin_));
++ }
++ 
+++void Af::endSearch(IPAContext &context, int position, int32_t state)
+++{
+++	moveTo(context, position);
+++	phase_ = Phase::Focused;
+++	focusedFv_ = 0.0;
+++	state_ = state;
+++}
+++
++ void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
++ 		 [[maybe_unused]] IPAFrameContext &frameContext,
++ 		 const SwIspStats *stats, ControlList &metadata)
++@@ -251,7 +270,11 @@ void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
++ 
++ 	switch (phase_) {
++ 	case Phase::Coarse: {
+++		LOG(IPASoftAf, Debug) << "Coarse " << position_ << " FV " << fv
+++				      << " level " << luma;
++ 		samples_.push_back({ position_, fv });
+++		fvMin_ = samples_.size() == 1 ? fv : std::min(fvMin_, fv);
+++		fvMax_ = std::max(fvMax_, fv);
++ 		const double best = std::max_element(samples_.begin(), samples_.end(),
++ 						     [](const Sample &a, const Sample &b) {
++ 							     return a.fv < b.fv;
++@@ -278,19 +301,46 @@ void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
++ 		const bool atEnd = next < searchMin_ || next > searchMax_;
++ 		if (below(2, stop2_) || below(3, stop3_)) {
++ 			startFine(context);
++-		} else if (atEnd && !reversed_ && n == 1) {
+++			break;
+++		}
+++		if (!atEnd) {
+++			moveTo(context, next);
+++			break;
+++		}
+++
+++		/*
+++		 * First end of the range: continue behind the samples on the
+++		 * other side of the origin.
+++		 */
+++		if (!turned_) {
+++			turned_ = true;
++ 			reversed_ = true;
++ 			direction_ = -direction_;
++-			moveTo(context, origin_ + direction_ * coarseStep(origin_));
++-		} else if (atEnd) {
+++			const auto [lo, hi] = std::minmax_element(samples_.begin(), samples_.end(),
+++								  [](const Sample &a, const Sample &b) {
+++									  return a.position < b.position;
+++								  });
+++			const int edge = direction_ > 0 ? hi->position : lo->position;
+++			const int back = edge + direction_ * coarseStep(edge);
+++			if (back >= searchMin_ && back <= searchMax_) {
+++				moveTo(context, back);
+++				break;
+++			}
+++		}
+++
+++		/* Both ends reached: a peak only if the curve is not flat */
+++		const double ratio = fvMin_ > 0.0 ? fvMax_ / fvMin_ : fvMax_;
+++		if (ratio >= flatRatio_) {
++ 			startFine(context);
++ 		} else {
++-			moveTo(context, next);
+++			LOG(IPASoftAf, Debug) << "Search failed: flat curve " << ratio;
+++			endSearch(context, hyperfocalLogical_, controls::AfStateFailed);
++ 		}
++ 		break;
++ 	}
++ 
++ 	case Phase::Fine: {
+++		LOG(IPASoftAf, Debug) << "Fine " << position_ << " FV " << fv;
++ 		samples_.push_back({ position_, fv });
++ 		const double best = std::max_element(samples_.begin(), samples_.end(),
++ 						     [](const Sample &a, const Sample &b) {
++@@ -301,14 +351,10 @@ void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
++ 				     samples_[n - 1].fv < (1.0 - fineDrop_) * best &&
++ 				     samples_[n - 2].fv < (1.0 - fineDrop_) * best &&
++ 				     samples_[n - 3].fv >= samples_[n - 2].fv;
++-		if (dropped || position_ + fineStep_ > fineEnd_) {
++-			moveTo(context, peak(samples_));
++-			phase_ = Phase::Focused;
++-			focusedFv_ = 0.0;
++-			state_ = controls::AfStateFocused;
++-		} else {
+++		if (dropped || position_ + fineStep_ > fineEnd_)
+++			endSearch(context, peak(samples_), controls::AfStateFocused);
+++		else
++ 			moveTo(context, position_ + fineStep_);
++-		}
++ 		break;
++ 	}
++ 
++@@ -317,7 +363,8 @@ void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
++ 		if (focusedFv_ == 0.0) {
++ 			focusedFv_ = fv;
++ 			focusedLuma_ = luma;
++-			LOG(IPASoftAf, Debug) << "Focused at " << position_ << " (DAC "
+++			LOG(IPASoftAf, Debug) << (state_ == controls::AfStateFailed ? "Failed" : "Focused")
+++					      << " at " << position_ << " (DAC "
++ 					      << dac(position_) << "), FV " << fv
++ 					      << ", level " << luma;
++ 			break;
++diff --git a/src/ipa/simple/algorithms/af.h b/src/ipa/simple/algorithms/af.h
++index 836c961..f10ce23 100644
++--- a/src/ipa/simple/algorithms/af.h
+++++ b/src/ipa/simple/algorithms/af.h
++@@ -46,6 +46,7 @@ private:
++ 	int coarseStep(int position) const;
++ 	void startSearch(IPAContext &context);
++ 	void startFine(IPAContext &context);
+++	void endSearch(IPAContext &context, int position, int32_t state);
++ 	void moveTo(IPAContext &context, int position);
++ 	int32_t dac(int position) const;
++ 	float dioptres(int position) const;
++@@ -60,6 +61,7 @@ private:
++ 	int range_ = 324;
++ 	int macroLogical_ = 14;
++ 	int infinityLogical_ = 296;
+++	int hyperfocalLogical_ = 291;		/* fail position */
++ 	float macroDistance_ = 0.105f;		/* metres at macroLogical_ */
++ 	int searchMin_ = 30;
++ 	int searchMax_ = 310;
++@@ -70,6 +72,7 @@ private:
++ 	double fallRatio_ = 0.995;
++ 	double stop2_ = 0.90;			/* two points below this of the peak */
++ 	double stop3_ = 0.85;			/* three points below this */
+++	double flatRatio_ = 1.18;		/* max/min below this: no peak */
++ 	int fineStep_ = 4;
++ 	int fineOver_ = 3;
++ 	double fineDrop_ = 0.04;
++@@ -85,9 +88,12 @@ private:
++ 	std::vector<Sample> samples_;
++ 	int position_ = 0;
++ 	int direction_ = 1;
++-	bool reversed_ = false;
+++	bool reversed_ = false;		/* direction decided against */
+++	bool turned_ = false;		/* turned at the first end */
++ 	int origin_ = 0;
++ 	int fineEnd_ = 0;
+++	double fvMin_ = 0.0;
+++	double fvMax_ = 0.0;
++ 	double focusedFv_ = 0.0;
++ 	double focusedLuma_ = 0.0;
++ 	unsigned int changed_ = 0;
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/APKBUILD b/temp/libcamera/APKBUILD
+index 3a458d3f3b..b8180d7911 100644
+--- a/temp/libcamera/APKBUILD
++++ b/temp/libcamera/APKBUILD
+@@ -3,7 +3,7 @@ maintainer="Robert Mader <robert.mader@collabora.com>"
+ pkgname=libcamera
+ _pkgver=0.7.2
+ pkgver=9999$_pkgver
+-pkgrel=35
++pkgrel=37
+ pkgdesc="Linux camera framework"
+ url="https://libcamera.org/"
+ arch="all"
+@@ -98,6 +98,7 @@ source="https://gitlab.freedesktop.org/camera/libcamera/-/archive/v$_pkgver/libc
+ 	0036-ipa-simple-af-Use-every-statistics-frame-calmer-resc.patch
+ 	0037-ipa-simple-af-Level-of-the-AF-window-from-the-downsc.patch
+ 	0038-ipa-simple-af-Search-and-focus-value-like-Google-s-g.patch
++	0039-ipa-simple-af-Flat-curve-check-and-fail-position-lik.patch
+ 	qcam.desktop
+ 	$_tuning_files
+ 	"
+@@ -250,11 +251,12 @@ c0cddfa313f6f5fee3bf6f0fef61b9a09f1efb2c17cd9e73cfb7de0329db720f77bcbdbdd364fda2
+ 869988e937ab9ee24b0d4e0df0c89fa2f2e37eb05ffc4aeb62721d8ed166de911668da1a292f1cc31217e0a40dadfd8541b4ed0d55e0018654aeafb6b00183aa  0036-ipa-simple-af-Use-every-statistics-frame-calmer-resc.patch
+ a34f70ea03ad4fb885fde0e50bc989f48424ec64153043834db2c361a5e9488e53758cc25edf01dbdfec1d3f8946218791042c390844496d23e9a636329644ed  0037-ipa-simple-af-Level-of-the-AF-window-from-the-downsc.patch
+ a7c19838e49e63012ba435df2b919b8166f281e178b624b63e764993fd2fd6d1fe4ea83cd91d5eae85bba92518c13238a0800f4e2fb848f65df7982ae679103b  0038-ipa-simple-af-Search-and-focus-value-like-Google-s-g.patch
++b4773fe52cbe92913df8d5e15b15d39975e2f883da9720f2b519703537fa39ee7ce1df094e4800bafa87be27edabc3948f2e0c2ac29685e5488c3ce7a6352906  0039-ipa-simple-af-Flat-curve-check-and-fail-position-lik.patch
+ 22167a4eceb6d1b40b0b7c45fdf116c71684f5340de7f767535cb8e160ad9d2ae0f00cb3d461f73a344520a48a4641cf46226841d78bee06bfbfd2a91337f754  qcam.desktop
+ 2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+ 183a61fca9b8fbc7c009c89536b5d6bf8c118ce5596d1ef7e433a699c62ed1fac327f4548d2d7f5248ff342f33d61f0c52c83128839bd68c2992be55c4e28944  imx355.yaml
+ 51e26eb49c368b0b58085850c2f033b4c4eeb2286c259bdf517dbe12f2cd0527a239d93813cc9ad36884ebffcd265bbda82036175475d5e617827f5c28d6b4df  imx386.yaml
+-a4ca55896b34f1e0a8c14c2d53797eecaa6817c89d1074338ac42e0edba79a7935cda5a33743fac3b6bab507f082829e8d613a988541587b772fdafcf32fdc8d  s5kgn1.yaml
++949a5737c368094cc6fbd1ecaf80eb30944ab5eca88de8f0d9f14a4ad0124093bf2f082bd000327f60260f841c016fa7371ba63ca5fe0127058132716092dbce  s5kgn1.yaml
+ 285c6d0d712df341c0117c3762ddc139f53f44e6be36c3388d1a62696429175e2916f392163131e21f410c3676f02f5d125f375171f45f8d82ad278aa5076c62  imx363.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx371.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx376.yaml
+-- 
+2.56.1
+

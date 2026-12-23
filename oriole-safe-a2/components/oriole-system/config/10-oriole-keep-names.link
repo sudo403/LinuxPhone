@@ -1,0 +1,10 @@
+# Pixel 6: keep the interface names the Wi-Fi (bcmdhd) and modem (cpif) drivers choose.
+# Both drivers hang their interfaces below their device in sysfs (like mainline drivers), so that a
+# wake-up by Wi-Fi or modem counts as a network wake-up (PowerDevil keeps the display off). Without
+# this file the default policy ("path") would rename wlan0 to wlp1s0, and the services expect wlan0.
+[Match]
+OriginalName=wlan* p2p* aware_nmi* rmnet* radiotap*
+
+[Link]
+NamePolicy=
+AlternativeNamesPolicy=

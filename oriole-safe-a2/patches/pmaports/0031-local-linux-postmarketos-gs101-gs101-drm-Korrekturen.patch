@@ -1,0 +1,558 @@
+From fb277277de2a885adc5207cb09d6fb3fba523cde Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 13 Oct 2026 00:00:00 +0000
+Subject: [PATCH 031/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20gs?=
+ =?UTF-8?q?101-drm=20Korrekturen=20(simpledrm=20entfernen,=20TE=20zuletzt,?=
+ =?UTF-8?q?=20Puffer-/W=C3=A4chter-Sicherheit),=20pkgrel=2017?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../0006-drm-gs101-display.patch              | 186 +++++++++++++++---
+ .../0007-drm-panel-samsung-s6e3fc3.patch      |  36 +++-
+ .../testing/linux-postmarketos-gs101/APKBUILD |   6 +-
+ 3 files changed, 197 insertions(+), 31 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch b/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
+index 9fcb5fa307..df4107c7e7 100644
+--- a/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
++++ b/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
+@@ -80,10 +80,10 @@ index 000000000..224368894
+ +obj-$(CONFIG_DRM_GS101) += gs101-drm.o
+ diff --git a/drivers/gpu/drm/gs101/gs101_decon.c b/drivers/gpu/drm/gs101/gs101_decon.c
+ new file mode 100644
+-index 000000000..32f7af705
++index 000000000..88394096c
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_decon.c
+-@@ -0,0 +1,363 @@
++@@ -0,0 +1,399 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * DECON0 – Display-Controller des gs101, in DRM die CRTC.
+@@ -132,6 +132,9 @@ index 000000000..32f7af705
+ +	struct drm_crtc crtc;
+ +	struct drm_pending_vblank_event *event;	/* unter drm->event_lock */
+ +	struct delayed_work watchdog;
+++	unsigned int wd_retries;	/* Runden des Wächters für das laufende Bild */
+++	bool frame_active;		/* Bildstart gesehen, Bildende noch nicht */
+++	int irqs[3];
+ +	unsigned int frame_starts;
+ +	unsigned int frame_dones;
+ +	unsigned int timeouts;
+@@ -172,6 +175,7 @@ index 000000000..32f7af705
+ +	seq_printf(s, "frame_starts   %u\n", decon->frame_starts);
+ +	seq_printf(s, "frame_dones    %u\n", decon->frame_dones);
+ +	seq_printf(s, "timeouts       %u\n", decon->timeouts);
+++	seq_printf(s, "frame_active   %d\n", READ_ONCE(decon->frame_active));
+ +	return 0;
+ +}
+ +
+@@ -210,12 +214,20 @@ index 000000000..32f7af705
+ +	struct gs101_decon *decon = container_of(to_delayed_work(work),
+ +						 struct gs101_decon, watchdog);
+ +
+++	if (gs101_watchdog_action(READ_ONCE(decon->frame_active),
+++				  decon->wd_retries) == GS101_WD_RETRY) {
+++		decon->wd_retries++;
+++		mod_delayed_work(system_percpu_wq, &decon->watchdog,
+++				 msecs_to_jiffies(GS101_FRAME_TIMEOUT_MS));
+++		return;
+++	}
+++
+ +	gs101_decon_set_trigger(decon, false);
+ +	if (gs101_decon_finish(decon)) {
+ +		decon->timeouts++;
+ +		dev_warn_ratelimited(decon->dev,
+-+			"kein Bildende nach %d ms (TRIG_CON 0x%08x INT_PEND 0x%08x Bildzähler %u)\n",
+-+			GS101_FRAME_TIMEOUT_MS,
+++			"kein Bildende nach %u ms (TRIG_CON 0x%08x INT_PEND 0x%08x Bildzähler %u)\n",
+++			(decon->wd_retries + 1) * GS101_FRAME_TIMEOUT_MS,
+ +			readl(decon->main + DECON_TRIG_CON),
+ +			readl(decon->main + DECON_INT_PEND),
+ +			readl(decon->main + DECON_FRAME_COUNT));
+@@ -237,10 +249,12 @@ index 000000000..32f7af705
+ +	if (pend & INT_PEND_FRAME_START) {
+ +		/* Einzelbild: sofort wieder maskieren (wie Android decon_reg_set_trigger) */
+ +		gs101_decon_set_trigger(decon, false);
+++		WRITE_ONCE(decon->frame_active, true);
+ +		decon->frame_starts++;
+ +	}
+ +	if (pend & INT_PEND_FRAME_DONE) {
+ +		decon->frame_dones++;
+++		WRITE_ONCE(decon->frame_active, false);
+ +		cancel_delayed_work(&decon->watchdog);
+ +		gs101_decon_finish(decon);
+ +	}
+@@ -311,6 +325,7 @@ index 000000000..32f7af705
+ +
+ +	/* neue Ebenenregister beim nächsten Bild übernehmen, genau ein Bild auslösen */
+ +	writel(gs101_shd_up_req(), decon->main + DECON_SHD_REG_UP_REQ);
+++	decon->wd_retries = 0;
+ +	gs101_decon_set_trigger(decon, true);
+ +	mod_delayed_work(system_percpu_wq, &decon->watchdog,
+ +			 msecs_to_jiffies(GS101_FRAME_TIMEOUT_MS));
+@@ -356,8 +371,27 @@ index 000000000..32f7af705
+ +	return 0;
+ +}
+ +
+++/*
+++ * Nach dem Abmelden des DRM-Geräts dürfen weder IRQ noch Wächter es noch
+++ * anfassen. (Praktisch unerreichbar: kein Entladen, suppress_bind_attrs.)
+++ */
+++static void gs101_decon_unbind(struct device *dev, struct device *master,
+++			       void *data)
+++{
+++	struct gs101_decon *decon = dev_get_drvdata(dev);
+++	unsigned int i;
+++
+++	writel(readl(decon->main + DECON_INT_EN) & ~INT_EN_MASTER,
+++	       decon->main + DECON_INT_EN);
+++	for (i = 0; i < ARRAY_SIZE(decon->irqs); i++)
+++		synchronize_irq(decon->irqs[i]);
+++	cancel_delayed_work_sync(&decon->watchdog);
+++	decon->event = NULL;
+++}
+++
+ +static const struct component_ops gs101_decon_component_ops = {
+ +	.bind = gs101_decon_bind,
+++	.unbind = gs101_decon_unbind,
+ +};
+ +
+ +static int gs101_decon_probe(struct platform_device *pdev)
+@@ -412,11 +446,13 @@ index 000000000..32f7af705
+ +			boot.win_end);
+ +
+ +	/* INT_EN-Hauptschalter ist aus (Bootloader) – IRQs kommen erst nach atomic_enable */
+++	BUILD_BUG_ON(ARRAY_SIZE(irq_names) != ARRAY_SIZE(decon->irqs));
+ +	for (i = 0; i < ARRAY_SIZE(irq_names); i++) {
+ +		int irq = platform_get_irq_byname(pdev, irq_names[i]);
+ +
+ +		if (irq < 0)
+ +			return irq;
+++		decon->irqs[i] = irq;
+ +		ret = devm_request_irq(dev, irq, gs101_decon_irq, 0,
+ +				       dev_name(dev), decon);
+ +		if (ret)
+@@ -449,10 +485,10 @@ index 000000000..32f7af705
+ +};
+ diff --git a/drivers/gpu/drm/gs101/gs101_dpp.c b/drivers/gpu/drm/gs101/gs101_dpp.c
+ new file mode 100644
+-index 000000000..585d20131
++index 000000000..c9e5c44b9
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_dpp.c
+-@@ -0,0 +1,252 @@
++@@ -0,0 +1,258 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * DPP L0 (DPU_DMA + DPP) des gs101, in DRM die Primärebene. Je Commit
+@@ -536,6 +572,7 @@ index 000000000..585d20131
+ +	struct drm_plane_state *ps = drm_atomic_get_new_plane_state(state, plane);
+ +	struct drm_crtc_state *cs;
+ +	struct gs101_layout l;
+++	dma_addr_t addr;
+ +	int ret;
+ +
+ +	if (!ps->crtc)
+@@ -560,11 +597,19 @@ index 000000000..585d20131
+ +		.mode_h = cs->mode.vdisplay,
+ +	};
+ +	ret = gs101_dpp_check_layout(&l);
+-+	if (ret)
+++	if (ret) {
+ +		drm_dbg_kms(plane->dev,
+ +			    "Ebene abgelehnt: fb %ux%u pitch %u cpp %u src %u,%u %ux%u\n",
+ +			    l.fb_width, l.fb_height, l.pitch, l.cpp,
+ +			    l.src_x, l.src_y, l.src_w, l.src_h);
+++		return ret;
+++	}
+++
+++	addr = drm_fb_dma_get_gem_addr(ps->fb, ps, 0);
+++	ret = gs101_dpp_check_addr(addr, (u64)ps->fb->pitches[0] * ps->fb->height);
+++	if (ret)
+++		drm_dbg_kms(plane->dev, "Ebene abgelehnt: Puffer bei %pad nicht unter 4 GiB\n",
+++			    &addr);
+ +	return ret;
+ +}
+ +
+@@ -582,12 +627,9 @@ index 000000000..585d20131
+ +		return;
+ +
+ +	addr = drm_fb_dma_get_gem_addr(fb, ps, 0);
+-+	if (upper_32_bits(addr)) {
+-+		drm_err_ratelimited(plane->dev,
+-+				    "Puffer bei %pad liegt über 4 GiB - nicht anzeigbar\n",
+-+				    &addr);
+++	/* atomic_check hat das schon ausgeschlossen (gs101_dpp_check_addr) */
+++	if (WARN_ON_ONCE(upper_32_bits(addr)))
+ +		return;
+-+	}
+ +
+ +	fmt = dpp->format_override <= 0x3f ? dpp->format_override :
+ +					     gs101_dpp_format(fb->format->format);
+@@ -734,10 +776,10 @@ index 000000000..3d69d5ea3
+ +#endif
+ diff --git a/drivers/gpu/drm/gs101/gs101_drm_drv.c b/drivers/gpu/drm/gs101/gs101_drm_drv.c
+ new file mode 100644
+-index 000000000..8f5c114d3
++index 000000000..d7c5d2b4f
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_drm_drv.c
+-@@ -0,0 +1,217 @@
++@@ -0,0 +1,251 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * DRM-Treiber für die Anzeige des Google gs101 (Pixel 6), Phase 5a:
+@@ -751,6 +793,8 @@ index 000000000..8f5c114d3
+ +#include <linux/component.h>
+ +#include <linux/debugfs.h>
+ +#include <linux/module.h>
+++#include <linux/of.h>
+++#include <linux/of_platform.h>
+ +#include <linux/platform_device.h>
+ +
+ +#include <drm/clients/drm_client_setup.h>
+@@ -816,6 +860,37 @@ index 000000000..8f5c114d3
+ +	.atomic_commit_tail = gs101_drm_commit_tail,
+ +};
+ +
+++/*
+++ * simple-framebuffer wartet auf dieselben Regulatoren wie das Panel und
+++ * bindet sonst womöglich erst nach uns – aperture erfasst nur schon
+++ * gebundene Geräte. Zwei Anzeige-Geräte zwingen phoc in den Mehr-GPU-Modus
+++ * mit Pufferimporten, die der DPP nicht kann (32 Bit, zusammenhängend):
+++ * Der Greeter stürzt dann ab (2026-10-13, r15). Darum das Gerät endgültig
+++ * entfernen. Ist gs101-drm gesperrt, läuft das hier nicht: simpledrm bleibt
+++ * als Rückfall.
+++ */
+++static void gs101_drm_remove_simplefb(struct drm_device *drm)
+++{
+++	struct device_node *chosen, *np;
+++
+++	chosen = of_find_node_by_path("/chosen");
+++	if (!chosen)
+++		return;
+++	for_each_child_of_node(chosen, np) {
+++		struct platform_device *pdev;
+++
+++		if (!of_device_is_compatible(np, "simple-framebuffer"))
+++			continue;
+++		pdev = of_find_device_by_node(np);
+++		if (!pdev)
+++			continue;
+++		drm_info(drm, "entferne %s (simpledrm)\n", dev_name(&pdev->dev));
+++		of_platform_device_destroy(&pdev->dev, NULL);
+++		put_device(&pdev->dev);
+++	}
+++	of_node_put(chosen);
+++}
+++
+ +static int gs101_drm_bind(struct device *dev)
+ +{
+ +	struct drm_device *drm;
+@@ -846,6 +921,7 @@ index 000000000..8f5c114d3
+ +	ret = aperture_remove_all_conflicting_devices(gs101_drm_driver.name);
+ +	if (ret)
+ +		goto err_unbind;
+++	gs101_drm_remove_simplefb(drm);
+ +
+ +	ret = drm_dev_register(drm, 0);
+ +	if (ret)
+@@ -957,10 +1033,10 @@ index 000000000..8f5c114d3
+ +MODULE_LICENSE("GPL");
+ diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
+ new file mode 100644
+-index 000000000..821722ed2
++index 000000000..5030d17c0
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_dsim.c
+-@@ -0,0 +1,348 @@
++@@ -0,0 +1,349 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * DSIM0 – MIPI-DSI-Controller des gs101, DSI-Host für das Panel.
+@@ -995,7 +1071,8 @@ index 000000000..821722ed2
+ +#include "gs101_hw.h"
+ +#include "gs101_regs.h"
+ +
+-+#define GS101_DSIM_FIFO_TIMEOUT_US	20000
+++/* wie Android MIPI_WR_TIMEOUT: reicht, um auf das erste Bild nach TE-an zu warten */
+++#define GS101_DSIM_FIFO_TIMEOUT_US	80000
+ +#define GS101_DSIM_RX_TIMEOUT_US	100000
+ +
+ +static bool lp_cmds;
+@@ -1311,10 +1388,10 @@ index 000000000..821722ed2
+ +};
+ diff --git a/drivers/gpu/drm/gs101/gs101_hw.c b/drivers/gpu/drm/gs101/gs101_hw.c
+ new file mode 100644
+-index 000000000..f5cdcb3b2
++index 000000000..97f2a5d5a
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_hw.c
+-@@ -0,0 +1,180 @@
++@@ -0,0 +1,206 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * Hardware-unabhängige Helfer des gs101-Anzeigetreibers (siehe gs101_hw.h).
+@@ -1346,6 +1423,19 @@ index 000000000..f5cdcb3b2
+ +	return cur | (unmask ? TRIG_CON_HW_TRIG_EN : TRIG_CON_HW_TRIG_MASK_DECON);
+ +}
+ +
+++/*
+++ * Wächter (gs101_decon.c): Ist ein Bild gestartet, aber noch nicht fertig,
+++ * liest der DPP womöglich noch – das Flip-Ereignis darf dann nicht raus,
+++ * sonst gibt DRM den Puffer frei, während er gescannt wird. Erst nach
+++ * GS101_WD_MAX_RETRIES Runden aufgeben.
+++ */
+++enum gs101_wd_action gs101_watchdog_action(bool frame_active, unsigned int retries)
+++{
+++	if (frame_active && retries < GS101_WD_MAX_RETRIES)
+++		return GS101_WD_RETRY;
+++	return GS101_WD_COMPLETE;
+++}
+++
+ +/* Shadow-Update für DECON (global + Kompression) und das Bootloader-Fenster */
+ +u32 gs101_shd_up_req(void)
+ +{
+@@ -1390,6 +1480,19 @@ index 000000000..f5cdcb3b2
+ +	return 0;
+ +}
+ +
+++/*
+++ * RDMA_BASEADDR_Y8 hat 32 Bit: Der ganze Puffer muss unter 4 GiB liegen,
+++ * sonst liest der DPP an einer abgeschnittenen Adresse. Geprüft wird im
+++ * atomic_check, damit ein solcher Commit gar nicht erst ein Bild auslöst
+++ * (sonst zeigte der DPP weiter den alten, danach freigegebenen Puffer).
+++ */
+++int gs101_dpp_check_addr(u64 addr, u64 size)
+++{
+++	if (!addr || !size || addr + size > 0x100000000ULL)
+++		return -EINVAL;
+++	return 0;
+++}
+++
+ +int gs101_decon_check_boot(const struct gs101_decon_boot *b, const char **why)
+ +{
+ +	const u32 need = GLOBAL_CON_DECON_EN | GLOBAL_CON_DECON_EN_F |
+@@ -1497,10 +1600,10 @@ index 000000000..f5cdcb3b2
+ +}
+ diff --git a/drivers/gpu/drm/gs101/gs101_hw.h b/drivers/gpu/drm/gs101/gs101_hw.h
+ new file mode 100644
+-index 000000000..5773a7241
++index 000000000..7d2fb6475
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_hw.h
+-@@ -0,0 +1,51 @@
++@@ -0,0 +1,61 @@
+ +/* SPDX-License-Identifier: GPL-2.0-only */
+ +/*
+ + * Hardware-unabhängige Helfer des gs101-Anzeigetreibers: Registerwerte
+@@ -1538,11 +1641,21 @@ index 000000000..5773a7241
+ +	u32 mode_h;
+ +};
+ +
+++/* Wächter für ausbleibendes „Bildende“ (gs101_decon.c), je Runde 100 ms */
+++#define GS101_WD_MAX_RETRIES	10
+++
+++enum gs101_wd_action {
+++	GS101_WD_COMPLETE,	/* Flip-Ereignis schicken */
+++	GS101_WD_RETRY,		/* Bild läuft noch: Wächter neu stellen */
+++};
+++
+++enum gs101_wd_action gs101_watchdog_action(bool frame_active, unsigned int retries);
+ +u32 gs101_rdma_size(u32 width, u32 height);
+ +u32 gs101_trig_con(u32 cur, bool unmask);
+ +u32 gs101_shd_up_req(void);
+ +int gs101_dpp_format(u32 fourcc);
+ +int gs101_dpp_check_layout(const struct gs101_layout *l);
+++int gs101_dpp_check_addr(u64 addr, u64 size);
+ +int gs101_decon_check_boot(const struct gs101_decon_boot *b, const char **why);
+ +int gs101_dpp_check_boot(u32 img_size, u32 base, const char **why);
+ +int gs101_dsim_check_boot(u32 link_status1, const char **why);
+@@ -1554,10 +1667,10 @@ index 000000000..5773a7241
+ +#endif
+ diff --git a/drivers/gpu/drm/gs101/gs101_hw_test.c b/drivers/gpu/drm/gs101/gs101_hw_test.c
+ new file mode 100644
+-index 000000000..6151593a2
++index 000000000..2f92efef5
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_hw_test.c
+-@@ -0,0 +1,209 @@
++@@ -0,0 +1,236 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * KUnit-Tests der hardware-unabhängigen Helfer (gs101_hw.c).
+@@ -1602,6 +1715,31 @@ index 000000000..6151593a2
+ +	KUNIT_EXPECT_EQ(test, gs101_dpp_format(DRM_FORMAT_RGB565), -EINVAL);
+ +}
+ +
+++static void gs101_test_dpp_addr(struct kunit *test)
+++{
+++	/* CMA bei 0xf0800000 (r13): ganzer Puffer unter 4 GiB */
+++	KUNIT_EXPECT_EQ(test, gs101_dpp_check_addr(0xf0800000, 4352 * 2400), 0);
+++	/* Ende genau an der 4-GiB-Grenze ist noch erlaubt */
+++	KUNIT_EXPECT_EQ(test, gs101_dpp_check_addr(0x100000000ULL - 4096, 4096), 0);
+++	/* Start über 4 GiB bzw. Puffer über die Grenze: abgelehnt */
+++	KUNIT_EXPECT_EQ(test, gs101_dpp_check_addr(0x100000000ULL, 4096), -EINVAL);
+++	KUNIT_EXPECT_EQ(test, gs101_dpp_check_addr(0xfff00000, 4352 * 2400), -EINVAL);
+++	KUNIT_EXPECT_EQ(test, gs101_dpp_check_addr(0, 4096), -EINVAL);
+++}
+++
+++static void gs101_test_watchdog(struct kunit *test)
+++{
+++	/* kein Bild gestartet: Ereignis schicken ist sicher (Trigger ist maskiert) */
+++	KUNIT_EXPECT_EQ(test, gs101_watchdog_action(false, 0), GS101_WD_COMPLETE);
+++	/* Bild läuft (Bildstart ohne Bildende): weiter warten, Puffer noch in Benutzung */
+++	KUNIT_EXPECT_EQ(test, gs101_watchdog_action(true, 0), GS101_WD_RETRY);
+++	KUNIT_EXPECT_EQ(test, gs101_watchdog_action(true, GS101_WD_MAX_RETRIES - 1),
+++			GS101_WD_RETRY);
+++	/* nach 1 s aufgeben, damit der Compositor nicht ewig hängt */
+++	KUNIT_EXPECT_EQ(test, gs101_watchdog_action(true, GS101_WD_MAX_RETRIES),
+++			GS101_WD_COMPLETE);
+++}
+++
+ +static const struct gs101_layout gs101_full = {
+ +	.fb_width = 1080, .fb_height = 2400, .pitch = 4320, .cpp = 4,
+ +	.src_w = 1080, .src_h = 2400, .mode_w = 1080, .mode_h = 2400,
+@@ -1753,6 +1891,8 @@ index 000000000..6151593a2
+ +	KUNIT_CASE(gs101_test_shd_up_req),
+ +	KUNIT_CASE(gs101_test_dpp_format),
+ +	KUNIT_CASE(gs101_test_layout),
+++	KUNIT_CASE(gs101_test_dpp_addr),
+++	KUNIT_CASE(gs101_test_watchdog),
+ +	KUNIT_CASE(gs101_test_decon_boot),
+ +	KUNIT_CASE(gs101_test_dpp_boot),
+ +	KUNIT_CASE(gs101_test_dsim_boot),
+diff --git a/device/testing/linux-postmarketos-gs101/0007-drm-panel-samsung-s6e3fc3.patch b/device/testing/linux-postmarketos-gs101/0007-drm-panel-samsung-s6e3fc3.patch
+index 94e4495c3e..b69ead8022 100644
+--- a/device/testing/linux-postmarketos-gs101/0007-drm-panel-samsung-s6e3fc3.patch
++++ b/device/testing/linux-postmarketos-gs101/0007-drm-panel-samsung-s6e3fc3.patch
+@@ -38,10 +38,10 @@ index 3b523cf37..324daae32 100644
+  obj-$(CONFIG_DRM_PANEL_SAMSUNG_S6E63J0X03) += panel-samsung-s6e63j0x03.o
+ diff --git a/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c b/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c
+ new file mode 100644
+-index 000000000..a08f0800a
++index 000000000..632b0e0b6
+ --- /dev/null
+ +++ b/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c
+-@@ -0,0 +1,380 @@
++@@ -0,0 +1,406 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * Samsung S6E3FC3 (AMOLED, MIPI DSI Command-Mode mit DSC) im Pixel 6.
+@@ -85,6 +85,7 @@ index 000000000..a08f0800a
+ +	bool powered;		/* Referenzen auf VCI/VDDI gehalten */
+ +	bool on;		/* initialisiert: Befehle erlaubt */
+ +	bool adopted;		/* vom Bootloader eingeschaltet übernommen */
+++	int bl_sent;		/* zuletzt gesendete Helligkeit, -1 = unbekannt */
+ +};
+ +
+ +static const struct drm_display_mode s6e3fc3_mode = {
+@@ -169,7 +170,6 @@ index 000000000..a08f0800a
+ +
+ +	mipi_dsi_dcs_exit_sleep_mode_multi(&dsi);
+ +	mipi_dsi_msleep(&dsi, 120);
+-+	mipi_dsi_dcs_set_tear_on_multi(&dsi, MIPI_DSI_DCS_TEAR_MODE_VBLANK);
+ +	mipi_dsi_dcs_write_seq_multi(&dsi, MIPI_DCS_SET_COLUMN_ADDRESS,
+ +				     0x00, 0x00, 0x04, 0x37);
+ +	mipi_dsi_dcs_write_seq_multi(&dsi, MIPI_DCS_SET_PAGE_ADDRESS,
+@@ -195,6 +195,18 @@ index 000000000..a08f0800a
+ +	mipi_dsi_dcs_write_var_seq_multi(&dsi, MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
+ +					 level >> 8, level & 0xff);
+ +	mipi_dsi_dcs_set_display_on_multi(&dsi);
+++	if (dsi.accum_err)
+++		return dsi.accum_err;
+++	ctx->bl_sent = level;
+++	s6e3fc3_log_state(ctx, "an");
+++
+++	/*
+++	 * TE zuletzt: Sobald TE läuft, sperrt der DSIM Befehle bis zur ersten
+++	 * Bildübertragung (gemessen 2026-10-13 mit te-watch.py, LINK_STATUS1
+++	 * Bit 25). Das erste Bild kommt erst nach dem Panel-Einschalten (DRM
+++	 * schreibt danach die Ebene) – jeder weitere Befehl hier hinge.
+++	 */
+++	mipi_dsi_dcs_set_tear_on_multi(&dsi, MIPI_DSI_DCS_TEAR_MODE_VBLANK);
+ +	return dsi.accum_err;
+ +}
+ +
+@@ -235,7 +247,11 @@ index 000000000..a08f0800a
+ +		mipi_dsi_dcs_write_var_seq_multi(&dsi, MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
+ +						 level >> 8, level & 0xff);
+ +		ret = dsi.accum_err;
+++		if (!ret)
+++			ctx->bl_sent = level;
+ +		ctx->adopted = false;
+++		/* Bilder liefen bis eben (Bootloader): Lesen ist hier sicher */
+++		s6e3fc3_log_state(ctx, "an");
+ +	} else {
+ +		ret = s6e3fc3_init(ctx);
+ +	}
+@@ -244,7 +260,6 @@ index 000000000..a08f0800a
+ +
+ +	if (ret)
+ +		dev_err(&ctx->dsi->dev, "Einschalten fehlgeschlagen: %d\n", ret);
+-+	s6e3fc3_log_state(ctx, "an");
+ +	return ret;
+ +}
+ +
+@@ -306,13 +321,23 @@ index 000000000..a08f0800a
+ +{
+ +	struct s6e3fc3 *ctx = bl_get_data(bl);
+ +	int level = backlight_get_brightness(bl);
+++	int ret;
+ +
+ +	if (level > 0 && level < S6E3FC3_BL_MIN)
+ +		level = S6E3FC3_BL_MIN;
+ +	guard(mutex)(&ctx->lock);
+ +	if (!ctx->on)
+ +		return 0;	/* gemerkt, wird beim Einschalten gesetzt */
+-+	return mipi_dsi_dcs_set_display_brightness_large(ctx->dsi, level);
+++	/*
+++	 * Gleichen Wert nicht erneut senden: drm_panel_enable() ruft direkt
+++	 * nach dem Einschalten backlight_enable() – da ist TE schon an, aber
+++	 * noch kein Bild übertragen, und der DSIM sperrt Befehle.
+++	 */
+++	if (level == ctx->bl_sent)
+++		return 0;
+++	ret = mipi_dsi_dcs_set_display_brightness_large(ctx->dsi, level);
+++	ctx->bl_sent = ret ? -1 : level;
+++	return ret;
+ +}
+ +
+ +static const struct backlight_ops s6e3fc3_bl_ops = {
+@@ -366,6 +391,7 @@ index 000000000..a08f0800a
+ +	ctx->powered = true;
+ +	ctx->on = true;
+ +	ctx->adopted = true;
+++	ctx->bl_sent = -1;
+ +
+ +	ctx->bl = devm_backlight_device_register(dev, "s6e3fc3", dev, ctx,
+ +						 &s6e3fc3_bl_ops, &props);
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index f4301f2e5f..dbb788c698 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=15
++pkgrel=17
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -84,7 +84,7 @@ sha512sums="
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+ 1cd119ecb7ac5591076e34467be3db3551662e377c6c204be5d43d51864449dfb753f2416372668f04d12ecd303525a1dfdbd9eae8c742ae169cfe1e65b684fd  0004-panfrost-devfreq-gs101.patch
+ ae06db8a08157986870ec96dcbb72c4f60c96fd2dfbaf2b9ff8c9f4b0dcce2728773e0182b514a4ce95830afc282cdeed561192e71467ed567bebb1ed8ff46cc  0005-max17042-kapazitaet-oriole.patch
+-2c103f7f7cdfacf25bcfdaf1b4992eee570320530c0fa0f925a4bd34f4c5f4fe63d1f5dfcd800a723bb88f07e6c8dd3ce35ddbebb7f15311b2763c391421cb12  0006-drm-gs101-display.patch
+-c0ca29be6a93fa82ef26014bf2674a63023732e283b2c286d9f6fad3f8b1b435db0433166b2b00abee0a397a1e004cbc110cdb484c0e17df7b0041436e0c87bd  0007-drm-panel-samsung-s6e3fc3.patch
++5657c87dda1e58173fb3770956b1546943ba98b74631ae4fa6359b0601fd9b3056fbdf07afb9352c4c3e0e2f46fcebce863e991fb0967a4cf508f2a98cdaf76d  0006-drm-gs101-display.patch
++e9138d0ed0399c536fd25fc0429819f366ba8c1db018607c948b82ab8dbddd32c24384ef0f0cf480147df317741ffe692d3062609d82af3b9de6896491d852ae  0007-drm-panel-samsung-s6e3fc3.patch
+ bbb7f87f1f66f7da7666463253abdf5439f12b21fedbb28078b8ec3a307091cbd1891c493cc91af22ae80d04878bef60dd9f2697dd8fb21d223a809106d77b47  0008-dts-gs101-display.patch
+ "
+-- 
+2.56.1
+

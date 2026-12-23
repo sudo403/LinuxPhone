@@ -1,0 +1,265 @@
+From 85ce19eb3f27a02bbbd41ec82fb70ec905e8567e Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 13 Nov 2026 00:00:00 +0000
+Subject: [PATCH 170/262] =?UTF-8?q?local:=20Kernel=20r215=20(=3D=20r214=20?=
+ =?UTF-8?q?+=20CIS=5FCLK1-Behelf=20entfernt,=20Thermal-Zonen=20ISP/TPU)=20?=
+ =?UTF-8?q?=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0107-clk-gs101-cis-clk1-behelf-weg.patch  |  59 ++++++++
+ .../0108-dts-gs101-thermal-isp-tpu.patch      | 140 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   6 +-
+ 3 files changed, 204 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0107-clk-gs101-cis-clk1-behelf-weg.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0108-dts-gs101-thermal-isp-tpu.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0107-clk-gs101-cis-clk1-behelf-weg.patch b/device/testing/linux-postmarketos-gs101/0107-clk-gs101-cis-clk1-behelf-weg.patch
+new file mode 100644
+index 0000000000..5055b34d46
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0107-clk-gs101-cis-clk1-behelf-weg.patch
+@@ -0,0 +1,59 @@
++From 6b41aeedc1eb077364681219388f1d10077ee097 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Fri, 13 Nov 2026 10:18:56 +0100
++Subject: [PATCH] =?UTF-8?q?clk:=20samsung:=20gs101:=20K.1-Behelf=20f=C3=BC?=
++ =?UTF-8?q?r=20CIS=5FCLK1=20entfernt=20(Gate=20und=20DFTMUX-QCH=20nicht=20?=
++ =?UTF-8?q?mehr=20fest=20an)=20(lokal)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Der Sensortakt der Frontkamera blieb dadurch dauerhaft eingeschaltet. Die
++eigentliche K.1-Ursache waren Pad-Mux und Einschaltreihenfolge; IMX386 und
++GN1 liefen nie mit einem solchen Behelf.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/clk/samsung/clk-gs101.c | 24 ------------------------
++ 1 file changed, 24 deletions(-)
++
++diff --git a/drivers/clk/samsung/clk-gs101.c b/drivers/clk/samsung/clk-gs101.c
++index f2e74dba1..6c1a46117 100644
++--- a/drivers/clk/samsung/clk-gs101.c
+++++ b/drivers/clk/samsung/clk-gs101.c
++@@ -1447,31 +1447,7 @@ static const struct samsung_cmu_info top_cmu_info __initconst = {
++ 
++ static void __init gs101_cmu_top_init(struct device_node *np)
++ {
++-	void __iomem *base;
++-
++ 	exynos_arm64_register_cmu(NULL, np, &top_cmu_info);
++-
++-	/*
++-	 * Lokal (Pixel 6, Kamera): Der DFTMUX-QCH-Pad-Gate fuer CIS_CLK1
++-	 * (Sensor-MCLK der Frontkamera) ist in Mainline nicht als Takt
++-	 * modelliert und bleibt daher aus -> trotz gemuxtem Pad kein
++-	 * Taktsignal (Sensor -6). Hier force-on: ENABLE (Bit 0) +
++-	 * IGNORE_FORCE_PM_EN (Bit 2) im DMYQCH_CON_DFTMUX_CMU_QCH_CIS_CLK1
++-	 * (CMU_TOP + 0x3008). Google schaltet diesen Gate als
++-	 * GATE_DFTMUX_CMU_CIS_CLK1.
++-	 */
++-	base = of_iomap(np, 0);
++-	if (base) {
++-		/* gout_cmu_cis_clk1 (0x2038 Bit21) force-on: der imx355 zaehlt
++-		 * den Gate laut Race nicht hoch; ganze CIS_CLK1-Kette an. */
++-		pr_info("gs101clk CAM pre: mux(0x1014)=%08x div(0x1814)=%08x gate(0x2038)=%08x dftmux(0x3008)=%08x\n",
++-			readl(base + 0x1014), readl(base + 0x1814), readl(base + 0x2038), readl(base + 0x3008));
++-		writel(readl(base + 0x2038) | (1 << 21), base + 0x2038);
++-		writel(readl(base + 0x3008) | 0x5, base + 0x3008);
++-		pr_info("gs101clk CAM post: gate(0x2038)=%08x dftmux(0x3008)=%08x\n",
++-			readl(base + 0x2038), readl(base + 0x3008));
++-		iounmap(base);
++-	}
++ }
++ 
++ /* Register CMU_TOP early, as it's a dependency for other early domains */
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0108-dts-gs101-thermal-isp-tpu.patch b/device/testing/linux-postmarketos-gs101/0108-dts-gs101-thermal-isp-tpu.patch
+new file mode 100644
+index 0000000000..3d6ec5e0bb
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0108-dts-gs101-thermal-isp-tpu.patch
+@@ -0,0 +1,140 @@
++From c21b7285c2d9ce7c041b0abfa2fad6d25306997d Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Fri, 13 Nov 2026 10:18:56 +0100
++Subject: [PATCH] arm64: dts: gs101: Thermal-Zonen ISP und TPU (nur Anzeige,
++ Androids Schwellen) (lokal)
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ arch/arm64/boot/dts/exynos/google/gs101.dtsi | 114 +++++++++++++++++++
++ 1 file changed, 114 insertions(+)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++index a07ae632e..674f1eb90 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++@@ -820,6 +820,120 @@ map1 {
++ 				};
++ 			};
++ 		};
+++
+++		/* nur Anzeige: ISP hat bei uns kein Kühlgerät */
+++		isp-thermal {
+++			polling-delay-passive = <0>;
+++			polling-delay = <0>;
+++			thermal-sensors = <&tmu 4>;
+++
+++			trips {
+++				cold {
+++					temperature = <20000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
+++				switch-on {
+++					temperature = <70000>;
+++					hysteresis = <2000>;
+++					type = "active";
+++				};
+++
+++				alert1 {
+++					temperature = <95000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
+++				alert2 {
+++					temperature = <98000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
+++				alert3 {
+++					temperature = <103000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
+++				alert4 {
+++					temperature = <108000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
+++				alert5 {
+++					temperature = <110000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
+++				hot {
+++					temperature = <115000>;
+++					hysteresis = <5000>;
+++					type = "hot";
+++				};
+++			};
+++		};
+++
+++		/* nur Anzeige: TPU hat bei uns kein Kühlgerät */
+++		tpu-thermal {
+++			polling-delay-passive = <0>;
+++			polling-delay = <0>;
+++			thermal-sensors = <&tmu 5>;
+++
+++			trips {
+++				cold {
+++					temperature = <20000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
+++				switch-on {
+++					temperature = <70000>;
+++					hysteresis = <2000>;
+++					type = "active";
+++				};
+++
+++				control {
+++					temperature = <90000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
+++				alert1 {
+++					temperature = <95000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
+++				alert2 {
+++					temperature = <98000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
+++				alert3 {
+++					temperature = <104000>;
+++					hysteresis = <4000>;
+++					type = "active";
+++				};
+++
+++				alert4 {
+++					temperature = <108000>;
+++					hysteresis = <5000>;
+++					type = "active";
+++				};
+++
+++				hot {
+++					temperature = <115000>;
+++					hysteresis = <3000>;
+++					type = "hot";
+++				};
+++			};
+++		};
++ 	};
++ 
++ 	pmu-0 {
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 6f3646abaf..9fb6fdf736 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=214
++pkgrel=215
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -142,6 +142,8 @@ source="
+ 	0104-dts-gs101-gpu-848mhz.patch
+ 	0105-dts-oriole-taschenlampe-125ma.patch
+ 	0106-thermal-gs101-tmu-interrupt.patch
++	0107-clk-gs101-cis-clk1-behelf-weg.patch
++	0108-dts-gs101-thermal-isp-tpu.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -296,6 +298,8 @@ ada281ca8263280870ee86947e8cac3f990a917ac5a515242a43085e9c14a9fb7b453855822d5c25
+ cc758f1f957c29e8633ca9665c3041bdb7b91bcf9bc8ad4fd2e17798f134c68db52c72c91de36f819966199a55053f3aa640e3f13718ffbf01a0b61a77107b66  0104-dts-gs101-gpu-848mhz.patch
+ 5e2068ee81476a711a58936b58f9891c8635350c343e3ab6243e70b650b7482339084bc8626cc980bf74b868994ccdda2ba06982f7610c63248a64661299df2c  0105-dts-oriole-taschenlampe-125ma.patch
+ 357059f8bff9d77ad594327b0d9982e579f17cbd19003e1a35662e62bc3baa1602c763536e5f41ea387aaee89727a0796fded3de21610bd65f37f89cf8161cb5  0106-thermal-gs101-tmu-interrupt.patch
++c2e59714008f863f9b49b2d70488f1d27cebba345c96b66c61a04bea20a16fc506096e05f43f21746587e231ca3ec06ec82f96c5db0138f60a25ec5732085fa4  0107-clk-gs101-cis-clk1-behelf-weg.patch
++c58215ab2e2caea5fd887e8c6f9275c659c7c3532cb3d68f46f835f660f09e314c501ddca49a3e1ef1073b2bfae3d056676d705b890a6114a449715a91ef60ee  0108-dts-gs101-thermal-isp-tpu.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

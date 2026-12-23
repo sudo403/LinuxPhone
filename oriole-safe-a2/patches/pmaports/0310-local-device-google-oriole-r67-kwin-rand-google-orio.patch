@@ -1,0 +1,618 @@
+From a647736d39eecb843fa5144ea7d98e7f0916214a Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20device-google-oriole=20r67,=20kwin-ran?=
+ =?UTF-8?q?d-google-oriole=20r0:=20Tippen=20am=20Bildschirmrand=20geht=20a?=
+ =?UTF-8?q?n=20die=20App,=20nur=20der=20Wisch=20wird=20Zur=C3=BCck?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/device-google-oriole/APKBUILD  |   6 +-
+ device/testing/device-google-oriole/zurueck   |  94 ++++++---
+ .../testing/kwin-rand-google-oriole/APKBUILD  |  44 +++++
+ .../kwin-rand-google-oriole/CMakeLists.txt    |  16 ++
+ .../testing/kwin-rand-google-oriole/main.cpp  |  22 +++
+ .../kwin-rand-google-oriole/metadata.json     |   8 +
+ .../testing/kwin-rand-google-oriole/rand.cpp  | 181 ++++++++++++++++++
+ device/testing/kwin-rand-google-oriole/rand.h |  58 ++++++
+ 8 files changed, 401 insertions(+), 28 deletions(-)
+ create mode 100644 device/testing/kwin-rand-google-oriole/APKBUILD
+ create mode 100644 device/testing/kwin-rand-google-oriole/CMakeLists.txt
+ create mode 100644 device/testing/kwin-rand-google-oriole/main.cpp
+ create mode 100644 device/testing/kwin-rand-google-oriole/metadata.json
+ create mode 100644 device/testing/kwin-rand-google-oriole/rand.cpp
+ create mode 100644 device/testing/kwin-rand-google-oriole/rand.h
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index d70f42644a..9ca8c22d36 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=66
++pkgrel=67
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -204,7 +204,7 @@ package() {
+ # wie Androids SystemUI und Pixels Vibrations-HAL (docs/bedienung/2026-12-14-zurueck-geste.md)
+ zurueck() {
+ 	pkgdesc="Google Pixel 6: Zurück-Geste wie Android (Plasma Mobile)"
+-	depends="kwin py3-evdev py3-cairo py3-gobject3 gtk4.0 gtk4-layer-shell"
++	depends="kwin kwin-rand-google-oriole py3-evdev py3-cairo py3-gobject3 gtk4.0 gtk4-layer-shell"
+ 	install -Dm755 "$srcdir"/zurueck "$subpkgdir"/usr/lib/oriole/oriole-zurueck
+ 	install -Dm644 "$srcdir"/oriole-zurueck.service \
+ 		"$subpkgdir"/usr/lib/systemd/user/oriole-zurueck.service
+@@ -255,7 +255,7 @@ e1abae18e72936dd49dbcf6f66c3aee27d88faf0d73d60303a04af716715f0b524c099f661e75597
+ 3eed3b8c3ac40019ae6451d5c4254e924ce435a6d0d026ad6fb8fd27067b4341531868b23bcf0d885be3a43172f7d9a9e1b9be74d17ecbdd072224acb88ad5b7  google-oriole-aoc.conf
+ 4390792e05ef84cd0b1337bfc0533d2452a968774d2dc7f9065dc0c1450c0b94894eb974b396bbea43de3939b99a6fd0782fb1ff93330bb0ac6df1e2443d97b8  91-oriole-pulse.rules
+ cbeddd7a1c4ef01e8337645873dd800588232ad0a579db45ac7f8f30544f250f8fee5f4b451042acb2c21ef890e86ebccd8d9515a3e0693125e80a61a1e7699c  90-oriole-48k.conf
+-d8b1cd810b2907568fb6949bee38e3bf37ddefe2ae56f1bc1160257124d3134698c22952c88d216ee77aea53c4cb016840c95c66a35abac3f09d6907351e0f98  zurueck
++51a315d8838254e48afdccb311e3e6fd5261e7450707610f9df64d2ea660721abbca7e583ea0042518163f13e16f2d5da08e0b566431626b4990c5d97a3f7369  zurueck
+ 5e928ea5bace27ba6384b4eb3e3b6d88a8db5895830013132c12c3802a4a1e9f6d41e1499307db52269a606751d02a3b0e684e42d1d30b5f11cd9924515f6411  oriole-zurueck.service
+ 14b6bb4f87c60cd32cd425a9de17e0fff261441175d7bf3b6e7df3d0d50c9c7c51d24db6a5008595711af1363fb67e1df8b43e828657476b2321208ce74ea5a7  72-oriole-zurueck.rules
+ 85b46377cb14645c92e930bde3fe30beda1e6682dc89fd55de2d6dc4696314ea9e867e8bf479f0950ed78d93e6512d29a4845d5928fee1b0ea9a84575145f89a  zurueck-kwin-metadata.json
+diff --git a/device/testing/device-google-oriole/zurueck b/device/testing/device-google-oriole/zurueck
+index 0a0bf6052e..9254d6c527 100755
+--- a/device/testing/device-google-oriole/zurueck
++++ b/device/testing/device-google-oriole/zurueck
+@@ -3,12 +3,14 @@
+ #
+ # Nachbau von Androids SystemUI-Rückgeste (EdgeBackGestureHandler, BackPanelController,
+ # BackPanel, EdgePanelParams; AOSP main) für Plasma Mobile:
+-#   - KWin reserviert über das KWin-Skript „oriole-zurueck“ einen Touch-Rand links und rechts
+-#     ([ScreenEdges] TouchTarget = 30 dp); Touches, die dort beginnen, sieht die App nicht.
+-#   - Dieser Dienst liest denselben Finger direkt vom Touchscreen (fts, evdev), führt Androids
+-#     Zustandsautomaten (GONE → ENTRY → ACTIVE/INACTIVE → COMMITTED/FLUNG/CANCELLED) mit
+-#     Androids Schwellen, zeichnet Hintergrund und Pfeil als Overlay (gtk4-layer-shell) mit
+-#     Androids Federn und schickt beim Auslösen KEY_BACK (uinput).
++#   - Die KWin-Erweiterung „oriole-rand“ (kwin-rand/, EdgeBackGestureHandler) reicht Berührungen am
++#     Rand an die App durch, bricht sie dort erst bei einem erkannten Wisch ab und meldet diesen hierher.
++#   - Dieser Dienst führt Androids Zustandsautomaten (BackPanelController: GONE → ENTRY →
++#     ACTIVE/INACTIVE → COMMITTED/FLUNG/CANCELLED) mit Androids Schwellen, zeichnet Hintergrund und
++#     Pfeil als Overlay (gtk4-layer-shell) mit Androids Federn und schickt beim Auslösen KEY_BACK (uinput).
++#   - Rückfall, wenn KWin die Erweiterung nicht annimmt (sie passt nur zu genau einer KWin-Version): Das
++#     KWin-Skript „oriole-zurueck“ reserviert den Rand ([ScreenEdges] TouchTarget = 30 dp), Tippen dort
++#     kommt bei der App dann nicht an. Der Dienst liest den Finger selbst vom Touchscreen (fts, evdev).
+ #   - Haptik wie Pixels Vibrations-HAL (cs40l25, aus dem Stock-Vendor-Abbild ausgewertet):
+ #     ACTIVE → EFFECT_TICK (Wellenform 2, Stärke MEDIUM 0,7 × 0,5, Lautstärke aus v_click),
+ #     INACTIVE → PRIMITIVE_TICK × 0,4 (Wellenform 9, Lautstärke aus v_tick); dig_scale 0
+@@ -31,7 +33,7 @@ from gi.repository import Gio, GLib, Gtk, Gdk, Gtk4LayerShell as LS
+ import cairo
+ 
+ # --- Geräte- und Android-Werte -------------------------------------------------------------
+-BREITE_PX, HOEHE_PX = 1080, 2400	# fts-Koordinaten = Panel-Pixel
++BREITE_PX, HOEHE_PX = 1080, 2400	# fts-Koordinaten = Panel-Pixel (Hochformat)
+ DICHTE = 2.625				# Android-Dichte des Pixel 6 (420 dpi): px je dp
+ def dp(x):
+ 	return x * DICHTE
+@@ -43,7 +45,7 @@ RAND_SLOP = round(12 * DICHTE)	# ViewConfiguration EDGE_SLOP 12 dp (scaledEdgeSl
+ AUSLOESE = dp(16)		# navigation_edge_action_drag_threshold
+ DEAKTIV = dp(32)		# navigation_edge_action_deactivation_drag_threshold
+ REAKTIV = dp(32)		# navigation_edge_action_reactivation_drag_threshold
+-STRECK = min(BREITE_PX, dp(412))	# navigation_edge_action_progress_threshold
++STRECK = dp(412)		# navigation_edge_action_progress_threshold, höchstens Bildschirmbreite
+ LANGDRUCK = 0.25		# gestures.back_timeout 250 ms
+ MIN_AKTIV_VOR_INAKTIV = 0.3	# MIN_DURATION_ACTIVE_BEFORE_INACTIVE_ANIMATION
+ FINGER_OFFSET = dp(64)		# navigation_edge_finger_offset / arrow_min_y
+@@ -210,15 +212,15 @@ class Panel:
+ 		gen = self.gen
+ 		GLib.timeout_add(ms, lambda: (self.verstecke() if gen == self.gen else None) or False)
+ 
+-	def zeige(self, y_px):
++	def zeige(self, y_px, hoehe_px):
+ 		mon = Gdk.Display.get_default().get_monitors().get_item(0)
+-		self.skala = HOEHE_PX / mon.get_geometry().height	# Panel-px je logischem px
++		self.skala = hoehe_px / mon.get_geometry().height	# Panel-px je logischem px
+ 		bl, hl = PANEL_B / self.skala, PANEL_H / self.skala
+ 		self.fenster.set_default_size(int(bl), int(hl))
+ 		self.flaeche.set_size_request(int(bl), int(hl))
+ 		self.gen += 1
+ 		mitte = max(y_px - FINGER_OFFSET, FINGER_OFFSET)
+-		oben = min(max(mitte - PANEL_H / 2, 0), HOEHE_PX - PANEL_H)
++		oben = min(max(mitte - PANEL_H / 2, 0), hoehe_px - PANEL_H)
+ 		LS.set_margin(self.fenster, LS.Edge.TOP, int(oben / self.skala))
+ 		if not self.sichtbar:
+ 			self.fenster.present()
+@@ -303,9 +305,11 @@ class Geste:
+ 		federn = 'pre' if name == 'entry' and nach else name
+ 		self.panel.ziel(federn, z)
+ 
+-	# Aufrufe aus dem Touch-Faden laufen über GLib.idle_add im Hauptfaden
+-	def unten(self, x, y):
+-		self.links = x <= RAND
++	# Aufrufe aus dem Touch-Faden laufen über GLib.idle_add im Hauptfaden.
++	# erkannt: Die KWin-Erweiterung hat Langdruck und Richtung schon geprüft.
++	def unten(self, links, x, y, breite=BREITE_PX, hoehe=HOEHE_PX, erkannt=False):
++		self.links, self.erkannt = links, erkannt
++		self.hoehe, self.streck = hoehe, min(breite, STRECK)
+ 		self.panel = self.panels[self.links]
+ 		self.x0, self.y0, self.t0 = x, y, time.monotonic()
+ 		self.zustand = 'wartet'
+@@ -319,7 +323,7 @@ class Geste:
+ 		dy = y - self.y0
+ 		jetzt = time.monotonic()
+ 		if self.zustand == 'wartet':
+-			if jetzt - self.t0 > LANGDRUCK:
++			if not self.erkannt and jetzt - self.t0 > LANGDRUCK:
+ 				self.zustand = 'aus'
+ 				return
+ 			if abs(dx) <= RAND_SLOP:
+@@ -333,7 +337,7 @@ class Geste:
+ 			for k, w in ZIELE['entry'].items():
+ 				self.panel.f[k].setze(w, sofort=True)
+ 			self.panel.f['a'].setze(1.0, (2000, .6), sofort=True)
+-			self.panel.zeige(self.y0)
++			self.panel.zeige(self.y0, self.hoehe)
+ 		tx = dx - RAND_SLOP		# Verschiebung ab Gestenbeginn
+ 		winkel_ok = 2 * abs(tx) >= abs(dy)
+ 		if self.zustand == 'entry':
+@@ -342,7 +346,7 @@ class Geste:
+ 				self.aktiv(jetzt, tx)
+ 		elif self.zustand == 'active':
+ 			self.max_dx = max(self.max_dx, tx)
+-			fort = min(max((tx - self.x_aktiv) / STRECK, 0), 1)
++			fort = min(max((tx - self.x_aktiv) / self.streck, 0), 1)
+ 			self.setze_ziel('active', fort, 'stretch')
+ 			if jetzt - self.t_entry > MIN_AKTIV_VOR_INAKTIV and (tx - self.max_dx <= -DEAKTIV or not winkel_ok):
+ 				self.zustand = 'inactive'
+@@ -423,7 +427,7 @@ def touch_faden(geste):
+ 					if aktiv is None and len(finger) == 1 and (f[0] <= RAND or f[0] >= BREITE_PX - RAND) \
+ 							and ECKE <= f[1] < HOEHE_PX - max(UNTEN_FREI, ECKE):
+ 						aktiv = s
+-						GLib.idle_add(geste.unten, f[0], f[1])
++						GLib.idle_add(geste.unten, f[0] <= RAND, f[0], f[1])
+ 					elif aktiv is not None and s != aktiv:
+ 						# zweiter Finger bricht ab (ACTION_POINTER_DOWN)
+ 						GLib.idle_add(geste.abbruch)
+@@ -432,9 +436,42 @@ def touch_faden(geste):
+ 					GLib.idle_add(geste.bewegt, f[0], f[1])
+ 
+ 
+-def kwin_einrichten():
++def erweiterung_laden(bus):
++	# KWin lädt „oriole-rand“ beim Start selbst; hier nur nachholen (frisch installiert). False: fehlt
++	# oder passt nicht zur laufenden KWin-Version.
++	PLUGINS = ('org.kde.KWin', '/Plugins')
++	try:
++		geladen = bus.call_sync(*PLUGINS, 'org.freedesktop.DBus.Properties', 'Get',
++					GLib.Variant('(ss)', ('org.kde.KWin.Plugins', 'LoadedPlugins')), None,
++					Gio.DBusCallFlags.NONE, 2000, None).unpack()[0]
++		return 'oriole-rand' in geladen or bus.call_sync(
++			*PLUGINS, 'org.kde.KWin.Plugins', 'LoadPlugin', GLib.Variant('(s)', ('oriole-rand',)), None,
++			Gio.DBusCallFlags.NONE, 2000, None).unpack()[0]
++	except GLib.Error as fehler:
++		print(f'KWin-Erweiterung: {fehler.message}', flush=True)
++		return False
++
++
++def erweiterung_hoeren(bus, geste):
++	def meldung(_bus, _von, _pfad, _schnittstelle, name, werte):
++		if name == 'Beginn':
++			geste.unten(*werte.unpack(), erkannt=True)
++		elif name == 'Bewegt':
++			geste.bewegt(*werte.unpack())
++		elif name == 'Oben':
++			geste.oben()
++		elif name == 'Abbruch':
++			geste.abbruch()
++
++	bus.signal_subscribe('org.kde.KWin', 'org.oriole.Rand', None, '/org/oriole/Rand', None,
++			     Gio.DBusSignalFlags.NONE, meldung)
++	# Erst mit diesem Namen fängt die Erweiterung Wische ab
++	Gio.bus_own_name_on_connection(bus, 'org.oriole.Zurueck', Gio.BusNameOwnerFlags.NONE, None, None)
++
++
++def kwin_einrichten(erweiterung):
+ 	# KWin-Randzone = Androids 30 dp bei der aktuellen Skalierung ([ScreenEdges] TouchTarget,
+-	# logische px), KWin-Skript ein, KWin neu einlesen lassen. Liefert die Skalierung.
++	# logische px), KWin-Skript nur ohne die Erweiterung, KWin neu einlesen lassen. Liefert die Skalierung.
+ 	global ECKE
+ 	import subprocess
+ 	mon = Gdk.Display.get_default().get_monitors().get_item(0)
+@@ -442,7 +479,7 @@ def kwin_einrichten():
+ 	ECKE = round(KWIN_ECKE * skala)
+ 	ziel = str(round(RAND / skala))
+ 	for gruppe, schluessel, wert in (('ScreenEdges', 'TouchTarget', ziel),
+-					 ('Plugins', 'oriole-zurueckEnabled', 'true')):
++					 ('Plugins', 'oriole-zurueckEnabled', 'false' if erweiterung else 'true')):
+ 		subprocess.run(['kwriteconfig6', '--file', 'kwinrc', '--group', gruppe, '--key', schluessel, wert])
+ 	try:
+ 		bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+@@ -485,12 +522,19 @@ def tastatur_beachten():
+ 
+ 
+ def start(app):
+-	skala, ziel = kwin_einrichten()
+-	print(f'Skalierung {skala:.2f}: KWin-Randzone {ziel} logische px, Ecken {ECKE} px', flush=True)
++	bus = Gio.bus_get_sync(Gio.BusType.SESSION)
++	erweiterung = erweiterung_laden(bus)
++	skala, ziel = kwin_einrichten(erweiterung)
+ 	geste = Geste(app)
+-	tastatur_beachten()
+ 	app.hold()
+-	threading.Thread(target=touch_faden, args=(geste,), daemon=True).start()
++	if erweiterung:
++		erweiterung_hoeren(bus, geste)
++		print('KWin-Erweiterung oriole-rand: Tippen am Rand geht an die App', flush=True)
++	else:
++		print(f'ohne KWin-Erweiterung oriole-rand (Randzone {ziel} logische px, Ecken {ECKE} px, Skalierung '
++		      f'{skala:.2f}): Tippen am Rand geht verloren', flush=True)
++		tastatur_beachten()
++		threading.Thread(target=touch_faden, args=(geste,), daemon=True).start()
+ 	print(f'bereit: Rand {RAND:.0f} px, Tick {TICK}, Rücknahme {TICK_ZURUECK}', flush=True)
+ 
+ 
+diff --git a/device/testing/kwin-rand-google-oriole/APKBUILD b/device/testing/kwin-rand-google-oriole/APKBUILD
+new file mode 100644
+index 0000000000..f24270e655
+--- /dev/null
++++ b/device/testing/kwin-rand-google-oriole/APKBUILD
+@@ -0,0 +1,44 @@
++# Lokal und privat: KWin-Erweiterung zur Zurück-Geste. Reicht Berührungen am Bildschirmrand an die App durch und fängt
++# nur den Wisch zur Mitte ab, wie Androids EdgeBackGestureHandler. Quelle: tools/zurueck/kwin-rand/.
++# Passt nur zu genau der KWin-Version, gegen die sie gebaut ist: bei jedem KWin-Update pkgrel erhöhen und neu bauen. Bis
++# dahin lehnt KWin sie ab, und oriole-zurueck nimmt das KWin-Skript (Tippen am Rand geht dann verloren).
++pkgname=kwin-rand-google-oriole
++pkgver=1
++pkgrel=0
++pkgdesc="Google Pixel 6: Randberührungen für die Zurück-Geste (Plasma Mobile)"
++url="https://postmarketos.org"
++arch="aarch64"
++license="GPL-2.0-or-later"
++makedepends="
++	extra-cmake-modules
++	kwin-dev
++	samurai
++"
++options="!check"
++source="
++	CMakeLists.txt
++	main.cpp
++	metadata.json
++	rand.cpp
++	rand.h
++"
++builddir="$srcdir"
++
++build() {
++	cmake -B build -G Ninja \
++		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
++		-DCMAKE_INSTALL_PREFIX=/usr
++	cmake --build build
++}
++
++package() {
++	DESTDIR="$pkgdir" cmake --install build
++}
++
++sha512sums="
++7aee2cc2ef4b17094d821ff8d9ffad25072369f62a3b02ed43200acec0b41872d8973f67730a6f635489427898824d4a69d1d4a3811d45e3ed944f5f1c6379fc  CMakeLists.txt
++1ae73e696823116a838ba454f8092c65dba7bcc588408644918382e7785aff8b2164317b64cded75c76fccd0c01777f1bdbb3acd110d513f49cb16a6084b5805  main.cpp
++f5ab035b9c110d4c94e48b8760a633e30c35d41b0dfec56ced4f96a2f9aa463497ea42e1e52fba52264bfa75a298c45e04dc1409ded3f0df4860d567c5bfb1ba  metadata.json
++6547c951e3e06b91c0522ea1ef9d3289edb3958482b13dae25557622771d0690378f430ef3ecd78a36e2c6435d5bd4079de8e31e4d4da0312d8dbaf4e4d9a821  rand.cpp
++da7d1902f48b12b5417690290a121d0fb962dbdcdb489fe4ac90c0127cd49612dfe8ea3a72239606887edbed8f6c399af4c320a4fdd0283d7bd0ddab05000218  rand.h
++"
+diff --git a/device/testing/kwin-rand-google-oriole/CMakeLists.txt b/device/testing/kwin-rand-google-oriole/CMakeLists.txt
+new file mode 100644
+index 0000000000..12889fc8e9
+--- /dev/null
++++ b/device/testing/kwin-rand-google-oriole/CMakeLists.txt
+@@ -0,0 +1,16 @@
++# KWin-Erweiterung „oriole-rand“ (Paket kwin-rand-google-oriole). Muss zu jeder KWin-Version neu gebaut werden.
++cmake_minimum_required(VERSION 3.20)
++project(oriole-rand)
++
++find_package(ECM 6.0.0 REQUIRED NO_MODULE)
++set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
++include(KDEInstallDirs)
++include(KDECMakeSettings)
++include(KDECompilerSettings NO_POLICY_SCOPE)
++
++find_package(Qt6 CONFIG REQUIRED COMPONENTS Core DBus Widgets)
++find_package(KWin REQUIRED COMPONENTS kwin)
++
++kcoreaddons_add_plugin(oriole-rand INSTALL_NAMESPACE "kwin/plugins")
++target_sources(oriole-rand PRIVATE main.cpp rand.cpp)
++target_link_libraries(oriole-rand PRIVATE KWin::kwin Qt6::DBus)
+diff --git a/device/testing/kwin-rand-google-oriole/main.cpp b/device/testing/kwin-rand-google-oriole/main.cpp
+new file mode 100644
+index 0000000000..28f8043eaa
+--- /dev/null
++++ b/device/testing/kwin-rand-google-oriole/main.cpp
+@@ -0,0 +1,22 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#include "rand.h"
++
++namespace KWin
++{
++
++class KWIN_EXPORT RandFactory : public PluginFactory
++{
++    Q_OBJECT
++    Q_PLUGIN_METADATA(IID PluginFactory_iid FILE "metadata.json")
++    Q_INTERFACES(KWin::PluginFactory)
++
++public:
++    std::unique_ptr<Plugin> create() const override
++    {
++        return std::make_unique<Rand>();
++    }
++};
++
++} // namespace KWin
++
++#include "main.moc"
+diff --git a/device/testing/kwin-rand-google-oriole/metadata.json b/device/testing/kwin-rand-google-oriole/metadata.json
+new file mode 100644
+index 0000000000..1d762955dd
+--- /dev/null
++++ b/device/testing/kwin-rand-google-oriole/metadata.json
+@@ -0,0 +1,8 @@
++{
++    "KPlugin": {
++        "Name": "Zurück-Geste: Randberührungen",
++        "Description": "Reicht Berührungen am Bildschirmrand durch und fängt nur den Wisch zur Mitte ab (wie Android)",
++        "EnabledByDefault": true,
++        "License": "GPL-2.0-or-later"
++    }
++}
+diff --git a/device/testing/kwin-rand-google-oriole/rand.cpp b/device/testing/kwin-rand-google-oriole/rand.cpp
+new file mode 100644
+index 0000000000..0d928bc9ac
+--- /dev/null
++++ b/device/testing/kwin-rand-google-oriole/rand.cpp
+@@ -0,0 +1,181 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++//
++// Regeln und Werte aus AOSP main, SystemUI EdgeBackGestureHandler.onMotionEvent():
++//   - Beginn in den äußeren 30 dp (config_backGestureInset), nicht in den unteren 48 dp
++//   - erkannt, sobald dx > dy und dx > 6 dp (Touch-Slop 8 dp × BACK_GESTURE_SLOP_MULTIPLIER 0,75)
++//   - aufgegeben bei dy > dx und dy > 6 dp, nach 250 ms (gestures.back_timeout) oder bei einem zweiten Finger
++// Abweichung: Androids Ausschlusszonen der Apps (systemGestureExclusionRects) gibt es unter Wayland nicht.
++#include "rand.h"
++
++#include "kwin/core/output.h"
++#include "kwin/touch_input.h"
++#include "kwin/workspace.h"
++
++#include <QDBusConnection>
++#include <QDBusConnectionInterface>
++#include <QDBusMessage>
++#include <QDBusPendingCallWatcher>
++#include <QDBusPendingReply>
++#include <QDBusServiceWatcher>
++
++#include <cmath>
++
++using namespace std::chrono_literals;
++
++namespace KWin
++{
++
++static constexpr qreal DICHTE = 2.625; // Android-Dichte des Pixel 6 (420 dpi): Panel-Pixel je dp
++static constexpr qreal RAND = 30 * DICHTE;
++static constexpr qreal UNTEN_FREI = 48 * DICHTE;
++static constexpr qreal SLOP = 21 * 0.75; // getScaledTouchSlop() = 8 dp gerundet
++static constexpr auto LANGDRUCK = 250ms;
++
++static const QString DIENST = QStringLiteral("org.oriole.Zurueck");
++
++// Gleiche Stelle wie KWins eigene Ränder: hinter dem Sperrbildschirm, vor allem anderen
++Rand::Rand()
++    : InputEventFilter(InputFilterOrder::ScreenEdge)
++{
++    // Ohne den Dienst bliebe ein abgefangener Wisch folgenlos, dann gehört der Rand ganz der App.
++    auto waechter = new QDBusServiceWatcher(DIENST, QDBusConnection::sessionBus(), QDBusServiceWatcher::WatchForOwnerChange, this);
++    connect(waechter, &QDBusServiceWatcher::serviceOwnerChanged, this, [this](const QString &, const QString &, const QString &neu) {
++        m_dienst = !neu.isEmpty();
++    });
++    const auto frage = QDBusConnection::sessionBus().interface()->asyncCall(QStringLiteral("NameHasOwner"), DIENST);
++    connect(new QDBusPendingCallWatcher(frage, this), &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
++        const QDBusPendingReply<bool> antwort = *w;
++        m_dienst = m_dienst || (antwort.isValid() && antwort.value());
++        w->deleteLater();
++    });
++    input()->installInputEventFilter(this);
++}
++
++bool Rand::touchDown(TouchDownEvent *event)
++{
++    if (input()->touch()->touchPointCount() == 1) {
++        // Erster Finger. Reste einer Geste, deren Ende ein früherer Filter verschluckt hat (Sperre mitten im Wisch), verwerfen.
++        beenden(QStringLiteral("Abbruch"));
++    } else if (m_zustand == Zustand::Abgefangen) {
++        m_verschluckt.insert(event->id);
++        return true;
++    } else {
++        beenden({}); // zweiter Finger vor dem Erkennen: kein Zurück
++        return false;
++    }
++
++    const LogicalOutput *bildschirm = workspace()->outputAt(event->pos);
++    if (!m_dienst || !bildschirm) {
++        return false;
++    }
++    m_bild = bildschirm->geometryF();
++    m_skala = bildschirm->scale();
++    const QPointF p = panel(event->pos);
++    const qreal breite = m_bild.width() * m_skala, hoehe = m_bild.height() * m_skala;
++    m_links = p.x() < RAND;
++    if ((m_links || p.x() >= breite - RAND) && p.y() < hoehe - UNTEN_FREI) {
++        m_zustand = Zustand::Anwaerter;
++        m_finger = event->id;
++        m_start = p;
++        m_beginn = event->time;
++    }
++    return false;
++}
++
++bool Rand::touchMotion(TouchMotionEvent *event)
++{
++    if (m_zustand == Zustand::Aus) {
++        return false;
++    }
++    const QPointF p = panel(event->pos);
++    if (m_zustand == Zustand::Anwaerter) {
++        if (event->id != m_finger) {
++            return false;
++        }
++        const qreal dx = std::abs(p.x() - m_start.x()), dy = std::abs(p.y() - m_start.y());
++        if (event->time - m_beginn > LANGDRUCK || (dy > dx && dy > SLOP)) {
++            beenden({});
++            return false;
++        }
++        if (dx <= dy || dx <= SLOP) {
++            return false;
++        }
++        abfangen();
++    }
++    if (event->id == m_finger) {
++        melden(QStringLiteral("Bewegt"), {p.x(), p.y()});
++    }
++    return true;
++}
++
++bool Rand::touchUp(TouchUpEvent *event)
++{
++    if (m_zustand != Zustand::Abgefangen) {
++        beenden({});
++        return false;
++    }
++    m_verschluckt.remove(event->id);
++    if (event->id == m_finger) {
++        m_finger.reset();
++        melden(QStringLiteral("Oben"));
++    }
++    if (m_verschluckt.isEmpty()) {
++        beenden({});
++    }
++    return true;
++}
++
++bool Rand::touchCancel()
++{
++    if (!m_eigenerAbbruch) {
++        beenden(QStringLiteral("Abbruch"));
++    }
++    return false;
++}
++
++bool Rand::touchFrame()
++{
++    return m_zustand == Zustand::Abgefangen;
++}
++
++// Androids pilferPointers(): Die App bekommt einen Abbruch (wl_touch.cancel), alles Weitere bleibt hier. So macht es
++// KWin selbst bei den Dreifinger-Gesten (GlobalShortcutFilter::touchDown).
++void Rand::abfangen()
++{
++    m_eigenerAbbruch = true;
++    input()->processFilters(&InputEventFilter::touchCancel);
++    m_eigenerAbbruch = false;
++    // KWins Filter für Fensterrahmen kennt keinen Abbruch und hielte den Finger sonst für immer fest
++    input()->touch()->setDecorationPressId(-1);
++
++    m_zustand = Zustand::Abgefangen;
++    m_verschluckt = {*m_finger};
++    melden(QStringLiteral("Beginn"), {m_links, m_start.x(), m_start.y(), m_bild.width() * m_skala, m_bild.height() * m_skala});
++}
++
++void Rand::beenden(const QString &meldung)
++{
++    if (m_zustand == Zustand::Abgefangen && m_finger && !meldung.isEmpty()) {
++        melden(meldung);
++    }
++    m_zustand = Zustand::Aus;
++    m_finger.reset();
++    m_verschluckt.clear();
++}
++
++QPointF Rand::panel(const QPointF &pos) const
++{
++    return (pos - m_bild.topLeft()) * m_skala;
++}
++
++// Nur an den Dienst gerichtet, ohne auf eine Antwort zu warten: KWin darf hier nie stehen bleiben
++void Rand::melden(const QString &name, const QVariantList &werte)
++{
++    QDBusMessage nachricht = QDBusMessage::createTargetedSignal(DIENST, QStringLiteral("/org/oriole/Rand"), QStringLiteral("org.oriole.Rand"), name);
++    nachricht.setArguments(werte);
++    QDBusConnection::sessionBus().send(nachricht);
++}
++
++} // namespace KWin
++
++#include "moc_rand.cpp"
+diff --git a/device/testing/kwin-rand-google-oriole/rand.h b/device/testing/kwin-rand-google-oriole/rand.h
+new file mode 100644
+index 0000000000..b5353c142f
+--- /dev/null
++++ b/device/testing/kwin-rand-google-oriole/rand.h
+@@ -0,0 +1,58 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++#pragma once
++
++#include "kwin/input.h"
++#include "kwin/input_event.h"
++#include "kwin/plugin.h"
++
++#include <QPointF>
++#include <QRectF>
++#include <QSet>
++#include <QVariantList>
++
++namespace KWin
++{
++
++/**
++ * Zurück-Geste wie Androids EdgeBackGestureHandler: Eine Berührung am linken oder rechten Rand geht zunächst an die
++ * App. Erst wenn sie sich als waagerechter Wisch herausstellt, bricht KWin sie dort ab (Androids pilferPointers) und
++ * meldet den weiteren Verlauf dem Dienst oriole-zurueck, der Pfeil, Haptik und KEY_BACK macht.
++ */
++class Rand : public Plugin, public InputEventFilter
++{
++    Q_OBJECT
++
++public:
++    Rand();
++
++    bool touchDown(TouchDownEvent *event) override;
++    bool touchMotion(TouchMotionEvent *event) override;
++    bool touchUp(TouchUpEvent *event) override;
++    bool touchCancel() override;
++    bool touchFrame() override;
++
++private:
++    enum class Zustand {
++        Aus, // keine Geste, alles geht an die App
++        Anwaerter, // am Rand aufgesetzt, die App sieht die Berührung noch
++        Abgefangen, // Wisch erkannt, die App sieht nichts mehr, bis alle Finger weg sind
++    };
++
++    void abfangen();
++    void beenden(const QString &meldung);
++    QPointF panel(const QPointF &pos) const;
++    void melden(const QString &name, const QVariantList &werte = {});
++
++    Zustand m_zustand = Zustand::Aus;
++    bool m_dienst = false; // oriole-zurueck läuft
++    bool m_eigenerAbbruch = false;
++    bool m_links = false;
++    std::optional<qint32> m_finger; // Finger der Geste
++    QSet<qint32> m_verschluckt; // Finger, von denen die App nichts sieht
++    QPointF m_start; // Panel-Pixel
++    std::chrono::microseconds m_beginn{0};
++    QRectF m_bild; // Bildschirm in logischen Pixeln
++    qreal m_skala = 1;
++};
++
++} // namespace KWin
+-- 
+2.56.1
+

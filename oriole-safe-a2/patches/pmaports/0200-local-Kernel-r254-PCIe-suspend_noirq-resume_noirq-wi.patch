@@ -1,0 +1,172 @@
+From 2c218f8c23cf4b36343ac7553bf67359a060b587 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 00:00:00 +0000
+Subject: [PATCH 200/262] =?UTF-8?q?local:=20Kernel=20r254=20(PCIe=20suspen?=
+ =?UTF-8?q?d=5Fnoirq/resume=5Fnoirq=20wie=20Android=20(resumed=5Fphydown))?=
+ =?UTF-8?q?=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...ci-gs101-resumed-phydown-wie-android.patch | 116 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 119 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0140-pci-gs101-resumed-phydown-wie-android.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0140-pci-gs101-resumed-phydown-wie-android.patch b/device/testing/linux-postmarketos-gs101/0140-pci-gs101-resumed-phydown-wie-android.patch
+new file mode 100644
+index 0000000000..7c739f6a44
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0140-pci-gs101-resumed-phydown-wie-android.patch
+@@ -0,0 +1,116 @@
++From a20684414e959c98715bd7d8bc312f11efc6eb46 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 24 Nov 2026 19:12:32 +0100
++Subject: [PATCH] PCI: gs101: suspend_noirq/resume_noirq wie Android
++ (resumed_phydown)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Android isoliert die PHY in suspend_noirq, wenn der Link aus ist, und
++fährt sie in resume_noirq über exynos_pcie_rc_resumed_phydown herunter
++(Takte an, Freigaben 0, Bypass, OSCCLK-Gating aus, phy_all_pwrdn, Takte
++aus), weil der Block nach dem Systemschlaf im Reset-Zustand steht. Bei
++uns fehlten beide Rückrufe; mit verbundenem WLAN baut bcmdhd den Link
++gleich danach neu auf, ohne Treiber oder mit stromlosem Chip blieb die
++PHY unbehandelt.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/pci/controller/dwc/pcie-gs101-drv.c | 52 +++++++++++++++++++++
++ drivers/pci/controller/dwc/pcie-gs101.h     |  1 +
++ 2 files changed, 53 insertions(+)
++
++diff --git a/drivers/pci/controller/dwc/pcie-gs101-drv.c b/drivers/pci/controller/dwc/pcie-gs101-drv.c
++index c569f2329..fcca7d0bc 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101-drv.c
+++++ b/drivers/pci/controller/dwc/pcie-gs101-drv.c
++@@ -648,6 +648,7 @@ static int gs101_pcie_status_show(struct seq_file *s, void *data)
++ 		seq_printf(s, "LTSSM          0x%02x %s\n", ltssm, gs101_pcie_ltssm_name(ltssm));
++ 	}
++ 	seq_printf(s, "Link-Aufbauten %u\n", p->bringups);
+++	seq_printf(s, "PHY-Aus nach Schlaf %u\n", p->phydowns);
++ 	seq_printf(s, "Versuche zuletzt %u, gescheitert insgesamt %u\n",
++ 		   p->tries_last, p->failed_tries);
++ 	seq_printf(s, "letzter Versuch LTSSM 0x%02x %s, Gen%u\n", p->last_ltssm,
++@@ -826,6 +827,56 @@ static const struct of_device_id gs101_pcie_of_match[] = {
++ };
++ MODULE_DEVICE_TABLE(of, gs101_pcie_of_match);
++ 
+++/*
+++ * Android exynos_pcie_rc_suspend_noirq: mit Link aus die PHY isolieren. Bei
+++ * uns nach gs101_pcie_power_off() schon so; nach resumed_phydown steht sie wie
+++ * bei Android auf Bypass und wird hier wieder isoliert. Ein Link, der noch
+++ * oben ist (kein Abonnent hat ihn abgeschaltet), bleibt wie bei Android
+++ * unberührt.
+++ */
+++static int gs101_pcie_suspend_noirq(struct device *dev)
+++{
+++	struct gs101_pcie *p = dev_get_drvdata(dev);
+++
+++	if (READ_ONCE(p->state) != GS101_PCIE_AN && !p->powered)
+++		regmap_update_bits(p->pmu, p->pmu_off, PMU_PHY_BYPASS, 0);
+++	return 0;
+++}
+++
+++/*
+++ * Android exynos_pcie_rc_resumed_phydown (resume_noirq bei Link aus): nach dem
+++ * Systemschlaf steht die PHY im Reset-Zustand des Blocks, nicht im
+++ * abgeschalteten. Takte an, Interrupt-Freigaben 0, Bypass, OSCCLK-Gating aus,
+++ * CAL phy_all_pwrdn, Takte aus. Bypass und Gating bleiben wie bei Android so
+++ * stehen, bis der Link aufgebaut oder das System wieder schlafen gelegt wird.
+++ * TCXO_BUF_CTRL (PMU 0x3C10) prüft Android hier nur; der Wert stimmt
+++ * (0xf0f, gelesen 2026-11-24).
+++ */
+++static int gs101_pcie_resume_noirq(struct device *dev)
+++{
+++	struct gs101_pcie *p = dev_get_drvdata(dev);
+++
+++	if (READ_ONCE(p->state) == GS101_PCIE_AN || p->powered)
+++		return 0;
+++	if (clk_bulk_prepare_enable(p->num_clks, p->clks)) {
+++		dev_warn(dev, "resumed_phydown: Takte nicht an\n");
+++		return 0;
+++	}
+++	elbi_w(p, ELBI_IRQ0_EN, 0);
+++	elbi_w(p, ELBI_IRQ1_EN, 0);
+++	elbi_w(p, ELBI_IRQ2_EN, 0);
+++	regmap_update_bits(p->pmu, p->pmu_off, PMU_PHY_BYPASS, PMU_PHY_BYPASS);
+++	gs101_pcie_osc_gating(p, false);
+++	gs101_pcie_seq_run(p->base, &gs101_pcie_phy_pwrdn);
+++	clk_bulk_disable_unprepare(p->num_clks, p->clks);
+++	p->phydowns++;
+++	return 0;
+++}
+++
+++static const struct dev_pm_ops gs101_pcie_pm_ops = {
+++	NOIRQ_SYSTEM_SLEEP_PM_OPS(gs101_pcie_suspend_noirq, gs101_pcie_resume_noirq)
+++};
+++
++ static struct platform_driver gs101_pcie_driver = {
++ 	.probe = gs101_pcie_probe,
++ 	.remove = gs101_pcie_remove,
++@@ -833,6 +884,7 @@ static struct platform_driver gs101_pcie_driver = {
++ 	.driver = {
++ 		.name = "gs101-pcie",
++ 		.of_match_table = gs101_pcie_of_match,
+++		.pm = pm_sleep_ptr(&gs101_pcie_pm_ops),
++ 	},
++ };
++ module_platform_driver(gs101_pcie_driver);
++diff --git a/drivers/pci/controller/dwc/pcie-gs101.h b/drivers/pci/controller/dwc/pcie-gs101.h
++index 31b9a75fc..f6c48ce92 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101.h
+++++ b/drivers/pci/controller/dwc/pcie-gs101.h
++@@ -72,6 +72,7 @@ struct gs101_pcie {
++ 
++ 	/* Diagnose */
++ 	unsigned int bringups;		/* Link-Aufbauten */
+++	unsigned int phydowns;		/* resumed_phydown nach dem Systemschlaf */
++ 	unsigned int failed_tries;	/* gescheiterte Versuche insgesamt */
++ 	unsigned int tries_last;	/* Versuche beim letzten Aufbau */
++ 	unsigned int link_downs;
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index ad597abde6..f82df39d9c 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=253
++pkgrel=254
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -175,6 +175,7 @@ source="
+ 	0137-pci-gs101-xfer-pending-wie-android.patch
+ 	0138-pci-gs101-link-up-recovery-wie-android.patch
+ 	0139-pci-gs101-link-aufbau-leise.patch
++	0140-pci-gs101-resumed-phydown-wie-android.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -362,6 +363,7 @@ d90085eb1afbba7f04a1635f0ce8f285587edc6b86dbbfe445e49f07075a23b093d8536aa3941e17
+ db8b85d070743da4ec89f09684184f4a56ceed9cfb71354bcbb53ca99d0a4d503bf0d7ebe07ab068aa4e9fb78c8305b8441711a5a23280fe4d1e7c2d91d5a94c  0137-pci-gs101-xfer-pending-wie-android.patch
+ 79e3a2633fc579f4604ee4b4aeaa7589414cd0a9ea09edc3ae628b4aabfd319c36cb645690504ba8689ab033c912824f287e8470b44de6c6c4691589fa859a78  0138-pci-gs101-link-up-recovery-wie-android.patch
+ 8c0393998370efedc64e29901ad109e1ce45c8d96e70616707486ec2c60ed0e27c80c46e24890c3c952852719204e9fdb4de9c3cfb1c419818dff7ca832e16be  0139-pci-gs101-link-aufbau-leise.patch
++bc9bce695249a263f1eef85993f9f85f8ada6941b505e5e97a32dd320e1d4a5196a2c384702a67e16a8494c7a91912a53a65171e1b70e793ad40eac23d93c013  0140-pci-gs101-resumed-phydown-wie-android.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ a0ac95361f442898412f8a4a089fadc20c08bf885ac1e9f1f2ff224752f1b9f96b0690bbf199bf3ea8dba72503c171ecff3d03ee13445f3fc92f7f1930c39afe  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

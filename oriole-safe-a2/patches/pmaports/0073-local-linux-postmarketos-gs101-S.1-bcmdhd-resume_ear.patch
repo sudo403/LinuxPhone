@@ -1,0 +1,428 @@
+From 2f7a527d5a24e9dc43e0fc21b6d7c623f9f10890 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 16 Oct 2026 00:00:00 +0000
+Subject: [PATCH 073/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20S.?=
+ =?UTF-8?q?1=20=E2=80=93=20bcmdhd=20resume=5Fearly,=20gs101-drm=20System-S?=
+ =?UTF-8?q?leep,=20CMU=5FDPU-Sicherung,=20pkgrel=2063?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../0006-drm-gs101-display.patch              | 29 +++++++++-
+ .../0010-clk-gs101-cmu-dpu-pm.patch           | 35 +++++++++--
+ .../0011-pci-gs101.patch                      | 54 +++++++++++++----
+ .../testing/linux-postmarketos-gs101/APKBUILD | 10 ++--
+ .../bcmdhd-oriole.diff                        | 58 ++++++++++++++++++-
+ 5 files changed, 162 insertions(+), 24 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch b/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
+index e46de28f1d..8f65638053 100644
+--- a/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
++++ b/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
+@@ -2433,10 +2433,10 @@ index 000000000..88b7b35e7
+ +#endif
+ diff --git a/drivers/gpu/drm/gs101/gs101_drm_drv.c b/drivers/gpu/drm/gs101/gs101_drm_drv.c
+ new file mode 100644
+-index 000000000..d480f1be7
++index 000000000..00e61edb9
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_drm_drv.c
+-@@ -0,0 +1,369 @@
++@@ -0,0 +1,394 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * DRM-Treiber für die Anzeige des Google gs101 (Pixel 6), Phase 5a:
+@@ -2466,6 +2466,7 @@ index 000000000..d480f1be7
+ +#include <drm/drm_gem_dma_helper.h>
+ +#include <drm/drm_gem_framebuffer_helper.h>
+ +#include <drm/drm_mode_config.h>
+++#include <drm/drm_modeset_helper.h>
+ +#include <drm/drm_print.h>
+ +
+ +#include "gs101_drm.h"
+@@ -2764,6 +2765,29 @@ index 000000000..d480f1be7
+ +		drm_atomic_helper_shutdown(drm);
+ +}
+ +
+++/*
+++ * S.1: System-Suspend wie „Display aus“ – Pipeline und Panel ab, bevor
+++ * genpd die Domänen DPU/DISP in der noirq-Phase anfasst (ohne das: kein
+++ * Bildende, DSI-Ausfall, Phosh-Absturz nach dem Aufwachen). DECON/DPP/DSIM
+++ * haben keine eigenen Sleep-Ops, die Reihenfolge zu ihnen spielt keine Rolle.
+++ */
+++static int gs101_drm_sys_suspend(struct device *dev)
+++{
+++	struct drm_device *drm = dev_get_drvdata(dev);
+++
+++	return drm ? drm_mode_config_helper_suspend(drm) : 0;
+++}
+++
+++static int gs101_drm_sys_resume(struct device *dev)
+++{
+++	struct drm_device *drm = dev_get_drvdata(dev);
+++
+++	return drm ? drm_mode_config_helper_resume(drm) : 0;
+++}
+++
+++static DEFINE_SIMPLE_DEV_PM_OPS(gs101_drm_pm_ops, gs101_drm_sys_suspend,
+++				gs101_drm_sys_resume);
+++
+ +static struct platform_driver gs101_drm_platform_driver = {
+ +	.probe = gs101_drm_probe,
+ +	.remove = gs101_drm_remove,
+@@ -2771,6 +2795,7 @@ index 000000000..d480f1be7
+ +	.driver = {
+ +		.name = "gs101-drm",
+ +		.suppress_bind_attrs = true,
+++		.pm = pm_sleep_ptr(&gs101_drm_pm_ops),
+ +	},
+ +};
+ +
+diff --git a/device/testing/linux-postmarketos-gs101/0010-clk-gs101-cmu-dpu-pm.patch b/device/testing/linux-postmarketos-gs101/0010-clk-gs101-cmu-dpu-pm.patch
+index e7c1f67d99..e65c81b974 100644
+--- a/device/testing/linux-postmarketos-gs101/0010-clk-gs101-cmu-dpu-pm.patch
++++ b/device/testing/linux-postmarketos-gs101/0010-clk-gs101-cmu-dpu-pm.patch
+@@ -4,10 +4,18 @@ Subject: [PATCH] clk: samsung: gs101: CMU_DPU mit Runtime-PM (Phase 5d.2), APM-M
+ Lokal für das Pixel 6, nicht für upstream.
+ 
+ diff --git a/drivers/clk/samsung/clk-gs101.c b/drivers/clk/samsung/clk-gs101.c
+-index 9a42b44f4..832e39d9f 100644
++index 9a42b44f4..6a340cb42 100644
+ --- a/drivers/clk/samsung/clk-gs101.c
+ +++ b/drivers/clk/samsung/clk-gs101.c
+-@@ -1662,10 +1662,15 @@ static const struct samsung_fixed_rate_clock apm_fixed_clks[] __initconst = {
++@@ -9,6 +9,7 @@
++ #include <linux/clk-provider.h>
++ #include <linux/of.h>
++ #include <linux/platform_device.h>
+++#include <linux/pm_runtime.h>
++ 
++ #include <dt-bindings/clock/google,gs101.h>
++ 
++@@ -1662,10 +1663,15 @@ static const struct samsung_fixed_rate_clock apm_fixed_clks[] __initconst = {
+  };
+  
+  static const struct samsung_mux_clock apm_mux_clks[] __initconst = {
+@@ -25,7 +33,7 @@ index 9a42b44f4..832e39d9f 100644
+  };
+  
+  static const struct samsung_div_clock apm_div_clks[] __initconst = {
+-@@ -4712,12 +4717,27 @@ static int __init gs101_cmu_probe(struct platform_device *pdev)
++@@ -4712,12 +4718,46 @@ static int __init gs101_cmu_probe(struct platform_device *pdev)
+  	const struct samsung_cmu_info *info;
+  	struct device *dev = &pdev->dev;
+  
+@@ -45,15 +53,34 @@ index 9a42b44f4..832e39d9f 100644
+  	return 0;
+  }
+  
+++/*
+++ * S.1: Ist das Display beim System-Suspend an, hält die Referenz aus
+++ * device_prepare() CMU_DPU im Runtime-Zustand „aktiv“, genpd schaltet DPU in
+++ * der noirq-Phase trotzdem ab – die Register wären verloren und würden nie
+++ * zurückgeschrieben. Darum hier sichern (Muster wie exynos5433), aber nur bei
+++ * CMUs in einer Energiedomäne (CMU_DPU); alle anderen bleiben unberührt.
+++ */
+++static int gs101_cmu_suspend_noirq(struct device *dev)
+++{
+++	return dev->pm_domain ? pm_runtime_force_suspend(dev) : 0;
+++}
+++
+++static int gs101_cmu_resume_noirq(struct device *dev)
+++{
+++	return dev->pm_domain ? pm_runtime_force_resume(dev) : 0;
+++}
+++
+ +static const struct dev_pm_ops gs101_cmu_pm_ops = {
+ +	SET_RUNTIME_PM_OPS(exynos_arm64_cmu_suspend, exynos_arm64_cmu_resume,
+ +			   NULL)
+++	NOIRQ_SYSTEM_SLEEP_PM_OPS(gs101_cmu_suspend_noirq,
+++				  gs101_cmu_resume_noirq)
+ +};
+ +
+  static const struct of_device_id gs101_cmu_of_match[] = {
+  	{
+  		.compatible = "google,gs101-cmu-apm",
+-@@ -4746,6 +4766,7 @@ static struct platform_driver gs101_cmu_driver __refdata = {
++@@ -4746,6 +4786,7 @@ static struct platform_driver gs101_cmu_driver __refdata = {
+  		.name = "gs101-cmu",
+  		.of_match_table = gs101_cmu_of_match,
+  		.suppress_bind_attrs = true,
+diff --git a/device/testing/linux-postmarketos-gs101/0011-pci-gs101.patch b/device/testing/linux-postmarketos-gs101/0011-pci-gs101.patch
+index 51048efc20..7656a3ab8e 100644
+--- a/device/testing/linux-postmarketos-gs101/0011-pci-gs101.patch
++++ b/device/testing/linux-postmarketos-gs101/0011-pci-gs101.patch
+@@ -998,10 +998,10 @@ index 000000000..b463d64e9
+ +MODULE_LICENSE("GPL");
+ diff --git a/drivers/pci/controller/dwc/pcie-gs101-exynos.c b/drivers/pci/controller/dwc/pcie-gs101-exynos.c
+ new file mode 100644
+-index 000000000..6f4ab1d1c
++index 000000000..84a971123
+ --- /dev/null
+ +++ b/drivers/pci/controller/dwc/pcie-gs101-exynos.c
+-@@ -0,0 +1,366 @@
++@@ -0,0 +1,375 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * gs101-PCIe, Kanal 1: Kompatibilitätsschicht für Googles bcmdhd (Phase C.2,
+@@ -1162,6 +1162,15 @@ index 000000000..6f4ab1d1c
+ +}
+ +EXPORT_SYMBOL_GPL(exynos_pcie_pm_suspend);
+ +
+++int gs101_pcie_link_an(int ch_num)
+++{
+++	struct gs101_pcie *p = READ_ONCE(gs101_pcie_inst);
+++
+++	return gs101_pcie_link_zustand(gs101_pcie_compat_ch(ch_num), p,
+++				       p && READ_ONCE(p->state) == GS101_PCIE_AN);
+++}
+++EXPORT_SYMBOL_GPL(gs101_pcie_link_an);
+++
+ +/*
+ + * Für bcmdhds dhd_wlan_power(): an = WL_REG_ON an (Link folgt mit
+ + * pm_resume); aus = Link aus wie pm_suspend, dann WL_REG_ON aus – die
+@@ -1370,10 +1379,10 @@ index 000000000..6f4ab1d1c
+ +}
+ diff --git a/drivers/pci/controller/dwc/pcie-gs101-seq-test.c b/drivers/pci/controller/dwc/pcie-gs101-seq-test.c
+ new file mode 100644
+-index 000000000..409b8dcd5
++index 000000000..7c279b0fb
+ --- /dev/null
+ +++ b/drivers/pci/controller/dwc/pcie-gs101-seq-test.c
+-@@ -0,0 +1,356 @@
++@@ -0,0 +1,367 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * KUnit-Tests für pcie-gs101-seq.c und die erzeugten PHY-Abläufe in
+@@ -1664,6 +1673,16 @@ index 000000000..409b8dcd5
+ +	KUNIT_EXPECT_EQ(test, gs101_pcie_suspend_action(false, false, false), 0U);
+ +}
+ +
+++/* Abfrage für bcmdhds späte PM-Rückrufe: fremder Kanal/keine Instanz nie „an“ */
+++static void gs101_pcie_test_link_zustand(struct kunit *test)
+++{
+++	/* fremder Kanal oder keine Instanz: -ENODEV, nie „an“ */
+++	KUNIT_EXPECT_EQ(test, gs101_pcie_link_zustand(-ENODEV, true, true), -ENODEV);
+++	KUNIT_EXPECT_EQ(test, gs101_pcie_link_zustand(0, false, true), -ENODEV);
+++	KUNIT_EXPECT_EQ(test, gs101_pcie_link_zustand(0, true, false), 0);
+++	KUNIT_EXPECT_EQ(test, gs101_pcie_link_zustand(0, true, true), 1);
+++}
+++
+ +static void gs101_pcie_test_cb(struct exynos_pcie_notify *n)
+ +{
+ +}
+@@ -1720,6 +1739,7 @@ index 000000000..409b8dcd5
+ +	KUNIT_CASE(gs101_pcie_test_compat_ch),
+ +	KUNIT_CASE(gs101_pcie_test_resume_action),
+ +	KUNIT_CASE(gs101_pcie_test_suspend_action),
+++	KUNIT_CASE(gs101_pcie_test_link_zustand),
+ +	KUNIT_CASE(gs101_pcie_test_event_sub),
+ +	KUNIT_CASE(gs101_pcie_test_event_wanted),
+ +	{}
+@@ -1732,10 +1752,10 @@ index 000000000..409b8dcd5
+ +kunit_test_suite(gs101_pcie_suite);
+ diff --git a/drivers/pci/controller/dwc/pcie-gs101-seq.c b/drivers/pci/controller/dwc/pcie-gs101-seq.c
+ new file mode 100644
+-index 000000000..187485abd
++index 000000000..7ec86c1c3
+ --- /dev/null
+ +++ b/drivers/pci/controller/dwc/pcie-gs101-seq.c
+-@@ -0,0 +1,143 @@
++@@ -0,0 +1,155 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * gs101-PCIe, Kanal 1 (WLAN): Ausführer für die Registerabläufe aus
+@@ -1855,6 +1875,18 @@ index 000000000..187485abd
+ +	return act;
+ +}
+ +
+++/*
+++ * Für bcmdhds späte PM-Rückrufe: BAR-Zugriffe bei Link aus frieren auf
+++ * gs101 den Bus ein (Suspend-Spike 2026-10-16). -ENODEV = fremder Kanal
+++ * oder kein Treiber, 0 = aus, 1 = an.
+++ */
+++int gs101_pcie_link_zustand(int ch_ret, bool inst, bool an)
+++{
+++	if (ch_ret || !inst)
+++		return -ENODEV;
+++	return an ? 1 : 0;
+++}
+++
+ +int gs101_pcie_event_set(struct exynos_pcie_register_event **slot,
+ +			 struct exynos_pcie_register_event *reg)
+ +{
+@@ -1881,10 +1913,10 @@ index 000000000..187485abd
+ +}
+ diff --git a/drivers/pci/controller/dwc/pcie-gs101-seq.h b/drivers/pci/controller/dwc/pcie-gs101-seq.h
+ new file mode 100644
+-index 000000000..0c73589ea
++index 000000000..c5f754b58
+ --- /dev/null
+ +++ b/drivers/pci/controller/dwc/pcie-gs101-seq.h
+-@@ -0,0 +1,119 @@
++@@ -0,0 +1,120 @@
+ +/* SPDX-License-Identifier: GPL-2.0-only */
+ +/*
+ + * gs101-PCIe, Kanal 1 (WLAN): Registerabläufe als Daten und ihr Ausführer,
+@@ -1997,6 +2029,7 @@ index 000000000..0c73589ea
+ +int gs101_pcie_compat_ch(int ch);
+ +unsigned int gs101_pcie_resume_action(bool an, bool ep_da);
+ +unsigned int gs101_pcie_suspend_action(bool an, bool ep_da, bool ep_treiber);
+++int gs101_pcie_link_zustand(int ch_ret, bool inst, bool an);
+ +int gs101_pcie_event_set(struct exynos_pcie_register_event **slot,
+ +			 struct exynos_pcie_register_event *reg);
+ +int gs101_pcie_event_clear(struct exynos_pcie_register_event **slot,
+@@ -2102,10 +2135,10 @@ index 000000000..0a2c8b8c8
+ +#endif
+ diff --git a/include/linux/exynos-pci-ctrl.h b/include/linux/exynos-pci-ctrl.h
+ new file mode 100644
+-index 000000000..72ff2674d
++index 000000000..5103c5584
+ --- /dev/null
+ +++ b/include/linux/exynos-pci-ctrl.h
+-@@ -0,0 +1,38 @@
++@@ -0,0 +1,39 @@
+ +/* SPDX-License-Identifier: GPL-2.0-only */
+ +/*
+ + * PCIe driver header file for gs101 SoC
+@@ -2141,6 +2174,7 @@ index 000000000..72ff2674d
+ +extern int exynos_pcie_deregister_event(struct exynos_pcie_register_event *reg);
+ +/* Pixel 6 (C.2): WL_REG_ON für bcmdhds dhd_wlan_power (gehört pcie-gs101) */
+ +extern int gs101_pcie_wlan_power(int ch_num, int on);
+++extern int gs101_pcie_link_an(int ch_num);
+ +#endif
+ +
+ +#endif
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 92ea4783f3..5231b9ba50 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=61
++pkgrel=63
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -106,14 +106,14 @@ sha512sums="
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+ 1cd119ecb7ac5591076e34467be3db3551662e377c6c204be5d43d51864449dfb753f2416372668f04d12ecd303525a1dfdbd9eae8c742ae169cfe1e65b684fd  0004-panfrost-devfreq-gs101.patch
+ ae06db8a08157986870ec96dcbb72c4f60c96fd2dfbaf2b9ff8c9f4b0dcce2728773e0182b514a4ce95830afc282cdeed561192e71467ed567bebb1ed8ff46cc  0005-max17042-kapazitaet-oriole.patch
+-ec74b6352afa8eec05abd6c46a503fff72df44985df274a8fda7550556574e4387b1626ee7e2004fe375662ca7c79677a77d43238b111382c148862da8c37efa  0006-drm-gs101-display.patch
++1222765a4d4212594b8a132ff061beeab3715c4c9961bd909d0e1d149ec7cb2463d3b7629d5da62bb46abb7c474bf2748ab4ae569009e82b3b4d2e959316594c  0006-drm-gs101-display.patch
+ f1d851d8456b35fc8f69010669ac34a91f25154f4ff0bdb3ab692059fb3150d4489e284924a9a540f9f78837b862d48851d6341578a9872c369a6f404ab698ec  0007-drm-panel-samsung-s6e3fc3.patch
+ d6f2a68b174885743b75a04efa8f30c3b09c240dfa27cbca3b29ffe3d5c04258fe90a05fc220313c3cb7ecef88cef036e8b03c3c891fe55d507a7b4fc1d79ada  0008-dts-gs101-display.patch
+ bbabaedb4eee22c389b1ea9e34d53960fffc5f42c12b3feeeaaa330d823250e44b3d2914afe888be92026afdc6919662cbf0b6db3ce66841d9e61aad255d5042  0009-pmdomain-gs101.patch
+-cd5a8e9e499310915bda99f1f139aab6df082eac838545bd99f3ad86d2ae87a0efbcd4e45e0684dac5cad8a88511535f49d97fd7e249df0feebdf0c3b61c3e65  0010-clk-gs101-cmu-dpu-pm.patch
+-d4a4d49e2af881e52a2efe762ab6736b665426fa4ea5a194110d0649987001cc523ad0f9394764952ca7c4914e64af9c514378fd06a031ebc0bd0d2ee65a5e5d  0011-pci-gs101.patch
++a8d696afcb204c8459371b861b88d560484996a9db1fd4536c68be18dcc984b93e28044e42eb5679d9b6ad0f7ef8c8c9b52b41a4b5da2db7bda88abf8570072f  0010-clk-gs101-cmu-dpu-pm.patch
++c07f22c68ea08793f175986eba7406b4235aca91f6665afbe8481d74acbbedd411cc7c05bf9fa5c5e6d90acb8e605632465822b10618b424f6944b07eb2e52d8  0011-pci-gs101.patch
+ 7df42935288b09fdee7f83569e568da89e1a1704df429a2501c6caa40e06908d25acffad92fcc89c1286727aac15b2657f61fc63392104bd0d350818c455605b  0012-bluetooth-bcm4389.patch
+ 7fa9c972ad06d3249839561603c3214560f8bc081f8bd8fc0943994dc5610b69e4b8f9f3338aee672167fbc7e6bc3ec41c3ef686d708be14803b31c34ceadd27  0013-gps-bcm47765.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+-5199c9ae7bba425c4e0a0c7de4d81a89eb768d365115ae41b0f746993c5f37806a058305ec184765f1370e12d37465bc07c1387266ef3b933ddcba8c5f9d8c03  bcmdhd-oriole.diff
++67058f4a2a42ece70806553a064e0e8ee7e8b57fa6d0707c3f730914306ca72d2967bcff074254f200974678d8b76fa5ebf8f7cfb3316f3f55b5aa6a276261b5  bcmdhd-oriole.diff
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff b/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
+index 2b07d4572c..a6c4726dd0 100644
+--- a/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
++++ b/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
+@@ -102,7 +102,7 @@ index 59d72d3..2fb7e82 100644
+  	# LB RXP Flow control to avoid OOM
+  	DHDCFLAGS += -DLB_RXP_STOP_THR=500 -DLB_RXP_STRT_THR=499
+ diff --git a/dhd_custom_google.c b/dhd_custom_google.c
+-index c10f23e..90f7e1f 100644
++index c10f23e..8b20a90 100644
+ --- a/dhd_custom_google.c
+ +++ b/dhd_custom_google.c
+ @@ -56,7 +56,8 @@
+@@ -115,7 +115,15 @@ index c10f23e..90f7e1f 100644
+  #else
+  #error "Not supported platform"
+  #endif /* CONFIG_SOC_GOOGLE */
+-@@ -533,8 +534,9 @@ dhd_wifi_init_gpio(void)
++@@ -96,6 +97,7 @@ extern int exynos_pcie_l1_exit(int ch_num);
++ 
++ #ifdef EXYNOS_PCIE_DEBUG
++ extern void exynos_pcie_register_dump(int ch_num);
+++extern int gs101_pcie_link_an(int ch_num);
++ #endif /* EXYNOS_PCIE_DEBUG */
++ #ifdef PRINT_WAKEUP_GPIO_STATUS
++ extern void exynos_pin_dbg_show(unsigned int pin, const char* str);
++@@ -533,8 +535,9 @@ dhd_wifi_init_gpio(void)
+  
+  	wlan_reg_on = of_get_named_gpio(root_node, WIFI_WL_REG_ON_PROPNAME, 0);
+  	if (!gpio_is_valid(wlan_reg_on)) {
+@@ -127,7 +135,7 @@ index c10f23e..90f7e1f 100644
+  	}
+  
+  	/* ========== WLAN_PWR_EN ============ */
+-@@ -602,6 +604,14 @@ dhd_wlan_power(int onoff)
++@@ -602,6 +605,14 @@ dhd_wlan_power(int onoff)
+  	DHD_INFO(("------------------------------------------------\n"));
+  	DHD_INFO(("%s Enter: power %s\n", __func__, onoff ? "on" : "off"));
+  
+@@ -142,6 +150,19 @@ index c10f23e..90f7e1f 100644
+  	if (onoff) {
+  		if (gpio_direction_output(wlan_reg_on, 1)) {
+  			DHD_ERROR(("%s: WL_REG_ON is failed to pull up\n", __FUNCTION__));
++@@ -631,6 +642,12 @@ dhd_wlan_power(int onoff)
++ }
++ EXPORT_SYMBOL(dhd_wlan_power);
++ 
+++/* S.1: späte PM-Rückrufe dürfen nur bei laufendem Link auf den Chip zugreifen */
+++int dhd_plat_pcie_link_an(void)
+++{
+++	return gs101_pcie_link_an(pcie_ch_num) == 1;
+++}
+++
++ static int
++ dhd_wlan_reset(int onoff)
++ {
+ diff --git a/dhd_linux.c b/dhd_linux.c
+ index cfe031a..a9c445d 100644
+ --- a/dhd_linux.c
+@@ -181,6 +202,37 @@ index f2c6e8e..c278ed3 100644
+  	if (dhdp->dongle_trap_occured &&
+  			dhdp->extended_trap_data) {
+  		dhdpcie_get_etd_preserve_logs(dhdp, (uint8 *)dhdp->extended_trap_data,
++diff --git a/dhd_pcie_linux.c b/dhd_pcie_linux.c
++index fdffb0b..bb39fca 100644
++--- a/dhd_pcie_linux.c
+++++ b/dhd_pcie_linux.c
++@@ -105,6 +105,8 @@ unsigned char gpio_direction = 0;
++ #define BCMPCI_DEV_ID PCI_ANY_ID
++ #endif
++ 
+++extern int dhd_plat_pcie_link_an(void);
+++
++ #ifdef FORCE_TPOWERON
++ extern uint32 tpoweron_scale;
++ #endif /* FORCE_TPOWERON */
++@@ -892,6 +894,17 @@ static int dhdpcie_pci_resume_early(struct device *dev)
++ 		return ret;
++ 	}
++ 
+++	/*
+++	 * Pixel 6 (S.1): Liegt der Link noch schlafen (resume_early läuft vor
+++	 * resume) oder ist der Chip zurückgesetzt/stromlos, friert jeder
+++	 * BAR-Zugriff (pcie_corereg) den Bus ein. Nur der Weckgrund ginge
+++	 * verloren.
+++	 */
+++	if (!bus->dhd || bus->dhd->dongle_reset || !dhd_plat_pcie_link_an()) {
+++		DHD_INFO(("%s: Link aus oder Chip aus, kein Registerzugriff\n", __FUNCTION__));
+++		return ret;
+++	}
+++
++ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 9))
++ 	/* On fc30 (linux ver 5.0.9),
++ 	 *  PMEStat of PMCSR(cfg reg) is cleared before this callback by kernel.
+ diff --git a/include/pmos_compat.h b/include/pmos_compat.h
+ new file mode 100644
+ index 0000000..80bf274
+-- 
+2.56.1
+

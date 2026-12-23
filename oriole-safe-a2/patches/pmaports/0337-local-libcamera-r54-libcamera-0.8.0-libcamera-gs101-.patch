@@ -1,0 +1,274 @@
+From 3868ba6473237d67fdfb2ac5e7100744f04d7822 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: libcamera r54 (libcamera 0.8.0, libcamera-gs101
+ v0.8.0-r54), Abstimmungen in ipa/softisp; oriole-camera-android r2
+
+---
+ device/testing/oriole-camera-android/APKBUILD    | 13 +++++++------
+ device/testing/oriole-camera-android/imx355.yaml | 10 +++++++++-
+ device/testing/oriole-camera-android/imx386.yaml | 10 +++++++++-
+ device/testing/oriole-camera-android/s5kgn1.yaml | 10 +++++++++-
+ temp/libcamera/APKBUILD                          | 13 +++++++------
+ 5 files changed, 41 insertions(+), 15 deletions(-)
+
+diff --git a/device/testing/oriole-camera-android/APKBUILD b/device/testing/oriole-camera-android/APKBUILD
+index 506d5b73fa..0b20f84f8e 100644
+--- a/device/testing/oriole-camera-android/APKBUILD
++++ b/device/testing/oriole-camera-android/APKBUILD
+@@ -1,10 +1,11 @@
+ # Local and private: Google's camera libraries for the Pixel 6 (gcam auto-exposure, PDAF core, HDRnet weights) from the
+ # stock image Android 17 CP3A.261005.002.A1, plus our services and GL stubs built with the Android NDK from
+ # https://github.com/Rocho-EL-Locho/oriole-camera, and the libcamera tuning files of the three cameras, derived from
+-# Google's camera tuning (they were part of libcamera-ipa up to libcamera r52). Do not publish. Assembled like scripts/export-gcam.sh in the main project.
++# Google's camera tuning (they were part of libcamera-ipa up to libcamera r52; in ipa/softisp since r2, for libcamera
++# 0.8.0 from libcamera r54 on). Do not publish. Assembled like scripts/export-gcam.sh in the main project.
+ pkgname=oriole-camera-android
+ pkgver=1
+-pkgrel=1
++pkgrel=2
+ pkgdesc="Google Pixel 6: gcam AE and PDAF libraries with their services for oriole-camera (stock, private)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+@@ -25,13 +26,13 @@ package() {
+ 	tar -xzf "$srcdir"/oriole-camera-android.tar.gz -C "$l" --no-same-owner
+ 	local f
+ 	for f in imx355.yaml imx386.yaml s5kgn1.yaml; do
+-		install -Dm644 "$srcdir"/$f "$pkgdir"/usr/share/libcamera/ipa/simple/$f
++		install -Dm644 "$srcdir"/$f "$pkgdir"/usr/share/libcamera/ipa/softisp/$f
+ 	done
+ }
+ 
+ sha512sums="
+ bc5ec9bd7c1a7860c581e1b2c038e6ec90c47bedd701f83e32cff29568a3d2f6b0b34a366ba3a391a68960d6241b76369630a2724145df71f9f946af0faec36c  oriole-camera-android.tar.gz
+-183a61fca9b8fbc7c009c89536b5d6bf8c118ce5596d1ef7e433a699c62ed1fac327f4548d2d7f5248ff342f33d61f0c52c83128839bd68c2992be55c4e28944  imx355.yaml
+-51e26eb49c368b0b58085850c2f033b4c4eeb2286c259bdf517dbe12f2cd0527a239d93813cc9ad36884ebffcd265bbda82036175475d5e617827f5c28d6b4df  imx386.yaml
+-fd7a623b9626d7d9af26d1fdd0fb8563d30b382223d957cc2ac6284b5fe98c34155bb7b0e510140dd606ef2dc4477b58fee57da447a76222110ad7c22893c50d  s5kgn1.yaml
++2ec1cce45ec1c0e7cc0c58c8f667ccf8922f48c7885c1de363b232a790e4ea325a6d04414f854050819e88ae0e4811bb4caa21918eba13daf625fc54b064284a  imx355.yaml
++4127204cb200ac09586e889998a1316d156fd4c80fe02eed9a6f7cf209f921f79ce8a292a41222cfa3a4d8a9e9e557787aef7cacd5b3251abde6b6fd054a3b84  imx386.yaml
++67ca7bec47fe2d507cd06b024c7416586cac0758065d4092993223d562956d4fcfa5ede900d89f01fbffaecb5d588fed0f67c7e8e98c1f0ebc370baf7b7117f6  s5kgn1.yaml
+ "
+diff --git a/device/testing/oriole-camera-android/imx355.yaml b/device/testing/oriole-camera-android/imx355.yaml
+index 9a5fcb5691..18fa43fa1d 100644
+--- a/device/testing/oriole-camera-android/imx355.yaml
++++ b/device/testing/oriole-camera-android/imx355.yaml
+@@ -30,7 +30,7 @@ algorithms:
+         - ct: 7500
+           gains: [ 2.3957, 1.3195 ]
+       AwbMode:
+-        AwbAuto:
++        Auto:
+           lo: 2000
+           hi: 7500
+       priors:
+@@ -46,34 +46,42 @@ algorithms:
+           ccm: [   1.4516,  -0.2052,  -0.2464,
+                   -0.2505,   1.1760,   0.0745,
+                   -0.1645,  -0.9282,   2.0927 ]
++          offsets: [ 0, 0, 0 ]
+         - ct: 2600
+           ccm: [   1.4331,  -0.5693,   0.1362,
+                   -0.2866,   1.2941,  -0.0075,
+                   -0.0775,  -0.6383,   1.7158 ]
++          offsets: [ 0, 0, 0 ]
+         - ct: 3300
+           ccm: [   1.4331,  -0.5693,   0.1362,
+                   -0.2866,   1.2941,  -0.0075,
+                   -0.0775,  -0.6383,   1.7158 ]
++          offsets: [ 0, 0, 0 ]
+         - ct: 3400
+           ccm: [   1.5062,  -0.5342,   0.0280,
+                   -0.2020,   1.2884,  -0.0864,
+                    0.0302,  -0.4597,   1.4295 ]
++          offsets: [ 0, 0, 0 ]
+         - ct: 4400
+           ccm: [   1.5062,  -0.5342,   0.0280,
+                   -0.2020,   1.2884,  -0.0864,
+                    0.0302,  -0.4597,   1.4295 ]
++          offsets: [ 0, 0, 0 ]
+         - ct: 4600
+           ccm: [   1.4921,  -0.5102,   0.0181,
+                   -0.2105,   1.3011,  -0.0906,
+                    0.0106,  -0.5432,   1.5326 ]
++          offsets: [ 0, 0, 0 ]
+         - ct: 5100
+           ccm: [   1.4921,  -0.5102,   0.0181,
+                   -0.2105,   1.3011,  -0.0906,
+                    0.0106,  -0.5432,   1.5326 ]
++          offsets: [ 0, 0, 0 ]
+         - ct: 5300
+           ccm: [   1.4655,  -0.4849,   0.0194,
+                   -0.1360,   1.2307,  -0.0947,
+                   -0.0193,  -0.3955,   1.4148 ]
++          offsets: [ 0, 0, 0 ]
+   - Lsc:
+       # gains over the full pixel array, outer nodes on its edges
+       grid: [ 33, 25 ]
+diff --git a/device/testing/oriole-camera-android/imx386.yaml b/device/testing/oriole-camera-android/imx386.yaml
+index e9b03d11e0..15a2999587 100644
+--- a/device/testing/oriole-camera-android/imx386.yaml
++++ b/device/testing/oriole-camera-android/imx386.yaml
+@@ -31,7 +31,7 @@ algorithms:
+         - ct: 7500
+           gains: [ 2.5515, 1.4995 ]
+       AwbMode:
+-        AwbAuto:
++        Auto:
+           lo: 2000
+           hi: 7500
+       priors:
+@@ -47,34 +47,42 @@ algorithms:
+           ccm: [   1.8393,  -0.8488,   0.0095,
+                   -0.1776,   1.1245,   0.0530,
+                   -0.1382,  -0.6683,   1.8065 ]
++          offsets: [ 0, 0, 0 ]
+         - ct: 2600
+           ccm: [   1.6688,  -0.4906,  -0.1782,
+                   -0.2235,   1.3081,  -0.0846,
+                   -0.0877,  -0.5877,   1.6754 ]
++          offsets: [ 0, 0, 0 ]
+         - ct: 3400
+           ccm: [   1.6688,  -0.4906,  -0.1782,
+                   -0.2235,   1.3081,  -0.0846,
+                   -0.0877,  -0.5877,   1.6754 ]
++          offsets: [ 0, 0, 0 ]
+         - ct: 3500
+           ccm: [   1.5967,  -0.3645,  -0.2322,
+                   -0.2631,   1.4143,  -0.1512,
+                   -0.0564,  -0.5173,   1.5737 ]
++          offsets: [ 0, 0, 0 ]
+         - ct: 4400
+           ccm: [   1.5967,  -0.3645,  -0.2322,
+                   -0.2631,   1.4143,  -0.1512,
+                   -0.0564,  -0.5173,   1.5737 ]
++          offsets: [ 0, 0, 0 ]
+         - ct: 4600
+           ccm: [   1.5836,  -0.3795,  -0.2041,
+                   -0.1207,   1.3540,  -0.2333,
+                    0.0342,  -0.4669,   1.4327 ]
++          offsets: [ 0, 0, 0 ]
+         - ct: 5800
+           ccm: [   1.5836,  -0.3795,  -0.2041,
+                   -0.1207,   1.3540,  -0.2333,
+                    0.0342,  -0.4669,   1.4327 ]
++          offsets: [ 0, 0, 0 ]
+         - ct: 5900
+           ccm: [   1.7016,  -0.6203,  -0.0813,
+                   -0.0418,   1.1836,  -0.1418,
+                    0.0557,  -0.4557,   1.4000 ]
++          offsets: [ 0, 0, 0 ]
+   - Lsc:
+       # gains over the full pixel array, outer nodes on its edges
+       grid: [ 33, 25 ]
+diff --git a/device/testing/oriole-camera-android/s5kgn1.yaml b/device/testing/oriole-camera-android/s5kgn1.yaml
+index d4e8b07e40..6fc0d63907 100644
+--- a/device/testing/oriole-camera-android/s5kgn1.yaml
++++ b/device/testing/oriole-camera-android/s5kgn1.yaml
+@@ -31,7 +31,7 @@ algorithms:
+         - ct: 7500
+           gains: [ 2.5624, 1.2465 ]
+       AwbMode:
+-        AwbAuto:
++        Auto:
+           lo: 2000
+           hi: 7500
+       priors:
+@@ -47,34 +47,42 @@ algorithms:
+           ccm: [   2.3630,  -1.1276,  -0.2354,
+                   -0.1519,   1.2651,  -0.1132,
+                   -0.0687,  -1.2335,   2.3022 ]
++          offsets: [ 0, 0, 0 ]
+         - ct: 2650
+           ccm: [   1.5542,  -0.2256,  -0.3286,
+                   -0.3115,   1.5722,  -0.2607,
+                   -0.0890,  -0.8673,   1.9563 ]
++          offsets: [ 0, 0, 0 ]
+         - ct: 3400
+           ccm: [   1.5542,  -0.2256,  -0.3286,
+                   -0.3115,   1.5722,  -0.2607,
+                   -0.0890,  -0.8673,   1.9563 ]
++          offsets: [ 0, 0, 0 ]
+         - ct: 3500
+           ccm: [   1.4697,  -0.2235,  -0.2462,
+                   -0.2929,   1.5591,  -0.2662,
+                   -0.0395,  -0.8437,   1.8832 ]
++          offsets: [ 0, 0, 0 ]
+         - ct: 4400
+           ccm: [   1.4697,  -0.2235,  -0.2462,
+                   -0.2929,   1.5591,  -0.2662,
+                   -0.0395,  -0.8437,   1.8832 ]
++          offsets: [ 0, 0, 0 ]
+         - ct: 4600
+           ccm: [   1.7409,  -0.5614,  -0.1795,
+                   -0.1693,   1.4524,  -0.2832,
+                    0.0197,  -0.8721,   1.8524 ]
++          offsets: [ 0, 0, 0 ]
+         - ct: 5800
+           ccm: [   1.7409,  -0.5614,  -0.1795,
+                   -0.1693,   1.4524,  -0.2832,
+                    0.0197,  -0.8721,   1.8524 ]
++          offsets: [ 0, 0, 0 ]
+         - ct: 5900
+           ccm: [   1.6144,  -0.5797,  -0.0347,
+                   -0.1447,   1.3475,  -0.2028,
+                    0.0291,  -0.8363,   1.8072 ]
++          offsets: [ 0, 0, 0 ]
+   - Lsc:
+       # gains over the full pixel array, outer nodes on its edges
+       grid: [ 33, 25 ]
+diff --git a/temp/libcamera/APKBUILD b/temp/libcamera/APKBUILD
+index daa1a134d0..518c268448 100644
+--- a/temp/libcamera/APKBUILD
++++ b/temp/libcamera/APKBUILD
+@@ -2,9 +2,9 @@
+ # Contributor: Robert Mader <robert.mader@collabora.com>
+ maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=libcamera
+-_pkgver=0.7.2
++_pkgver=0.8.0
+ pkgver=9999$_pkgver
+-pkgrel=53
++pkgrel=54
+ pkgdesc="Linux camera framework"
+ url="https://libcamera.org/"
+ arch="all"
+@@ -47,6 +47,7 @@ subpackages="
+ 	py3-$pkgname:py3
+ 	pipewire-spa-libcamera:_spa_libcamera
+ 	"
++# Tuning files of the software ISP (ipa/softisp since libcamera 0.8.0, ipa/simple before).
+ # The tuning files of the Pixel 6 cameras (imx355, imx386, s5kgn1) are derived from Google's camera tuning and
+ # are installed by the private package oriole-camera-android, so this package can be shared.
+ _tuning_files="
+@@ -60,8 +61,8 @@ _tuning_files="
+ 	s5k3l6xx.yaml
+ 	s5kjn1.yaml
+ 	"
+-# libcamera 0.7.2 with our changes, one commit each: https://github.com/Rocho-EL-Locho/libcamera-gs101
+-_gs101_tag="$_pkgver-r50"
++# libcamera 0.8.0 with our changes, one commit each: https://github.com/Rocho-EL-Locho/libcamera-gs101
++_gs101_tag="$_pkgver-r54"
+ # PipeWire's libcamera SPA plugin is built here against this libcamera (subpackage pipewire-spa-libcamera):
+ # postmarketOS ships only an empty placeholder of that package, and Alpine's is built against Alpine's libcamera.
+ # Keep _pw_ver at the PipeWire version on the phone.
+@@ -141,7 +142,7 @@ ipa() {
+ 	amove usr/share/libcamera/ipa
+ 
+ 	for _tuning_file in $_tuning_files; do
+-		install -Dm644 -t "$subpkgdir"/usr/share/libcamera/ipa/simple \
++		install -Dm644 -t "$subpkgdir"/usr/share/libcamera/ipa/softisp \
+ 			"$srcdir"/"$_tuning_file"
+ 	done
+ 
+@@ -203,7 +204,7 @@ py3() {
+ 
+ 
+ sha512sums="
+-fea61d912e12b3896885aab532ac27a707f80015ceb9be7f70a46410c43945567d3935659b3021a04390ba5b64902c6a2eac05e355d6400d25fe3fbc327f8df3  libcamera-gs101-0.7.2-r50.tar.gz
++0b48ba3723dc635b1357d8a60e33f5b7f79e09501e5d29c46f5a3fcd7821b445d08bcc29dcb870acc090c59850205bd301ac0262c9724c195865105ebe2e72ec  libcamera-gs101-0.8.0-r54.tar.gz
+ 4dc757e8d7538f5d7845f85ba2267943c849f4acec4af049127f2f690b0a97b6c81802277782d548b9143511b4b24732e61bcdd867d0fc10fe7196b8eb999533  pipewire-1.6.12.tar.gz
+ 22167a4eceb6d1b40b0b7c45fdf116c71684f5340de7f767535cb8e160ad9d2ae0f00cb3d461f73a344520a48a4641cf46226841d78bee06bfbfd2a91337f754  qcam.desktop
+ 2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+-- 
+2.56.1
+

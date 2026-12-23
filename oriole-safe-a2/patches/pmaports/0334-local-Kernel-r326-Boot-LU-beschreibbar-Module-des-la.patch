@@ -1,0 +1,91 @@
+From e1ca98716706f046d79a81a34b8fba9b8e78e77f Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20Kernel=20r326=20(Boot-LU=20beschreibba?=
+ =?UTF-8?q?r,=20Module=20des=20laufenden=20Kernels=20per=20Trigger=20nach?=
+ =?UTF-8?q?=20dem=20Vorgang=20zur=C3=BCck)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ device/testing/linux-postmarketos-gs101/APKBUILD       |  9 +++++----
+ .../linux-postmarketos-gs101.post-upgrade              |  8 --------
+ .../linux-postmarketos-gs101.trigger                   | 10 ++++++++++
+ 3 files changed, 15 insertions(+), 12 deletions(-)
+ delete mode 100755 device/testing/linux-postmarketos-gs101/linux-postmarketos-gs101.post-upgrade
+ create mode 100755 device/testing/linux-postmarketos-gs101/linux-postmarketos-gs101.trigger
+
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 220029c7a4..1edb9668e7 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -3,14 +3,15 @@
+ maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3.9
+-pkgrel=325
++pkgrel=326
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+ _flavor="postmarketos-gs101"
+ url="https://kernel.org"
+ license="GPL-2.0-only"
+-install="$pkgname.pre-upgrade $pkgname.post-upgrade"
++install="$pkgname.pre-upgrade"
++triggers="$pkgname.trigger=/usr/lib/modules/*"
+ options="!strip !check !tracedeps pmb:cross-native pmb:kconfigcheck-community"
+ makedepends="
+ 	bison
+@@ -35,7 +36,7 @@ makedepends="
+ # bcmdhd-gs101 and Google's cpif (modem) from cpif-gs101, each with our changes.
+ _config="config-$_flavor.$arch"
+ # tag of linux-gs101 the code comes from (pkgrel can be higher for packaging changes)
+-_tag="7.3.9-r324"
++_tag="7.3.9-r326"
+ _bcmdhd_ver="1.0"
+ _cpif_ver="1.0"
+ source="
+@@ -101,7 +102,7 @@ package() {
+ }
+ 
+ sha512sums="
+-2046dd4c0245f77177432519fa815625c491bdb269cd49ac4a2035fce0981ba4d99420e227b6cabbabb6527405d6dd4034975c250be5dced37da09ebae94e889  linux-gs101-7.3.9-r324.tar.gz
++e8de62076ea0c0ebd8fdbc152fbb5fd643d027a9e1ab4a1693d7ad4ae1170b03d257bbbaf178443271fa109dd1189c490b59b46534407b199b26c69e5e50da9d  linux-gs101-7.3.9-r326.tar.gz
+ 06d4d49edbbc602a3be760b6e15891e8657bebce8d67253f89c1230b1ad45e2ba107887566cfee122c449d38d17e2838ab670bb20959616938ce929968cdcff6  bcmdhd-gs101-1.0.tar.gz
+ b1487743c25dfca6e37b9d1bdf1eb3a08cb4a467a0aaa9ecba68bf9373f1c4af1191e5665c3cd84329e8bf854e58e84c84b36088b7ea0090bdb7a941a88b5f87  cpif-gs101-1.0.tar.gz
+ df59b5cba653f1485b38f5ffa68cc68c936f8a33515c9aa50c418907962f16ea3c0d8e574682707362e455840ccb2f3df8fa58b1a8404bffb820b1fabede476c  config-postmarketos-gs101.aarch64
+diff --git a/device/testing/linux-postmarketos-gs101/linux-postmarketos-gs101.post-upgrade b/device/testing/linux-postmarketos-gs101/linux-postmarketos-gs101.post-upgrade
+deleted file mode 100755
+index 2cf6d6c14f..0000000000
+--- a/device/testing/linux-postmarketos-gs101/linux-postmarketos-gs101.post-upgrade
++++ /dev/null
+@@ -1,8 +0,0 @@
+-#!/bin/sh
+-# Put the modules of the running kernel back if the upgrade removed them (see pre-upgrade).
+-r=$(uname -r)
+-if [ ! -d "/usr/lib/modules/$r" ] && [ -d "/var/lib/oriole-kernel/keep/$r" ]; then
+-	cp -a "/var/lib/oriole-kernel/keep/$r" /usr/lib/modules/
+-fi
+-rm -rf /var/lib/oriole-kernel/keep
+-exit 0
+diff --git a/device/testing/linux-postmarketos-gs101/linux-postmarketos-gs101.trigger b/device/testing/linux-postmarketos-gs101/linux-postmarketos-gs101.trigger
+new file mode 100755
+index 0000000000..1de1ebb515
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/linux-postmarketos-gs101.trigger
+@@ -0,0 +1,10 @@
++#!/bin/sh
++# Runs at the end of an apk transaction that changed /usr/lib/modules. apk removes the files of an old kernel package
++# only after its post-upgrade script, so the modules of the running kernel are put back here (saved by pre-upgrade),
++# with a fresh modules.dep. After an A/B fallback the old kernel needs them.
++r=$(uname -r)
++k=/var/lib/oriole-kernel/keep
++if [ ! -d "/usr/lib/modules/$r" ] && [ -d "$k/$r" ]; then
++	cp -a "$k/$r" /usr/lib/modules/ && depmod "$r"
++fi
++exit 0
+-- 
+2.56.1
+

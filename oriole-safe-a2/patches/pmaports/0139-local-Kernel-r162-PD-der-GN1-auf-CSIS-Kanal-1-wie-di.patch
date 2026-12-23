@@ -1,0 +1,640 @@
+From 639e848f66697f13fd792833abf687bd36cd9cee Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 00:00:00 +0000
+Subject: [PATCH 139/262] local: Kernel r162 (PD der GN1 auf CSIS-Kanal 1 wie
+ die HAL, im Videopuffer hinter dem Bild) (K.6e)
+
+---
+ .../0079-s5kgn1-pd-frame-desc.patch           | 110 ++++
+ .../0080-gs101-csis-pd-kanal.patch            | 470 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   6 +-
+ 3 files changed, 585 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0079-s5kgn1-pd-frame-desc.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0080-gs101-csis-pd-kanal.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0079-s5kgn1-pd-frame-desc.patch b/device/testing/linux-postmarketos-gs101/0079-s5kgn1-pd-frame-desc.patch
+new file mode 100644
+index 0000000000..181df51028
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0079-s5kgn1-pd-frame-desc.patch
+@@ -0,0 +1,110 @@
++From 9b93849190c903b0cbe08cf2dfb956e8fc15fdad Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 20:14:21 +0100
++Subject: [PATCH 1/2] media: i2c: s5kgn1: PD-Strom im Frame-Deskriptor (Kamera
++ K.6e)
++
++Die GN1 sendet die Dual-Pixel-PD-Zeilen auf VC 1 (RAW10), je Modus
++4064x768, 4064x572 bzw. 2016x384 wie die HAL-Modustabellen. Eintrag 1
++des Frame-Deskriptors traegt die Groesse als Breite | Hoehe << 16 in
++length (lokale Absprache mit gs101-csis).
++---
++ drivers/media/i2c/s5kgn1.c | 46 ++++++++++++++++++++++++++++++++++----
++ 1 file changed, 42 insertions(+), 4 deletions(-)
++
++diff --git a/drivers/media/i2c/s5kgn1.c b/drivers/media/i2c/s5kgn1.c
++index 816e6dec3..f43c20b1e 100644
++--- a/drivers/media/i2c/s5kgn1.c
+++++ b/drivers/media/i2c/s5kgn1.c
++@@ -19,6 +19,7 @@
++ #include <linux/regmap.h>
++ #include <linux/regulator/consumer.h>
++ 
+++#include <media/mipi-csi2.h>
++ #include <media/v4l2-cci.h>
++ #include <media/v4l2-ctrls.h>
++ #include <media/v4l2-device.h>
++@@ -2069,26 +2070,29 @@ struct gn1_mode {
++ 	u32 fll_def;
++ 	u32 llp;
++ 	u32 margin;	/* Belichtungsreserve in Zeilen */
+++	u32 pd_width, pd_height;	/* Dual-Pixel-PD auf VC 1, DT 0x2B (K.6e) */
++ 	u64 pixel_rate;
++ 	const struct cci_reg_sequence *regs;
++ 	unsigned int num_regs;
++ };
++ 
++ /* Ausschnitte im Feld 4080x3072 (2x2 aus 8160x6144) wie die Modustabellen */
++-#define GN1_MODE(w, h, l, t, cw, ch, f, p, m)				\
+++#define GN1_MODE(w, h, l, t, cw, ch, f, p, m, pw, ph)			\
++ 	{								\
++ 		.width = w, .height = h,				\
++ 		.crop = { .left = l, .top = t, .width = cw, .height = ch }, \
++ 		.fll_def = f, .llp = p, .margin = m,			\
+++		.pd_width = pw, .pd_height = ph,			\
++ 		.pixel_rate = GN1_PIXEL_RATE,				\
++ 		.regs = gn1_mode_##w##x##h##_regs,			\
++ 		.num_regs = ARRAY_SIZE(gn1_mode_##w##x##h##_regs),	\
++ 	}
++ 
++ static const struct gn1_mode supported_modes[] = {
++-	GN1_MODE(4080, 3072, 0, 0, 4080, 3072, 7546, 5776, 32),
++-	GN1_MODE(4080, 2288, 0, 392, 4080, 2288, 3773, 5776, 32),
++-	GN1_MODE(2032, 1536, 8, 0, 4064, 3072, 7264, 3000, 14),
+++	/* PD-Größen wie die HAL-Modustabellen (REA K.6, K.6e) */
+++	GN1_MODE(4080, 3072, 0, 0, 4080, 3072, 7546, 5776, 32, 4064, 768),
+++	GN1_MODE(4080, 2288, 0, 392, 4080, 2288, 3773, 5776, 32, 4064, 572),
+++	GN1_MODE(2032, 1536, 8, 0, 4064, 3072, 7264, 3000, 14, 2016, 384),
++ };
++ 
++ static const s64 gn1_link_freq_menu[] = { GN1_LINK_FREQ };
++@@ -2402,12 +2406,46 @@ static const struct v4l2_subdev_video_ops gn1_video_ops = {
++ 	.s_stream = gn1_set_stream,
++ };
++ 
+++/*
+++ * Bild auf VC 0 und die Dual-Pixel-PD-Zeilen (links/rechts abwechselnd) auf
+++ * VC 1, beide RAW10. Eintrag 1 trägt die PD-Größe als Breite | Höhe << 16 in
+++ * length (lokale Absprache mit gs101-csis, das Feld kennt keine Maße).
+++ */
+++static int gn1_get_frame_desc(struct v4l2_subdev *sd, unsigned int pad,
+++			      struct v4l2_mbus_frame_desc *fd)
+++{
+++	struct v4l2_subdev_state *state;
+++	const struct v4l2_mbus_framefmt *f;
+++	const struct gn1_mode *mode;
+++
+++	state = v4l2_subdev_lock_and_get_active_state(sd);
+++	f = v4l2_subdev_state_get_format(state, 0);
+++	mode = gn1_find_mode(f->width, f->height);
+++
+++	memset(fd, 0, sizeof(*fd));
+++	fd->type = V4L2_MBUS_FRAME_DESC_TYPE_CSI2;
+++	fd->num_entries = 2;
+++	fd->entry[0].stream = 0;
+++	fd->entry[0].pixelcode = f->code;
+++	fd->entry[0].bus.csi2.vc = 0;
+++	fd->entry[0].bus.csi2.dt = MIPI_CSI2_DT_RAW10;
+++	fd->entry[1].stream = 1;
+++	fd->entry[1].pixelcode = f->code;
+++	fd->entry[1].length = mode->pd_width | mode->pd_height << 16;
+++	fd->entry[1].bus.csi2.vc = 1;
+++	fd->entry[1].bus.csi2.dt = MIPI_CSI2_DT_RAW10;
+++	v4l2_subdev_unlock_state(state);
+++
+++	return 0;
+++}
+++
++ static const struct v4l2_subdev_pad_ops gn1_pad_ops = {
++ 	.enum_mbus_code = gn1_enum_mbus_code,
++ 	.get_fmt = v4l2_subdev_get_fmt,
++ 	.set_fmt = gn1_set_pad_format,
++ 	.enum_frame_size = gn1_enum_frame_size,
++ 	.get_selection = gn1_get_selection,
+++	.get_frame_desc = gn1_get_frame_desc,
++ };
++ 
++ static const struct v4l2_subdev_ops gn1_subdev_ops = {
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0080-gs101-csis-pd-kanal.patch b/device/testing/linux-postmarketos-gs101/0080-gs101-csis-pd-kanal.patch
+new file mode 100644
+index 0000000000..fd2d80ab7a
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0080-gs101-csis-pd-kanal.patch
+@@ -0,0 +1,470 @@
++From 6a9020be7d8fc8388ecdcc0e569a1a025a7add44 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 20:14:21 +0100
++Subject: [PATCH 2/2] media: gs101-csis: PD-Daten auf Kanal 1 wie die HAL,
++ hinter dem Bild im Puffer (Kamera K.6e)
++
++Sendet der Sensor PD (Frame-Deskriptor, VC 1), richtet der Treiber wie
++die HAL Link-Kanal 1 (VC 1, RAW10), EBUF chid1_size und WDMA ch1_fmt/
++ch1_resol ein - ohne diese kamen Bild und PD nur mit 8 Bit (K.6c). Hat
++das Videoformat Platz (sizeimage > bytesperline * height), schreibt
++DMA-Kanal 1 die PD-Zeilen dicht gepackt ab gs101_csis_pd_offset() in
++denselben Puffer; debugfs pdframe fuer das Einzelbild.
++---
++ .../platform/samsung/gs101-csis/gs101_csis.h  | 10 +++
++ .../samsung/gs101-csis/gs101_csis_dma.c       | 57 ++++++++++++++---
++ .../samsung/gs101-csis/gs101_csis_drv.c       |  1 +
++ .../samsung/gs101-csis/gs101_csis_hw.c        | 22 +++++++
++ .../samsung/gs101-csis/gs101_csis_hw.h        |  3 +
++ .../samsung/gs101-csis/gs101_csis_hw_test.c   | 16 +++++
++ .../samsung/gs101-csis/gs101_csis_regs.h      |  3 +
++ .../samsung/gs101-csis/gs101_csis_stream.c    | 61 ++++++++++++++++++-
++ .../samsung/gs101-csis/gs101_csis_video.c     | 29 +++++++--
++ 9 files changed, 188 insertions(+), 14 deletions(-)
++
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++index 6ee44febd..8f0713e0c 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++@@ -141,6 +141,15 @@ struct gs101_csis {
++ 	struct v4l2_mbus_framefmt video_mfmt;
++ 	unsigned int dma_inst;
++ 	u32 frame_stride, frame_width, frame_height;
+++
+++	/* K.6e: PD-Daten des Sensors (GN1) auf Link-/EBUF-/DMA-Kanal 1 */
+++	u32 vfmt_pd_w, vfmt_pd_h;		/* im Videoformat eingeplant */
+++	u32 pd_w, pd_h, pd_stride;		/* laufender Stream, 0 = ohne PD */
+++	u32 pd_offset;				/* PD im Videopuffer ab hier */
+++	bool pd_capture;			/* DMA-Kanal 1 schreibt mit */
+++	void *pdbuf;				/* debugfs-Einzelbild, kohärent */
+++	dma_addr_t pdbuf_dma;
+++	struct debugfs_blob_wrapper pdblob;	/* debugfs „pdframe" */
++ 	u64 dma_irqs, dma_bits[32];
++ 	u32 dma_reset[6];		/* Reset-Werte vor dem Scharfschalten */
++ 	unsigned long dma_win_start;
++@@ -148,6 +157,7 @@ struct gs101_csis {
++ };
++ 
++ int gs101_csis_power(struct gs101_csis *c, bool on);
+++void gs101_csis_sensor_pd(struct gs101_csis *c, u32 width, u32 height, u32 *pd_w, u32 *pd_h);
++ bool gs101_csis_powered(struct gs101_csis *c);
++ 
++ /* Modulparameter „link“ (gs101_csis_drv.c), zur Laufzeit änderbar */
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
++index e8412d7f5..dac40ee38 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
++@@ -110,14 +110,28 @@ static void __iomem *gs101_csis_wdma_base(struct gs101_csis *c)
++ }
++ 
++ /* Pufferadresse in alle Plätze und Zeiger übernehmen (UPDT_PTR_EN) */
++-static void gs101_csis_dma_load(struct gs101_csis *c, void __iomem *b, dma_addr_t addr)
+++static void gs101_csis_dma_load_ch(void __iomem *ch, dma_addr_t addr)
++ {
++ 	unsigned int i;
++ 
++ 	/* Alle Plätze auf den Puffer: ein Platzwechsel schreibt nie nach 0 */
++ 	for (i = 0; i < DMA_CH_ADDRS; i++)
++-		writel(lower_32_bits(addr), b + DMA_CH_ADDR(i));
++-	writel(gs101_csis_dma_ctrl(true), b + DMA_CH_CTRL);
+++		writel(lower_32_bits(addr), ch + DMA_CH_ADDR(i));
+++	writel(gs101_csis_dma_ctrl(true), ch + DMA_CH_CTRL);
+++}
+++
+++/* Bild auf Kanal 0, im Dauerbetrieb die PD-Zeilen dahinter auf Kanal 1 (K.6e) */
+++static void gs101_csis_dma_load(struct gs101_csis *c, void __iomem *b, dma_addr_t addr)
+++{
+++	gs101_csis_dma_load_ch(b, addr);
+++	if (c->pd_capture && c->dma_stream)
+++		gs101_csis_dma_load_ch(b + DMA_CH1, addr + c->pd_offset);
+++}
+++
+++static void gs101_csis_dma_stop(struct gs101_csis *c, void __iomem *b)
+++{
+++	writel(gs101_csis_dma_ctrl(false), b + DMA_CH_CTRL);
+++	writel(gs101_csis_dma_ctrl(false), b + DMA_CH1 + DMA_CH_CTRL);
++ }
++ 
++ static irqreturn_t gs101_csis_dma_irq(int irq, void *data)
++@@ -144,8 +158,8 @@ static irqreturn_t gs101_csis_dma_irq(int irq, void *data)
++ 	}
++ 	if (++c->dma_win_irqs > GS101_CSIS_DMA_STORM && !c->dma_storm) {
++ 		c->dma_storm = true;
++-		/* Ohne IRQ gäbe es kein FRAME_END-Stopp mehr: Kanal sofort aus */
++-		writel(gs101_csis_dma_ctrl(false), b + DMA_CH_CTRL);
+++		/* Ohne IRQ gäbe es kein FRAME_END-Stopp mehr: Kanäle sofort aus */
+++		gs101_csis_dma_stop(c, b);
++ 		writel(0, b + DMA_INT_MSK);
++ 		disable_irq_nosync(irq);
++ 	}
++@@ -159,6 +173,8 @@ static irqreturn_t gs101_csis_dma_irq(int irq, void *data)
++ 	 */
++ 	if (READ_ONCE(c->dma_stream))
++ 		return IRQ_HANDLED;
+++	if (src & DMA_INT_FRAME_END1)
+++		writel(gs101_csis_dma_ctrl(false), b + DMA_CH1 + DMA_CH_CTRL);
++ 	if (src & DMA_INT_FRAME_END0) {
++ 		/* Einzelbild: Kanal sofort aus, sonst überschreibt das nächste Bild */
++ 		writel(gs101_csis_dma_ctrl(false), b + DMA_CH_CTRL);
++@@ -218,6 +234,17 @@ static int gs101_csis_dma_program(struct gs101_csis *c, u32 width, u32 height,
++ 	/* Breite, nicht Zeilen (PN9-Test r133); [29:16] lässt die HAL 0 */
++ 	writel(width | FIELD_PREP(GENMASK(29, 16), dbg_resol_h), b + DMA_CH_RESOL);
++ 	writel(BIT(0), b + DMA_CH_FCNTSEQ);
+++	if (c->pd_w) {
+++		/* HAL-Grundzustand mit PD auf Kanal 1: Format und Breite immer (K.6e) */
+++		writel(DMA_FMT_RAW10, b + DMA_CH1 + DMA_CH_FMT);
+++		writel(c->pd_w, b + DMA_CH1 + DMA_CH_RESOL);
+++	}
+++	if (c->pd_capture) {
+++		writel(c->pd_stride, b + DMA_CH1 + DMA_CH_STRIDE);
+++		writel(DMA_CH_SKIP_EN, b + DMA_CH1 + DMA_CH_SKIP);
+++		writel(DMA_CH_SKIP_SEQ_ONE, b + DMA_CH1 + DMA_CH_SKIP_SEQ);
+++		writel(BIT(0), b + DMA_CH1 + DMA_CH_FCNTSEQ);
+++	}
++ 	writel(c->dma_stream ? GS101_CSIS_DMA_STREAM_IRQS : ~0u, b + DMA_INT_MSK);
++ 	writel(~0u, b + DMA_INT_SRC);
++ 	for (i = 0; i < n; i++)
++@@ -228,6 +255,8 @@ static int gs101_csis_dma_program(struct gs101_csis *c, u32 width, u32 height,
++ 	if (ret)
++ 		return ret;
++ 	gs101_csis_dma_load(c, b, addr);
+++	if (c->pd_capture && !c->dma_stream)
+++		gs101_csis_dma_load_ch(b + DMA_CH1, c->pdbuf_dma);
++ 	c->dma_armed = true;
++ 	return 0;
++ }
++@@ -246,6 +275,20 @@ int gs101_csis_dma_arm(struct gs101_csis *c, u32 width, u32 height)
++ 	}
++ 	if (fsize > GS101_CSIS_BUF_SIZE)
++ 		return -EINVAL;
+++	if (c->pd_capture) {
+++		size_t pdsize = (size_t)c->pd_stride * c->pd_h;
+++
+++		if (pdsize > SZ_4M)
+++			return -EINVAL;
+++		if (!c->pdbuf) {
+++			c->pdbuf = dmam_alloc_coherent(c->dev, SZ_4M, &c->pdbuf_dma, GFP_KERNEL);
+++			if (!c->pdbuf)
+++				return -ENOMEM;
+++			c->pdblob.data = c->pdbuf;
+++		}
+++		memset(c->pdbuf, 0, SZ_4M);
+++		c->pdblob.size = 0;
+++	}
++ 	memset(c->buf, 0, fsize);
++ 	memset(c->buf + fsize, GS101_CSIS_CANARY, GS101_CSIS_BUF_SIZE - fsize);
++ 	c->blob.size = 0;
++@@ -275,7 +318,7 @@ void gs101_csis_dma_disarm(struct gs101_csis *c)
++ 	/* Unter buf_lock: Der Link-IRQ lädt danach nichts mehr (schaltet nicht wieder ein) */
++ 	spin_lock_irqsave(&c->buf_lock, flags);
++ 	c->dma_stream = false;
++-	writel(gs101_csis_dma_ctrl(false), b + DMA_CH_CTRL);
+++	gs101_csis_dma_stop(c, b);
++ 	spin_unlock_irqrestore(&c->buf_lock, flags);
++ 	writel(0, b + DMA_INT_MSK);
++ 	msleep(50);					/* > 1 Bild bei 30 fps */
++@@ -297,7 +340,7 @@ void gs101_csis_dma_fault(struct gs101_csis *c)
++ {
++ 	if (!READ_ONCE(c->dma_armed) || !c->dma_stream || c->dma_fault)
++ 		return;
++-	writel(gs101_csis_dma_ctrl(false), gs101_csis_wdma_base(c) + DMA_CH_CTRL);
+++	gs101_csis_dma_stop(c, gs101_csis_wdma_base(c));
++ 	WRITE_ONCE(c->dma_fault, true);
++ 	dev_err(c->dev, "Bildfehler auf dem Link: DMA angehalten\n");
++ 	vb2_queue_error(&c->queue);
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++index cc00b0114..9e60f3668 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++@@ -582,6 +582,7 @@ static int gs101_csis_probe(struct platform_device *pdev)
++ 	debugfs_create_file("dma_counters", 0400, c->dbg, c, &gs101_csis_dma_counters_fops);
++ 	debugfs_create_file("video", 0400, c->dbg, c, &gs101_csis_video_fops);
++ 	debugfs_create_blob("frame", 0400, c->dbg, &c->blob);
+++	debugfs_create_blob("pdframe", 0400, c->dbg, &c->pdblob);
++ 
++ 	dev_info(dev, "CSIS: 8 Links, benutzt Link %u (IRQ %d), Domäne aus\n",
++ 		 c->link_id, c->irq[c->link_id]);
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
++index 076c397d5..3b273b689 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.c
++@@ -291,6 +291,28 @@ u32 gs101_csis_buf_size(const struct v4l2_pix_format *pix)
++ 	return pix->sizeimage + GS101_CSIS_GUARD_LINES * pix->bytesperline;
++ }
++ 
+++/*
+++ * PD-Zeilen (K.6e) hinter dem Bild im selben Puffer: dicht gepacktes RAW10
+++ * wie die HAL (ch1_stride 5080 bei 4064 Pixeln), Beginn auf 256 Byte.
+++ */
+++u32 gs101_csis_pd_stride(u32 pd_width)
+++{
+++	return pd_width * 10 / 8;
+++}
+++
+++u32 gs101_csis_pd_offset(const struct v4l2_pix_format *pix)
+++{
+++	return ALIGN(pix->bytesperline * pix->height, 256);
+++}
+++
+++/* sizeimage mit PD-Bereich; ohne PD (pd_width 0) nur das Bild */
+++u32 gs101_csis_pd_sizeimage(const struct v4l2_pix_format *pix, u32 pd_width, u32 pd_height)
+++{
+++	if (!pd_width || !pd_height)
+++		return pix->bytesperline * pix->height;
+++	return gs101_csis_pd_offset(pix) + gs101_csis_pd_stride(pd_width) * pd_height;
+++}
+++
++ /*
++  * Passt das Busformat, mit dem die DMA programmiert wird, zum Videoformat,
++  * gegen das die Puffer bemessen sind? 0 oder -EPIPE.
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++index a32b62da2..6ae6e93b5 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++@@ -92,6 +92,9 @@ struct gs101_csis_ring_step gs101_csis_ring_fs(struct gs101_csis_ring *r, void *
++  */
++ #define GS101_CSIS_GUARD_LINES	64
++ u32 gs101_csis_buf_size(const struct v4l2_pix_format *pix);
+++u32 gs101_csis_pd_stride(u32 pd_width);
+++u32 gs101_csis_pd_offset(const struct v4l2_pix_format *pix);
+++u32 gs101_csis_pd_sizeimage(const struct v4l2_pix_format *pix, u32 pd_width, u32 pd_height);
++ int gs101_csis_video_fmt_check(const struct v4l2_mbus_framefmt *mf,
++ 			       const struct v4l2_pix_format *pix);
++ bool gs101_csis_mbus_same(const struct v4l2_mbus_framefmt *a,
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
++index 952be05c7..3aacafe93 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw_test.c
++@@ -329,6 +329,21 @@ static void buf_size_mit_schutzzone(struct kunit *test)
++ 	KUNIT_EXPECT_EQ(test, GS101_CSIS_GUARD_LINES, 64);
++ }
++ 
+++/* K.6e: PD der GN1 hinter dem Bild, dicht gepackt wie die HAL (5080 bei 4064) */
+++static void pd_bereich(struct kunit *test)
+++{
+++	struct v4l2_pix_format voll = { .width = 4080, .height = 3072, .bytesperline = 5104 };
+++	struct v4l2_pix_format bin = { .width = 2032, .height = 1536, .bytesperline = 2544 };
+++
+++	KUNIT_EXPECT_EQ(test, gs101_csis_pd_stride(4064), 5080U);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_pd_stride(2016), 2520U);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_pd_offset(&voll), 5104U * 3072);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_pd_sizeimage(&voll, 4064, 768), 5104U * 3072 + 5080 * 768);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_pd_sizeimage(&bin, 2016, 384), 2544U * 1536 + 2520 * 384);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_pd_sizeimage(&bin, 0, 0), 2544U * 1536);
+++	KUNIT_EXPECT_EQ(test, gs101_csis_pd_offset(&bin) % 256, 0U);
+++}
+++
++ static void video_fmt_passt(struct kunit *test)
++ {
++ 	struct v4l2_pix_format pix = {
++@@ -430,6 +445,7 @@ static struct kunit_case gs101_csis_hw_cases[] = {
++ 	KUNIT_CASE(cmn_ctrl_vier_lanes),
++ 	KUNIT_CASE(isp_config_raw10),
++ 	KUNIT_CASE(ebuf_size),
+++	KUNIT_CASE(pd_bereich),
++ 	KUNIT_CASE(dma_werte),
++ 	KUNIT_CASE(isp_resol),
++ 	KUNIT_CASE(phy_cmn_ctrl),
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++index c6b4a4fb6..240b8b368 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_regs.h
++@@ -131,6 +131,8 @@
++ #define DMA_CH_RESOL			0x00a4		/* [14:0] Breite in Pixeln (Gerätetest r133) */
++ #define DMA_CH_STRIDE			0x00a8
++ #define DMA_CH_FCNTSEQ			0x00b0		/* Bit n = Puffer n gültig */
+++/* Logischer DMA-Kanal 1 (PD der GN1, HAL FUN_0104e2f0): Register von Kanal 0 + 0x100 */
+++#define DMA_CH1				0x0100
++ #define DMA_DATA_CTRL			0x0400
++ #define DMA_SBWC_CTRL			0x0440
++ #define DMA_BW_LIMIT(n)			(0x0560 + (n) * 4)	/* HAL ConfigureDmaBwLimiter, 0 = aus */
++@@ -139,6 +141,7 @@
++ #define DMA_FRO_INT_FRAME_NUM		0x0420
++ #define  DMA_INT_FRAME_START0		BIT(4)
++ #define  DMA_INT_FRAME_END0		BIT(8)
+++#define  DMA_INT_FRAME_END1		BIT(9)
++ 
++ /*
++  * CMU_CSIS (0x1A400000, in pd_csis): User-Mux des Bustakts. Nach dem
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++index c555eb056..37aa40830 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++@@ -20,6 +20,7 @@
++ #include <linux/module.h>
++ #include <linux/regmap.h>
++ #include <linux/seq_file.h>
+++#include <media/mipi-csi2.h>
++ #include <media/v4l2-common.h>
++ #include <media/v4l2-ctrls.h>
++ 
++@@ -315,6 +316,12 @@ static void gs101_csis_link_config(struct gs101_csis *c, void __iomem *base,
++ 					     CSIS_DATAFORMAT_UNUSED),
++ 		       base + CSIS_ISP_CONFIG_CH(ch));
++ 	writel(gs101_csis_isp_resol(width, height), base + CSIS_ISP_RESOL_CH(0));
+++	if (c->pd_w) {
+++		/* PD wie die HAL: Kanal 1 wie Kanal 0, aber VC 1 (0x000120AC) */
+++		writel((cfg & ~CSIS_ISP_CONFIG_VC) | FIELD_PREP(CSIS_ISP_CONFIG_VC, 1),
+++		       base + CSIS_ISP_CONFIG_CH(1));
+++		writel(gs101_csis_isp_resol(c->pd_w, c->pd_h), base + CSIS_ISP_RESOL_CH(1));
+++	}
++ 	writel(0x7fff7fff, base + CSIS_LRTE_CONFIG);
++ 	writel(0xf, base + CSIS_UPD_SDW);
++ }
++@@ -332,7 +339,7 @@ static void gs101_csis_ebuf_config(struct gs101_csis *c, u32 width, u32 height)
++ 	writel(EBUF_CTRL_QACTIVE, c->ebuf + EBUF_CTRL);
++ 	writel(0, c->ebuf + EBUF_NUM_OF_CAMERAS);
++ 	writel(gs101_csis_ebuf_size(width, dbg_ebuf_h ?: height), c->ebuf + EBUF_CHID0_SIZE(i));
++-	writel(0, c->ebuf + EBUF_CHID1_SIZE(i));
+++	writel(c->pd_w ? gs101_csis_ebuf_size(c->pd_w, c->pd_h) : 0, c->ebuf + EBUF_CHID1_SIZE(i));
++ 	writel(0x2c, c->ebuf + EBUF_OUT_SYNC_CTRL(i));
++ 	writel(1, c->ebuf + EBUF_CTRL_EN(i));
++ 	writel(0x42, c->ebuf + EBUF_BUF_LEVEL_THRESHOLD(i));
++@@ -390,6 +397,45 @@ static int gs101_csis_set_bus(struct gs101_csis *c, s64 freq)
++ 	return 0;
++ }
++ 
+++/*
+++ * PD-Strom des aktiven Sensors für das Bildformat width x height (K.6e):
+++ * Eintrag auf VC 1 mit RAW10 im Frame-Deskriptor, Größe als Breite | Höhe
+++ * << 16 in length (Absprache mit s5kgn1). Nur, wenn der Sensor gerade in
+++ * diesem Format steht. Sonst 0.
+++ */
+++void gs101_csis_sensor_pd(struct gs101_csis *c, u32 width, u32 height, u32 *pd_w, u32 *pd_h)
+++{
+++	struct v4l2_subdev_format fmt = { .which = V4L2_SUBDEV_FORMAT_ACTIVE };
+++	struct v4l2_mbus_frame_desc fd;
+++	struct media_pad *src;
+++	unsigned int i;
+++
+++	*pd_w = *pd_h = 0;
+++	if (!c->sensor)
+++		return;
+++	src = media_pad_remote_pad_first(&c->pads[GS101_CSIS_PAD_SINK]);
+++	if (!src)
+++		return;
+++	fmt.pad = src->index;
+++	if (v4l2_subdev_call_state_active(c->sensor, pad, get_fmt, &fmt) ||
+++	    fmt.format.width != width || fmt.format.height != height)
+++		return;
+++	if (v4l2_subdev_call(c->sensor, pad, get_frame_desc, src->index, &fd) ||
+++	    fd.type != V4L2_MBUS_FRAME_DESC_TYPE_CSI2)
+++		return;
+++	for (i = 0; i < fd.num_entries; i++) {
+++		const struct v4l2_mbus_frame_desc_entry *e = &fd.entry[i];
+++		u32 w = e->length & 0xffff, h = e->length >> 16;
+++
+++		if (e->bus.csi2.vc != 1 || e->bus.csi2.dt != MIPI_CSI2_DT_RAW10 ||
+++		    !w || !h || w > width || h > height)
+++			continue;
+++		*pd_w = w;
+++		*pd_h = h;
+++		return;
+++	}
+++}
+++
++ /*
++  * Stream starten. mf = Format des Videoknotens (Senken-Pad, per
++  * link_validate gleich dem Sensor); NULL = debugfs, Format vom Sensor.
++@@ -485,6 +531,16 @@ static int gs101_csis_stream_on(struct gs101_csis *c, const struct v4l2_mbus_fra
++ 		dev_err(c->dev, "Link %u: SW-Reset hängt\n", c->stream_link);
++ 		goto err_hw;
++ 	}
+++	/*
+++	 * PD (K.6e): Kanal 1 wie die HAL immer einrichten, sobald der Sensor
+++	 * PD sendet – ohne ch1_fmt/ch1_resol kommen Bild und PD nur mit 8 Bit
+++	 * an (K.6c). Mitschreiben nur, wenn der Puffer Platz dafür hat.
+++	 */
+++	gs101_csis_sensor_pd(c, fmt.format.width, fmt.format.height, &c->pd_w, &c->pd_h);
+++	c->pd_stride = gs101_csis_pd_stride(c->pd_w);
+++	c->pd_capture = c->pd_w && (mf ? c->vfmt_pd_w == c->pd_w && c->vfmt_pd_h == c->pd_h
+++				       : c->capture_req);
+++	c->pd_offset = mf ? gs101_csis_pd_offset(&c->vfmt) : 0;
++ 	gs101_csis_link_config(c, base, hresol ?: fmt.format.width,
++ 			       vresol ?: fmt.format.height);
++ 	gs101_csis_ebuf_config(c, fmt.format.width, fmt.format.height);
++@@ -610,11 +666,14 @@ int gs101_csis_capture(struct gs101_csis *c)
++ 	if (ret)
++ 		goto out;
++ 	left = wait_for_completion_timeout(&c->dma_done, HZ);
+++	if (c->pd_capture)
+++		msleep(40);				/* PD-Kanal fertig schreiben lassen */
++ 	gs101_csis_mmu_snapshot(c);			/* vor dem Abschalten */
++ 	gs101_csis_stream_off(c);
++ 	/* Auch ein abgebrochenes Bild lesbar lassen (Diagnose), DMA steht jetzt */
++ 	c->frame_complete = left;
++ 	c->blob.size = (size_t)c->frame_stride * c->frame_height;
+++	c->pdblob.size = c->pd_capture ? (size_t)c->pd_stride * c->pd_h : 0;
++ 	gs101_csis_dma_check_canary(c);
++ 	ret = left ? 0 : -ETIMEDOUT;
++ 	dev_info(c->dev, "Aufnahme WDMA %u: %s\n", c->dma_inst,
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_video.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_video.c
++index fc50da2d9..cec21afd3 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_video.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_video.c
++@@ -152,15 +152,23 @@ static struct gs101_csis_buffer *to_csis_buf(struct vb2_buffer *vb)
++ 	return container_of(to_vb2_v4l2_buffer(vb), struct gs101_csis_buffer, vb);
++ }
++ 
++-/* Pixelformat auf Unterstütztes bringen, bytesperline/sizeimage füllen */
++-static void gs101_csis_video_adjust(struct v4l2_pix_format *pix)
+++/*
+++ * Pixelformat auf Unterstütztes bringen, bytesperline/sizeimage füllen. Sendet
+++ * der aktive Sensor in diesem Format PD-Zeilen (GN1, K.6e), stehen sie im
+++ * selben Puffer hinter dem Bild: sizeimage > bytesperline * height.
+++ */
+++static void gs101_csis_video_adjust(struct gs101_csis *c, struct v4l2_pix_format *pix,
+++				    u32 *pd_w, u32 *pd_h)
++ {
++ 	u32 code = gs101_csis_fmt_code(pix->pixelformat);
++ 
++ 	gs101_csis_fmt_adjust(&code, &pix->width, &pix->height);
++ 	gs101_csis_fmt_info(code, &pix->pixelformat);
++ 	pix->bytesperline = gs101_csis_dma_stride(pix->width);
++-	pix->sizeimage = pix->bytesperline * pix->height;
+++	mutex_lock(&c->lock);
+++	gs101_csis_sensor_pd(c, pix->width, pix->height, pd_w, pd_h);
+++	mutex_unlock(&c->lock);
+++	pix->sizeimage = gs101_csis_pd_sizeimage(pix, *pd_w, *pd_h);
++ 	pix->field = V4L2_FIELD_NONE;
++ 	pix->colorspace = V4L2_COLORSPACE_RAW;
++ 	pix->ycbcr_enc = V4L2_YCBCR_ENC_601;
++@@ -392,7 +400,10 @@ static int gs101_csis_g_fmt(struct file *file, void *fh, struct v4l2_format *f)
++ 
++ static int gs101_csis_try_fmt(struct file *file, void *fh, struct v4l2_format *f)
++ {
++-	gs101_csis_video_adjust(&f->fmt.pix);
+++	struct gs101_csis *c = video_drvdata(file);
+++	u32 pd_w, pd_h;
+++
+++	gs101_csis_video_adjust(c, &f->fmt.pix, &pd_w, &pd_h);
++ 	return 0;
++ }
++ 
++@@ -402,7 +413,7 @@ static int gs101_csis_s_fmt(struct file *file, void *fh, struct v4l2_format *f)
++ 
++ 	if (vb2_is_busy(&c->queue))
++ 		return -EBUSY;
++-	gs101_csis_video_adjust(&f->fmt.pix);
+++	gs101_csis_video_adjust(c, &f->fmt.pix, &c->vfmt_pd_w, &c->vfmt_pd_h);
++ 	c->vfmt = f->fmt.pix;
++ 	return 0;
++ }
++@@ -488,7 +499,13 @@ int gs101_csis_video_register(struct gs101_csis *c)
++ 	c->vfmt.width = 3280;
++ 	c->vfmt.height = 2464;
++ 	c->vfmt.pixelformat = V4L2_PIX_FMT_SRGGB10P;
++-	gs101_csis_video_adjust(&c->vfmt);
+++	c->vfmt.bytesperline = gs101_csis_dma_stride(c->vfmt.width);
+++	c->vfmt.sizeimage = c->vfmt.bytesperline * c->vfmt.height;
+++	c->vfmt.field = V4L2_FIELD_NONE;
+++	c->vfmt.colorspace = V4L2_COLORSPACE_RAW;
+++	c->vfmt.ycbcr_enc = V4L2_YCBCR_ENC_601;
+++	c->vfmt.quantization = V4L2_QUANTIZATION_FULL_RANGE;
+++	c->vfmt.xfer_func = V4L2_XFER_FUNC_NONE;
++ 
++ 	q->type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
++ 	q->io_modes = VB2_MMAP | VB2_DMABUF;
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 77fb799e86..80b77e3c02 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=160
++pkgrel=162
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -114,6 +114,8 @@ source="
+ 	0076-dts-gn1-wieder-am-csis.patch
+ 	0077-s5kgn1-bayer-gbrg.patch
+ 	0078-ak7377-fokusaktor.patch
++	0079-s5kgn1-pd-frame-desc.patch
++	0080-gs101-csis-pd-kanal.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -240,6 +242,8 @@ eb3f62d3c450c5ff2fdb02741b98dadc110f37276b532dd90e86fcf0c28bb9ca7b7d0206e566a8e7
+ f856d63609796998749226fa3295563d66835aa2662071e3f793cc24f9263f1283284b2853f2f607087eb1c2d9797bfb2dcbea2eb74942e87be6263f843dd988  0076-dts-gn1-wieder-am-csis.patch
+ c1eb750bc2b36b4df3b8d6d0e757c785f9669fe32e6d1761f506598503d24eea9fc25063671e1911c8c911a2bda291f078cac610e34ffc7f567efedec2d4981c  0077-s5kgn1-bayer-gbrg.patch
+ ae71550402f54a0221cf31691cb16b1dab26a347a4de6fad02c57da38f202f8115bc7d73a8265f0b3d386da92b56fa53bdcb9f98bfc4ed16aa1443a7824e9d01  0078-ak7377-fokusaktor.patch
++0e227b4f1302b06b8e0e22ae152648a558fac103719a6160d2f53e563ecfdba58864de310dda27dba5b4ce86c2381686b7493ef9784f2499798d6348c0d8b75c  0079-s5kgn1-pd-frame-desc.patch
++1562c92e93166902ba90947f172d84a6217d9317fd0d43c7b39e58cab493e7901a92b7ede3a7c55f432e9029ac7736e4dfce7accca2988c3e58590ca4de15658  0080-gs101-csis-pd-kanal.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

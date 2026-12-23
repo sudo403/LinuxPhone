@@ -1,0 +1,215 @@
+From d371eaad2ad14535cf52609a08103177479c6fa5 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 00:00:00 +0000
+Subject: [PATCH 135/262] local: libcamera r38 (AF: Neustart bei
+ Belichtungsaenderung, zwei Feinproben, Warten auf stabile Szene wie gAF)
+ (K.6d)
+
+---
+ ...start-on-exposure-changes-two-fine-s.patch | 164 ++++++++++++++++++
+ temp/libcamera/APKBUILD                       |   4 +-
+ 2 files changed, 167 insertions(+), 1 deletion(-)
+ create mode 100644 temp/libcamera/0040-ipa-simple-af-Restart-on-exposure-changes-two-fine-s.patch
+
+diff --git a/temp/libcamera/0040-ipa-simple-af-Restart-on-exposure-changes-two-fine-s.patch b/temp/libcamera/0040-ipa-simple-af-Restart-on-exposure-changes-two-fine-s.patch
+new file mode 100644
+index 0000000000..13f46f45a5
+--- /dev/null
++++ b/temp/libcamera/0040-ipa-simple-af-Restart-on-exposure-changes-two-fine-s.patch
+@@ -0,0 +1,164 @@
++From a854c110d0c33cbea6017b3705d0f94df7ef1d51 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 18:47:28 +0100
++Subject: [PATCH] ipa: simple: af: Restart on exposure changes, two fine
++ samples, wait for a stable scene (local)
++
++Like gAF: restart the search when the gain changes by more than x1.12 or
++the exposure by more than x1.2, average two statistics per fine position,
++and after a scene change wait until the focus value is stable (< 15 %
++over four statistics) before searching again.
++---
++ src/ipa/simple/algorithms/af.cpp | 54 ++++++++++++++++++++++++++++++--
++ src/ipa/simple/algorithms/af.h   | 14 +++++++++
++ 2 files changed, 66 insertions(+), 2 deletions(-)
++
++diff --git a/src/ipa/simple/algorithms/af.cpp b/src/ipa/simple/algorithms/af.cpp
++index 669d08d..c3820e7 100644
++--- a/src/ipa/simple/algorithms/af.cpp
+++++ b/src/ipa/simple/algorithms/af.cpp
++@@ -18,6 +18,12 @@
++  * position (enable_infinite_fail_position: the hyperfocal anchor) like
++  * gaf_contrast_algo_legacy.cc (libg3a 0x7dfc40, 0x7e2860).
++  *
+++ * Like gAF the search restarts when the gain changes by more than x1.12 or the
+++ * exposure by more than x1.2 (gain_ratio_threshold, exposure_ratio_threshold),
+++ * the fine search takes two statistics per position, and after a scene change
+++ * (> 20 % over five statistics) the new search waits until the focus value is
+++ * stable again (< 15 % over four statistics, trigger_algo).
+++ *
++  * Not Android: no phase detection (the PD data of the GN1 would force the
++  * CSIS to 8 bits without the PDP behind it), no face/gyro logic.
++  *
++@@ -225,6 +231,7 @@ void Af::startSearch(IPAContext &context)
++ 	direction_ = origin_ < centre_ ? 1 : -1;
++ 	reversed_ = false;
++ 	turned_ = false;
+++	aeRef_ = false;
++ 	fvMin_ = 0.0;
++ 	fvMax_ = 0.0;
++ 	phase_ = Phase::Coarse;
++@@ -239,6 +246,8 @@ void Af::startFine(IPAContext &context)
++ 	const int span = coarseStep(centre);
++ 
++ 	samples_.clear();
+++	fineSum_ = 0.0;
+++	fineCount_ = 0;
++ 	phase_ = Phase::Fine;
++ 	fineEnd_ = std::min(centre + span + fineOver_ * fineStep_, searchMax_);
++ 	moveTo(context, std::max(centre - span, searchMin_));
++@@ -253,7 +262,7 @@ void Af::endSearch(IPAContext &context, int position, int32_t state)
++ }
++ 
++ void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
++-		 [[maybe_unused]] IPAFrameContext &frameContext,
+++		 IPAFrameContext &frameContext,
++ 		 const SwIspStats *stats, ControlList &metadata)
++ {
++ 	if (!enabled_)
++@@ -268,6 +277,25 @@ void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
++ 	double luma;
++ 	const double fv = measure(stats, &luma);
++ 
+++	/* A search is only valid at a constant exposure */
+++	if (phase_ == Phase::Coarse || phase_ == Phase::Fine) {
+++		const double gain = frameContext.sensor.gain * frameContext.sensor.dgain;
+++		const double exposure = frameContext.sensor.exposure;
+++		if (!aeRef_) {
+++			aeRef_ = true;
+++			aeGain_ = gain;
+++			aeExposure_ = exposure;
+++		} else if (gain > gainRatio_ * aeGain_ || gain * gainRatio_ < aeGain_ ||
+++			   exposure > exposureRatio_ * aeExposure_ ||
+++			   exposure * exposureRatio_ < aeExposure_) {
+++			LOG(IPASoftAf, Debug) << "Exposure changed (" << aeExposure_ << " x "
+++					      << aeGain_ << " -> " << exposure << " x " << gain
+++					      << "), search again";
+++			startSearch(context);
+++			return;
+++		}
+++	}
+++
++ 	switch (phase_) {
++ 	case Phase::Coarse: {
++ 		LOG(IPASoftAf, Debug) << "Coarse " << position_ << " FV " << fv
++@@ -341,7 +369,12 @@ void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
++ 
++ 	case Phase::Fine: {
++ 		LOG(IPASoftAf, Debug) << "Fine " << position_ << " FV " << fv;
++-		samples_.push_back({ position_, fv });
+++		fineSum_ += fv;
+++		if (++fineCount_ < fineSamples_)
+++			break;
+++		samples_.push_back({ position_, fineSum_ / fineCount_ });
+++		fineSum_ = 0.0;
+++		fineCount_ = 0;
++ 		const double best = std::max_element(samples_.begin(), samples_.end(),
++ 						     [](const Sample &a, const Sample &b) {
++ 							     return a.fv < b.fv;
++@@ -380,6 +413,23 @@ void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
++ 			LOG(IPASoftAf, Debug) << "Scene changed: FV " << fv << " (focused "
++ 					      << focusedFv_ << "), level " << luma << " (focused "
++ 					      << focusedLuma_ << ")";
+++			phase_ = Phase::Changed;
+++			stable_ = 0;
+++			prevFv_ = fv;
+++			prevLuma_ = luma;
+++		}
+++		break;
+++
+++	case Phase::Changed:
+++		if (std::abs(fv - prevFv_) < stableChange_ * prevFv_ &&
+++		    std::abs(luma - prevLuma_) < stableChange_ * std::max(prevLuma_, 1.0))
+++			stable_++;
+++		else
+++			stable_ = 0;
+++		prevFv_ = fv;
+++		prevLuma_ = luma;
+++		if (stable_ >= stableFrames_) {
+++			LOG(IPASoftAf, Debug) << "Scene stable, search";
++ 			startSearch(context);
++ 		}
++ 		break;
++diff --git a/src/ipa/simple/algorithms/af.h b/src/ipa/simple/algorithms/af.h
++index f10ce23..adfa43e 100644
++--- a/src/ipa/simple/algorithms/af.h
+++++ b/src/ipa/simple/algorithms/af.h
++@@ -35,6 +35,7 @@ private:
++ 		Coarse,		/* hill climbing with the coarse steps */
++ 		Fine,		/* small steps around the coarse peak */
++ 		Focused,	/* watch the scene, search again when it changes */
+++		Changed,	/* scene changed, wait until it is stable again */
++ 	};
++ 
++ 	struct Sample {
++@@ -78,6 +79,11 @@ private:
++ 	double fineDrop_ = 0.04;
++ 	double sceneChange_ = 0.20;		/* relative FV change ... */
++ 	unsigned int sceneFrames_ = 5;		/* ... over this many statistics */
+++	double stableChange_ = 0.15;		/* stable again below this ... */
+++	unsigned int stableFrames_ = 4;		/* ... over this many statistics */
+++	double gainRatio_ = 1.12;		/* restart the search when the gain ... */
+++	double exposureRatio_ = 1.2;		/* ... or the exposure changes more */
+++	unsigned int fineSamples_ = 2;		/* statistics per fine position */
++ 	double lumaChange_ = 0.3;
++ 
++ 	/* State */
++@@ -97,6 +103,14 @@ private:
++ 	double focusedFv_ = 0.0;
++ 	double focusedLuma_ = 0.0;
++ 	unsigned int changed_ = 0;
+++	unsigned int stable_ = 0;
+++	double prevFv_ = 0.0;
+++	double prevLuma_ = 0.0;
+++	double fineSum_ = 0.0;
+++	unsigned int fineCount_ = 0;
+++	bool aeRef_ = false;
+++	double aeGain_ = 0.0;
+++	double aeExposure_ = 0.0;
++ };
++ 
++ } /* namespace ipa::soft::algorithms */
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/APKBUILD b/temp/libcamera/APKBUILD
+index b8180d7911..0f75f15b5c 100644
+--- a/temp/libcamera/APKBUILD
++++ b/temp/libcamera/APKBUILD
+@@ -3,7 +3,7 @@ maintainer="Robert Mader <robert.mader@collabora.com>"
+ pkgname=libcamera
+ _pkgver=0.7.2
+ pkgver=9999$_pkgver
+-pkgrel=37
++pkgrel=38
+ pkgdesc="Linux camera framework"
+ url="https://libcamera.org/"
+ arch="all"
+@@ -99,6 +99,7 @@ source="https://gitlab.freedesktop.org/camera/libcamera/-/archive/v$_pkgver/libc
+ 	0037-ipa-simple-af-Level-of-the-AF-window-from-the-downsc.patch
+ 	0038-ipa-simple-af-Search-and-focus-value-like-Google-s-g.patch
+ 	0039-ipa-simple-af-Flat-curve-check-and-fail-position-lik.patch
++	0040-ipa-simple-af-Restart-on-exposure-changes-two-fine-s.patch
+ 	qcam.desktop
+ 	$_tuning_files
+ 	"
+@@ -252,6 +253,7 @@ c0cddfa313f6f5fee3bf6f0fef61b9a09f1efb2c17cd9e73cfb7de0329db720f77bcbdbdd364fda2
+ a34f70ea03ad4fb885fde0e50bc989f48424ec64153043834db2c361a5e9488e53758cc25edf01dbdfec1d3f8946218791042c390844496d23e9a636329644ed  0037-ipa-simple-af-Level-of-the-AF-window-from-the-downsc.patch
+ a7c19838e49e63012ba435df2b919b8166f281e178b624b63e764993fd2fd6d1fe4ea83cd91d5eae85bba92518c13238a0800f4e2fb848f65df7982ae679103b  0038-ipa-simple-af-Search-and-focus-value-like-Google-s-g.patch
+ b4773fe52cbe92913df8d5e15b15d39975e2f883da9720f2b519703537fa39ee7ce1df094e4800bafa87be27edabc3948f2e0c2ac29685e5488c3ce7a6352906  0039-ipa-simple-af-Flat-curve-check-and-fail-position-lik.patch
++aced7b34490ff810cc5bbd567de0213f2f7cb39cdefde82a4ce1e9ee7262d5f1884b4bac642eb2756078884f06a7a8fcaba35dc4df0139ae8a8332c46763fb7c  0040-ipa-simple-af-Restart-on-exposure-changes-two-fine-s.patch
+ 22167a4eceb6d1b40b0b7c45fdf116c71684f5340de7f767535cb8e160ad9d2ae0f00cb3d461f73a344520a48a4641cf46226841d78bee06bfbfd2a91337f754  qcam.desktop
+ 2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+ 183a61fca9b8fbc7c009c89536b5d6bf8c118ce5596d1ef7e433a699c62ed1fac327f4548d2d7f5248ff342f33d61f0c52c83128839bd68c2992be55c4e28944  imx355.yaml
+-- 
+2.56.1
+

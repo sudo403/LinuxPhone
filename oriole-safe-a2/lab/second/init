@@ -1,0 +1,84 @@
+#!/bin/busybox sh
+# Standalone diagnostic PID 1. No installer, device shell or host command listener.
+export PATH=/bin
+/bin/busybox --install -s /bin
+say() {
+    echo "ORIOLE $*" >/dev/console 2>/dev/null || :
+    if [ -c /dev/kmsg ]; then echo "<6>oriole-probe $*" >/dev/kmsg || :; fi
+    if [ -c /dev/tty0 ]; then echo "ORIOLE $*" >/dev/tty0 || :; fi
+}
+stop() {
+    say "STOP $*"
+    while :; do sleep 30; done
+}
+mount -t devtmpfs devtmpfs /dev || stop dev
+say "P2 INIT devtmpfs"
+mount -t proc -o nosuid,noexec,nodev proc /proc || stop proc
+mount -t sysfs -o nosuid,noexec,nodev sysfs /sys || stop sys
+release=$(uname -r)
+[ "$release" = 7.3.10-gs101-a2-diagnostic ] || stop release
+[ "$(cat /sys/module/module/parameters/sig_enforce)" = Y ] || stop unsigned
+# This image uses only built-ins. Do not permit a later module insertion.
+echo 1 >/proc/sys/kernel/modules_disabled || stop module-lock
+[ "$(cat /proc/sys/kernel/modules_disabled)" = 1 ] || stop module-lock
+[ -z "$(cat /proc/modules)" ] || stop already-loaded
+say "DIAGNOSTIC $release modules-locked"
+cmp /first.vendor /first.expected >/dev/null 2>&1 || stop vendor-fragment
+say "VENDOR MATCH"
+dt=/sys/firmware/devicetree/base
+tr '\000' '\n' <"$dt/compatible" | grep -qx 'google,gs101-oriole' || stop board
+for n in soc@0/ufs@14700000 soc@0/phy@14704000 regulator-1; do
+    [ "$(tr -d '\000' <"$dt/$n/status")" = disabled ] || stop "tree-$n"
+done
+board=$(tr -d '\000' <"$dt/chosen/oriole,first-boot")
+case "$board" in
+    @BOARD_LIST@) ;;
+    *) stop overlay ;;
+esac
+storage_check() {
+    for disk in /sys/class/block/sd* /sys/class/block/mmcblk* /sys/class/block/ufs* /sys/class/scsi_host/host*; do
+        [ ! -e "$disk" ] || stop unexpected-storage
+    done
+    [ "$(wc -l </proc/swaps)" -eq 1 ] || stop swap
+}
+storage_check
+say "TREE $board UFS-off"
+say "P2 GADGET preparing"
+mount -t configfs none /sys/kernel/config || stop configfs
+cd /sys/kernel/config/usb_gadget || stop gadget
+mkdir oriole && cd oriole || stop mkdir
+echo 0x1d6b >idVendor && echo 0x0104 >idProduct || stop usb-id
+mkdir -p strings/0x409 configs/c.1 functions/acm.usb0 || stop acm
+echo 'Oriole Linux lab' >strings/0x409/manufacturer || stop manufacturer
+echo 'RAM status only' >strings/0x409/product || stop product
+ln -s "$PWD/functions/acm.usb0" configs/c.1/ || stop function
+say "P2 UDC waiting"
+i=30
+while [ "$i" -gt 0 ]; do
+    set -- /sys/class/udc/*
+    [ "$#" = 1 ] && [ -e "$1" ] && break
+    sleep 1
+    i=$((i-1))
+done
+[ "$i" -gt 0 ] || stop udc
+basename "$1" >UDC || stop bind
+say "P2 UDC bound"
+cd /
+mount -o remount,ro,nosuid,nodev,noexec /proc || stop proc-ro
+mount -o remount,ro,nosuid,nodev,noexec /sys || stop sys-ro
+id=$(cat /proc/sys/kernel/random/boot_id)
+tty=/dev/ttyGS0
+# Keep a parent process for the link's PR_SET_PDEATHSIG contract.
+(while :; do /bin/oriole-link "$tty" printk || :; sleep 3; done) &
+while :; do
+    storage_check
+    up=$(cut -d. -f1 /proc/uptime)
+    /bin/oriole-link "$tty" note "RAM ONLY probe=2 $release uptime $up UFS-off vendor=match dtbo=$board modules=locked"
+    /bin/oriole-link "$tty" note "HEARTBEAT $id $up"
+    for file in /sys/class/thermal/thermal_zone*/temp /sys/class/power_supply/*/capacity /sys/class/power_supply/*/temp; do
+        [ -r "$file" ] && read -r value <"$file" || continue
+        case "$value" in ''|*[!0-9-]*) continue ;; esac
+        /bin/oriole-link "$tty" note "SENSOR ${file#/sys/class/} $value"
+    done
+    sleep 3
+done

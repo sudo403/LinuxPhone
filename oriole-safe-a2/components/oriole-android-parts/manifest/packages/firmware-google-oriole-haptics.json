@@ -1,0 +1,21 @@
+{
+  "name": "firmware-google-oriole-haptics",
+  "pkgver": "20261005",
+  "pkgrel": 2,
+  "pkgdesc": "Google Pixel 6: CS40L25A haptics firmware (stock, private)",
+  "url": "https://developers.google.com/android/images",
+  "arch": "aarch64",
+  "license": "proprietary",
+  "depends": [],
+  "provides": [],
+  "replaces": [],
+  "entries": [
+    {"path": "usr/lib/firmware/cs40l20.bin", "copy": "vendor:/firmware/cs40l20.bin", "mode": "644", "sha256": "210f5335b921b61d03f675353d51c3ce01ebe527d9049364f75154353320a445"},
+    {"path": "usr/lib/firmware/cs40l25a_cal.bin", "copy": "vendor:/firmware/cs40l25a_cal.bin", "mode": "644", "sha256": "8d3389a281f0f24c0026fd81c652e91258d40f6c1fa342dbcf005af8383d02dd"},
+    {"path": "usr/lib/firmware/cs40l25a_cal.wmfw", "copy": "vendor:/firmware/cs40l25a_cal.wmfw", "mode": "644", "sha256": "86ef779542ec694738231bd5c561f1037ca9bc684f5dbc1ba7a2f2957abcb141"},
+    {"path": "usr/lib/firmware/cs40l25a_clab.bin", "copy": "vendor:/firmware/cs40l25a_clab.bin", "mode": "644", "sha256": "7385034603d3612f6eee1a7ad7071cba7dfaf47bda728c147be4613984a369f0"},
+    {"path": "usr/lib/firmware/cs40l25a_clab.wmfw", "copy": "vendor:/firmware/cs40l25a_clab.wmfw", "mode": "644", "sha256": "d39ce643d8466e9d519367650c434dfffeb747aaec6ce9bf2a20e524b5e2fda4"},
+    {"path": "usr/lib/firmware/cs40l25a_par.bin", "copy": "vendor:/firmware/cs40l25a_par.bin", "mode": "644", "sha256": "634f96538ca0fdfc6a34bd8b60299c448cf9bfd1767c817e4c07a3158ef6e6e1"},
+    {"path": "usr/lib/firmware/cs40l25a_par.wmfw", "copy": "vendor:/firmware/cs40l25a_par.wmfw", "mode": "644", "sha256": "01343e59411b21a62845a540cf48dfa99e4b6b839c64197acfbfefcee97844a9"}
+  ]
+}

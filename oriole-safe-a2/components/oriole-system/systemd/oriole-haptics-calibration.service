@@ -1,0 +1,6 @@
+[Unit]
+Description=Pixel 6: vibration motor with factory calibration like Android
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/oriole-system/oriole-haptics-calibration

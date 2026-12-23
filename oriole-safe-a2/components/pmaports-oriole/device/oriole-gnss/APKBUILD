@@ -1,0 +1,21 @@
+return 77 2>/dev/null || exit 77  # quarantined template
+# GPS of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-gnss
+pkgname=oriole-gnss
+pkgver=1.0.0
+pkgrel=0
+pkgdesc="Google Pixel 6: GPS via Broadcom's GNSS chain, started on demand for GeoClue, with SUPL and LTO"
+url="https://github.com/Rocho-EL-Locho/oriole-gnss"
+arch="aarch64"
+license="GPL-3.0-or-later AND GPL-2.0-only"
+depends="python3 geoclue ca-certificates"
+replaces="gnss-google-oriole"
+source="$pkgname-$pkgver.tar.gz::https://github.com/Rocho-EL-Locho/oriole-gnss/archive/refs/tags/v$pkgver.tar.gz"
+options="!check"	# tests run in the repository ("make check")
+
+package() {
+	make install DESTDIR="$pkgdir" PREFIX=/usr
+}
+
+sha512sums="
+0c60da9b06891d8a6048925e14ca996cf2d56634274bf7f2e0fc5745687494c3837973ac528ee08317601ec7a9eb7a05ca0ec5fe9bc78af56736b490db5a249c  oriole-gnss-1.0.0.tar.gz
+"

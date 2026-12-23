@@ -1,0 +1,10 @@
+#!/bin/sh
+# Keep the modules of the running kernel. A new kernel goes into the other A/B slot (oriole-kernel-update); if it does
+# not boot, the bootloader falls back to the running kernel, which still needs its modules.
+r=$(uname -r)
+if [ -d "/usr/lib/modules/$r" ]; then
+	mkdir -p /var/lib/oriole-kernel/keep
+	rm -rf "/var/lib/oriole-kernel/keep/$r"
+	cp -a "/usr/lib/modules/$r" /var/lib/oriole-kernel/keep/
+fi
+exit 0

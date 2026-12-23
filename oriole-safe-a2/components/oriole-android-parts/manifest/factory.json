@@ -1,0 +1,40 @@
+{
+  "device": "oriole",
+  "build": "CP3A.261005.002.A2",
+  "date": "2026-10-23",
+  "download": "https://developers.google.com/android/images#oriole",
+  "factory_zip": {
+    "name": "oriole-cp3a.261005.002.a2-factory-3213dfd8.zip",
+    "size": 3759378442,
+    "sha256": "3213dfd84c0a555fed72bc46d1bb1f276076210815b16316be1083c097b807e8"
+  },
+  "image_zip": {
+    "name": "image-oriole-cp3a.261005.002.a2.zip",
+    "size": 3713382368,
+    "sha256": "3b8049c1a0376f3b93ee8cd7293e994adadd579d01bfeeb6165a9f084fea297c",
+    "member": "oriole-cp3a.261005.002.a2/image-oriole-cp3a.261005.002.a2.zip"
+  },
+  "sources": {
+    "vendor": {
+      "image": "vendor.img"
+    },
+    "system": {
+      "image": "system.img"
+    },
+    "runtime": {
+      "image": "system.img",
+      "apex": "/system/apex/com.android.runtime.apex"
+    },
+    "tethering": {
+      "image": "system.img",
+      "apex": "/system/apex/com.google.android.tethering.apex"
+    },
+    "camera": {
+      "image": "vendor.img",
+      "apex": "/apex/com.google.pixel.camera.hal.apex"
+    },
+    "vendor_dlkm": {
+      "image": "vendor_dlkm.img"
+    }
+  }
+}

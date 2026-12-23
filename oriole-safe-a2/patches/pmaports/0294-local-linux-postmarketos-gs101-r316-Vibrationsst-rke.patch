@@ -1,0 +1,666 @@
+From bfd69a6d12c5b4c30a105acaecfe5dced14bd865 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20r316=20?=
+ =?UTF-8?q?=E2=80=93=20Vibrationsst=C3=A4rke,=20Boost-Grenze,=20Kamerabefu?=
+ =?UTF-8?q?nde,=20Bluetooth=20im=20Schlaf?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../0209-cs40l2x-vibrationsstaerke.patch      | 143 +++++++++++
+ .../0210-cs35l41-boostgrenze-plaetze.patch    |  91 +++++++
+ .../0211-gs101-csis-m1-m6.patch               | 237 ++++++++++++++++++
+ .../0212-samsung-tty-rts-im-schlaf.patch      | 110 ++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  10 +-
+ 5 files changed, 590 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0209-cs40l2x-vibrationsstaerke.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0210-cs35l41-boostgrenze-plaetze.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0211-gs101-csis-m1-m6.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0212-samsung-tty-rts-im-schlaf.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0209-cs40l2x-vibrationsstaerke.patch b/device/testing/linux-postmarketos-gs101/0209-cs40l2x-vibrationsstaerke.patch
+new file mode 100644
+index 0000000000..0ba7e27840
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0209-cs40l2x-vibrationsstaerke.patch
+@@ -0,0 +1,143 @@
++From 1ce4110b4b62e4ca5e897fa4b1ebc5e96430a15f Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 17 Dec 2026 14:58:44 +0100
++Subject: [PATCH] =?UTF-8?q?input:=20cs40l2x:=20Vibrationsst=C3=A4rke=20wie?=
++ =?UTF-8?q?=20Androids=20HAL=20(cp=5Fdig=5Fscale=20je=20Wiedergabe,=20v=5F?=
++ =?UTF-8?q?long=20aus=20der=20Werkskalibrierung)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ drivers/input/misc/cs40l2x/cs40l2x.c | 61 ++++++++++++++++++++++------
++ include/linux/mfd/cs40l2x.h          |  3 +-
++ 2 files changed, 51 insertions(+), 13 deletions(-)
++
++diff --git a/drivers/input/misc/cs40l2x/cs40l2x.c b/drivers/input/misc/cs40l2x/cs40l2x.c
++index 04cc9a2a2..b7324802a 100644
++--- a/drivers/input/misc/cs40l2x/cs40l2x.c
+++++ b/drivers/input/misc/cs40l2x/cs40l2x.c
++@@ -35,6 +35,7 @@
++ #include "../staging/android/timed_output.h"
++ #else
++ #include <linux/input.h>
+++#include <linux/int_log.h>
++ #include <linux/leds.h>
++ #endif /* CONFIG_ANDROID_TIMED_OUTPUT */
++ 
++@@ -8281,13 +8282,38 @@ static int cs40l2x_create_led(struct cs40l2x_private *cs40l2x)
++ 	return 0;
++ }
++ 
+++/*
+++ * Stärke wie Androids Vibrations-HAL (setEffectAmplitude): Dämpfung je
+++ * Wiedergabe in 0,125-dB-Schritten, (int)(-20 * log10(Amplitude) * 8). Volle
+++ * FF-Stärke entspricht "v_long" aus der Werkskalibrierung (ff_staerke_max in
+++ * Prozent, Androids Vorgabe ohne Kalibrierung 70).
+++ */
+++static unsigned int ff_staerke_max = 70;
+++module_param(ff_staerke_max, uint, 0644);
+++MODULE_PARM_DESC(ff_staerke_max, "Spannung bei voller FF-Stärke in Prozent (1..100)");
+++
+++static unsigned int cs40l2x_ff_skala(u16 staerke)
+++{
+++	u32 voll = 65535 * 100;
+++	u32 ist = (u32)staerke * clamp(READ_ONCE(ff_staerke_max), 1U, 100U);
+++	u64 daempfung;
+++
+++	if (!ist)
+++		return CS40L2X_DIG_SCALE_MAX;
+++
+++	/* intlog10() liefert log10 mit 24 Nachkommabits */
+++	daempfung = (u64)(intlog10(voll) - intlog10(ist)) * 160;
+++
+++	return min_t(u64, daempfung >> 24, CS40L2X_DIG_SCALE_MAX);
+++}
+++
++ /*
++  * Force-Feedback für feedbackd (lokal, E.1): ff-memless meldet FF_RUMBLE und
++  * bildet daraus FF_PERIODIC nach. Jede Wirkung ist hier „Dauerbrummen an/aus“
++- * über Index 0 (wie LED mit cp_trigger_index 0), die Dauer misst ff-memless;
++- * die Stärke wird nicht umgesetzt. Läuft auf der geordneten vibe_workqueue,
++- * also nacheinander mit den LED-Aufträgen: cp_trailer_index wechselt dort nur
++- * in den Start-/Stopp-Workern (oder auf IDLE durch das Ende-Ereignis).
+++ * über Index 0 (wie LED mit cp_trigger_index 0), die Dauer misst ff-memless.
+++ * Läuft auf der geordneten vibe_workqueue, also nacheinander mit den LED-
+++ * Aufträgen: cp_trailer_index wechselt dort nur in den Start-/Stopp-Workern
+++ * (oder auf IDLE durch das Ende-Ereignis).
++  * Messungen und Wiedergabelisten (sysfs, root) stört FF nicht: gestartet wird
++  * nur aus IDLE/VIBE, gestoppt nur VIBE.
++  */
++@@ -8295,26 +8321,37 @@ static void cs40l2x_ff_worker(struct work_struct *work)
++ {
++ 	struct cs40l2x_private *cs40l2x =
++ 		container_of(work, struct cs40l2x_private, ff_work);
++-	bool an = READ_ONCE(cs40l2x->ff_an);
+++	u16 staerke = READ_ONCE(cs40l2x->ff_staerke);
+++	bool an = staerke;
++ 	unsigned int trailer;
++ 	int ret = 0;
++ 
++-	if (an == cs40l2x->ff_laeuft)
+++	if (an == cs40l2x->ff_laeuft && staerke == cs40l2x->ff_staerke_ist)
++ 		return;
++ 
++ 	pm_runtime_get_sync(cs40l2x->dev);
++ 	mutex_lock(&cs40l2x->lock);
++ 	trailer = cs40l2x->cp_trailer_index;
++ 	if (an && (trailer == CS40L2X_INDEX_IDLE ||
++-		   trailer == CS40L2X_INDEX_VIBE))
++-		ret = cs40l2x_cp_trigger_index_impl(cs40l2x, CS40L2X_INDEX_VIBE);
+++		   trailer == CS40L2X_INDEX_VIBE)) {
+++		ret = cs40l2x_cp_dig_scale_set(cs40l2x,
+++					       cs40l2x_ff_skala(staerke));
+++		/* läuft schon: nur die Stärke ändert sich */
+++		if (!ret && !cs40l2x->ff_laeuft)
+++			ret = cs40l2x_cp_trigger_index_impl(cs40l2x,
+++							    CS40L2X_INDEX_VIBE);
+++	}
++ 	mutex_unlock(&cs40l2x->lock);
++ 	pm_runtime_mark_last_busy(cs40l2x->dev);
++ 	pm_runtime_put_autosuspend(cs40l2x->dev);
++ 
+++	cs40l2x->ff_staerke_ist = staerke;
++ 	if (ret)
++-		dev_err(cs40l2x->dev, "FF: Index 0 nicht wählbar: %d\n", ret);
++-	else if (an && (trailer == CS40L2X_INDEX_IDLE ||
+++		dev_err(cs40l2x->dev, "FF: Start gescheitert: %d\n", ret);
+++	if (ret || (an && cs40l2x->ff_laeuft))
+++		return;
+++
+++	if (an && (trailer == CS40L2X_INDEX_IDLE ||
++ 			trailer == CS40L2X_INDEX_VIBE))
++ 		cs40l2x_vibe_start_worker(&cs40l2x->vibe_start_work);
++ 	else if (!an && trailer == CS40L2X_INDEX_VIBE)
++@@ -8333,8 +8370,8 @@ static int cs40l2x_ff_play(struct input_dev *input, void *data,
++ {
++ 	struct cs40l2x_private *cs40l2x = input_get_drvdata(input);
++ 
++-	WRITE_ONCE(cs40l2x->ff_an, effect->u.rumble.strong_magnitude ||
++-				   effect->u.rumble.weak_magnitude);
+++	WRITE_ONCE(cs40l2x->ff_staerke, max(effect->u.rumble.strong_magnitude,
+++					    effect->u.rumble.weak_magnitude));
++ 	queue_work(cs40l2x->vibe_workqueue, &cs40l2x->ff_work);
++ 
++ 	return 0;
++diff --git a/include/linux/mfd/cs40l2x.h b/include/linux/mfd/cs40l2x.h
++index c9ea94b4b..1c98a5c71 100644
++--- a/include/linux/mfd/cs40l2x.h
+++++ b/include/linux/mfd/cs40l2x.h
++@@ -1529,7 +1529,8 @@ struct cs40l2x_private {
++ 	/* Force-Feedback für feedbackd (lokal, E.1) */
++ 	struct input_dev *ff_input;
++ 	struct work_struct ff_work;
++-	bool ff_an;
+++	u16 ff_staerke;
+++	u16 ff_staerke_ist;
++ 	bool ff_laeuft;
++ #endif /* CONFIG_ANDROID_TIMED_OUTPUT */
++ 	unsigned int autosuspend_delay;
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/0210-cs35l41-boostgrenze-plaetze.patch b/device/testing/linux-postmarketos-gs101/0210-cs35l41-boostgrenze-plaetze.patch
+new file mode 100644
+index 0000000000..dae0c0b2b6
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0210-cs35l41-boostgrenze-plaetze.patch
+@@ -0,0 +1,91 @@
++From 6a161a4dd02fd01bd0f0fafe216ce69e4944091b Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 17 Dec 2026 14:58:44 +0100
++Subject: [PATCH] =?UTF-8?q?ASoC:=20cs35l41:=20Boost-Spitzenstrom=20und=20R?=
++ =?UTF-8?q?X-Pl=C3=A4tze=20einstellbar,=20h=C3=B6chstens=2024=20Bit=20wie?=
++ =?UTF-8?q?=20Googles=20Treiber?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ sound/soc/codecs/cs35l41.c | 34 ++++++++++++++++++++++++++++++----
++ 1 file changed, 30 insertions(+), 4 deletions(-)
++
++diff --git a/sound/soc/codecs/cs35l41.c b/sound/soc/codecs/cs35l41.c
++index b2a076706..191d30098 100644
++--- a/sound/soc/codecs/cs35l41.c
+++++ b/sound/soc/codecs/cs35l41.c
++@@ -326,7 +326,31 @@ static SOC_VALUE_ENUM_SINGLE_DECL(cs35l41_dsprx2_enum,
++ static const struct snd_kcontrol_new dsp_rx2_mux =
++ 	SOC_DAPM_ENUM("DSPRX2 SRC", cs35l41_dsprx2_enum);
++ 
+++/*
+++ * Lokal: wie Googles Treiber. Androids mixer_paths.xml begrenzt den
+++ * Spulenstrom des Boost-Wandlers je Verstärker und Pfad.
+++ */
+++static const char * const cs35l41_boost_current_limit_text[] = {
+++	"0.80A", "0.85A", "0.90A", "0.95A", "1.00A", "1.05A", "1.10A", "1.15A",
+++	"1.20A", "1.25A", "1.30A", "1.35A", "1.40A", "1.45A", "1.50A", "1.55A",
+++	"1.60A", "1.65A", "1.70A", "1.75A", "1.80A", "1.85A", "1.90A", "1.95A",
+++	"2.00A", "2.05A", "2.10A", "2.15A", "2.20A", "2.25A", "2.30A", "2.35A",
+++	"2.40A", "2.45A", "2.50A", "2.55A", "2.60A", "2.65A", "2.70A", "2.75A",
+++	"2.80A", "2.85A", "2.90A", "2.95A", "3.00A", "3.05A", "3.10A", "3.15A",
+++	"3.20A", "3.25A", "3.30A", "3.35A", "3.40A", "3.45A", "3.50A", "3.55A",
+++	"3.60A", "3.65A", "3.70A", "3.75A", "3.80A", "3.85A", "3.90A", "3.95A",
+++	"4.00A", "4.05A", "4.10A", "4.15A", "4.20A", "4.25A", "4.30A", "4.35A",
+++	"4.40A", "4.45A", "4.50A"
+++};
+++
+++static SOC_ENUM_SINGLE_DECL(cs35l41_boost_current_limit, CS35L41_BSTCVRT_PEAK_CUR,
+++			    CS35L41_BST_IPK_SHIFT,
+++			    cs35l41_boost_current_limit_text);
+++
++ static const struct snd_kcontrol_new cs35l41_aud_controls[] = {
+++	SOC_ENUM("Boost Peak Current Limit", cs35l41_boost_current_limit),
+++	SOC_SINGLE("ASPRX1 Slot Position", CS35L41_SP_FRAME_RX_SLOT, 0, 7, 0),
+++	SOC_SINGLE("ASPRX2 Slot Position", CS35L41_SP_FRAME_RX_SLOT, 8, 7, 0),
++ 	SOC_SINGLE_SX_TLV("Digital PCM Volume", CS35L41_AMP_DIG_VOL_CTRL,
++ 			  3, 0x4CF, 0x391, dig_vol_tlv),
++ 	SOC_SINGLE_TLV("Analog PCM Volume", CS35L41_AMP_GAIN_CTRL, 5, 0x14, 0,
++@@ -758,7 +782,7 @@ static int cs35l41_pcm_hw_params(struct snd_pcm_substream *substream,
++ {
++ 	struct cs35l41_private *cs35l41 = snd_soc_component_get_drvdata(dai->component);
++ 	unsigned int rate = params_rate(params);
++-	u8 asp_wl;
+++	u8 asp_width, asp_wl;
++ 	int i;
++ 
++ 	for (i = 0; i < ARRAY_SIZE(cs35l41_fs_rates); i++) {
++@@ -771,7 +795,9 @@ static int cs35l41_pcm_hw_params(struct snd_pcm_substream *substream,
++ 		return -EINVAL;
++ 	}
++ 
++-	asp_wl = params_width(params);
+++	/* Lokal: wie Googles Treiber – Platzbreite physisch, höchstens 24 Bit Daten */
+++	asp_width = params_physical_width(params);
+++	asp_wl = min(params_width(params), 24);
++ 
++ 	regmap_update_bits(cs35l41->regmap, CS35L41_GLOBAL_CLK_CTRL,
++ 			   CS35L41_GLOBAL_FS_MASK,
++@@ -780,14 +806,14 @@ static int cs35l41_pcm_hw_params(struct snd_pcm_substream *substream,
++ 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
++ 		regmap_update_bits(cs35l41->regmap, CS35L41_SP_FORMAT,
++ 				   CS35L41_ASP_WIDTH_RX_MASK,
++-				   asp_wl << CS35L41_ASP_WIDTH_RX_SHIFT);
+++				   asp_width << CS35L41_ASP_WIDTH_RX_SHIFT);
++ 		regmap_update_bits(cs35l41->regmap, CS35L41_SP_RX_WL,
++ 				   CS35L41_ASP_RX_WL_MASK,
++ 				   asp_wl << CS35L41_ASP_RX_WL_SHIFT);
++ 	} else {
++ 		regmap_update_bits(cs35l41->regmap, CS35L41_SP_FORMAT,
++ 				   CS35L41_ASP_WIDTH_TX_MASK,
++-				   asp_wl << CS35L41_ASP_WIDTH_TX_SHIFT);
+++				   asp_width << CS35L41_ASP_WIDTH_TX_SHIFT);
++ 		regmap_update_bits(cs35l41->regmap, CS35L41_SP_TX_WL,
++ 				   CS35L41_ASP_TX_WL_MASK,
++ 				   asp_wl << CS35L41_ASP_TX_WL_SHIFT);
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/0211-gs101-csis-m1-m6.patch b/device/testing/linux-postmarketos-gs101/0211-gs101-csis-m1-m6.patch
+new file mode 100644
+index 0000000000..465ca6f064
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0211-gs101-csis-m1-m6.patch
+@@ -0,0 +1,237 @@
++From 089cf7a2f921f1bc30f7b9132c5415bf03a5fa3d Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 17 Dec 2026 14:58:45 +0100
++Subject: [PATCH] =?UTF-8?q?media:=20gs101-csis:=20Bildfehler=20vor=20Bilda?=
++ =?UTF-8?q?nfang,=20kein=20Wiederanlauf=20nach=20Sturm,=20Schlaf,=20zwei?=
++ =?UTF-8?q?=20Puffer=20(M1=E2=80=93M6)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ .../platform/samsung/gs101-csis/gs101_csis.h  |  4 +-
++ .../samsung/gs101-csis/gs101_csis_dma.c       | 25 +++++++++---
++ .../samsung/gs101-csis/gs101_csis_drv.c       |  2 +-
++ .../samsung/gs101-csis/gs101_csis_stream.c    | 40 +++++++++++++++----
++ .../samsung/gs101-csis/gs101_csis_video.c     | 11 +++--
++ 5 files changed, 64 insertions(+), 18 deletions(-)
++
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++index 06f5ec632..fc7ae4f86 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++@@ -124,7 +124,8 @@ struct gs101_csis {
++ 	struct completion dma_done;
++ 	bool capture_req, dma_armed, dma_storm, frame_complete;
++ 	bool dma_stream;			/* WDMA im Dauerbetrieb (Videoknoten) */
++-	bool dma_fault;				/* nach Link-Bildfehler angehalten */
+++	bool dma_fault;				/* nach Bildfehler angehalten (buf_lock) */
+++	bool sleeping;				/* Suspend läuft, keinen Strom starten (lock) */
++ 
++ 	/* K.4 Videoknoten (gs101_csis_video.c) */
++ 	struct video_device vdev;
++@@ -171,6 +172,7 @@ void gs101_csis_show_counters(struct gs101_csis *c, struct seq_file *s);
++ int gs101_csis_reg_write(struct gs101_csis *c, u32 off, u32 val);
++ int gs101_csis_capture(struct gs101_csis *c);
++ int gs101_csis_stream_video(struct gs101_csis *c, const struct v4l2_mbus_framefmt *mf);
+++void gs101_csis_sleep(struct gs101_csis *c);
++ void gs101_csis_video_resume(struct gs101_csis *c);
++ void gs101_csis_attach_sensor(struct gs101_csis *c, struct v4l2_subdev *sd,
++ 			      unsigned int link, unsigned int lanes, bool cphy);
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
++index dac40ee38..06cd1c993 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_dma.c
++@@ -138,6 +138,7 @@ static irqreturn_t gs101_csis_dma_irq(int irq, void *data)
++ {
++ 	struct gs101_csis *c = data;
++ 	void __iomem *b = gs101_csis_wdma_base(c);
+++	bool storm = false;
++ 	unsigned long bits;
++ 	unsigned int n;
++ 	u32 src;
++@@ -158,6 +159,7 @@ static irqreturn_t gs101_csis_dma_irq(int irq, void *data)
++ 	}
++ 	if (++c->dma_win_irqs > GS101_CSIS_DMA_STORM && !c->dma_storm) {
++ 		c->dma_storm = true;
+++		storm = true;
++ 		/* Ohne IRQ gäbe es kein FRAME_END-Stopp mehr: Kanäle sofort aus */
++ 		gs101_csis_dma_stop(c, b);
++ 		writel(0, b + DMA_INT_MSK);
++@@ -165,6 +167,10 @@ static irqreturn_t gs101_csis_dma_irq(int irq, void *data)
++ 	}
++ 	spin_unlock(&c->cnt_lock);
++ 
+++	/* Sonst lädt der nächste Bildanfang und schaltet die Kanäle wieder ein (M2) */
+++	if (storm)
+++		gs101_csis_dma_fault(c);
+++
++ 	/*
++ 	 * Dauerbetrieb (Videoknoten): Die Adresse lädt der Link-IRQ beim
++ 	 * Bildanfang (gs101_csis_video_frame_start). FRAME_START0 steht bei
++@@ -333,17 +339,26 @@ void gs101_csis_dma_next(struct gs101_csis *c, dma_addr_t addr)
++ }
++ 
++ /*
++- * Aus dem Link-IRQ bei einem Bildfehler: Kanal sofort aus, vb2 meldet den
++- * Fehler. Bis zum Stopp schreibt die DMA nichts mehr.
+++ * Aus dem Link-IRQ bei einem Bildfehler oder dem DMA-IRQ bei einem Sturm:
+++ * Kanal sofort aus, vb2 meldet den Fehler. Bis zum Stopp schreibt die DMA
+++ * nichts mehr. Unter buf_lock, damit ein gleichzeitiger Bildanfang auf einem
+++ * anderen Kern nicht wieder einschaltet.
++  */
++ void gs101_csis_dma_fault(struct gs101_csis *c)
++ {
++-	if (!READ_ONCE(c->dma_armed) || !c->dma_stream || c->dma_fault)
+++	unsigned long flags;
+++
+++	spin_lock_irqsave(&c->buf_lock, flags);
+++	if (!c->dma_armed || !c->dma_stream || c->dma_fault) {
+++		spin_unlock_irqrestore(&c->buf_lock, flags);
++ 		return;
+++	}
++ 	gs101_csis_dma_stop(c, gs101_csis_wdma_base(c));
++-	WRITE_ONCE(c->dma_fault, true);
++-	dev_err(c->dev, "Bildfehler auf dem Link: DMA angehalten\n");
+++	c->dma_fault = true;
+++	spin_unlock_irqrestore(&c->buf_lock, flags);
+++
++ 	vb2_queue_error(&c->queue);
+++	dev_err(c->dev, "Bildfehler oder Interrupt-Sturm: DMA angehalten\n");
++ }
++ 
++ /*
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++index 336ecba54..a45bcec57 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++@@ -482,7 +482,7 @@ static int gs101_csis_pm_notify(struct notifier_block *nb, unsigned long action,
++ 	struct gs101_csis *c = container_of(nb, struct gs101_csis, pm_nb);
++ 
++ 	if (action == PM_SUSPEND_PREPARE || action == PM_HIBERNATION_PREPARE)
++-		gs101_csis_stream(c, false);	/* Videoknoten bleibt an (video_on) */
+++		gs101_csis_sleep(c);		/* Videoknoten bleibt an (video_on) */
++ 	else if (action == PM_POST_SUSPEND || action == PM_POST_HIBERNATION)
++ 		gs101_csis_video_resume(c);
++ 	return NOTIFY_DONE;
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++index c1fc23c63..21ec3f831 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++@@ -128,15 +128,17 @@ static irqreturn_t gs101_csis_irq(int irq, void *data)
++ 	writel(fs, base + CSIS_FS_INT_SRC);
++ 	writel(fe, base + CSIS_FE_INT_SRC);
++ 
++-	if ((fs & BIT(0)) && READ_ONCE(c->dma_stream))	/* Zeitstempel = SOE */
++-		gs101_csis_video_frame_start(c, ktime_get_ns());
++ 	/*
++ 	 * Bildfehler im Dauerbetrieb: Die WDMA hat keine Zeilengrenze, ein
++ 	 * verlorenes FS/FE könnte über den Puffer hinaus schreiben – sofort
++-	 * anhalten (Review K.3 I1, Versuch r135: keine Hardware-Grenze).
+++	 * anhalten (Review K.3 I1, Versuch r135: keine Hardware-Grenze). Vor
+++	 * dem Bildanfang auswerten: Kommen beide im selben Interrupt, gehört
+++	 * der Fehler zum vorigen Bild, es darf nicht als fertig gelten (M1).
++ 	 */
++ 	if (src1 & CSIS_INT1_ERRORS)
++ 		gs101_csis_dma_fault(c);
+++	if ((fs & BIT(0)) && READ_ONCE(c->dma_stream))	/* Zeitstempel = SOE */
+++		gs101_csis_video_frame_start(c, ktime_get_ns());
++ 
++ 	spin_lock(&c->cnt_lock);
++ 	c->irqs++;
++@@ -709,7 +711,7 @@ int gs101_csis_capture(struct gs101_csis *c)
++ 	int ret;
++ 
++ 	mutex_lock(&c->lock);
++-	if (c->streaming || c->video_on) {
+++	if (c->streaming || c->video_on || c->sleeping) {
++ 		ret = -EBUSY;
++ 		goto out;
++ 	}
++@@ -817,7 +819,7 @@ int gs101_csis_stream(struct gs101_csis *c, bool on)
++ 	int ret = 0;
++ 
++ 	mutex_lock(&c->lock);
++-	if (on && c->video_on)
+++	if (on && (c->video_on || c->sleeping))
++ 		ret = -EBUSY;
++ 	else if (on && !c->streaming)
++ 		ret = gs101_csis_stream_on(c, NULL);
++@@ -842,7 +844,13 @@ int gs101_csis_stream_video(struct gs101_csis *c, const struct v4l2_mbus_framefm
++ 		} else {
++ 			c->video_mfmt = *mf;
++ 			c->video_on = true;
++-			ret = gs101_csis_stream_on(c, &c->video_mfmt);
+++			c->dma_fault = false;
+++			/*
+++			 * STREAMON zwischen Suspend-Beginn und Einfrieren: erst
+++			 * nach dem Aufwachen starten (M3, gs101_csis_video_resume)
+++			 */
+++			if (!c->sleeping)
+++				ret = gs101_csis_stream_on(c, &c->video_mfmt);
++ 			if (ret)
++ 				c->video_on = false;
++ 		}
++@@ -855,11 +863,27 @@ int gs101_csis_stream_video(struct gs101_csis *c, const struct v4l2_mbus_framefm
++ 	return ret;
++ }
++ 
++-/* Nach dem System-Suspend: Videostrom wieder aufnehmen (PM-Notifier) */
+++/* Vor dem System-Suspend: Strom anhalten, bis zum Aufwachen keinen neuen starten */
+++void gs101_csis_sleep(struct gs101_csis *c)
+++{
+++	mutex_lock(&c->lock);
+++	c->sleeping = true;
+++	if (c->streaming)
+++		gs101_csis_stream_off(c);
+++	mutex_unlock(&c->lock);
+++}
+++
+++/*
+++ * Nach dem System-Suspend: Videostrom wieder aufnehmen (PM-Notifier). Nicht
+++ * nach einem Bildfehler: vb2 hat ihn schon gemeldet, die Anwendung muss neu
+++ * starten (M6).
+++ */
++ void gs101_csis_video_resume(struct gs101_csis *c)
++ {
++ 	mutex_lock(&c->lock);
++-	if (c->video_on && !c->streaming && gs101_csis_stream_on(c, &c->video_mfmt)) {
+++	c->sleeping = false;
+++	if (c->video_on && !c->streaming && !c->dma_fault &&
+++	    gs101_csis_stream_on(c, &c->video_mfmt)) {
++ 		dev_err(c->dev, "Videostrom nach dem Aufwachen nicht wieder gestartet\n");
++ 		vb2_queue_error(&c->queue);		/* DQBUF meldet -EIO */
++ 	}
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_video.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_video.c
++index cec21afd3..2421c9229 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_video.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_video.c
++@@ -194,8 +194,13 @@ static int gs101_csis_queue_setup(struct vb2_queue *q, unsigned int *nbuffers,
++ 		q->non_coherent_mem = 1;
++ 
++ 	/* Schutzzone: kleine Überläufe bleiben im eigenen Puffer (Review K.3 I1) */
++-	if (*nplanes)
++-		return *nplanes != 1 || sizes[0] < gs101_csis_buf_size(&c->vfmt) ? -EINVAL : 0;
+++	if (*nplanes) {
+++		/* CREATE_BUFS mit sizeimage aus G_FMT: Schutzzone selbst zugeben (M5) */
+++		if (*nplanes != 1 || sizes[0] < c->vfmt.sizeimage)
+++			return -EINVAL;
+++		sizes[0] = max(sizes[0], gs101_csis_buf_size(&c->vfmt));
+++		return 0;
+++	}
++ 	*nplanes = 1;
++ 	sizes[0] = gs101_csis_buf_size(&c->vfmt);
++ 	return 0;
++@@ -514,7 +519,7 @@ int gs101_csis_video_register(struct gs101_csis *c)
++ 	q->ops = &gs101_csis_vb2_ops;
++ 	q->mem_ops = &vb2_dma_contig_memops;
++ 	q->timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC | V4L2_BUF_FLAG_TSTAMP_SRC_SOE;
++-	q->min_queued_buffers = 1;
+++	q->min_queued_buffers = 2;		/* ein Puffer allein käme nie zurück (M4) */
++ 	q->lock = &c->vlock;
++ 	q->dev = c->dev;
++ 	ret = vb2_queue_init(q);
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/0212-samsung-tty-rts-im-schlaf.patch b/device/testing/linux-postmarketos-gs101/0212-samsung-tty-rts-im-schlaf.patch
+new file mode 100644
+index 0000000000..e42dcc798a
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0212-samsung-tty-rts-im-schlaf.patch
+@@ -0,0 +1,110 @@
++From d3c485a72677480f1a916ea2ec6b4747b99ff1e8 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 17 Dec 2026 14:58:45 +0100
++Subject: [PATCH] serial: samsung: RTS des Bluetooth-Chips im Systemschlaf
++ halten wie Android
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ drivers/tty/serial/samsung_tty.c | 59 ++++++++++++++++++++++++++++++--
++ 1 file changed, 56 insertions(+), 3 deletions(-)
++
++diff --git a/drivers/tty/serial/samsung_tty.c b/drivers/tty/serial/samsung_tty.c
++index aae1c1901..f299306c4 100644
++--- a/drivers/tty/serial/samsung_tty.c
+++++ b/drivers/tty/serial/samsung_tty.c
++@@ -160,7 +160,8 @@ struct s3c24xx_uart_port {
++ 	void __iomem			*rts_bank;	/* Pin-Bank von TX/RTS, sonst NULL */
++ 	unsigned int			rts_tx_pin, rts_rts_pin;
++ 	u32				rts_con;	/* CON vor dem Umschalten */
++-	bool				rts_aktiv;	/* Pins gerade als Ausgang (SICD) */
+++	bool				rts_aktiv;	/* Pins gerade als Ausgang (SICD/Schlaf) */
+++	bool				rts_schlaf;	/* Systemschlaf hält die Pins, SICD lässt sie */
++ };
++ 
++ static void s3c24xx_serial_tx_chars(struct s3c24xx_uart_port *ourport);
++@@ -2130,7 +2131,7 @@ static int gs101_rts_sicd_notifier(struct notifier_block *nb, unsigned long erei
++ 		struct s3c24xx_uart_port *ourport = &s3c24xx_serial_ports[i];
++ 		struct uart_port *port = &ourport->port;
++ 
++-		if (!ourport->rts_bank)
+++		if (!ourport->rts_bank || ourport->rts_schlaf)
++ 			continue;
++ 		/* Android: geschlossene Schnittstelle (pm_state OFF) nicht anfassen */
++ 		if (ereignis == EXYNOS_SICD_ENTER) {
++@@ -2211,12 +2212,63 @@ static void s3c24xx_serial_remove(struct platform_device *dev)
++ 
++ /* UART power management code */
++ #ifdef CONFIG_PM_SLEEP
+++/*
+++ * Lokal (Pixel 6, C.3): RTS im Systemschlaf wie Androids
+++ * exynos_serial_suspend()/_resume(): TX und RTS vor dem Anhalten des Ports auf
+++ * 1 halten, 200 µs warten und die RX-FIFO leerlaufen lassen; erst nach dem
+++ * Wiederanlauf zurück. Sonst treibt der stehende UART-Block die Leitungen und
+++ * der Bluetooth-Chip kann in den Schlaf hinein senden. Geschlossene
+++ * Schnittstelle (Bluetooth aus) nicht anfassen. Die s2idle-Schleife kann
+++ * danach in SICD gehen, deren Notifier lässt die Pins mit rts_schlaf in Ruhe.
+++ */
+++static void gs101_rts_schlaf_ein(struct s3c24xx_uart_port *ourport)
+++{
+++	const struct s3c24xx_uart_info *info = ourport->info;
+++	struct uart_port *port = &ourport->port;
+++	unsigned long flags, ende;
+++
+++	if (!ourport->rts_bank || !port->state ||
+++	    port->state->pm_state == UART_PM_STATE_OFF)
+++		return;
+++
+++	local_irq_save(flags);
+++	if (!ourport->rts_aktiv)
+++		gs101_rts_sicd_ein(ourport);
+++	ourport->rts_schlaf = true;
+++	local_irq_restore(flags);
+++
+++	usleep_range(200, 300);
+++	ende = jiffies + HZ;
+++	while (rd_regl(port, S3C2410_UFSTAT) & (info->rx_fifomask | info->rx_fifofull)) {
+++		if (time_after(jiffies, ende)) {
+++			dev_warn(port->dev, "RX-FIFO vor dem Schlaf nicht leer\n");
+++			break;
+++		}
+++		usleep_range(100, 200);
+++	}
+++}
+++
+++static void gs101_rts_schlaf_aus(struct s3c24xx_uart_port *ourport)
+++{
+++	unsigned long flags;
+++
+++	if (!ourport->rts_schlaf)
+++		return;
+++
+++	local_irq_save(flags);
+++	gs101_rts_sicd_aus(ourport);
+++	ourport->rts_schlaf = false;
+++	local_irq_restore(flags);
+++}
+++
++ static int s3c24xx_serial_suspend(struct device *dev)
++ {
++ 	struct uart_port *port = s3c24xx_dev_to_port(dev);
++ 
++-	if (port)
+++	if (port) {
+++		gs101_rts_schlaf_ein(to_ourport(port));
++ 		uart_suspend_port(&s3c24xx_uart_drv, port);
+++	}
++ 
++ 	return 0;
++ }
++@@ -2236,6 +2288,7 @@ static int s3c24xx_serial_resume(struct device *dev)
++ 		clk_disable_unprepare(ourport->clk);
++ 
++ 		uart_resume_port(&s3c24xx_uart_drv, port);
+++		gs101_rts_schlaf_aus(ourport);
++ 	}
++ 
++ 	return 0;
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 0331dcc966..e5aab42b24 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=315
++pkgrel=316
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -244,6 +244,10 @@ source="
+ 	0206-hci-bcm-4389-aus-wie-android.patch
+ 	0207-aoc-knoten-mmap-haerten.patch
+ 	0208-rtc-s2mpg10-ausschalten-wtsr.patch
++	0209-cs40l2x-vibrationsstaerke.patch
++	0210-cs35l41-boostgrenze-plaetze.patch
++	0211-gs101-csis-m1-m6.patch
++	0212-samsung-tty-rts-im-schlaf.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ 	cpif-oriole.tar.gz
+@@ -511,6 +515,10 @@ b2530853c63ef618562210b61091d7340c17dc4053e310811f16951a01e15690013aafd4b74bbf1a
+ 827b889e81f864baa6caa6923adc6584ab23c79f29129563f1ad0d52ddf6f47ecadfc6cd947955cfc02a562b92370d79b46dd6566661a32e7168efbd3dd76c8c  0206-hci-bcm-4389-aus-wie-android.patch
+ 5192e79ec1c2be617f7db390cf3634358345525f2e36d49a0cfde94c2a8a2fc9683d70367825eb21413c72773cc3a2899fcf166b47729b7aa26da846c6e06cb3  0207-aoc-knoten-mmap-haerten.patch
+ c5d54e8917a42d466c69596211db0e7beb96f042801ba0ed5c6ab5048ea74c77b246a5a1189c579195b37865122dcc9cad98c803cf45f49877a67c2caeef7df2  0208-rtc-s2mpg10-ausschalten-wtsr.patch
++f5ab48a54a414aba92e2441a89a9604634e63c0f4a7785eb8a1f79fbfd225b266e08bb3c2b51c9c2dff76cf552665dcf34c1b23a668f84d972e07b5ee8e4e138  0209-cs40l2x-vibrationsstaerke.patch
++934d7418db70e893149678964f760cada981730c8ebafdbd1255bc1bce106226009481da4e4b5ede13e4007ef16588c89b5c1e6e4b923449517e3bce1c9c64bc  0210-cs35l41-boostgrenze-plaetze.patch
++0a728fc3f753a0479ea44ddb0f1e62d61da0be6357d917e9349c7c930e532c8a2c9ad7a4a70ec07a11e198fdcac2a99766a1cb6c134000f1bc9cda6a02a33ac7  0211-gs101-csis-m1-m6.patch
++40c9dff19a61e21c5249a54e0d79344860c255dd11afe63ca278de3cb7c446bf90cfdf6ff5927299f7867f21ef03a2e576992764cb205a101dcb92d410a9889c  0212-samsung-tty-rts-im-schlaf.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ 65c227ca79a5fe224211ee36dc6203cd78d2121d7ab478762edf8b35193331c220394ba84d3ce971ecccf28a290270356d57a2504ae9c2a9591ec7a9fdea2f5f  cpif-oriole.tar.gz
+-- 
+2.56.1
+

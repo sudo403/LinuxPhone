@@ -1,0 +1,90 @@
+From 9132537e895ae59e13db8deb9e398a9d569cb6da Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 14 Oct 2026 00:00:00 +0000
+Subject: [PATCH 053/262] local: linux-postmarketos-gs101: bcmdhd ohne doppelte
+ Cipher (C.2), pkgrel 48
+
+---
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 ++--
+ .../bcmdhd-oriole.diff                        | 22 ++++++++++++++-----
+ 2 files changed, 19 insertions(+), 7 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index db9211f1c7..fad46e485c 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=47
++pkgrel=48
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -111,5 +111,5 @@ dcc258e73f583d58eb1c3b7ddd7d7884059430129d2ad29cff29c0d0aa51a6083f02948e8cfdbafa
+ d280ed6dd2981af20ebedd05a9de6f50e8803e69b96a129315b600786ee6e1c32149ad60b974830fc2d7095dcc1352b70867c5e72068a3202b0b140cbaf66b39  0010-clk-gs101-cmu-dpu-pm.patch
+ f76b61755699a8285db8c8fdca4d5b9a72e2cba1ebbd72cdbd3e370456fc38e5f4c73cb1dc212d440b06f0f7250d685338091e293f44ac78445f2583a89f7aaf  0011-pci-gs101.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+-fa4cce214ad90f0ecf93618f04c198fe7491beb5bb5e3fa3c2e89220a02451239e7f04e314485708db55cae534d46f516f1171cd5b4b7a436c6a9ff9f765a0e6  bcmdhd-oriole.diff
++63f8c8582eca1714536adfce968c7eaf5d8c494658cd4f93870f604c0a723ca3a3d44cf67b7876a420faceead46976d781293627d4f70ffb29a42e292d2dd967  bcmdhd-oriole.diff
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff b/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
+index c7903e789a..cc9319a9ec 100644
+--- a/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
++++ b/device/testing/linux-postmarketos-gs101/bcmdhd-oriole.diff
+@@ -202,10 +202,22 @@ index 0000000..80bf274
+ +
+ +#endif /* _PMOS_COMPAT_H_ */
+ diff --git a/wl_cfg80211.c b/wl_cfg80211.c
+-index f8971bc..497b794 100644
++index f8971bc..2932275 100644
+ --- a/wl_cfg80211.c
+ +++ b/wl_cfg80211.c
+-@@ -10550,7 +10550,9 @@ wl_cfg80211_mgmt_tx(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
++@@ -1321,8 +1321,11 @@ static const u32 __wl_cipher_suites[] = {
++ #ifdef WL_GCMP
++ 	WLAN_CIPHER_SUITE_GCMP,
++ 	WLAN_CIPHER_SUITE_GCMP_256,
+++	/* Pixel 6/pmOS (C.2): BIP_GMAC_128/256 stehen mit MFP schon oben – 7.3 lehnt Duplikate ab */
+++#if !defined(MFP) || (LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0))
++ 	WLAN_CIPHER_SUITE_BIP_GMAC_128,
++ 	WLAN_CIPHER_SUITE_BIP_GMAC_256,
+++#endif
++ #endif /* WL_GCMP */
++ };
++ 
++@@ -10550,7 +10553,9 @@ wl_cfg80211_mgmt_tx(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
+  	struct net_device *dev = NULL;
+  	s32 err = BCME_OK;
+  	s32 bssidx = 0;
+@@ -215,7 +227,7 @@ index f8971bc..497b794 100644
+  	bool ack = false;
+  	s8 eabuf[ETHER_ADDR_STR_LEN];
+  
+-@@ -10598,11 +10600,15 @@ wl_cfg80211_mgmt_tx(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
++@@ -10598,11 +10603,15 @@ wl_cfg80211_mgmt_tx(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
+  			return -EFAULT;
+  		}
+  	}
+@@ -231,7 +243,7 @@ index f8971bc..497b794 100644
+  	mgmt = (const struct ieee80211_mgmt *)buf;
+  	if (ieee80211_is_mgmt(mgmt->frame_control)) {
+  		if (ieee80211_is_probe_resp(mgmt->frame_control)) {
+-@@ -10742,6 +10748,16 @@ exit:
++@@ -10742,6 +10751,16 @@ exit:
+  	return err;
+  }
+  
+@@ -248,7 +260,7 @@ index f8971bc..497b794 100644
+  #if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0))
+  static void
+  wl_cfg80211_mgmt_frame_register(struct wiphy *wiphy, bcm_struct_cfgdev *cfgdev,
+-@@ -11439,9 +11455,17 @@ static struct cfg80211_ops wl_cfg80211_ops = {
++@@ -11439,9 +11458,17 @@ static struct cfg80211_ops wl_cfg80211_ops = {
+  	.set_pmksa = wl_cfg80211_set_pmksa,
+  	.del_pmksa = wl_cfg80211_del_pmksa,
+  	.flush_pmksa = wl_cfg80211_flush_pmksa,
+-- 
+2.56.1
+

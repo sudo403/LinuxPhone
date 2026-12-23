@@ -1,0 +1,2593 @@
+diff --git a/drivers/gpu/drm/gs101/Makefile b/drivers/gpu/drm/gs101/Makefile
+index 2e43d88db..3886ba068 100644
+--- a/drivers/gpu/drm/gs101/Makefile
++++ b/drivers/gpu/drm/gs101/Makefile
+@@ -1,4 +1,4 @@
+ # SPDX-License-Identifier: GPL-2.0-only
+-gs101-drm-y := gs101_drm_drv.o gs101_decon.o gs101_dpp.o gs101_dsim.o gs101_dsim_seq.o gs101_hw.o
+-gs101-drm-$(CONFIG_DRM_GS101_KUNIT_TEST) += gs101_hw_test.o gs101_dsim_seq_test.o
++gs101-drm-y := gs101_drm_drv.o gs101_decon.o gs101_dpp.o gs101_dsim.o gs101_seq.o gs101_dsim_seq.o gs101_decon_seq.o gs101_hw.o
++gs101-drm-$(CONFIG_DRM_GS101_KUNIT_TEST) += gs101_hw_test.o gs101_seq_test.o gs101_dsim_seq_test.o gs101_decon_seq_test.o
+ obj-$(CONFIG_DRM_GS101) += gs101-drm.o
+diff --git a/drivers/gpu/drm/gs101/gs101_decon.c b/drivers/gpu/drm/gs101/gs101_decon.c
+index c76c83576..037dc10fb 100644
+--- a/drivers/gpu/drm/gs101/gs101_decon.c
++++ b/drivers/gpu/drm/gs101/gs101_decon.c
+@@ -2,10 +2,13 @@
+ /*
+  * DECON0 – Display-Controller des gs101, in DRM die CRTC.
+  *
+- * Übernimmt den Bootloader-Zustand (Command-Mode, Hardware-Trigger per TE
+- * des Panels, Fenster 5 → DPP L0, DSC0+DSC1 → DSIM0) und überträgt nur bei
+- * Änderung (Spec 4.2): Commit → Shadow-Update + Trigger entmaskieren,
+- * IRQ Bildstart → Trigger maskieren, IRQ Bildende → Flip-Ereignis.
++ * Beim Boot übernimmt er den Bootloader-Zustand (Command-Mode, Hardware-
++ * Trigger per TE des Panels, Fenster 5 → DPP L0, DSC0+DSC1 → DSIM0). Ab dem
++ * ersten Display aus stoppt der Treiber DECON0, setzt ihn samt DSC zurück
++ * und baut beim Einschalten alles selbst wieder auf (Phase 5c, Abläufe in
++ * gs101_decon_seq.c). Übertragen wird nur bei Änderung (Spec 5a 4.2):
++ * Commit → Start + Shadow-Update + Trigger entmaskieren, IRQ Bildstart →
++ * Trigger maskieren, IRQ Bildende → Flip-Ereignis.
+  *
+  * Lokal für das Pixel 6, nicht für upstream.
+  */
+@@ -31,17 +34,35 @@
+ #include <drm/drm_plane.h>
+ #include <drm/drm_vblank.h>
+ 
++#include "gs101_decon_seq.h"
+ #include "gs101_drm.h"
+ #include "gs101_hw.h"
+ #include "gs101_regs.h"
+ 
+ #define GS101_FRAME_TIMEOUT_MS	100
+ 
++static bool decon_keep;
++module_param(decon_keep, bool, 0644);
++MODULE_PARM_DESC(decon_keep, "DECON, DSC und DPP bei Display aus nie stoppen oder zurücksetzen (Verhalten 5b, Notschalter Spec 5c 4.5)");
++
++static const char * const gs101_decon_state_name[] = {
++	[GS101_DECON_ADOPTED] = "übernommen",
++	[GS101_DECON_ON] = "an",
++	[GS101_DECON_OFF] = "aus",
++	[GS101_DECON_OFF_NORESET] = "aus-ohne-reset",
++	[GS101_DECON_ERROR] = "fehler",
++};
++
+ struct gs101_decon {
+ 	struct device *dev;
+ 	void __iomem *main;
+ 	void __iomem *win;
++	void __iomem *sub;
+ 	void __iomem *wincon;
++	phys_addr_t main_phys;
++	phys_addr_t win_phys;
++	phys_addr_t sub_phys;
++	phys_addr_t wincon_phys;
+ 	struct clk_bulk_data *clks;
+ 	spinlock_t reg_lock;		/* TRIG_CON: Commit und IRQ */
+ 	struct drm_crtc crtc;
+@@ -53,6 +74,21 @@ struct gs101_decon {
+ 	unsigned int frame_starts;
+ 	unsigned int frame_dones;
+ 	unsigned int timeouts;
++	/* Phase 5c: Zustand und Abläufe; geändert nur im Commit (Modeset-Sperren) */
++	struct gs101_seq_ctx seq;
++	enum gs101_decon_state state;
++	unsigned int inits;
++	unsigned int stops;
++	unsigned int inst_stops;
++	unsigned int resets;
++	unsigned int init_errors;
++	unsigned int start_errors;
++	struct gs101_seq_buf init_seq;
++	struct gs101_seq_buf irq_seq;
++	struct gs101_seq_buf start_seq;
++	struct gs101_seq_buf stop_seq;
++	struct gs101_seq_buf inst_seq;
++	struct gs101_seq_buf reset_seq;
+ };
+ 
+ static inline struct gs101_decon *to_decon(struct drm_crtc *crtc)
+@@ -80,6 +116,11 @@ static int gs101_decon_show(struct seq_file *s, void *data)
+ {
+ 	struct gs101_decon *decon = dev_get_drvdata(s->private);
+ 
++	seq_printf(s, "Zustand        %s\n", gs101_decon_state_name[READ_ONCE(decon->state)]);
++	seq_printf(s, "Inits          %u (Fehler %u)\n", decon->inits, decon->init_errors);
++	seq_printf(s, "Stopps         %u (sofort %u, Resets %u)\n", decon->stops,
++		   decon->inst_stops, decon->resets);
++	seq_printf(s, "Starts ohne RUN %u\n", decon->start_errors);
+ 	seq_printf(s, "FRAME_COUNT    %u\n", readl(decon->main + DECON_FRAME_COUNT));
+ 	seq_printf(s, "GLOBAL_CON     0x%08x\n", readl(decon->main + DECON_GLOBAL_CON));
+ 	seq_printf(s, "TRIG_CON       0x%08x\n", readl(decon->main + DECON_TRIG_CON));
+@@ -94,6 +135,39 @@ static int gs101_decon_show(struct seq_file *s, void *data)
+ 	return 0;
+ }
+ 
++/* Bereiche wie scripts/dpu-regdump.py, dazu CLOCK_CON (Reset-Messung 5c) */
++static const struct gs101_reg_range gs101_decon_main_ranges[] = {
++	{ 0x0000, 0x0350 }, { 0x0800, 0x0B50 },
++	{ DECON_CLOCK_CON, DECON_CLOCK_CON + 4 },
++};
++static const struct gs101_reg_range gs101_decon_win_ranges[] = {
++	{ 0x0000, 0x0024 }, { 0x1000, 0x1024 }, { 0x2000, 0x2024 },
++	{ 0x3000, 0x3024 }, { 0x4000, 0x4024 }, { 0x5000, 0x5024 },
++};
++static const struct gs101_reg_range gs101_decon_wincon_ranges[] = {
++	{ 0x0000, 0x0010 }, { 0x1000, 0x1010 }, { 0x2000, 0x2010 },
++	{ 0x3000, 0x3010 }, { 0x4000, 0x4010 }, { 0x5000, 0x5010 },
++};
++static const struct gs101_reg_range gs101_decon_sub_ranges[] = {
++	{ 0x0000, 0x00A0 }, { 0x1000, 0x10A0 }, { 0x8000, 0x8040 }, { 0x9000, 0x9040 },
++};
++
++/* alle DECON-Register im Format der Dumps (Spec 5c 4.7) */
++static int gs101_decon_regs_show(struct seq_file *s, void *data)
++{
++	struct gs101_decon *decon = dev_get_drvdata(s->private);
++
++	gs101_dump_ranges(s, "DECON0", decon->main, decon->main_phys,
++			  gs101_decon_main_ranges, ARRAY_SIZE(gs101_decon_main_ranges));
++	gs101_dump_ranges(s, "DECON_WIN", decon->win, decon->win_phys,
++			  gs101_decon_win_ranges, ARRAY_SIZE(gs101_decon_win_ranges));
++	gs101_dump_ranges(s, "DECON0_WINCON", decon->wincon, decon->wincon_phys,
++			  gs101_decon_wincon_ranges, ARRAY_SIZE(gs101_decon_wincon_ranges));
++	gs101_dump_ranges(s, "DECON_SUB", decon->sub, decon->sub_phys,
++			  gs101_decon_sub_ranges, ARRAY_SIZE(gs101_decon_sub_ranges));
++	return 0;
++}
++
+ static void gs101_decon_set_trigger(struct gs101_decon *decon, bool unmask)
+ {
+ 	unsigned long flags;
+@@ -105,6 +179,12 @@ static void gs101_decon_set_trigger(struct gs101_decon *decon, bool unmask)
+ 	spin_unlock_irqrestore(&decon->reg_lock, flags);
+ }
+ 
++static int gs101_decon_run(struct gs101_decon *decon, const struct gs101_seq_buf *b,
++			   const char *what)
++{
++	return gs101_seq_run(&decon->seq, b->ops, b->n, what, false);
++}
++
+ /* Vorgemerktes Flip-Ereignis abschicken (IRQ Bildende, Wächter, Abschalten) */
+ static bool gs101_decon_finish(struct gs101_decon *decon)
+ {
+@@ -198,24 +278,67 @@ static int gs101_decon_atomic_check(struct drm_crtc *crtc,
+ 	return 0;
+ }
+ 
++/* DECON + DSC zurücksetzen; Zustand danach „aus“ bzw. „fehler“ */
++static int gs101_decon_reset(struct gs101_decon *decon)
++{
++	int ret = gs101_decon_run(decon, &decon->reset_seq, "DECON-Reset");
++
++	decon->resets++;
++	WRITE_ONCE(decon->state, ret ? GS101_DECON_ERROR : GS101_DECON_OFF);
++	return ret;
++}
++
++static void gs101_decon_log(struct gs101_decon *decon, const char *what, int ret)
++{
++	dev_info(decon->dev,
++		 "%s (%d): Zustand %s, GLOBAL_CON 0x%08x TRIG_CON 0x%08x DATA_PATH 0x%08x WINCON5 0x%08x DSC0 CONTROL_1 0x%08x\n",
++		 what, ret, gs101_decon_state_name[decon->state],
++		 readl(decon->main + DECON_GLOBAL_CON),
++		 readl(decon->main + DECON_TRIG_CON),
++		 readl(decon->main + DECON_DATA_PATH_CON_0),
++		 readl(decon->wincon + DECON_WIN_OFFSET(GS101_BOOT_WIN) + WINCON_CON_WIN),
++		 readl(decon->sub + DSC_OFFSET(0) + DSC_CONTROL_1));
++}
++
++/*
++ * CRTC an: vor Panel-prepare und DSIM-Init. Übernommen bzw. nicht
++ * gestoppt → nur IRQs an (wie 5b); sonst eigene Init nach decon_reg_init.
++ * Gestartet wird erst im Commit, wenn die Ebene steht (Spec 5c 4.4).
++ */
+ static void gs101_decon_atomic_enable(struct drm_crtc *crtc,
+ 				      struct drm_atomic_commit *state)
+ {
+ 	struct gs101_decon *decon = to_decon(crtc);
++	int ret = 0;
+ 
+-	/* Bootloader-Zustand bleibt; nur Einzelbild-Trigger und IRQs an */
+ 	gs101_decon_set_trigger(decon, false);
+-	writel(~0U, decon->main + DECON_INT_PEND);
+-	writel(~0U, decon->main + DECON_INT_PEND_EXTRA);
+-	writel(readl(decon->main + DECON_INT_EN) | INT_EN_MASTER |
+-	       INT_EN_FRAME_START | INT_EN_FRAME_DONE,
+-	       decon->main + DECON_INT_EN);
++	if (decon->state == GS101_DECON_OFF_NORESET || decon->state == GS101_DECON_ERROR)
++		ret = gs101_decon_reset(decon);
++	if (decon->state != GS101_DECON_ADOPTED && decon->state != GS101_DECON_ON) {
++		if (!ret)
++			ret = gs101_decon_run(decon, &decon->init_seq, "DECON-Init");
++		decon->inits++;
++		if (ret)
++			decon->init_errors++;
++		WRITE_ONCE(decon->state, ret ? GS101_DECON_ERROR : GS101_DECON_ON);
++		if (decon->inits == 1 || ret)
++			gs101_decon_log(decon, "eigene Init", ret);
++	}
++	gs101_decon_run(decon, &decon->irq_seq, "DECON-IRQ");
+ }
+ 
++/*
++ * CRTC aus: nach DSIM-Stopp und Panel-unprepare. Stoppen wie
++ * decon_reg_stop (per-frame, sonst sofort), dann DECON + DSC zurücksetzen,
++ * zuletzt die Ebene (DPP-Reset, gs101_dpp.c) – dann liest der DECON
++ * nicht mehr (Spec 5c 4.3).
++ */
+ static void gs101_decon_atomic_disable(struct drm_crtc *crtc,
+ 				       struct drm_atomic_commit *state)
+ {
++	struct drm_crtc_state *old = drm_atomic_get_old_crtc_state(state, crtc);
+ 	struct gs101_decon *decon = to_decon(crtc);
++	int pf, inst = 0, rst = -ECANCELED;
+ 
+ 	gs101_decon_set_trigger(decon, false);
+ 	writel(readl(decon->main + DECON_INT_EN) & ~INT_EN_MASTER,
+@@ -224,6 +347,24 @@ static void gs101_decon_atomic_disable(struct drm_crtc *crtc,
+ 	gs101_decon_finish(decon);
+ 	/* das letzte Bild ist fertig oder verworfen; nichts läuft mehr (Ledger 5a) */
+ 	WRITE_ONCE(decon->frame_active, false);
++	if (decon_keep)
++		return;
++
++	pf = gs101_decon_run(decon, &decon->stop_seq, "DECON-Stopp");
++	if (pf) {
++		decon->inst_stops++;
++		inst = gs101_decon_run(decon, &decon->inst_seq, "DECON-Stopp sofort");
++	}
++	if (!pf || !inst) {
++		rst = gs101_decon_run(decon, &decon->reset_seq, "DECON-Reset");
++		decon->resets++;
++	}
++	decon->stops++;
++	WRITE_ONCE(decon->state, gs101_decon_stop_state(pf, inst, rst));
++	if (decon->stops == 1 || decon->state != GS101_DECON_OFF)
++		gs101_decon_log(decon, "Stopp", pf ?: inst ?: rst);
++
++	drm_atomic_helper_disable_planes_on_crtc(old, false);
+ }
+ 
+ /*
+@@ -263,8 +404,19 @@ static void gs101_decon_atomic_flush(struct drm_crtc *crtc,
+ 	}
+ 	spin_unlock_irq(&drm->event_lock);
+ 
+-	/* neue Ebenenregister beim nächsten Bild übernehmen, genau ein Bild auslösen */
+-	writel(gs101_shd_up_req(), decon->main + DECON_SHD_REG_UP_REQ);
++	/* nach einem Reset steht RDMA_BASEADDR_Y8 auf 0: ohne Ebene nicht starten */
++	if (!gs101_dpp_ready(crtc->primary)) {
++		dev_warn_ratelimited(decon->dev, "Ebene nicht eingerichtet: kein Bild\n");
++		gs101_decon_finish(decon);
++		return;
++	}
++	/* decon_reg_start(): EN|EN_F, Shadow-Update, RUN_STATUS; im Betrieb ohne Wirkung */
++	if (gs101_decon_run(decon, &decon->start_seq, "DECON-Start")) {
++		decon->start_errors++;
++		dev_warn_ratelimited(decon->dev, "Start: kein RUN_STATUS (GLOBAL_CON 0x%08x)\n",
++				     readl(decon->main + DECON_GLOBAL_CON));
++	}
++	/* genau ein Bild auslösen; kommt keins, schickt der Wächter das Ereignis */
+ 	decon->wd_retries = 0;
+ 	gs101_decon_set_trigger(decon, true);
+ 	mod_delayed_work(system_percpu_wq, &decon->watchdog,
+@@ -334,6 +486,23 @@ static const struct component_ops gs101_decon_component_ops = {
+ 	.unbind = gs101_decon_unbind,
+ };
+ 
++/* alle Abläufe einmal bauen (gs101_decon_seq.c) */
++static int gs101_decon_build(struct gs101_decon *d)
++{
++	return gs101_seq_fill(&d->init_seq,
++			      gs101_decon_init_seq(d->init_seq.ops, GS101_SEQ_MAX_OPS)) ?:
++	       gs101_seq_fill(&d->irq_seq,
++			      gs101_decon_irq_seq(d->irq_seq.ops, GS101_SEQ_MAX_OPS)) ?:
++	       gs101_seq_fill(&d->start_seq,
++			      gs101_decon_start_seq(d->start_seq.ops, GS101_SEQ_MAX_OPS)) ?:
++	       gs101_seq_fill(&d->stop_seq,
++			      gs101_decon_stop_seq(false, d->stop_seq.ops, GS101_SEQ_MAX_OPS)) ?:
++	       gs101_seq_fill(&d->inst_seq,
++			      gs101_decon_stop_seq(true, d->inst_seq.ops, GS101_SEQ_MAX_OPS)) ?:
++	       gs101_seq_fill(&d->reset_seq,
++			      gs101_decon_reset_seq(d->reset_seq.ops, GS101_SEQ_MAX_OPS));
++}
++
+ static int gs101_decon_probe(struct platform_device *pdev)
+ {
+ 	static const char * const irq_names[] = {
+@@ -354,16 +523,28 @@ static int gs101_decon_probe(struct platform_device *pdev)
+ 	INIT_DELAYED_WORK(&decon->watchdog, gs101_decon_watchdog);
+ 	platform_set_drvdata(pdev, decon);
+ 
+-	decon->main = devm_platform_ioremap_resource_byname(pdev, "main");
++	decon->main = gs101_map(pdev, "main", &decon->main_phys);
+ 	if (IS_ERR(decon->main))
+ 		return PTR_ERR(decon->main);
+-	decon->win = devm_platform_ioremap_resource_byname(pdev, "win");
++	decon->win = gs101_map(pdev, "win", &decon->win_phys);
+ 	if (IS_ERR(decon->win))
+ 		return PTR_ERR(decon->win);
+-	decon->wincon = devm_platform_ioremap_resource_byname(pdev, "wincon");
++	decon->sub = gs101_map(pdev, "sub", &decon->sub_phys);
++	if (IS_ERR(decon->sub))
++		return PTR_ERR(decon->sub);
++	decon->wincon = gs101_map(pdev, "wincon", &decon->wincon_phys);
+ 	if (IS_ERR(decon->wincon))
+ 		return PTR_ERR(decon->wincon);
+ 
++	decon->seq.dev = dev;
++	decon->seq.base[GS101_RG_DECON] = decon->main;
++	decon->seq.base[GS101_RG_WIN] = decon->win;
++	decon->seq.base[GS101_RG_SUB] = decon->sub;
++	decon->seq.base[GS101_RG_WINCON] = decon->wincon;
++	ret = gs101_decon_build(decon);
++	if (ret)
++		return dev_err_probe(dev, ret, "DECON-Abläufe\n");
++
+ 	/*
+ 	 * Die cmu_dpu-Takte laufen schon (Bootloader); einschalten erhöht nur
+ 	 * den Referenzzähler, damit niemand sie abschaltet.
+@@ -384,6 +565,7 @@ static int gs101_decon_probe(struct platform_device *pdev)
+ 			"Bootzustand passt nicht: %s (GLOBAL_CON 0x%08x DATA_PATH 0x%08x WINCON 0x%08x WIN_END 0x%08x) - simpledrm bleibt\n",
+ 			why, boot.global_con, boot.data_path, boot.wincon,
+ 			boot.win_end);
++	decon->state = GS101_DECON_ADOPTED;
+ 
+ 	/* INT_EN-Hauptschalter ist aus (Bootloader) – IRQs kommen erst nach atomic_enable */
+ 	BUILD_BUG_ON(ARRAY_SIZE(irq_names) != ARRAY_SIZE(decon->irqs));
+@@ -399,12 +581,15 @@ static int gs101_decon_probe(struct platform_device *pdev)
+ 			return dev_err_probe(dev, ret, "IRQ %s\n", irq_names[i]);
+ 	}
+ 
+-	dev_info(dev, "DECON0 Version 0x%08x übernommen (TRIG_CON 0x%08x, Bildzähler %u)\n",
++	dev_info(dev, "DECON0 Version 0x%08x übernommen (TRIG_CON 0x%08x, Bildzähler %u), Abläufe Init %d/Stopp %d/Reset %d Schritte\n",
+ 		 readl(decon->main + DECON_VERSION),
+ 		 readl(decon->main + DECON_TRIG_CON),
+-		 readl(decon->main + DECON_FRAME_COUNT));
++		 readl(decon->main + DECON_FRAME_COUNT),
++		 decon->init_seq.n, decon->stop_seq.n, decon->reset_seq.n);
+ 	debugfs_create_devm_seqfile(dev, "decon", gs101_debugfs_root,
+ 				    gs101_decon_show);
++	debugfs_create_devm_seqfile(dev, "decon-regs", gs101_debugfs_root,
++				    gs101_decon_regs_show);
+ 	return component_add(dev, &gs101_decon_component_ops);
+ }
+ 
+diff --git a/drivers/gpu/drm/gs101/gs101_decon_seq.c b/drivers/gpu/drm/gs101/gs101_decon_seq.c
+new file mode 100644
+index 000000000..75011bb22
+--- /dev/null
++++ b/drivers/gpu/drm/gs101/gs101_decon_seq.c
+@@ -0,0 +1,292 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Abläufe für DECON0 und DPP L0 (gs101_decon_seq.h). Werte und Reihenfolge
++ * nach der Android-CAL; wo der Bootloader von ihr abweicht, gilt sein Wert
++ * (Spec 5c, Abschnitt 3.2/3.3; Dump docs/phase5/2026-10-13-regdump-2.txt).
++ * Register, die ein Software-Reset löscht (Spec 5c 3.1), werden ganz
++ * geschrieben, nicht per RMW – so hängt nichts an Reset-Werten.
++ *
++ * Lokal für das Pixel 6, nicht für upstream.
++ */
++#include <linux/bits.h>
++#include <linux/errno.h>
++#include <linux/kernel.h>
++
++#include "gs101_decon_seq.h"
++#include "gs101_hw.h"
++#include "gs101_regs.h"
++
++/* 1080×2400; DSC: 2 Encoder à 1 Slice von 540 × 48 Pixel, 8 bpp */
++#define GS101_SIZE(w, h)	(((h) << 16) | (w))
++#define GS101_DSC_COMP_W	180	/* ALIGN(DIV_ROUND_UP(540, 3), 4) */
++#define GS101_DSC_SLICE_H	48
++
++/* Bootloader-Werte, wo CAL bzw. Android-DT abweichen (Spec 5c 3.2/3.3) */
++#define GS101_SRAM_PRI_0	0x00001111	/* CAL 0x11111111 (alle 13 SRAMs) */
++#define GS101_SRAM_PRI_1	0x00000000	/* CAL 0x00011111 */
++#define GS101_SRAM_SEC_0	0x00001111	/* = CAL */
++#define GS101_TRIG_CON_IDLE	0x00003070	/* HW-Trigger von DDI0, maskiert; Bits 5/6/12/13 wie gemessen */
++#define GS101_DSC_CONTROL_0	0x0000000E	/* nur Bootloader (CAL schreibt nie; Reset 0) */
++#define GS101_DSC_CONTROL_1	0x00000222	/* Swap, Slice-Wechsel, Flatness 2 */
++#define GS101_DSC_CONTROL_3	0x000030B4	/* Rest 3, 180 Gruppen je Zeile */
++#define GS101_WIN_FUNC_COPY	0x00000102	/* PD_FUNC_COPY; CAL USER_DEFINED 0x00FF0D02 */
++#define GS101_RDMA_IN_CTRL_0	0xFF400000	/* Alpha 0xFF, IC_MAX 0x40 */
++#define GS101_RDMA_MO		0x40000000	/* ASSIGNED_MO 0x40 */
++#define GS101_RDMA_QOS_LUT	0x44444444
++/* rcv_num 630000 (DISP-Takt des Bootloaders; die CAL nimmt den Laufzeit-Takt) */
++#define GS101_RDMA_RECOVERY	0x001339E0	/* NUM 630000, EN 0 */
++#define GS101_RDMA_DEADLOCK	0x03D487A1	/* NUM 630000 × 51, EN 1 */
++
++#define GS101_DECON_INT_EN	(INT_EN_FRAME_DONE | INT_EN_FRAME_START | \
++				 INT_EN_EXTRA | INT_EN_MASTER)	/* CAL ohne DQE */
++#define GS101_INT_EXTRA		(INT_EXTRA_RESOURCE_CONFLICT | INT_EXTRA_TIME_OUT)
++#define GS101_INT_PEND_ALL	(INT_PEND_DQE_DIMMING_END | INT_PEND_DQE_DIMMING_START | \
++				 INT_PEND_FRAME_DONE | INT_PEND_FRAME_START)
++/* je Commit gesetzte Felder in RDMA_IN_CTRL_0: Format, keine Drehung/Kompression/Blöcke */
++#define GS101_IN_CTRL_COMMIT	(IDMA_IMG_FORMAT_MASK | IDMA_SBWC_LOSSY | IDMA_ROT_MASK | \
++				 IDMA_CSET_EN | IDMA_SBWC_EN | IDMA_AFBC_EN | IDMA_BLOCK_EN)
++
++/* PPS je Encoder (dsc_calc_pps_info, cfg = NULL): PPS00–35 … */
++static const struct { u8 byte; u32 val; } gs101_dsc_pps_lo[] = {
++	{  0, 0x11000089 },	/* DSC 1.1, 8 bpc, Zeilenpuffer 9 Bit */
++	{  4, 0x30800960 },	/* comp_cfg 0x30, 8 bpp, Höhe 2400 */
++	{  8, 0x021C0030 },	/* Breite 540, Slice-Höhe 48 */
++	{ 12, 0x021C021C },	/* Slice-Breite 540, Chunk 540 */
++	{ 16, 0x020001B4 },	/* Bootloader: initial_dec_delay 436; CAL und Panel 0x0200020E */
++	{ 20, 0x002004A6 },	/* Skalierung 0x20, Inkrement 1190 */
++	{ 24, 0x0007000C },	/* Dekrement 7, first_line_bpg 12 */
++	{ 28, 0x020B021F },	/* nfl_bpg 523, slice_bpg 543 */
++	{ 32, 0x180010F0 },	/* initial_offset 0x1800, final_offset 4336 */
++};
++
++/* … und PPS76–87 (is_scrv4 = 0); PPS36–75 überleben den Reset (Spec 3.4) */
++static const struct { u8 byte; u32 val; } gs101_dsc_pps_hi[] = {
++	{ 76, 0x1AB62AF6 },
++	{ 80, 0x2B342B74 },
++	{ 84, 0x3B746BF4 },
++};
++
++/* dsc_reg_config_control() + dsc_reg_set_pps() für Encoder @i */
++static void seq_dsc(struct gs101_seq *s, unsigned int i)
++{
++	u16 b = DSC_OFFSET(i);
++	unsigned int k;
++
++	seq_w(s, GS101_RG_SUB, b + DSC_CONTROL_0, GS101_DSC_CONTROL_0);
++	seq_w(s, GS101_RG_SUB, b + DSC_CONTROL_1, GS101_DSC_CONTROL_1);
++	seq_w(s, GS101_RG_SUB, b + DSC_CONTROL_3, GS101_DSC_CONTROL_3);
++	for (k = 0; k < ARRAY_SIZE(gs101_dsc_pps_lo); k++)
++		seq_w(s, GS101_RG_SUB, b + DSC_PPS(gs101_dsc_pps_lo[k].byte),
++		      gs101_dsc_pps_lo[k].val);
++	/* RC-Bereich 0 (min_qp 0, max_qp 4, bpg 2); oberes Halbwort bleibt */
++	seq_rmw(s, GS101_RG_SUB, b + DSC_PPS(56), 0xffff, 0x0102);
++	for (k = 0; k < ARRAY_SIZE(gs101_dsc_pps_hi); k++)
++		seq_w(s, GS101_RG_SUB, b + DSC_PPS(gs101_dsc_pps_hi[k].byte),
++		      gs101_dsc_pps_hi[k].val);
++}
++
++/*
++ * decon_reg_init() für DSI0 im Command-Mode mit DSC, dazu Fenster 5 wie
++ * decon_reg_set_window_control() und 8 bpc ohne Dither wie
++ * decon_reg_set_bpc_and_dither_path(). DECON_EN bleibt 0: Gestartet wird
++ * erst im Commit (gs101_decon_start_seq), nach der Ebene.
++ */
++int gs101_decon_init_seq(struct gs101_seq_op *ops, size_t max)
++{
++	struct gs101_seq s = { .ops = ops, .max = max };
++	u16 w5 = DECON_WIN_OFFSET(GS101_BOOT_WIN);
++	unsigned int i;
++
++	seq_rmw(&s, GS101_RG_DECON, DECON_CLOCK_CON, CLOCK_CON_GATING_MASK, 0);
++	seq_w(&s, GS101_RG_DECON, DECON_SRAM_EN_OF_PRI_0, GS101_SRAM_PRI_0);
++	seq_w(&s, GS101_RG_DECON, DECON_SRAM_EN_OF_SEC_0, GS101_SRAM_SEC_0);
++	seq_w(&s, GS101_RG_DECON, DECON_SRAM_EN_OF_PRI_1, GS101_SRAM_PRI_1);
++	seq_rmw(&s, GS101_RG_DECON, DECON_GLOBAL_CON,
++		GLOBAL_CON_OPERATION_MODE_CMD | GLOBAL_CON_TEN_BPC_MODE,
++		GLOBAL_CON_OPERATION_MODE_CMD);
++	seq_w(&s, GS101_RG_DECON, DECON_BLD_BG_IMG_SIZE_PRI,
++	      GS101_SIZE(GS101_MODE_W, GS101_MODE_H));
++	/* decon_reg_set_urgent(): der Bootloader lässt Urgent und DTA aus */
++	seq_w(&s, GS101_RG_DECON, DECON_OF_URGENT_EN, 0);
++	seq_w(&s, GS101_RG_DECON, DECON_OF_RD_URGENT_0, 0);
++	seq_w(&s, GS101_RG_DECON, DECON_OF_RD_URGENT_1, 0);
++	seq_w(&s, GS101_RG_DECON, DECON_OF_WR_URGENT_0, 0);
++	seq_w(&s, GS101_RG_DECON, DECON_OF_DTA_CONTROL, 0);
++	seq_w(&s, GS101_RG_DECON, DECON_OF_DTA_THRESHOLD, 0);
++	seq_w(&s, GS101_RG_DECON, DECON_TRIG_CON, GS101_TRIG_CON_IDLE);
++	/* decon_reg_configure_lcd(): RGB-Reihenfolge (mit DSC: RGB), Datenpfad, DSC */
++	seq_rmw(&s, GS101_RG_DECON, DECON_OF_PIXEL_ORDER, OF_PIXEL_ORDER_SWAP_MASK, 0);
++	seq_w(&s, GS101_RG_SUB, DSIMIF_OFFSET(0) + DSIMIF_SEL, 0);	/* DSIM0 */
++	seq_w(&s, GS101_RG_DECON, DECON_DATA_PATH_CON_0, GS101_BOOT_DATA_PATH);
++	for (i = 0; i < GS101_DSC_COUNT; i++)
++		seq_dsc(&s, i);
++	/* decon_reg_config_data_path_size(): Ausgabe-FIFO in komprimierter Breite */
++	seq_w(&s, GS101_RG_DECON, DECON_OF_SIZE_0, GS101_SIZE(GS101_DSC_COMP_W, GS101_MODE_H));
++	seq_w(&s, GS101_RG_DECON, DECON_OF_TH_TYPE, OF_TH_TYPE_1H);
++	seq_w(&s, GS101_RG_DECON, DECON_OF_SIZE_1, GS101_DSC_COMP_W);
++	seq_w(&s, GS101_RG_DECON, DECON_OF_SIZE_2,
++	      GS101_SIZE(GS101_DSC_COMP_W, GS101_DSC_SLICE_H));
++	seq_rmw(&s, GS101_RG_DECON, DECON_GLOBAL_CON, GLOBAL_CON_DECON_EN_F, 0);
++	seq_w(&s, GS101_RG_DECON, DECON_INT_PEND, GS101_INT_PEND_ALL);
++	seq_w(&s, GS101_RG_DECON, DECON_INT_PEND_EXTRA, GS101_INT_EXTRA);
++	/* Fenster 5 → Kanal 0 (DPP L0), Vollbild, „Kopieren“; die übrigen aus */
++	seq_w(&s, GS101_RG_WIN, w5 + WIN_FUNC_CON_0, GS101_WIN_FUNC_COPY);
++	seq_w(&s, GS101_RG_WIN, w5 + WIN_FUNC_CON_1, 0);
++	seq_w(&s, GS101_RG_WIN, w5 + WIN_START_POSITION, 0);
++	seq_w(&s, GS101_RG_WIN, w5 + WIN_END_POSITION,
++	      GS101_SIZE(GS101_MODE_W - 1, GS101_MODE_H - 1));
++	seq_w(&s, GS101_RG_WIN, w5 + WIN_COLORMAP_0, 0);
++	seq_w(&s, GS101_RG_WIN, w5 + WIN_COLORMAP_1, 0);
++	seq_w(&s, GS101_RG_WIN, w5 + WIN_START_TIME_CON, 0);
++	for (i = 0; i < GS101_WINDOWS; i++)
++		seq_w(&s, GS101_RG_WINCON, DECON_WIN_OFFSET(i) + WINCON_CON_WIN,
++		      i == GS101_BOOT_WIN ? WIN_EN : 0);
++	return seq_end(&s);
++}
++
++/* decon_reg_set_interrupts(…, 1) ohne DQE: anhängige löschen, IRQs an */
++int gs101_decon_irq_seq(struct gs101_seq_op *ops, size_t max)
++{
++	struct gs101_seq s = { .ops = ops, .max = max };
++
++	seq_w(&s, GS101_RG_DECON, DECON_INT_PEND, GS101_INT_PEND_ALL);
++	seq_w(&s, GS101_RG_DECON, DECON_INT_PEND_EXTRA, GS101_INT_EXTRA);
++	seq_w(&s, GS101_RG_DECON, DECON_INT_EN, GS101_DECON_INT_EN);
++	seq_w(&s, GS101_RG_DECON, DECON_INT_EN_EXTRA, GS101_INT_EXTRA);
++	return seq_end(&s);
++}
++
++/*
++ * decon_reg_start() ohne das Entmaskieren (macht gs101_decon.c unter der
++ * Sperre): DECON_EN|EN_F, Shadow-Update für DECON, DSC und Fenster 5,
++ * dann wartet er auf RUN_STATUS – ohne TE sofort. Im laufenden Betrieb
++ * ohne Wirkung.
++ */
++int gs101_decon_start_seq(struct gs101_seq_op *ops, size_t max)
++{
++	struct gs101_seq s = { .ops = ops, .max = max };
++	u32 en = GLOBAL_CON_DECON_EN | GLOBAL_CON_DECON_EN_F;
++
++	seq_rmw(&s, GS101_RG_DECON, DECON_GLOBAL_CON, en, en);
++	seq_w(&s, GS101_RG_DECON, DECON_SHD_REG_UP_REQ, gs101_shd_up_req());
++	seq_poll(&s, GS101_RG_DECON, DECON_GLOBAL_CON, GLOBAL_CON_RUN_STATUS,
++		 GLOBAL_CON_RUN_STATUS);
++	return seq_end(&s);
++}
++
++/*
++ * decon_reg_stop_perframe_dsi() bzw. mit @instant decon_reg_stop_inst_dsi().
++ * Davor wie _decon_reinit_locked() alle Fenster aus und wie
++ * decon_reg_set_interrupts(…, 0) die IRQs aus.
++ */
++int gs101_decon_stop_seq(bool instant, struct gs101_seq_op *ops, size_t max)
++{
++	struct gs101_seq s = { .ops = ops, .max = max };
++	unsigned int i;
++
++	if (!instant) {
++		seq_rmw(&s, GS101_RG_DECON, DECON_INT_EN, INT_EN_EXTRA | INT_EN_MASTER, 0);
++		for (i = 0; i < GS101_WINDOWS; i++)
++			seq_rmw(&s, GS101_RG_WINCON, DECON_WIN_OFFSET(i) + WINCON_CON_WIN,
++				WIN_EN, 0);
++	}
++	seq_rmw(&s, GS101_RG_DECON, DECON_TRIG_CON,
++		TRIG_CON_HW_TRIG_EN | TRIG_CON_HW_TRIG_MASK_DECON,
++		TRIG_CON_HW_TRIG_MASK_DECON);
++	seq_rmw(&s, GS101_RG_DECON, DECON_GLOBAL_CON,
++		instant ? GLOBAL_CON_DECON_EN | GLOBAL_CON_DECON_EN_F :
++			  GLOBAL_CON_DECON_EN_F, 0);
++	seq_w(&s, GS101_RG_DECON, DECON_SHD_REG_UP_REQ,
++	      SHD_REG_UP_REQ_GLOBAL | SHD_REG_UP_REQ_CMP);
++	seq_poll_frame(&s, GS101_RG_DECON, DECON_GLOBAL_CON, GLOBAL_CON_RUN_STATUS, 0);
++	return seq_end(&s);
++}
++
++/*
++ * decon_reg_reset() und – anders als Android – beide DSC-Encoder. Die CAL
++ * setzt DSC_SW_RESET nie (dsc_reg_swreset schreibt 0); gemessen wirkt das
++ * Bit sofort und löscht sich selbst.
++ */
++int gs101_decon_reset_seq(struct gs101_seq_op *ops, size_t max)
++{
++	struct gs101_seq s = { .ops = ops, .max = max };
++	unsigned int i;
++
++	seq_rmw(&s, GS101_RG_DECON, DECON_GLOBAL_CON, GLOBAL_CON_SRESET, GLOBAL_CON_SRESET);
++	seq_poll(&s, GS101_RG_DECON, DECON_GLOBAL_CON, GLOBAL_CON_SRESET, 0);
++	for (i = 0; i < GS101_DSC_COUNT; i++) {
++		seq_rmw(&s, GS101_RG_SUB, DSC_OFFSET(i) + DSC_CONTROL_1,
++			DSC_SW_RESET, DSC_SW_RESET);
++		seq_poll(&s, GS101_RG_SUB, DSC_OFFSET(i) + DSC_CONTROL_1, DSC_SW_RESET, 0);
++	}
++	seq_w(&s, GS101_RG_DECON, DECON_INT_PEND, GS101_INT_PEND_ALL);
++	seq_w(&s, GS101_RG_DECON, DECON_INT_PEND_EXTRA, GS101_INT_EXTRA);
++	return seq_end(&s);
++}
++
++/*
++ * dpp_reg_init() für IDMA + DPP. Die IRQs bleiben aus wie beim Bootloader
++ * (Masken 0, IRQ_ENABLE 0): Der Treiber fordert die DMA-/DPP-IRQ nicht an.
++ * RECOVERY/DEADLOCK setzt die CAL je Commit aus dem Laufzeit-Takt; hier
++ * fest wie im Dump.
++ */
++int gs101_dpp_init_seq(struct gs101_seq_op *ops, size_t max)
++{
++	struct gs101_seq s = { .ops = ops, .max = max };
++
++	seq_w(&s, GS101_RG_DMA, RDMA_IRQ, 0);
++	seq_w(&s, GS101_RG_DMA, RDMA_QOS_LUT_LOW, GS101_RDMA_QOS_LUT);
++	seq_w(&s, GS101_RG_DMA, RDMA_QOS_LUT_HIGH, GS101_RDMA_QOS_LUT);
++	seq_w(&s, GS101_RG_DMA, RDMA_DYNAMIC_GATING_EN, 0);
++	seq_w(&s, GS101_RG_DMA, RDMA_IN_CTRL_0, GS101_RDMA_IN_CTRL_0);
++	seq_rmw(&s, GS101_RG_DMA, RDMA_ENABLE, IDMA_ASSIGNED_MO_MASK, GS101_RDMA_MO);
++	seq_w(&s, GS101_RG_DMA, RDMA_RECOVERY_CTRL, GS101_RDMA_RECOVERY);
++	seq_w(&s, GS101_RG_DMA, RDMA_DEADLOCK_CTRL, GS101_RDMA_DEADLOCK);
++	seq_w(&s, GS101_RG_DPP, DPP_COM_IRQ_MASK, 0);
++	seq_w(&s, GS101_RG_DPP, DPP_COM_IRQ_CON, 0);
++	seq_w(&s, GS101_RG_DPP, DPP_COM_LC_CON, DPP_LC_EN);
++	return seq_end(&s);
++}
++
++/* dpp_reg_configure_params() für ein RGB-Vollbild ohne Skalierung */
++int gs101_dpp_commit_seq(const struct gs101_dpp_frame *f, struct gs101_seq_op *ops,
++			 size_t max)
++{
++	struct gs101_seq s = { .ops = ops, .max = max };
++	u32 img = gs101_rdma_size(f->src_w, f->src_h);
++
++	if (f->dma_fmt > 0x3f)
++		return -EINVAL;
++	seq_w(&s, GS101_RG_DMA, RDMA_SRC_OFFSET, 0);
++	/* kein Stride-Register: Pufferbreite samt Polsterung (Spec 5a) */
++	seq_w(&s, GS101_RG_DMA, RDMA_SRC_SIZE, gs101_rdma_size(f->width, f->height));
++	seq_w(&s, GS101_RG_DMA, RDMA_IMG_SIZE, img);
++	seq_w(&s, GS101_RG_DPP, DPP_COM_IMG_SIZE, img);
++	seq_rmw(&s, GS101_RG_DMA, RDMA_IN_CTRL_0, GS101_IN_CTRL_COMMIT,
++		IDMA_IMG_FORMAT(f->dma_fmt));
++	seq_w(&s, GS101_RG_DMA, RDMA_BASEADDR_Y8, f->addr);
++	seq_w(&s, GS101_RG_DMA, RDMA_BASEADDR_C8, 0);
++	/* 8 bpc, Format ARGB8888-Klasse; Alpha je Pixel nur mit Alphakanal */
++	seq_w(&s, GS101_RG_DPP, DPP_COM_IO_CON, f->alpha ? DPP_ALPHA_SEL_PIXEL : 0);
++	return seq_end(&s);
++}
++
++/*
++ * dpp_reg_deinit(…, reset = true) für IDMA + DPP (Android ruft es nur mit
++ * false): IRQ-Status löschen, alles maskieren, dann beide Resets. Beide
++ * löschen sich selbst (gemessen).
++ */
++int gs101_dpp_stop_seq(struct gs101_seq_op *ops, size_t max)
++{
++	struct gs101_seq s = { .ops = ops, .max = max };
++
++	seq_rmw(&s, GS101_RG_DMA, RDMA_IRQ, IDMA_ALL_IRQ_CLEAR, IDMA_ALL_IRQ_CLEAR);
++	seq_rmw(&s, GS101_RG_DMA, RDMA_IRQ, IDMA_ALL_IRQ_MASK, IDMA_ALL_IRQ_MASK);
++	seq_rmw(&s, GS101_RG_DPP, DPP_COM_IRQ_STATUS, DPP_ALL_IRQ, DPP_ALL_IRQ);
++	seq_rmw(&s, GS101_RG_DPP, DPP_COM_IRQ_MASK, DPP_ALL_IRQ, DPP_ALL_IRQ);
++	seq_rmw(&s, GS101_RG_DMA, RDMA_ENABLE, IDMA_SRESET, IDMA_SRESET);
++	seq_rmw(&s, GS101_RG_DPP, DPP_COM_SWRST_CON, DPP_SRESET, DPP_SRESET);
++	seq_poll(&s, GS101_RG_DMA, RDMA_ENABLE, IDMA_SRESET, 0);
++	seq_poll(&s, GS101_RG_DPP, DPP_COM_SWRST_CON, DPP_SRESET, 0);
++	return seq_end(&s);
++}
+diff --git a/drivers/gpu/drm/gs101/gs101_decon_seq.h b/drivers/gpu/drm/gs101/gs101_decon_seq.h
+new file mode 100644
+index 000000000..ddfa55e72
+--- /dev/null
++++ b/drivers/gpu/drm/gs101/gs101_decon_seq.h
+@@ -0,0 +1,44 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * DECON0 (main, Fenster 5, DSC0/1, DSIMIF0) und DPU_DMA/DPP L0 als Daten
++ * (Phase 5c), nach Android cal_9845/decon_reg.c (decon_reg_init,
++ * decon_reg_set_interrupts, decon_reg_start, decon_reg_stop,
++ * decon_reg_set_window_control) und cal_9845/dpp_reg.c (dpp_reg_init,
++ * dpp_reg_configure_params, dpp_reg_deinit). Rein, ohne Hardwarezugriff:
++ * gs101_decon.c und gs101_dpp.c führen die Abläufe mit gs101_seq_run()
++ * aus, KUnit (gs101_decon_seq_test.c) spielt sie gegen ein Registermodell
++ * mit den gemessenen Reset-Werten ab und vergleicht mit dem Bootloader-Dump.
++ *
++ * Lokal für das Pixel 6, nicht für upstream.
++ */
++#ifndef __GS101_DECON_SEQ_H__
++#define __GS101_DECON_SEQ_H__
++
++#include <linux/types.h>
++
++#include "gs101_seq.h"
++
++/* Commit-Werte der Ebene L0 (dpp_reg_configure_params) */
++struct gs101_dpp_frame {
++	u32 addr;		/* RDMA_BASEADDR_Y8; ganzer Puffer unter 4 GiB */
++	u32 width;		/* Pufferbreite samt Polsterung: pitch / 4 */
++	u32 height;		/* Pufferhöhe */
++	u32 src_w;		/* sichtbarer Bereich (= Modus) */
++	u32 src_h;
++	u32 dma_fmt;		/* IDMA-Formatcode (gs101_dpp_format) */
++	bool alpha;		/* Alpha je Pixel (ARGB8888) */
++};
++
++#define GS101_DPP_COMMIT_OPS	16
++
++int gs101_decon_init_seq(struct gs101_seq_op *ops, size_t max);
++int gs101_decon_irq_seq(struct gs101_seq_op *ops, size_t max);
++int gs101_decon_start_seq(struct gs101_seq_op *ops, size_t max);
++int gs101_decon_stop_seq(bool instant, struct gs101_seq_op *ops, size_t max);
++int gs101_decon_reset_seq(struct gs101_seq_op *ops, size_t max);
++int gs101_dpp_init_seq(struct gs101_seq_op *ops, size_t max);
++int gs101_dpp_commit_seq(const struct gs101_dpp_frame *f, struct gs101_seq_op *ops,
++			 size_t max);
++int gs101_dpp_stop_seq(struct gs101_seq_op *ops, size_t max);
++
++#endif
+diff --git a/drivers/gpu/drm/gs101/gs101_decon_seq_test.c b/drivers/gpu/drm/gs101/gs101_decon_seq_test.c
+new file mode 100644
+index 000000000..012e119d7
+--- /dev/null
++++ b/drivers/gpu/drm/gs101/gs101_decon_seq_test.c
+@@ -0,0 +1,603 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * KUnit-Tests der DECON/DPP-Abläufe (gs101_decon_seq.c). Das Modell startet
++ * im Bootloader-Zustand (Pixel6-Repo, docs/phase5/2026-10-13-regdump-2.txt).
++ * Die Software-Resets setzen genau die Register zurück, die die
++ * Reset-Messung gelöscht hat (docs/phase5/2026-10-13-reset-probe/, Spec 5c
++ * 3.1); alle übrigen bleiben wie am Gerät stehen. Nach Stopp, Reset, Init,
++ * Commit und Start muss jedes Konfigurationsregister wieder dem Dump
++ * entsprechen. Im Vergiftungslauf schreiben die Resets 0xDEADBEEF statt der
++ * Reset-Werte: Die Init darf sich auf keinen Reset-Wert verlassen.
++ *
++ * Lokal für das Pixel 6, nicht für upstream.
++ */
++#include <kunit/test.h>
++#include <linux/bits.h>
++#include <linux/errno.h>
++#include <linux/string.h>
++
++#include "gs101_decon_seq.h"
++#include "gs101_hw.h"
++#include "gs101_regs.h"
++
++#define GS101_POISON	0xDEADBEEF
++
++static const u32 gs101_rg_size[GS101_RG_COUNT] = {
++	[GS101_RG_DECON] = 0x6000,
++	[GS101_RG_WIN] = 0x6000,
++	[GS101_RG_SUB] = 0xA000,
++	[GS101_RG_WINCON] = 0x6000,
++	[GS101_RG_DMA] = 0x1000,
++	[GS101_RG_DPP] = 0x1000,
++};
++
++struct gs101_dmodel {
++	u32 *rg[GS101_RG_COUNT];
++	bool poison;		/* Resets vergiften statt Reset-Werte zu setzen */
++	bool run_stuck;		/* RUN_STATUS bleibt 1 (Stopp scheitert) */
++};
++
++struct gs101_reg_val {
++	u8 region;
++	u16 off;
++	u32 val;
++};
++
++/* gemessen: was GLOBAL_CON.SRESET löscht (Dump A → B); GLOBAL_CON selbst → 0x20 */
++static const struct gs101_reg_val gs101_reset_decon[] = {
++	{ GS101_RG_DECON, 0x0004, 0x00000000 },	/* FRAME_COUNT */
++	{ GS101_RG_DECON, 0x0060, 0x00000000 },	/* INT_EN */
++	{ GS101_RG_DECON, 0x0064, 0x00000000 },	/* INT_EN_EXTRA */
++	{ GS101_RG_DECON, 0x0200, 0x00000000 },	/* DATA_PATH_CON_0 */
++	{ GS101_RG_DECON, 0x0210, 0x00000000 },	/* SRAM_EN_OF_PRI_0 */
++	{ GS101_RG_DECON, 0x0218, 0x00000000 },	/* SRAM_EN_OF_SEC_0 */
++	{ GS101_RG_DECON, 0x0220, 0x00000000 },	/* BLD_BG_IMG_SIZE_PRI */
++	{ GS101_RG_DECON, 0x0290, 0x00000000 },	/* OF_SIZE_0 */
++	{ GS101_RG_DECON, 0x0294, 0x00000000 },	/* OF_SIZE_1 */
++	{ GS101_RG_DECON, 0x0298, 0x00000000 },	/* OF_SIZE_2 */
++	{ GS101_RG_DECON, 0x029C, 0x00000000 },	/* OF_TH_TYPE */
++	{ GS101_RG_WINCON, 0x5000, 0x00000000 },	/* WINCON5 */
++};
++
++/* gemessen: DSC_SW_RESET je Encoder (Dump B → C1), Offsets relativ zu DSC_OFFSET(i) */
++static const struct gs101_reg_val gs101_reset_dsc[] = {
++	{ GS101_RG_SUB, 0x000, 0x00000000 },	/* CONTROL_0 */
++	{ GS101_RG_SUB, 0x004, 0x00000020 },	/* CONTROL_1 */
++	{ GS101_RG_SUB, 0x00C, 0x00000000 },	/* CONTROL_3 */
++	{ GS101_RG_SUB, 0x024, 0x30800000 },	/* PPS04_07 */
++	{ GS101_RG_SUB, 0x028, 0x00000000 },
++	{ GS101_RG_SUB, 0x02C, 0x00000000 },
++	{ GS101_RG_SUB, 0x030, 0x020804C0 },
++	{ GS101_RG_SUB, 0x034, 0x00200000 },
++	{ GS101_RG_SUB, 0x038, 0x0000000F },
++	{ GS101_RG_SUB, 0x03C, 0x00000000 },
++	{ GS101_RG_SUB, 0x040, 0x18000000 },	/* PPS32_35 */
++	{ GS101_RG_SUB, 0x06C, 0x1AB62AB6 },	/* PPS76_79 */
++	{ GS101_RG_SUB, 0x070, 0x2AF42AF4 },
++	{ GS101_RG_SUB, 0x074, 0x4B346374 },	/* PPS84_87 */
++};
++
++/* gemessen: IDMA_SRESET (DMA) und DPP_SRESET (DPP), Dump C2 → D */
++static const struct gs101_reg_val gs101_reset_idma[] = {
++	{ GS101_RG_DMA, 0x004, 0x00000FF6 },	/* RDMA_IRQ */
++	{ GS101_RG_DMA, 0x008, 0x00400000 },	/* RDMA_IN_CTRL_0 */
++	{ GS101_RG_DMA, 0x010, 0x00000000 },	/* RDMA_SRC_SIZE */
++	{ GS101_RG_DMA, 0x018, 0x00000000 },	/* RDMA_IMG_SIZE */
++	{ GS101_RG_DMA, 0x040, 0x00000000 },	/* RDMA_BASEADDR_Y8 */
++	{ GS101_RG_DMA, 0x070, 0xFFFFFFFE },	/* RDMA_RECOVERY_CTRL */
++	{ GS101_RG_DMA, 0x100, 0xFFFFFFFE },	/* RDMA_DEADLOCK_CTRL */
++};
++
++static const struct gs101_reg_val gs101_reset_dpp[] = {
++	{ GS101_RG_DPP, 0x014, 0x00000003 },	/* DPP_COM_IRQ_MASK */
++	{ GS101_RG_DPP, 0x020, 0x00000000 },	/* DPP_COM_LC_CON */
++	{ GS101_RG_DPP, 0x038, 0x00000000 },	/* DPP_COM_IO_CON */
++	{ GS101_RG_DPP, 0x03C, 0x00000000 },	/* DPP_COM_IMG_SIZE */
++};
++
++/*
++ * Konfigurationsregister: Startwert = Bootloader-Dump; nach eigener Init,
++ * Commit und Start müssen die Bits aus @mask @want sein (meist = Dump).
++ */
++struct gs101_dump_reg {
++	u8 region;
++	u16 off;
++	u32 boot;
++	u32 mask;
++	u32 want;
++};
++
++#define DUMP(rg, o, v)	{ GS101_RG_##rg, o, v, ~0U, v }
++
++static const struct gs101_dump_reg gs101_dump[] = {
++	/* GLOBAL_CON ohne IDLE_STATUS (Status; im Dauerbetrieb des Bootloaders 0) */
++	{ GS101_RG_DECON, 0x0020, 0x00000113, ~(u32)GLOBAL_CON_IDLE_STATUS, 0x00000113 },
++	/* TRIG_CON: Dump mit Hook 0x3061 (Dauerübertragung); bei uns maskiert */
++	{ GS101_RG_DECON, 0x0030, 0x00003061, ~0U, 0x00003070 },
++	DUMP(DECON, 0x003C, 0x00000070),	/* TRIG_CON_SECURE (bleibt) */
++	/* INT_EN: CAL ohne DQE (Bootloader 0x3000, IRQs aus) */
++	{ GS101_RG_DECON, 0x0060, 0x00003000, ~0U, 0x00003011 },
++	DUMP(DECON, 0x0064, 0x00000011),
++	DUMP(DECON, 0x0068, 0xFFFFFFFF),	/* INT_TIMEOUT_VAL (bleibt) */
++	DUMP(DECON, 0x0200, 0x000000B1),
++	DUMP(DECON, 0x0210, 0x00001111),
++	DUMP(DECON, 0x0214, 0x00000000),
++	DUMP(DECON, 0x0218, 0x00001111),
++	DUMP(DECON, 0x0220, 0x09600438),
++	DUMP(DECON, 0x0224, 0x00000000),
++	DUMP(DECON, 0x0228, 0x00000000),
++	DUMP(DECON, 0x0290, 0x096000B4),
++	DUMP(DECON, 0x0294, 0x000000B4),
++	DUMP(DECON, 0x0298, 0x003000B4),
++	DUMP(DECON, 0x029C, 0x00000005),
++	DUMP(DECON, 0x02A0, 0x00000000),
++	DUMP(DECON, 0x02C0, 0x00000000),
++	DUMP(DECON, 0x02C4, 0x00000000),
++	DUMP(DECON, 0x02C8, 0x00000000),
++	DUMP(DECON, 0x02CC, 0x00000000),
++	DUMP(DECON, 0x02D0, 0x00000000),
++	DUMP(DECON, 0x02D4, 0x00000000),
++	DUMP(DECON, 0x02E0, 0x00000040),	/* OF_WM_CON (bleibt) */
++	DUMP(DECON, 0x0340, 0x00000004),	/* WAIT_CYCLE (bleibt) */
++	DUMP(DECON, 0x5000, 0x00000000),	/* CLOCK_CON, gemessen (nicht im Dump) */
++	DUMP(WIN, 0x0000, 0x00000001),		/* WIN0–5 SECURE_CON (bleiben) */
++	DUMP(WIN, 0x1000, 0x00000001),
++	DUMP(WIN, 0x2000, 0x00000001),
++	DUMP(WIN, 0x3000, 0x00000001),
++	DUMP(WIN, 0x4000, 0x00000001),
++	DUMP(WIN, 0x5000, 0x00000001),
++	DUMP(WIN, 0x5004, 0x00000102),
++	DUMP(WIN, 0x5008, 0x00000000),
++	DUMP(WIN, 0x500C, 0x00000000),
++	DUMP(WIN, 0x5010, 0x095F0437),
++	DUMP(WIN, 0x5014, 0x00000000),
++	DUMP(WIN, 0x5018, 0x00000000),
++	DUMP(WIN, 0x501C, 0x00000000),
++	DUMP(WINCON, 0x0000, 0x00000000),
++	DUMP(WINCON, 0x1000, 0x00000000),
++	DUMP(WINCON, 0x2000, 0x00000000),
++	DUMP(WINCON, 0x3000, 0x00000000),
++	DUMP(WINCON, 0x4000, 0x00000000),
++	DUMP(WINCON, 0x5000, 0x00000001),
++	DUMP(SUB, 0x8000, 0x00000000),		/* DSIMIF0_SEL */
++	DUMP(SUB, 0x8004, 0x00000032),		/* DSIMIF0_TE_TIMEOUT (bleibt) */
++	DUMP(SUB, 0x9000, 0x00000004),		/* DSIMIF1_SEL (bleibt) */
++	DUMP(SUB, 0x9004, 0x00000032),
++	/* RDMA_ENABLE ohne OP_STATUS, RDMA_IRQ ohne anhängige Bits */
++	{ GS101_RG_DMA, 0x000, 0x40000004, ~(u32)IDMA_OP_STATUS, 0x40000000 },
++	{ GS101_RG_DMA, 0x004, 0x00010000, 0x0000FFFF, 0x00000000 },
++	DUMP(DMA, 0x008, 0xFF400000),
++	DUMP(DMA, 0x010, 0x09600438),
++	DUMP(DMA, 0x014, 0x00000000),
++	DUMP(DMA, 0x018, 0x09600438),
++	DUMP(DMA, 0x040, 0xFAC00000),
++	DUMP(DMA, 0x044, 0x00000000),
++	DUMP(DMA, 0x070, 0x001339E0),
++	DUMP(DMA, 0x100, 0x03D487A1),
++	DUMP(DMA, 0x110, 0x00003333),		/* RDMA_BUS_CTRL (bleibt) */
++	DUMP(DMA, 0x130, 0x44444444),
++	DUMP(DMA, 0x134, 0x44444444),
++	DUMP(DMA, 0x140, 0x00000000),
++	DUMP(DMA, 0x200, 0x00000001),		/* MST/SLV_SECURITY (bleiben) */
++	DUMP(DMA, 0x204, 0x00000001),
++	DUMP(DPP, 0x010, 0x00000000),
++	DUMP(DPP, 0x014, 0x00000000),
++	DUMP(DPP, 0x020, 0x00000001),
++	DUMP(DPP, 0x034, 0x00000001),		/* DPP_COM_TZPC (bleibt) */
++	DUMP(DPP, 0x038, 0x00000080),
++	DUMP(DPP, 0x03C, 0x09600438),
++};
++
++/* DSC0; DSC1 liegt 0x1000 weiter und ist im Dump identisch */
++static const struct { u16 off; u32 val; } gs101_dump_dsc[] = {
++	{ 0x000, 0x0000000E }, { 0x004, 0x00000222 }, { 0x008, 0x00000001 },
++	{ 0x00C, 0x000030B4 }, { 0x010, 0x00008408 },
++	{ 0x020, 0x11000089 }, { 0x024, 0x30800960 }, { 0x028, 0x021C0030 },
++	{ 0x02C, 0x021C021C }, { 0x030, 0x020001B4 }, { 0x034, 0x002004A6 },
++	{ 0x038, 0x0007000C }, { 0x03C, 0x020B021F }, { 0x040, 0x180010F0 },
++	{ 0x044, 0x030C2000 }, { 0x048, 0x060B0B33 }, { 0x04C, 0x0E1C2A38 },
++	{ 0x050, 0x46546269 }, { 0x054, 0x7077797B }, { 0x058, 0x7D7E0102 },
++	{ 0x05C, 0x01000940 }, { 0x060, 0x09BE19FC }, { 0x064, 0x19FA19F8 },
++	{ 0x068, 0x1A381A78 }, { 0x06C, 0x1AB62AF6 }, { 0x070, 0x2B342B74 },
++	{ 0x074, 0x3B746BF4 },
++};
++
++/* Bootloader-Puffer: 1080×2400 ARGB8888 bei 0xFAC00000 (Formatcode 0) */
++static const struct gs101_dpp_frame gs101_boot_frame = {
++	.addr = 0xFAC00000, .width = 1080, .height = 2400,
++	.src_w = 1080, .src_h = 2400, .dma_fmt = 0, .alpha = true,
++};
++
++static u32 *reg(struct gs101_dmodel *m, u8 rg, u16 off)
++{
++	return &m->rg[rg][off / 4];
++}
++
++static struct gs101_dmodel *model_new(struct kunit *test, bool poison)
++{
++	struct gs101_dmodel *m = kunit_kzalloc(test, sizeof(*m), GFP_KERNEL);
++	unsigned int i, d;
++
++	KUNIT_ASSERT_NOT_NULL(test, m);
++	for (i = 0; i < GS101_RG_COUNT; i++) {
++		if (!gs101_rg_size[i])
++			continue;
++		m->rg[i] = kunit_kzalloc(test, gs101_rg_size[i], GFP_KERNEL);
++		KUNIT_ASSERT_NOT_NULL(test, m->rg[i]);
++	}
++	m->poison = poison;
++	for (i = 0; i < ARRAY_SIZE(gs101_dump); i++)
++		*reg(m, gs101_dump[i].region, gs101_dump[i].off) = gs101_dump[i].boot;
++	for (d = 0; d < GS101_DSC_COUNT; d++)
++		for (i = 0; i < ARRAY_SIZE(gs101_dump_dsc); i++)
++			*reg(m, GS101_RG_SUB, DSC_OFFSET(d) + gs101_dump_dsc[i].off) =
++				gs101_dump_dsc[i].val;
++	return m;
++}
++
++static void model_apply(struct gs101_dmodel *m, u16 base,
++			const struct gs101_reg_val *t, size_t n)
++{
++	size_t i;
++
++	for (i = 0; i < n; i++)
++		*reg(m, t[i].region, base + t[i].off) = m->poison ? GS101_POISON : t[i].val;
++}
++
++/* Hardware-Antworten nach einem Schreibzugriff */
++static void model_hw(struct gs101_dmodel *m, const struct gs101_seq_op *op)
++{
++	u32 *gc = reg(m, GS101_RG_DECON, DECON_GLOBAL_CON);
++	u32 *r = reg(m, op->region, op->off);
++	unsigned int i;
++
++	switch (op->region) {
++	case GS101_RG_DECON:
++		if (op->off == DECON_GLOBAL_CON && (*gc & GLOBAL_CON_SRESET)) {
++			model_apply(m, 0, gs101_reset_decon, ARRAY_SIZE(gs101_reset_decon));
++			*gc = GLOBAL_CON_IDLE_STATUS;		/* gemessen 0x20 */
++		}
++		if (op->off == DECON_SHD_REG_UP_REQ) {
++			bool en = (*gc & GLOBAL_CON_DECON_EN) && (*gc & GLOBAL_CON_DECON_EN_F);
++
++			if ((*r & SHD_REG_UP_REQ_GLOBAL) && (en || m->run_stuck))
++				*gc |= GLOBAL_CON_RUN_STATUS;
++			else if (*r & SHD_REG_UP_REQ_GLOBAL)
++				*gc &= ~GLOBAL_CON_RUN_STATUS;
++			*r = 0;					/* löscht sich selbst */
++		}
++		break;
++	case GS101_RG_SUB:
++		for (i = 0; i < GS101_DSC_COUNT; i++) {
++			if (op->off != DSC_OFFSET(i) + DSC_CONTROL_1 || !(*r & DSC_SW_RESET))
++				continue;
++			model_apply(m, DSC_OFFSET(i), gs101_reset_dsc,
++				    ARRAY_SIZE(gs101_reset_dsc));
++			*r &= ~DSC_SW_RESET;
++		}
++		break;
++	case GS101_RG_DMA:
++		if (op->off == RDMA_ENABLE && (*r & IDMA_SRESET)) {
++			model_apply(m, 0, gs101_reset_idma, ARRAY_SIZE(gs101_reset_idma));
++			*r &= ~IDMA_SRESET;
++		}
++		break;
++	case GS101_RG_DPP:
++		if (op->off == DPP_COM_SWRST_CON && (*r & DPP_SRESET)) {
++			model_apply(m, 0, gs101_reset_dpp, ARRAY_SIZE(gs101_reset_dpp));
++			*r &= ~DPP_SRESET;
++		}
++		break;
++	}
++}
++
++/* spielt @ops ab; Rückgabe: Zahl der Warteschritte, deren Bedingung nicht gilt */
++static int model_run(struct kunit *test, struct gs101_dmodel *m,
++		     const struct gs101_seq_op *ops, int n)
++{
++	int i, failed = 0;
++
++	KUNIT_ASSERT_GT(test, n, 0);
++	for (i = 0; i < n; i++) {
++		const struct gs101_seq_op *op = &ops[i];
++		u32 *r;
++
++		KUNIT_ASSERT_LT_MSG(test, op->region, GS101_RG_COUNT, "Schritt %d", i);
++		KUNIT_ASSERT_LT_MSG(test, op->off, gs101_rg_size[op->region],
++				    "Schritt %d: Bereich %u +0x%04x", i, op->region, op->off);
++		KUNIT_ASSERT_EQ_MSG(test, op->off % 4, 0, "Schritt %d", i);
++		r = reg(m, op->region, op->off);
++		switch (op->kind) {
++		case GS101_OP_WRITE:
++			*r = op->val;
++			model_hw(m, op);
++			break;
++		case GS101_OP_RMW:
++			*r = (*r & ~op->mask) | (op->val & op->mask);
++			model_hw(m, op);
++			break;
++		case GS101_OP_POLL:
++		case GS101_OP_POLL_FRAME:
++			if ((*r & op->mask) != op->val)
++				failed++;
++			break;
++		default:
++			KUNIT_FAIL(test, "Schritt %d: unbekannte Art %u", i, op->kind);
++		}
++	}
++	return failed;
++}
++
++typedef int (*gs101_build_t)(struct gs101_seq_op *ops, size_t max);
++
++static int build(struct kunit *test, gs101_build_t fn, struct gs101_seq_op **ops)
++{
++	int n;
++
++	*ops = kunit_kcalloc(test, GS101_SEQ_MAX_OPS, sizeof(**ops), GFP_KERNEL);
++	KUNIT_ASSERT_NOT_NULL(test, *ops);
++	n = fn(*ops, GS101_SEQ_MAX_OPS);
++	KUNIT_ASSERT_GT(test, n, 0);
++	return n;
++}
++
++static int stop_perframe(struct gs101_seq_op *ops, size_t max)
++{
++	return gs101_decon_stop_seq(false, ops, max);
++}
++
++static int stop_instant(struct gs101_seq_op *ops, size_t max)
++{
++	return gs101_decon_stop_seq(true, ops, max);
++}
++
++static void run_fn(struct kunit *test, struct gs101_dmodel *m, gs101_build_t fn)
++{
++	struct gs101_seq_op *ops;
++	int n = build(test, fn, &ops);
++
++	KUNIT_EXPECT_EQ(test, model_run(test, m, ops, n), 0);
++}
++
++static void run_commit(struct kunit *test, struct gs101_dmodel *m,
++		       const struct gs101_dpp_frame *f)
++{
++	struct gs101_seq_op ops[GS101_DPP_COMMIT_OPS];
++	int n = gs101_dpp_commit_seq(f, ops, ARRAY_SIZE(ops));
++
++	KUNIT_ASSERT_GT(test, n, 0);
++	KUNIT_EXPECT_EQ(test, model_run(test, m, ops, n), 0);
++}
++
++/* Display aus wie gs101_decon.c/gs101_dpp.c: DECON stoppen, zurücksetzen, dann DPP */
++static void model_off(struct kunit *test, struct gs101_dmodel *m)
++{
++	run_fn(test, m, stop_perframe);
++	run_fn(test, m, gs101_decon_reset_seq);
++	run_fn(test, m, gs101_dpp_stop_seq);
++}
++
++/* Display an: DECON-Init + IRQs, DPP-Init + Commit, Start */
++static void model_on(struct kunit *test, struct gs101_dmodel *m)
++{
++	run_fn(test, m, gs101_decon_init_seq);
++	run_fn(test, m, gs101_decon_irq_seq);
++	run_fn(test, m, gs101_dpp_init_seq);
++	run_commit(test, m, &gs101_boot_frame);
++	run_fn(test, m, gs101_decon_start_seq);
++}
++
++static void expect_dump(struct kunit *test, struct gs101_dmodel *m)
++{
++	unsigned int i, d;
++
++	for (i = 0; i < ARRAY_SIZE(gs101_dump); i++) {
++		const struct gs101_dump_reg *e = &gs101_dump[i];
++
++		KUNIT_EXPECT_EQ_MSG(test, *reg(m, e->region, e->off) & e->mask,
++				    e->want & e->mask, "Bereich %u +0x%04x",
++				    e->region, e->off);
++	}
++	for (d = 0; d < GS101_DSC_COUNT; d++)
++		for (i = 0; i < ARRAY_SIZE(gs101_dump_dsc); i++)
++			KUNIT_EXPECT_EQ_MSG(test,
++				*reg(m, GS101_RG_SUB, DSC_OFFSET(d) + gs101_dump_dsc[i].off),
++				gs101_dump_dsc[i].val, "DSC%u +0x%03x", d, gs101_dump_dsc[i].off);
++}
++
++/* nach Display aus: die gemessenen Reset-Werte (Abnahme 3) */
++static void gs101_test_decon_off(struct kunit *test)
++{
++	struct gs101_dmodel *m = model_new(test, false);
++	unsigned int d;
++
++	model_off(test, m);
++	KUNIT_EXPECT_EQ(test, *reg(m, GS101_RG_DECON, DECON_GLOBAL_CON), 0x00000020U);
++	KUNIT_EXPECT_EQ(test, *reg(m, GS101_RG_DECON, DECON_DATA_PATH_CON_0), 0U);
++	KUNIT_EXPECT_EQ(test, *reg(m, GS101_RG_DECON, DECON_TRIG_CON), 0x00003070U);
++	KUNIT_EXPECT_EQ(test, *reg(m, GS101_RG_WINCON, DECON_WIN_OFFSET(5)), 0U);
++	for (d = 0; d < GS101_DSC_COUNT; d++)
++		KUNIT_EXPECT_EQ(test, *reg(m, GS101_RG_SUB, DSC_OFFSET(d) + DSC_CONTROL_1),
++				0x00000020U);
++	KUNIT_EXPECT_EQ(test, *reg(m, GS101_RG_DMA, RDMA_IN_CTRL_0), 0x00400000U);
++	KUNIT_EXPECT_EQ(test, *reg(m, GS101_RG_DMA, RDMA_BASEADDR_Y8), 0U);
++	KUNIT_EXPECT_EQ(test, *reg(m, GS101_RG_DPP, DPP_COM_IO_CON), 0U);
++}
++
++/* Aus/An zweimal hintereinander: jedes Konfigurationsregister wie im Dump */
++static void gs101_test_decon_cycle(struct kunit *test)
++{
++	struct gs101_dmodel *m = model_new(test, false);
++
++	model_off(test, m);
++	model_on(test, m);
++	expect_dump(test, m);
++	model_off(test, m);
++	model_on(test, m);
++	expect_dump(test, m);
++}
++
++/* Vergiftung: die Init hängt an keinem Reset-Wert (Spec 5c 4.8) */
++static void gs101_test_decon_poison(struct kunit *test)
++{
++	struct gs101_dmodel *m = model_new(test, true);
++
++	model_off(test, m);
++	model_on(test, m);
++	expect_dump(test, m);
++}
++
++/* RUN_STATUS bleibt 1: beide Stopps melden ihr Zeitlimit (dann kein Reset) */
++static void gs101_test_decon_stop_stuck(struct kunit *test)
++{
++	struct gs101_dmodel *m = model_new(test, false);
++	struct gs101_seq_op *pf, *inst;
++	int npf = build(test, stop_perframe, &pf);
++	int ninst = build(test, stop_instant, &inst);
++
++	m->run_stuck = true;
++	KUNIT_EXPECT_EQ(test, model_run(test, m, pf, npf), 1);
++	KUNIT_EXPECT_EQ(test, model_run(test, m, inst, ninst), 1);
++	KUNIT_EXPECT_EQ(test, pf[npf - 1].kind, GS101_OP_POLL_FRAME);
++	KUNIT_EXPECT_EQ(test, inst[ninst - 1].kind, GS101_OP_POLL_FRAME);
++	/* Daten bleiben stehen, nur Trigger maskiert und DECON_EN aus */
++	KUNIT_EXPECT_EQ(test, *reg(m, GS101_RG_DECON, DECON_DATA_PATH_CON_0), 0x000000B1U);
++	KUNIT_EXPECT_EQ(test, *reg(m, GS101_RG_DECON, DECON_GLOBAL_CON) &
++			(GLOBAL_CON_DECON_EN | GLOBAL_CON_DECON_EN_F), 0U);
++}
++
++/* erster Schritt mit Bereich/Art/Offset, dessen Maske @mask abdeckt und dort @val setzt */
++static int find_op(const struct gs101_seq_op *ops, int n, u8 rg, u8 kind,
++		   u16 off, u32 mask, u32 val)
++{
++	int i;
++
++	for (i = 0; i < n; i++)
++		if (ops[i].region == rg && ops[i].kind == kind && ops[i].off == off &&
++		    (ops[i].mask & mask) == mask && (ops[i].val & mask) == (val & mask))
++			return i;
++	return -1;
++}
++
++/* Reihenfolge wie decon_reg_init/decon_reg_stop/decon_reg_start */
++static void gs101_test_decon_order(struct kunit *test)
++{
++	struct gs101_seq_op *init, *stop, *start;
++	int ni = build(test, gs101_decon_init_seq, &init);
++	int ns = build(test, stop_perframe, &stop);
++	int nst = build(test, gs101_decon_start_seq, &start);
++	int i_path = find_op(init, ni, GS101_RG_DECON, GS101_OP_WRITE,
++			     DECON_DATA_PATH_CON_0, ~0U, GS101_BOOT_DATA_PATH);
++	int i_dsc = find_op(init, ni, GS101_RG_SUB, GS101_OP_WRITE,
++			    DSC_OFFSET(0) + DSC_CONTROL_1, ~0U, 0x222);
++	int i_of = find_op(init, ni, GS101_RG_DECON, GS101_OP_WRITE, DECON_OF_SIZE_0,
++			   ~0U, 0x096000B4);
++	int i_win = find_op(stop, ns, GS101_RG_WINCON, GS101_OP_RMW,
++			    DECON_WIN_OFFSET(5), WIN_EN, 0);
++	int i_ef = find_op(stop, ns, GS101_RG_DECON, GS101_OP_RMW, DECON_GLOBAL_CON,
++			   GLOBAL_CON_DECON_EN_F, 0);
++	int i_en = find_op(start, nst, GS101_RG_DECON, GS101_OP_RMW, DECON_GLOBAL_CON,
++			   GLOBAL_CON_DECON_EN | GLOBAL_CON_DECON_EN_F,
++			   GLOBAL_CON_DECON_EN | GLOBAL_CON_DECON_EN_F);
++	int i_shd = find_op(start, nst, GS101_RG_DECON, GS101_OP_WRITE,
++			    DECON_SHD_REG_UP_REQ, ~0U, gs101_shd_up_req());
++	int i;
++
++	KUNIT_EXPECT_GE(test, i_path, 0);
++	KUNIT_EXPECT_GT(test, i_dsc, i_path);	/* DSC-Encoder nach dem Datenpfad */
++	KUNIT_EXPECT_GT(test, i_of, i_dsc);	/* FIFO-Größen aus der DSC-Rechnung */
++	KUNIT_EXPECT_GE(test, i_win, 0);
++	KUNIT_EXPECT_GT(test, i_ef, i_win);	/* Fenster aus vor dem Stopp */
++	KUNIT_EXPECT_GE(test, i_en, 0);
++	KUNIT_EXPECT_GT(test, i_shd, i_en);	/* EN vor dem Shadow-Update */
++	KUNIT_EXPECT_EQ(test, start[nst - 1].kind, GS101_OP_POLL);
++	/* die Init startet nichts: DECON_EN wird nie gesetzt */
++	for (i = 0; i < ni; i++)
++		KUNIT_EXPECT_FALSE_MSG(test, init[i].region == GS101_RG_DECON &&
++				       init[i].off == DECON_GLOBAL_CON &&
++				       (init[i].val & init[i].mask & GLOBAL_CON_DECON_EN),
++				       "Schritt %d setzt DECON_EN", i);
++}
++
++/* DECON-Abläufe berühren den DPP nicht und umgekehrt (getrennte Kontexte) */
++static void gs101_test_decon_regions(struct kunit *test)
++{
++	static const gs101_build_t decon[] = {
++		gs101_decon_init_seq, gs101_decon_irq_seq, gs101_decon_start_seq,
++		stop_perframe, stop_instant, gs101_decon_reset_seq,
++	};
++	static const gs101_build_t dpp[] = { gs101_dpp_init_seq, gs101_dpp_stop_seq };
++	struct gs101_seq_op *ops;
++	unsigned int k;
++	int i, n;
++
++	for (k = 0; k < ARRAY_SIZE(decon); k++) {
++		n = build(test, decon[k], &ops);
++		for (i = 0; i < n; i++)
++			KUNIT_EXPECT_TRUE_MSG(test, ops[i].region >= GS101_RG_DECON &&
++					      ops[i].region <= GS101_RG_WINCON,
++					      "DECON-Ablauf %u Schritt %d: Bereich %u",
++					      k, i, ops[i].region);
++	}
++	for (k = 0; k < ARRAY_SIZE(dpp); k++) {
++		n = build(test, dpp[k], &ops);
++		for (i = 0; i < n; i++)
++			KUNIT_EXPECT_TRUE_MSG(test, ops[i].region == GS101_RG_DMA ||
++					      ops[i].region == GS101_RG_DPP,
++					      "DPP-Ablauf %u Schritt %d: Bereich %u",
++					      k, i, ops[i].region);
++	}
++}
++
++/* Commit-Werte für einen gepolsterten XRGB-Puffer (phoc) */
++static void gs101_test_dpp_commit(struct kunit *test)
++{
++	struct gs101_dmodel *m = model_new(test, false);
++	struct gs101_seq_op ops[GS101_DPP_COMMIT_OPS];
++	struct gs101_dpp_frame f = {
++		.addr = 0xF1500000, .width = 1088, .height = 2400,
++		.src_w = 1080, .src_h = 2400, .dma_fmt = 4, .alpha = false,
++	};
++
++	run_commit(test, m, &f);
++	KUNIT_EXPECT_EQ(test, *reg(m, GS101_RG_DMA, RDMA_SRC_SIZE), 0x09600440U);
++	KUNIT_EXPECT_EQ(test, *reg(m, GS101_RG_DMA, RDMA_IMG_SIZE), 0x09600438U);
++	KUNIT_EXPECT_EQ(test, *reg(m, GS101_RG_DPP, DPP_COM_IMG_SIZE), 0x09600438U);
++	/* Format 4, Alpha und IC_MAX bleiben (Dump A unter r22: 0xFF400400) */
++	KUNIT_EXPECT_EQ(test, *reg(m, GS101_RG_DMA, RDMA_IN_CTRL_0), 0xFF400400U);
++	KUNIT_EXPECT_EQ(test, *reg(m, GS101_RG_DMA, RDMA_BASEADDR_Y8), 0xF1500000U);
++	KUNIT_EXPECT_EQ(test, *reg(m, GS101_RG_DPP, DPP_COM_IO_CON), 0U);
++	f.dma_fmt = 0x40;
++	KUNIT_EXPECT_EQ(test, gs101_dpp_commit_seq(&f, ops, ARRAY_SIZE(ops)), -EINVAL);
++}
++
++/* zu kleiner Puffer: Fehler statt Überlauf */
++static void gs101_test_decon_overflow(struct kunit *test)
++{
++	struct gs101_seq_op ops[4];
++
++	memset(ops, 0xa5, sizeof(ops));
++	KUNIT_EXPECT_EQ(test, gs101_decon_init_seq(ops, 3), -E2BIG);
++	KUNIT_EXPECT_EQ(test, gs101_decon_reset_seq(ops, 3), -E2BIG);
++	KUNIT_EXPECT_EQ(test, gs101_dpp_init_seq(ops, 3), -E2BIG);
++	KUNIT_EXPECT_EQ(test, gs101_dpp_commit_seq(&gs101_boot_frame, ops, 3), -E2BIG);
++	KUNIT_EXPECT_EQ(test, ops[3].region, (u8)0xa5);
++}
++
++static struct kunit_case gs101_decon_seq_cases[] = {
++	KUNIT_CASE(gs101_test_decon_off),
++	KUNIT_CASE(gs101_test_decon_cycle),
++	KUNIT_CASE(gs101_test_decon_poison),
++	KUNIT_CASE(gs101_test_decon_stop_stuck),
++	KUNIT_CASE(gs101_test_decon_order),
++	KUNIT_CASE(gs101_test_decon_regions),
++	KUNIT_CASE(gs101_test_dpp_commit),
++	KUNIT_CASE(gs101_test_decon_overflow),
++	{ }
++};
++
++static struct kunit_suite gs101_decon_seq_suite = {
++	.name = "gs101-drm-decon-seq",
++	.test_cases = gs101_decon_seq_cases,
++};
++kunit_test_suite(gs101_decon_seq_suite);
+diff --git a/drivers/gpu/drm/gs101/gs101_dpp.c b/drivers/gpu/drm/gs101/gs101_dpp.c
+index c9e5c44b9..b13215211 100644
+--- a/drivers/gpu/drm/gs101/gs101_dpp.c
++++ b/drivers/gpu/drm/gs101/gs101_dpp.c
+@@ -1,8 +1,11 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ /*
+  * DPP L0 (DPU_DMA + DPP) des gs101, in DRM die Primärebene. Je Commit
+- * werden Bildadresse, Größen und Format gesetzt; alles Übrige bleibt, wie
+- * der Bootloader es eingerichtet hat (Spec 4.2).
++ * werden Bildadresse, Größen und Format gesetzt (dpp_reg_configure_params).
++ * Beim Boot bleibt alles Übrige, wie der Bootloader es eingerichtet hat;
++ * ab dem ersten Display aus setzt der Treiber IDMA und DPP zurück und
++ * richtet sie beim nächsten Commit selbst ein (Phase 5c, Abläufe in
++ * gs101_decon_seq.c).
+  *
+  * Lokal für das Pixel 6, nicht für upstream.
+  */
+@@ -27,17 +30,39 @@
+ #include <drm/drm_print.h>
+ #include <drm/drm_rect.h>
+ 
++#include "gs101_decon_seq.h"
+ #include "gs101_drm.h"
+ #include "gs101_hw.h"
+ #include "gs101_regs.h"
+ 
++enum gs101_dpp_state {
++	GS101_DPP_ADOPTED,	/* Bootloader-Zustand übernommen (Boot) */
++	GS101_DPP_ON,		/* nach Reset selbst eingerichtet */
++	GS101_DPP_OFF,		/* zurückgesetzt: BASEADDR 0, nicht lesen lassen */
++};
++
++static const char * const gs101_dpp_state_name[] = {
++	[GS101_DPP_ADOPTED] = "übernommen",
++	[GS101_DPP_ON] = "an",
++	[GS101_DPP_OFF] = "aus",
++};
++
+ struct gs101_dpp {
+ 	struct device *dev;
+ 	void __iomem *dma;
+ 	void __iomem *dpp;
++	phys_addr_t dma_phys;
++	phys_addr_t dpp_phys;
+ 	struct clk_bulk_data *clks;
+ 	struct drm_plane plane;
+ 	u32 format_override;	/* debugfs; > 0x3f = aus (Formattest, Aufgabe 5) */
++	/* Phase 5c: geändert nur im Commit (Modeset-Sperren) */
++	struct gs101_seq_ctx seq;
++	enum gs101_dpp_state state;
++	unsigned int inits;
++	unsigned int stops;
++	struct gs101_seq_buf init_seq;
++	struct gs101_seq_buf stop_seq;
+ };
+ 
+ static inline struct gs101_dpp *to_dpp(struct drm_plane *plane)
+@@ -50,6 +75,11 @@ static const u32 gs101_dpp_formats[] = {
+ 	DRM_FORMAT_ARGB8888,
+ };
+ 
++bool gs101_dpp_ready(struct drm_plane *plane)
++{
++	return READ_ONCE(to_dpp(plane)->state) != GS101_DPP_OFF;
++}
++
+ static int gs101_dpp_show(struct seq_file *s, void *data)
+ {
+ 	struct gs101_dpp *dpp = dev_get_drvdata(s->private);
+@@ -66,6 +96,9 @@ static int gs101_dpp_show(struct seq_file *s, void *data)
+ 	};
+ 	unsigned int i;
+ 
++	seq_printf(s, "Zustand          %s\n", gs101_dpp_state_name[READ_ONCE(dpp->state)]);
++	seq_printf(s, "Inits            %u\n", dpp->inits);
++	seq_printf(s, "Stopps           %u\n", dpp->stops);
+ 	/* Spalte 2 = Schattenregister: das, was die Hardware gerade benutzt */
+ 	for (i = 0; i < ARRAY_SIZE(regs); i++)
+ 		seq_printf(s, "%s 0x%08x  Schatten 0x%08x\n", regs[i].name,
+@@ -75,6 +108,26 @@ static int gs101_dpp_show(struct seq_file *s, void *data)
+ 	return 0;
+ }
+ 
++/* Bereiche wie scripts/dpu-regdump.py */
++static const struct gs101_reg_range gs101_dpp_dma_ranges[] = {
++	{ 0x000, 0x080 }, { 0x100, 0x150 }, { 0x200, 0x208 }, { 0x300, 0x324 },
++	{ 0x400, 0x480 }, { 0x730, 0x744 }, { 0xF00, 0xF18 },
++};
++static const struct gs101_reg_range gs101_dpp_dpp_ranges[] = {
++	{ 0x000, 0x200 },
++};
++
++static int gs101_dpp_regs_show(struct seq_file *s, void *data)
++{
++	struct gs101_dpp *dpp = dev_get_drvdata(s->private);
++
++	gs101_dump_ranges(s, "DPU_DMA_L0", dpp->dma, dpp->dma_phys,
++			  gs101_dpp_dma_ranges, ARRAY_SIZE(gs101_dpp_dma_ranges));
++	gs101_dump_ranges(s, "DPP_L0", dpp->dpp, dpp->dpp_phys,
++			  gs101_dpp_dpp_ranges, ARRAY_SIZE(gs101_dpp_dpp_ranges));
++	return 0;
++}
++
+ static int gs101_dpp_atomic_check(struct drm_plane *plane,
+ 				  struct drm_atomic_commit *state)
+ {
+@@ -126,11 +179,12 @@ static void gs101_dpp_atomic_update(struct drm_plane *plane,
+ 				    struct drm_atomic_commit *state)
+ {
+ 	struct drm_plane_state *ps = drm_atomic_get_new_plane_state(state, plane);
++	struct gs101_seq_op ops[GS101_DPP_COMMIT_OPS];
+ 	struct gs101_dpp *dpp = to_dpp(plane);
+ 	struct drm_framebuffer *fb = ps->fb;
++	struct gs101_dpp_frame f;
+ 	dma_addr_t addr;
+-	int fmt;
+-	u32 v;
++	int n;
+ 
+ 	if (!ps->visible || !fb)
+ 		return;
+@@ -140,23 +194,61 @@ static void gs101_dpp_atomic_update(struct drm_plane *plane,
+ 	if (WARN_ON_ONCE(upper_32_bits(addr)))
+ 		return;
+ 
+-	fmt = dpp->format_override <= 0x3f ? dpp->format_override :
+-					     gs101_dpp_format(fb->format->format);
+-	v = readl(dpp->dma + RDMA_IN_CTRL_0) & ~IDMA_IMG_FORMAT_MASK;
+-	writel(v | IDMA_IMG_FORMAT(fmt), dpp->dma + RDMA_IN_CTRL_0);
+-	/* Pufferbreite samt Polsterung (kein Stride-Register), sichtbarer Bereich */
+-	writel(gs101_rdma_size(fb->pitches[0] / 4, fb->height),
+-	       dpp->dma + RDMA_SRC_SIZE);
+-	writel(0, dpp->dma + RDMA_SRC_OFFSET);
+-	writel(gs101_rdma_size(drm_rect_width(&ps->src) >> 16,
+-			       drm_rect_height(&ps->src) >> 16),
+-	       dpp->dma + RDMA_IMG_SIZE);
+-	writel(lower_32_bits(addr), dpp->dma + RDMA_BASEADDR_Y8);
++	/* nach einem Reset zuerst dpp_reg_init (Spec 5c 4.4) */
++	if (dpp->state == GS101_DPP_OFF) {
++		if (gs101_seq_run(&dpp->seq, dpp->init_seq.ops, dpp->init_seq.n,
++				  "DPP-Init", false))
++			return;
++		dpp->inits++;
++		WRITE_ONCE(dpp->state, GS101_DPP_ON);
++	}
++
++	f = (struct gs101_dpp_frame) {
++		.addr = lower_32_bits(addr),
++		/* Pufferbreite samt Polsterung (kein Stride-Register), sichtbarer Bereich */
++		.width = fb->pitches[0] / 4,
++		.height = fb->height,
++		.src_w = drm_rect_width(&ps->src) >> 16,
++		.src_h = drm_rect_height(&ps->src) >> 16,
++		.dma_fmt = dpp->format_override <= 0x3f ? dpp->format_override :
++					gs101_dpp_format(fb->format->format),
++		.alpha = fb->format->has_alpha,
++	};
++	n = gs101_dpp_commit_seq(&f, ops, ARRAY_SIZE(ops));
++	if (WARN_ON_ONCE(n < 0))
++		return;
++	gs101_seq_run(&dpp->seq, ops, n, "DPP-Commit", false);
++}
++
++/*
++ * Ebene aus: nur über drm_atomic_helper_disable_planes_on_crtc() aus dem
++ * DECON-Abschalten (@state ist dann NULL), nach dem DECON-Stopp.
++ * dpp_reg_deinit mit Reset von IDMA und DPP (Spec 5c 4.3).
++ */
++static void gs101_dpp_atomic_disable(struct drm_plane *plane,
++				     struct drm_atomic_commit *state)
++{
++	struct gs101_dpp *dpp = to_dpp(plane);
++	int ret;
++
++	if (dpp->state == GS101_DPP_OFF)
++		return;
++	ret = gs101_seq_run(&dpp->seq, dpp->stop_seq.ops, dpp->stop_seq.n,
++			    "DPP-Stopp", true);
++	dpp->stops++;
++	/* auch nach einem Fehler: die nächste Init schreibt alles neu */
++	WRITE_ONCE(dpp->state, GS101_DPP_OFF);
++	if (dpp->stops == 1 || ret)
++		dev_info(dpp->dev, "Stopp (%d): RDMA_IN_CTRL_0 0x%08x BASEADDR_Y8 0x%08x DPP_IO_CON 0x%08x\n",
++			 ret, readl(dpp->dma + RDMA_IN_CTRL_0),
++			 readl(dpp->dma + RDMA_BASEADDR_Y8),
++			 readl(dpp->dpp + DPP_COM_IO_CON));
+ }
+ 
+ static const struct drm_plane_helper_funcs gs101_dpp_helper_funcs = {
+ 	.atomic_check = gs101_dpp_atomic_check,
+ 	.atomic_update = gs101_dpp_atomic_update,
++	.atomic_disable = gs101_dpp_atomic_disable,
+ };
+ 
+ static const struct drm_plane_funcs gs101_dpp_plane_funcs = {
+@@ -208,13 +300,23 @@ static int gs101_dpp_probe(struct platform_device *pdev)
+ 	dpp->format_override = U32_MAX;
+ 	platform_set_drvdata(pdev, dpp);
+ 
+-	dpp->dma = devm_platform_ioremap_resource_byname(pdev, "dma");
++	dpp->dma = gs101_map(pdev, "dma", &dpp->dma_phys);
+ 	if (IS_ERR(dpp->dma))
+ 		return PTR_ERR(dpp->dma);
+-	dpp->dpp = devm_platform_ioremap_resource_byname(pdev, "dpp");
++	dpp->dpp = gs101_map(pdev, "dpp", &dpp->dpp_phys);
+ 	if (IS_ERR(dpp->dpp))
+ 		return PTR_ERR(dpp->dpp);
+ 
++	dpp->seq.dev = dev;
++	dpp->seq.base[GS101_RG_DMA] = dpp->dma;
++	dpp->seq.base[GS101_RG_DPP] = dpp->dpp;
++	ret = gs101_seq_fill(&dpp->init_seq,
++			     gs101_dpp_init_seq(dpp->init_seq.ops, GS101_SEQ_MAX_OPS)) ?:
++	      gs101_seq_fill(&dpp->stop_seq,
++			     gs101_dpp_stop_seq(dpp->stop_seq.ops, GS101_SEQ_MAX_OPS));
++	if (ret)
++		return dev_err_probe(dev, ret, "DPP-Abläufe\n");
++
+ 	/* RDMA_BASEADDR_Y8 hat 32 Bit, die SysMMU bleibt umgangen (Spec 4.1) */
+ 	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
+ 	if (ret)
+@@ -231,12 +333,15 @@ static int gs101_dpp_probe(struct platform_device *pdev)
+ 		return dev_err_probe(dev, ret,
+ 			"Bootzustand passt nicht: %s (IMG_SIZE 0x%08x BASEADDR 0x%08x) - simpledrm bleibt\n",
+ 			why, size, base);
++	dpp->state = GS101_DPP_ADOPTED;
+ 
+ 	dev_info(dev, "DPP L0 Version 0x%08x/0x%08x übernommen, Bild bei 0x%08x\n",
+ 		 readl(dpp->dpp + DPP_COM_VERSION),
+ 		 readl(dpp->dma + GLB_DPU_DMA_VERSION), base);
+ 	debugfs_create_devm_seqfile(dev, "dpp", gs101_debugfs_root,
+ 				    gs101_dpp_show);
++	debugfs_create_devm_seqfile(dev, "dpp-regs", gs101_debugfs_root,
++				    gs101_dpp_regs_show);
+ 	debugfs_create_x32("dpp_format_override", 0600, gs101_debugfs_root,
+ 			   &dpp->format_override);
+ 	return component_add(dev, &gs101_dpp_component_ops);
+diff --git a/drivers/gpu/drm/gs101/gs101_drm.h b/drivers/gpu/drm/gs101/gs101_drm.h
+index ad717e9be..b0e96d276 100644
+--- a/drivers/gpu/drm/gs101/gs101_drm.h
++++ b/drivers/gpu/drm/gs101/gs101_drm.h
+@@ -19,10 +19,27 @@ extern struct platform_driver gs101_dsim_driver;
+ extern struct dentry *gs101_debugfs_root;
+ 
+ struct drm_crtc;
++struct drm_plane;
++struct seq_file;
+ 
+ /* Trigger maskieren und ein laufendes Bild abwarten (vor dem DSIM-Stopp) */
+ void gs101_decon_quiesce(struct drm_crtc *crtc);
+ /* „Bildende“-Zähler (IRQ), für die Rettung im DSIM */
+ unsigned int gs101_decon_frames(struct drm_crtc *crtc);
++/* Ebene L0 eingerichtet (nicht im Reset-Zustand): der DECON darf starten */
++bool gs101_dpp_ready(struct drm_plane *plane);
++
++/* Registerbereich mit Namen abbilden, physische Basis für debugfs merken */
++void __iomem *gs101_map(struct platform_device *pdev, const char *name,
++			phys_addr_t *phys);
++
++/* debugfs: Register im Zeilenformat von scripts/dpu-regdump.py */
++struct gs101_reg_range {
++	u32 from;
++	u32 to;		/* ausschließlich */
++};
++
++void gs101_dump_ranges(struct seq_file *s, const char *blk, void __iomem *base,
++		       phys_addr_t phys, const struct gs101_reg_range *r, size_t n);
+ 
+ #endif
+diff --git a/drivers/gpu/drm/gs101/gs101_drm_drv.c b/drivers/gpu/drm/gs101/gs101_drm_drv.c
+index d7c5d2b4f..558545beb 100644
+--- a/drivers/gpu/drm/gs101/gs101_drm_drv.c
++++ b/drivers/gpu/drm/gs101/gs101_drm_drv.c
+@@ -10,10 +10,12 @@
+ #include <linux/aperture.h>
+ #include <linux/component.h>
+ #include <linux/debugfs.h>
++#include <linux/io.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/of_platform.h>
+ #include <linux/platform_device.h>
++#include <linux/seq_file.h>
+ 
+ #include <drm/clients/drm_client_setup.h>
+ #include <drm/drm_atomic.h>
+@@ -29,6 +31,31 @@
+ 
+ struct dentry *gs101_debugfs_root;
+ 
++void __iomem *gs101_map(struct platform_device *pdev, const char *name,
++			phys_addr_t *phys)
++{
++	struct resource *res = platform_get_resource_byname(pdev, IORESOURCE_MEM, name);
++	void __iomem *base = devm_ioremap_resource(&pdev->dev, res);
++
++	if (!IS_ERR(base))
++		*phys = res->start;
++	return base;
++}
++
++/* gleiche Zeilen wie scripts/dpu-regdump.py: diff gegen die Dumps geht direkt */
++void gs101_dump_ranges(struct seq_file *s, const char *blk, void __iomem *base,
++		       phys_addr_t phys, const struct gs101_reg_range *r, size_t n)
++{
++	size_t i;
++	u32 off;
++
++	for (i = 0; i < n; i++)
++		for (off = r[i].from; off < r[i].to; off += 4)
++			seq_printf(s, "%-14s 0x%08llX +0x%04X = 0x%08X\n", blk,
++				   (unsigned long long)phys + off, off,
++				   readl(base + off));
++}
++
+ /* Reihenfolge = Bind-Reihenfolge: DPP (Ebene) vor DECON (CRTC) vor DSIM */
+ static struct platform_driver * const gs101_drivers[] = {
+ 	&gs101_dpp_driver,
+diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
+index f5bca7a67..63c9ce72c 100644
+--- a/drivers/gpu/drm/gs101/gs101_dsim.c
++++ b/drivers/gpu/drm/gs101/gs101_dsim.c
+@@ -89,12 +89,15 @@ struct gs101_dsim {
+ 	struct pinctrl *pins;		/* TE-Pin, optional */
+ 	struct pinctrl_state *te_on;
+ 	struct pinctrl_state *te_off;
++	struct gs101_seq_ctx seq;	/* Bereiche DSIM, D-PHY, Bias, SYSREG */
+ 	struct mutex cmd_lock;		/* SFR-FIFOs, ESCMODE, Zustand, Abläufe */
+ 	enum gs101_dsim_state state;
++	bool phy_isolated;		/* PMU-Isolation an: D-PHY nicht lesen */
+ 	unsigned int inits;
+ 	unsigned int stops;
+ 	unsigned int init_errors;
+ 	struct work_struct recover_work;
++	struct dentry *recover_file;
+ 	unsigned long next_recover;	/* jiffies: frühestens wieder retten */
+ 	unsigned int recover_frames;	/* DECON-Bildende-Zähler bei der letzten Rettung */
+ 	unsigned int recover_streak;	/* Rettungen ohne Bild dazwischen */
+@@ -118,71 +121,12 @@ static inline struct gs101_dsim *encoder_to_dsim(struct drm_encoder *encoder)
+ 	return container_of(encoder, struct gs101_dsim, encoder);
+ }
+ 
+-static void __iomem *gs101_dsim_base(struct gs101_dsim *dsim, u8 region)
+-{
+-	switch (region) {
+-	case GS101_RG_DSIM:
+-		return dsim->regs;
+-	case GS101_RG_DPHY:
+-		return dsim->dphy;
+-	case GS101_RG_BIAS:
+-		return dsim->bias;
+-	default:
+-		return NULL;
+-	}
+-}
+-
+-/*
+- * Führt einen Ablauf aus gs101_dsim_seq.c aus und liefert den ersten Fehler.
+- * Ohne @best_effort bricht er dort ab (Init). Mit @best_effort läuft er
+- * weiter (Stopp, wie CAL dsim_reg_stop): Hängt der Link, scheitert schon
+- * das Warten auf STOPSTATE – PLL und Lanes müssen trotzdem aus (Review 5b).
+- */
++/* Ausführen unter cmd_lock; „best effort“ siehe gs101_seq_run() */
+ static int gs101_dsim_run(struct gs101_dsim *dsim, const struct gs101_seq_op *ops,
+ 			  int n, const char *what, bool best_effort)
+ {
+-	const struct gs101_seq_op *op;
+-	void __iomem *base;
+-	int i, err, ret = 0;
+-	u32 v;
+-
+ 	lockdep_assert_held(&dsim->cmd_lock);
+-	for (i = 0; i < n; i++) {
+-		op = &ops[i];
+-		err = 0;
+-		if (op->region == GS101_RG_SYSREG) {
+-			if (dsim->sysreg)
+-				err = regmap_update_bits(dsim->sysreg, op->off,
+-							 op->mask, op->val);
+-		} else {
+-			base = gs101_dsim_base(dsim, op->region);
+-			if (WARN_ON(!base))
+-				return -EINVAL;
+-			switch (op->kind) {
+-			case GS101_OP_WRITE:
+-				writel(op->val, base + op->off);
+-				break;
+-			case GS101_OP_RMW:
+-				writel((readl(base + op->off) & ~op->mask) |
+-				       (op->val & op->mask), base + op->off);
+-				break;
+-			case GS101_OP_POLL:
+-				err = readl_poll_timeout(base + op->off, v,
+-							 (v & op->mask) == op->val, 10,
+-							 GS101_SEQ_POLL_US);
+-				break;
+-			}
+-		}
+-		if (!err)
+-			continue;
+-		dev_err(dsim->dev, "%s: Schritt %d (Bereich %u +0x%03x Maske 0x%08x Wert 0x%08x) fehlgeschlagen: %d\n",
+-			what, i, op->region, op->off, op->mask, op->val, err);
+-		if (!ret)
+-			ret = err;
+-		if (!best_effort)
+-			break;
+-	}
+-	return ret;
++	return gs101_seq_run(&dsim->seq, ops, n, what, best_effort);
+ }
+ 
+ static void gs101_dsim_te_pins(struct gs101_dsim *dsim, bool on)
+@@ -200,18 +144,21 @@ static void gs101_dsim_te_pins(struct gs101_dsim *dsim, bool on)
+  * PMU MIPI_DCPHY_M4M4 Bit 0 (Android phy-exynos-mipi.c, ISO_BYPASS):
+  * 1 = PHY an, 0 = isoliert. Nur per regmap_update_bits – das läuft bei
+  * gs101 als SMC-RMW in EL3 ohne non-secure Lesezugriff auf die PMU.
++ * Liefert 0, wenn geschaltet wurde, -ENODEV ohne PMU (Review 5b: die
++ * Lesepfade hängen am Ergebnis, nicht am DSIM-Zustand).
+  */
+-static void gs101_dsim_phy_power(struct gs101_dsim *dsim, bool on)
++static int gs101_dsim_phy_power(struct gs101_dsim *dsim, bool on)
+ {
+ 	int ret;
+ 
+ 	if (!dsim->pmu)
+-		return;
++		return -ENODEV;
+ 	ret = regmap_update_bits(dsim->pmu, GS101_PHY_CTRL_MIPI_DCPHY_M4M4,
+ 				 MIPI_PHY_ISO_BYPASS, on ? MIPI_PHY_ISO_BYPASS : 0);
+ 	if (ret)
+ 		dev_warn(dsim->dev, "PMU: PHY %s fehlgeschlagen: %d\n",
+ 			 on ? "einschalten" : "isolieren", ret);
++	return ret;
+ }
+ 
+ static int gs101_dsim_show(struct seq_file *s, void *data)
+@@ -247,8 +194,8 @@ static int gs101_dsim_show(struct seq_file *s, void *data)
+ 	for (i = 0; i < ARRAY_SIZE(regs); i++)
+ 		seq_printf(s, "%s 0x%08x\n", regs[i].name,
+ 			   readl(dsim->regs + regs[i].reg));
+-	/* isolierte PHY nicht lesen (Spec 5b 4.8) */
+-	if (dsim->state == GS101_DSIM_OFF) {
++	/* isolierte PHY nicht lesen (Spec 5b 4.8, Review 5b) */
++	if (dsim->phy_isolated) {
+ 		seq_puts(s, "D-PHY        isoliert, nicht gelesen\n");
+ 	} else {
+ 		seq_printf(s, "PLL_CON0     0x%08x\n", readl(dsim->dphy + DPHY_PLL_CON(0)));
+@@ -283,8 +230,8 @@ static int gs101_dsim_regs_show(struct seq_file *s, void *data)
+ 		gs101_dsim_reg_line(s, "DSIM0", dsim->regs_phys, off,
+ 				    readl(dsim->regs + off));
+ 	}
+-	if (dsim->state == GS101_DSIM_OFF) {
+-		seq_puts(s, "# D-PHY isoliert (Zustand aus): nicht gelesen\n");
++	if (dsim->phy_isolated) {
++		seq_puts(s, "# D-PHY isoliert: nicht gelesen\n");
+ 		return 0;
+ 	}
+ 	for (off = 0; off < DPHY_BIAS_SIZE; off += 4)
+@@ -597,8 +544,13 @@ static void gs101_dsim_encoder_enable(struct drm_encoder *encoder,
+ 	/* übernommen: Hardware läuft schon (Handover, wie Android skip_init) */
+ 	if (dsim->state == GS101_DSIM_ADOPTED || dsim->state == GS101_DSIM_ON)
+ 		return;
+-	gs101_dsim_phy_power(dsim, true);
+-	ret = gs101_dsim_run(dsim, dsim->init_ops, dsim->n_init, "Init", false);
++	ret = gs101_dsim_phy_power(dsim, true);
++	if (ret == -ENODEV)
++		ret = 0;		/* ohne PMU: nie isoliert */
++	if (!ret) {
++		dsim->phy_isolated = false;
++		ret = gs101_dsim_run(dsim, dsim->init_ops, dsim->n_init, "Init", false);
++	}
+ 	dsim->inits++;
+ 	if (ret) {
+ 		dsim->init_errors++;
+@@ -635,7 +587,7 @@ static void gs101_dsim_encoder_disable(struct drm_encoder *encoder,
+ 	ret = gs101_dsim_run(dsim, dsim->stop_ops, dsim->n_stop, "Stopp", true);
+ 	dsim->stops++;
+ 	gs101_dsim_log_stop(dsim, ret);
+-	gs101_dsim_phy_power(dsim, false);
++	dsim->phy_isolated = !gs101_dsim_phy_power(dsim, false);
+ 	gs101_dsim_te_pins(dsim, false);
+ 	/* auch nach einem Fehler: die nächste Init beginnt mit Software-Reset */
+ 	dsim->state = GS101_DSIM_OFF;
+@@ -712,6 +664,15 @@ static const struct mipi_dsi_host_ops gs101_dsim_host_ops = {
+ 	.transfer = gs101_dsim_transfer,
+ };
+ 
++/* devm: debugfs „recover“ entfernen, laufende Rettung abwarten (Review 5b) */
++static void gs101_dsim_cleanup(void *data)
++{
++	struct gs101_dsim *dsim = data;
++
++	debugfs_remove(dsim->recover_file);
++	cancel_work_sync(&dsim->recover_work);
++}
++
+ static int gs101_dsim_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+@@ -752,6 +713,12 @@ static int gs101_dsim_probe(struct platform_device *pdev)
+ 	if (IS_ERR(dsim->sysreg))
+ 		return dev_err_probe(dev, PTR_ERR(dsim->sysreg), "SYSREG_DISP\n");
+ 
++	dsim->seq.dev = dev;
++	dsim->seq.base[GS101_RG_DSIM] = dsim->regs;
++	dsim->seq.base[GS101_RG_DPHY] = dsim->dphy;
++	dsim->seq.base[GS101_RG_BIAS] = dsim->bias;
++	dsim->seq.sysreg = dsim->sysreg;
++
+ 	/* TE-Pin: Zustände heißen nicht „default“, also wählt der Kern beim Probe nichts */
+ 	dsim->pins = devm_pinctrl_get(dev);
+ 	if (!IS_ERR_OR_NULL(dsim->pins)) {
+@@ -793,8 +760,9 @@ static int gs101_dsim_probe(struct platform_device *pdev)
+ 				    gs101_dsim_show);
+ 	debugfs_create_devm_seqfile(dev, "dsim-regs", gs101_debugfs_root,
+ 				    gs101_dsim_regs_show);
+-	debugfs_create_file("recover", 0200, gs101_debugfs_root, dsim,
+-			    &gs101_dsim_recover_fops);
++	ret = devm_add_action_or_reset(dev, gs101_dsim_cleanup, dsim);
++	if (ret)
++		return ret;
+ 
+ 	/* legt das Panel (DT-Kind panel@0) als DSI-Gerät an */
+ 	dsim->host.dev = dev;
+@@ -802,6 +770,9 @@ static int gs101_dsim_probe(struct platform_device *pdev)
+ 	ret = mipi_dsi_host_register(&dsim->host);
+ 	if (ret)
+ 		return dev_err_probe(dev, ret, "DSI-Host nicht angemeldet\n");
++	/* erst jetzt: Eine Rettung braucht den angemeldeten Host (Review 5b) */
++	dsim->recover_file = debugfs_create_file("recover", 0200, gs101_debugfs_root,
++						 dsim, &gs101_dsim_recover_fops);
+ 	return 0;
+ }
+ 
+diff --git a/drivers/gpu/drm/gs101/gs101_dsim_seq.c b/drivers/gpu/drm/gs101/gs101_dsim_seq.c
+index e3574dc38..b745d98c2 100644
+--- a/drivers/gpu/drm/gs101/gs101_dsim_seq.c
++++ b/drivers/gpu/drm/gs101/gs101_dsim_seq.c
+@@ -91,41 +91,6 @@ int gs101_dphy_timing(u32 hs_mbps, struct gs101_dphy_timing *t)
+ 	return 0;
+ }
+ 
+-struct gs101_seq {
+-	struct gs101_seq_op *ops;
+-	size_t n;
+-	size_t max;
+-};
+-
+-static void seq_op(struct gs101_seq *s, u8 rg, u8 kind, u16 off, u32 mask, u32 val)
+-{
+-	if (s->n < s->max)
+-		s->ops[s->n] = (struct gs101_seq_op){
+-			.region = rg, .kind = kind, .off = off, .mask = mask, .val = val,
+-		};
+-	s->n++;		/* zählt weiter: seq_end() erkennt den Überlauf */
+-}
+-
+-static void seq_w(struct gs101_seq *s, u8 rg, u16 off, u32 val)
+-{
+-	seq_op(s, rg, GS101_OP_WRITE, off, ~0U, val);
+-}
+-
+-static void seq_rmw(struct gs101_seq *s, u8 rg, u16 off, u32 mask, u32 val)
+-{
+-	seq_op(s, rg, GS101_OP_RMW, off, mask, val);
+-}
+-
+-static void seq_poll(struct gs101_seq *s, u8 rg, u16 off, u32 mask, u32 val)
+-{
+-	seq_op(s, rg, GS101_OP_POLL, off, mask, val);
+-}
+-
+-static int seq_end(const struct gs101_seq *s)
+-{
+-	return s->n > s->max ? -E2BIG : (int)s->n;
+-}
+-
+ /* dsim_reg_set_dphy_timing_values(): HS < 1500 Mbit/s → HSTX_CLK_SEL, kein Skew-Abgleich */
+ static void seq_dphy_timing(struct gs101_seq *s, const struct gs101_dphy_timing *t,
+ 			    u32 b_dphyctl)
+diff --git a/drivers/gpu/drm/gs101/gs101_dsim_seq.h b/drivers/gpu/drm/gs101/gs101_dsim_seq.h
+index 1b4c3ea24..8eb4ce290 100644
+--- a/drivers/gpu/drm/gs101/gs101_dsim_seq.h
++++ b/drivers/gpu/drm/gs101/gs101_dsim_seq.h
+@@ -13,33 +13,11 @@
+ 
+ #include <linux/types.h>
+ 
+-enum gs101_seq_region {
+-	GS101_RG_DSIM,		/* „dsi“, 0x1C2C0000 */
+-	GS101_RG_DPHY,		/* „dphy“, 0x1C2E0100 */
+-	GS101_RG_BIAS,		/* „dphy-bias“, 0x1C2E0000 */
+-	GS101_RG_SYSREG,	/* SYSREG_DISP (Regmap), nur RMW, optional */
+-	GS101_RG_COUNT,
+-};
+-
+-enum gs101_seq_kind {
+-	GS101_OP_WRITE,		/* reg = val */
+-	GS101_OP_RMW,		/* reg = (reg & ~mask) | (val & mask) */
+-	GS101_OP_POLL,		/* warten, bis (reg & mask) == val */
+-};
+-
+-struct gs101_seq_op {
+-	u8 region;		/* enum gs101_seq_region */
+-	u8 kind;		/* enum gs101_seq_kind */
+-	u16 off;
+-	u32 mask;
+-	u32 val;
+-};
++#include "gs101_seq.h"
+ 
+ /* Link des S6E3FC3: 1080×2400 bei 60 Hz, 4 Lanes, DSC 2 × 540 Pixel */
+ #define GS101_DSI_HS_MBPS	1120
+ #define GS101_DSI_ESC_MHZ	20	/* angefordert; wirksam 17,5 MHz (Teiler 4) */
+-#define GS101_SEQ_POLL_US	2000	/* wie die CAL: höchstens 2 ms je Warteschritt */
+-#define GS101_SEQ_MAX_OPS	160
+ 
+ struct gs101_dphy_timing {
+ 	u8 clk_prepare;
+diff --git a/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c b/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c
+index 81730e02e..d16045640 100644
+--- a/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c
++++ b/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c
+@@ -2,8 +2,9 @@
+ /*
+  * KUnit-Tests der DSIM/D-PHY-Abläufe (gs101_dsim_seq.c). Die Abläufe laufen
+  * gegen ein einfaches Registermodell (PLL-Lock, Lane-Bereit, Stop-Zustand
+- * der Taktlane und Software-Reset nachgebildet). Danach muss jedes
+- * Konfigurationsregister dem Bootloader-Dump entsprechen (Pixel6-Repo,
++ * der Taktlane und Software-Reset mit den gemessenen Reset-Werten
++ * nachgebildet). Danach muss jedes Konfigurationsregister dem
++ * Bootloader-Dump entsprechen (Pixel6-Repo,
+  * docs/phase5/2026-10-13-regdump-2.txt, Spec 5b Abschnitt 3).
+  *
+  * Lokal für das Pixel 6, nicht für upstream.
+@@ -26,6 +27,41 @@ struct gs101_model {
+ 	u32 rg[GS101_RG_COUNT][DPHY_REGS_SIZE / 4];
+ };
+ 
++/*
++ * DSIM nach Software-Reset, gemessen (Pixel6-Repo,
++ * docs/phase5/2026-10-13-dsim-regs-r20-aus.txt; Review 5b: nicht 0).
++ * Ohne Statusregister (DPHY_STATUS, INTSRC, FIFOCTRL); nicht genannte = 0.
++ */
++static const struct { u16 off; u32 val; } gs101_dsim_reset[] = {
++	{ 0x000, 0x02060000 },	/* VERSION */
++	{ 0x020, 0x000200FF },	/* CLK_CTRL */
++	{ 0x028, 0xFFFFFFFF },	/* TIMEOUT */
++	{ 0x034, 0x0000FFFF },	/* UNDERRUN_CTRL */
++	{ 0x038, 0x00000100 },	/* THRESHOLD */
++	{ 0x03C, 0x03000400 },	/* RESOL */
++	{ 0x04C, 0x04807D00 },	/* CONFIG */
++	{ 0x054, 0xBFFFE447 },	/* INTMSK */
++	{ 0x078, 0x00180018 },	/* SLICE01 */
++	{ 0x07C, 0x00180018 },	/* SLICE23 */
++	{ 0x094, 0x00FFFF00 },
++	{ 0x0AC, 0xFFFFFFFF },
++	{ 0x100, 0x00781919 },
++	{ 0x108, 0x000F0001 },
++	{ 0x110, 0x000F00FF },
++	{ 0x114, 0x000F000F },
++	{ 0x11C, 0x00200100 },
++};
++
++static void model_dsim_reset(struct gs101_model *m)
++{
++	u32 *dsim = m->rg[GS101_RG_DSIM];
++	unsigned int i;
++
++	memset(dsim, 0, sizeof(m->rg[GS101_RG_DSIM]));
++	for (i = 0; i < ARRAY_SIZE(gs101_dsim_reset); i++)
++		dsim[gs101_dsim_reset[i].off / 4] = gs101_dsim_reset[i].val;
++}
++
+ /* Lane meldet „bereit“, wenn sie an ist und die PLL läuft */
+ static void model_ready(u32 *gnr, bool pll)
+ {
+@@ -89,10 +125,10 @@ static void model_run(struct kunit *test, struct gs101_model *m,
+ 		default:
+ 			KUNIT_FAIL(test, "Schritt %d: unbekannte Art %u", i, op->kind);
+ 		}
+-		/* Software-Reset: DSIM-Register auf Reset-Werte (Modell: 0) */
++		/* Software-Reset: DSIM-Register auf die gemessenen Reset-Werte */
+ 		if (op->region == GS101_RG_DSIM && op->off == DSIM_SWRST &&
+ 		    op->kind == GS101_OP_WRITE && (op->val & SWRST_RESET))
+-			memset(m->rg[GS101_RG_DSIM], 0, sizeof(m->rg[GS101_RG_DSIM]));
++			model_dsim_reset(m);
+ 		model_hw(m);
+ 	}
+ }
+@@ -334,7 +370,9 @@ static void gs101_test_stop(struct kunit *test)
+ 	KUNIT_EXPECT_EQ(test, dphy[DPHY_MC_GNR_CON0 / 4], 0U);
+ 	for (l = 0; l < DPHY_LANES; l++)
+ 		KUNIT_EXPECT_EQ(test, dphy[DPHY_MD_GNR_CON0(l) / 4], 0U);
+-	KUNIT_EXPECT_EQ(test, m->rg[GS101_RG_DSIM][DSIM_CLK_CTRL / 4], 0U);
++	/* nach SWRST: Reset-Wert wie am Gerät gemessen (dsim-regs-r20-aus.txt) */
++	KUNIT_EXPECT_EQ(test, m->rg[GS101_RG_DSIM][DSIM_CLK_CTRL / 4], 0x000200FFU);
++	KUNIT_EXPECT_EQ(test, m->rg[GS101_RG_DSIM][DSIM_CONFIG / 4], 0x04807D00U);
+ 	KUNIT_EXPECT_EQ(test, stop[ns - 1].kind, GS101_OP_POLL);
+ 	KUNIT_EXPECT_EQ(test, stop[ns - 1].off, DSIM_SWRST);
+ 	KUNIT_EXPECT_EQ(test, m->rg[GS101_RG_SYSREG][SYSREG_DISP_MIPI_PHY_CON / 4] &
+diff --git a/drivers/gpu/drm/gs101/gs101_hw.c b/drivers/gpu/drm/gs101/gs101_hw.c
+index 97f2a5d5a..c815a3c1a 100644
+--- a/drivers/gpu/drm/gs101/gs101_hw.c
++++ b/drivers/gpu/drm/gs101/gs101_hw.c
+@@ -42,6 +42,19 @@ enum gs101_wd_action gs101_watchdog_action(bool frame_active, unsigned int retri
+ 	return GS101_WD_COMPLETE;
+ }
+ 
++/*
++ * Zustand nach Display aus (CAL decon_reg_stop): erst per-frame stoppen,
++ * scheitert das, sofort. Zurückgesetzt wird nur nach einem gelungenen
++ * Stopp. @perframe, @instant, @reset sind die Ergebnisse der Abläufe;
++ * nicht gelaufene Abläufe zählen nicht (@instant 0, @reset -ECANCELED).
++ */
++enum gs101_decon_state gs101_decon_stop_state(int perframe, int instant, int reset)
++{
++	if (perframe && instant)
++		return GS101_DECON_OFF_NORESET;
++	return reset ? GS101_DECON_ERROR : GS101_DECON_OFF;
++}
++
+ /* Shadow-Update für DECON (global + Kompression) und das Bootloader-Fenster */
+ u32 gs101_shd_up_req(void)
+ {
+diff --git a/drivers/gpu/drm/gs101/gs101_hw.h b/drivers/gpu/drm/gs101/gs101_hw.h
+index 7d2fb6475..0bcd14645 100644
+--- a/drivers/gpu/drm/gs101/gs101_hw.h
++++ b/drivers/gpu/drm/gs101/gs101_hw.h
+@@ -43,7 +43,17 @@ enum gs101_wd_action {
+ 	GS101_WD_RETRY,		/* Bild läuft noch: Wächter neu stellen */
+ };
+ 
++/* Zustand des DECON (Phase 5c, Spec 4.2) */
++enum gs101_decon_state {
++	GS101_DECON_ADOPTED,		/* Bootloader-Zustand übernommen (Boot) */
++	GS101_DECON_ON,			/* selbst initialisiert */
++	GS101_DECON_OFF,		/* gestoppt und zurückgesetzt */
++	GS101_DECON_OFF_NORESET,	/* Stopp gescheitert, darum nicht zurückgesetzt */
++	GS101_DECON_ERROR,		/* Init oder Reset gescheitert */
++};
++
+ enum gs101_wd_action gs101_watchdog_action(bool frame_active, unsigned int retries);
++enum gs101_decon_state gs101_decon_stop_state(int perframe, int instant, int reset);
+ u32 gs101_rdma_size(u32 width, u32 height);
+ u32 gs101_trig_con(u32 cur, bool unmask);
+ u32 gs101_shd_up_req(void);
+diff --git a/drivers/gpu/drm/gs101/gs101_hw_test.c b/drivers/gpu/drm/gs101/gs101_hw_test.c
+index 2f92efef5..4c169733c 100644
+--- a/drivers/gpu/drm/gs101/gs101_hw_test.c
++++ b/drivers/gpu/drm/gs101/gs101_hw_test.c
+@@ -72,6 +72,19 @@ static const struct gs101_layout gs101_full = {
+ 	.src_w = 1080, .src_h = 2400, .mode_w = 1080, .mode_h = 2400,
+ };
+ 
++static void gs101_test_decon_stop_state(struct kunit *test)
++{
++	/* per-frame gelungen, Reset gelungen */
++	KUNIT_EXPECT_EQ(test, gs101_decon_stop_state(0, 0, 0), GS101_DECON_OFF);
++	/* per-frame gescheitert, sofort gelungen, Reset gelungen */
++	KUNIT_EXPECT_EQ(test, gs101_decon_stop_state(-ETIMEDOUT, 0, 0), GS101_DECON_OFF);
++	/* beide Stopps gescheitert: kein Reset (wie CAL), nicht „fehler“ */
++	KUNIT_EXPECT_EQ(test, gs101_decon_stop_state(-ETIMEDOUT, -ETIMEDOUT, -ECANCELED),
++			GS101_DECON_OFF_NORESET);
++	/* Reset-Bit löscht sich nicht */
++	KUNIT_EXPECT_EQ(test, gs101_decon_stop_state(0, 0, -ETIMEDOUT), GS101_DECON_ERROR);
++}
++
+ static void gs101_test_layout(struct kunit *test)
+ {
+ 	struct gs101_layout l = gs101_full;
+@@ -220,6 +233,7 @@ static struct kunit_case gs101_hw_cases[] = {
+ 	KUNIT_CASE(gs101_test_layout),
+ 	KUNIT_CASE(gs101_test_dpp_addr),
+ 	KUNIT_CASE(gs101_test_watchdog),
++	KUNIT_CASE(gs101_test_decon_stop_state),
+ 	KUNIT_CASE(gs101_test_decon_boot),
+ 	KUNIT_CASE(gs101_test_dpp_boot),
+ 	KUNIT_CASE(gs101_test_dsim_boot),
+diff --git a/drivers/gpu/drm/gs101/gs101_regs.h b/drivers/gpu/drm/gs101/gs101_regs.h
+index 1a13545e0..9ff3ee631 100644
+--- a/drivers/gpu/drm/gs101/gs101_regs.h
++++ b/drivers/gpu/drm/gs101/gs101_regs.h
+@@ -176,4 +176,94 @@
+ #define  MIPI_PHY_CON_M_RESETN_M0	BIT(0)	/* 0 = D-PHY von DSIM0 im Reset */
+ #define SYSREG_DISP_SIZE		0x0010
+ 
++/*
++ * Phase 5c: DECON0, DSC, Fenster, DPU_DMA und DPP für Init, Stopp und
++ * Reset (cal_9845/regs-decon.h, regs-dpp.h). Was die Software-Resets
++ * löschen, ist gemessen: Spec 5c Abschnitt 3.1.
++ */
++#define  GLOBAL_CON_SRESET		BIT(28)
++#define  GLOBAL_CON_TEN_BPC_MODE	BIT(20)
++#define  GLOBAL_CON_IDLE_STATUS		BIT(5)
++#define  GLOBAL_CON_RUN_STATUS		BIT(4)
++#define  INT_EN_EXTRA			BIT(4)
++#define DECON_INT_EN_EXTRA		0x0064
++#define  INT_EXTRA_RESOURCE_CONFLICT	BIT(4)
++#define  INT_EXTRA_TIME_OUT		BIT(0)
++#define  INT_PEND_DQE_DIMMING_END	BIT(21)
++#define  INT_PEND_DQE_DIMMING_START	BIT(20)
++#define DECON_SRAM_EN_OF_PRI_0		0x0210
++#define DECON_SRAM_EN_OF_PRI_1		0x0214
++#define DECON_SRAM_EN_OF_SEC_0		0x0218
++#define DECON_BLD_BG_IMG_SIZE_PRI	0x0220
++#define DECON_OF_SIZE_0			0x0290
++#define DECON_OF_SIZE_1			0x0294
++#define DECON_OF_SIZE_2			0x0298
++#define DECON_OF_TH_TYPE		0x029C
++#define  OF_TH_TYPE_1H			5
++#define DECON_OF_PIXEL_ORDER		0x02A0
++#define  OF_PIXEL_ORDER_SWAP_MASK	GENMASK(6, 4)
++#define DECON_OF_URGENT_EN		0x02C0
++#define DECON_OF_RD_URGENT_0		0x02C4
++#define DECON_OF_RD_URGENT_1		0x02C8
++#define DECON_OF_WR_URGENT_0		0x02CC
++#define DECON_OF_DTA_CONTROL		0x02D0
++#define DECON_OF_DTA_THRESHOLD		0x02D4
++#define DECON_CLOCK_CON			0x5000
++#define  CLOCK_CON_GATING_MASK		0x11011111	/* Auto-CG + QACTIVE (CAL set_clkgate_mode) */
++
++/* DECON „win“ je Fenster (DECON_WIN_OFFSET) */
++#define WIN_FUNC_CON_0			0x0004
++#define WIN_FUNC_CON_1			0x0008
++#define WIN_START_POSITION		0x000C
++#define WIN_COLORMAP_0			0x0014
++#define WIN_COLORMAP_1			0x0018
++#define WIN_START_TIME_CON		0x001C
++#define GS101_WINDOWS			6
++
++/* DECON „sub“ (0x1C320000): DSC-Encoder 0/1 und DSIM-Schnittstellen */
++#define DSC_OFFSET(i)			(0x1000 * (i))
++#define DSC_CONTROL_0			0x0000
++#define DSC_CONTROL_1			0x0004
++#define  DSC_SW_RESET			BIT(28)
++#define DSC_CONTROL_3			0x000C
++#define DSC_PPS(b)			(0x0020 + (b))	/* b = erstes PPS-Byte, Vielfaches von 4 */
++#define GS101_DSC_COUNT			2
++#define DSIMIF_OFFSET(i)		(0x8000 + 0x1000 * (i))
++#define DSIMIF_SEL			0x0000
++
++/* DPU_DMA L0 */
++#define  IDMA_ASSIGNED_MO_MASK		GENMASK(31, 24)
++#define  IDMA_SRESET			BIT(8)
++#define  IDMA_OP_STATUS			BIT(2)
++#define RDMA_IRQ			0x0004
++#define  IDMA_ALL_IRQ_CLEAR		0x07FB0000	/* Status, W1C */
++#define  IDMA_ALL_IRQ_MASK		0x00000FF6
++#define  IDMA_ALPHA_MASK		GENMASK(31, 24)
++#define  IDMA_IC_MAX_MASK		GENMASK(23, 16)
++#define  IDMA_SBWC_LOSSY		BIT(14)
++#define  IDMA_ROT_MASK			GENMASK(6, 4)
++#define  IDMA_CSET_EN			BIT(3)	/* muss 0 bleiben */
++#define  IDMA_SBWC_EN			BIT(2)
++#define  IDMA_AFBC_EN			BIT(1)
++#define  IDMA_BLOCK_EN			BIT(0)
++#define RDMA_BASEADDR_C8		0x0044
++#define RDMA_RECOVERY_CTRL		0x0070
++#define RDMA_DEADLOCK_CTRL		0x0100
++#define RDMA_QOS_LUT_LOW		0x0130
++#define RDMA_QOS_LUT_HIGH		0x0134
++#define RDMA_DYNAMIC_GATING_EN		0x0140
++
++/* DPP L0 */
++#define DPP_COM_SWRST_CON		0x0004
++#define  DPP_SRESET			BIT(0)
++#define DPP_COM_IRQ_CON			0x0010
++#define DPP_COM_IRQ_MASK		0x0014
++#define DPP_COM_IRQ_STATUS		0x0018
++#define  DPP_ALL_IRQ			GENMASK(1, 0)
++#define DPP_COM_LC_CON			0x0020
++#define  DPP_LC_EN			BIT(0)
++#define DPP_COM_IO_CON			0x0038
++#define  DPP_ALPHA_SEL_PIXEL		BIT(7)	/* Alpha je Pixel statt je Bild */
++#define DPP_COM_IMG_SIZE		0x003C
++
+ #endif
+diff --git a/drivers/gpu/drm/gs101/gs101_seq.c b/drivers/gpu/drm/gs101/gs101_seq.c
+new file mode 100644
+index 000000000..c5e06f1b6
+--- /dev/null
++++ b/drivers/gpu/drm/gs101/gs101_seq.c
+@@ -0,0 +1,79 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Ausführer für Registerabläufe (gs101_seq.h). Herausgelöst aus
++ * gs101_dsim.c (Phase 5b) und für DECON und DPP (Phase 5c) verallgemeinert.
++ *
++ * Lokal für das Pixel 6, nicht für upstream.
++ */
++#include <linux/device.h>
++#include <linux/errno.h>
++#include <linux/io.h>
++#include <linux/iopoll.h>
++#include <linux/regmap.h>
++
++#include "gs101_seq.h"
++
++/*
++ * Führt einen Ablauf aus und liefert den ersten Fehler. Ohne @best_effort
++ * bricht er dort ab (Init). Mit @best_effort läuft er weiter (Stopp, wie
++ * CAL dsim_reg_stop): Hängt der Link, scheitert schon das Warten auf
++ * STOPSTATE – PLL und Lanes müssen trotzdem aus (Review 5b). Ein Schritt
++ * auf einen fehlenden Bereich oder mit unbekannter Art ist ein
++ * Programmierfehler und bricht immer ab. Meldungen sind ratelimitiert:
++ * Der DECON-Start läuft bei jedem Commit.
++ */
++int gs101_seq_run(const struct gs101_seq_ctx *ctx, const struct gs101_seq_op *ops,
++		  int n, const char *what, bool best_effort)
++{
++	const struct gs101_seq_op *op;
++	void __iomem *base;
++	unsigned long us;
++	int i, err, ret = 0;
++	u32 v;
++
++	for (i = 0; i < n; i++) {
++		op = &ops[i];
++		err = 0;
++		base = op->region < GS101_RG_COUNT ? ctx->base[op->region] : NULL;
++		if (op->region == GS101_RG_SYSREG) {
++			if (op->kind != GS101_OP_RMW)
++				err = -EINVAL;
++			else if (ctx->sysreg)
++				err = regmap_update_bits(ctx->sysreg, op->off,
++							 op->mask, op->val);
++		} else if (!base) {
++			err = -EINVAL;
++		} else {
++			switch (op->kind) {
++			case GS101_OP_WRITE:
++				writel(op->val, base + op->off);
++				break;
++			case GS101_OP_RMW:
++				writel((readl(base + op->off) & ~op->mask) |
++				       (op->val & op->mask), base + op->off);
++				break;
++			case GS101_OP_POLL:
++			case GS101_OP_POLL_FRAME:
++				us = op->kind == GS101_OP_POLL ? GS101_SEQ_POLL_US :
++								 GS101_SEQ_FRAME_US;
++				err = readl_poll_timeout(base + op->off, v,
++							 (v & op->mask) == op->val,
++							 10, us);
++				break;
++			default:
++				err = -EINVAL;
++				break;
++			}
++		}
++		if (!err)
++			continue;
++		dev_err_ratelimited(ctx->dev,
++			"%s: Schritt %d (Bereich %u +0x%04x Maske 0x%08x Wert 0x%08x) fehlgeschlagen: %d\n",
++			what, i, op->region, op->off, op->mask, op->val, err);
++		if (!ret)
++			ret = err;
++		if (!best_effort || err == -EINVAL)
++			break;
++	}
++	return ret;
++}
+diff --git a/drivers/gpu/drm/gs101/gs101_seq.h b/drivers/gpu/drm/gs101/gs101_seq.h
+new file mode 100644
+index 000000000..d1de2261c
+--- /dev/null
++++ b/drivers/gpu/drm/gs101/gs101_seq.h
+@@ -0,0 +1,124 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * Registerabläufe als Daten (Phase 5b, in 5c verallgemeinert): Schritt-
++ * format, Bau-Helfer und der Ausführer gs101_seq_run(). Die Abläufe selbst
++ * stehen in gs101_dsim_seq.c (DSIM, D-PHY) und gs101_decon_seq.c (DECON,
++ * DSC, Fenster, DPP). Sie sind rein und laufen in KUnit gegen ein
++ * Registermodell.
++ *
++ * Lokal für das Pixel 6, nicht für upstream.
++ */
++#ifndef __GS101_SEQ_H__
++#define __GS101_SEQ_H__
++
++#include <linux/errno.h>
++#include <linux/types.h>
++
++struct device;
++struct regmap;
++
++enum gs101_seq_region {
++	GS101_RG_DSIM,		/* DSIM0 „dsi“, 0x1C2C0000 */
++	GS101_RG_DPHY,		/* D-PHY „dphy“, 0x1C2E0100 */
++	GS101_RG_BIAS,		/* D-PHY „dphy-bias“, 0x1C2E0000 */
++	GS101_RG_SYSREG,	/* SYSREG_DISP (Regmap), nur RMW, optional */
++	GS101_RG_DECON,		/* DECON0 „main“, 0x1C300000 */
++	GS101_RG_WIN,		/* DECON „win“, 0x1C310000 */
++	GS101_RG_SUB,		/* DECON „sub“ (DSC, DSIMIF), 0x1C320000 */
++	GS101_RG_WINCON,	/* DECON0 „wincon“, 0x1C330000 */
++	GS101_RG_DMA,		/* DPU_DMA L0 „dma“, 0x1C0B0000 */
++	GS101_RG_DPP,		/* DPP L0 „dpp“, 0x1C0D0000 */
++	GS101_RG_COUNT,
++};
++
++enum gs101_seq_kind {
++	GS101_OP_WRITE,		/* reg = val */
++	GS101_OP_RMW,		/* reg = (reg & ~mask) | (val & mask) */
++	GS101_OP_POLL,		/* warten, bis (reg & mask) == val; ≤ GS101_SEQ_POLL_US */
++	GS101_OP_POLL_FRAME,	/* dito, ≤ GS101_SEQ_FRAME_US (DECON-Stopp) */
++};
++
++struct gs101_seq_op {
++	u8 region;		/* enum gs101_seq_region */
++	u8 kind;		/* enum gs101_seq_kind */
++	u16 off;
++	u32 mask;
++	u32 val;
++};
++
++#define GS101_SEQ_POLL_US	2000	/* wie die CAL: höchstens 2 ms je Warteschritt */
++#define GS101_SEQ_FRAME_US	25000	/* CAL decon_reg_stop: ein Bild bei 60 Hz + 50 % */
++#define GS101_SEQ_MAX_OPS	160
++
++/* Ziel eines Ablaufs: abgebildete Bereiche (NULL = fehlt) und SYSREG */
++struct gs101_seq_ctx {
++	struct device *dev;
++	void __iomem *base[GS101_RG_COUNT];
++	struct regmap *sysreg;		/* optional; ohne entfallen SYSREG-Schritte */
++};
++
++/* ein beim Probe gebauter Ablauf; n = Anzahl Schritte */
++struct gs101_seq_buf {
++	struct gs101_seq_op ops[GS101_SEQ_MAX_OPS];
++	int n;
++};
++
++int gs101_seq_run(const struct gs101_seq_ctx *ctx, const struct gs101_seq_op *ops,
++		  int n, const char *what, bool best_effort);
++
++/* Ergebnis eines Bau-Aufrufs übernehmen: Anzahl Schritte oder Fehler */
++static inline int gs101_seq_fill(struct gs101_seq_buf *b, int n)
++{
++	if (n < 0)
++		return n;
++	b->n = n;
++	return 0;
++}
++
++/*
++ * Bau-Helfer für gs101_*_seq.c. Ein Überlauf zählt weiter, ohne zu
++ * schreiben; seq_end() meldet ihn dann als -E2BIG.
++ */
++struct gs101_seq {
++	struct gs101_seq_op *ops;
++	size_t n;
++	size_t max;
++};
++
++static inline void seq_op(struct gs101_seq *s, u8 rg, u8 kind, u16 off,
++			  u32 mask, u32 val)
++{
++	if (s->n < s->max)
++		s->ops[s->n] = (struct gs101_seq_op){
++			.region = rg, .kind = kind, .off = off, .mask = mask, .val = val,
++		};
++	s->n++;
++}
++
++static inline void seq_w(struct gs101_seq *s, u8 rg, u16 off, u32 val)
++{
++	seq_op(s, rg, GS101_OP_WRITE, off, ~0U, val);
++}
++
++static inline void seq_rmw(struct gs101_seq *s, u8 rg, u16 off, u32 mask, u32 val)
++{
++	seq_op(s, rg, GS101_OP_RMW, off, mask, val);
++}
++
++static inline void seq_poll(struct gs101_seq *s, u8 rg, u16 off, u32 mask, u32 val)
++{
++	seq_op(s, rg, GS101_OP_POLL, off, mask, val);
++}
++
++static inline void seq_poll_frame(struct gs101_seq *s, u8 rg, u16 off, u32 mask,
++				  u32 val)
++{
++	seq_op(s, rg, GS101_OP_POLL_FRAME, off, mask, val);
++}
++
++static inline int seq_end(const struct gs101_seq *s)
++{
++	return s->n > s->max ? -E2BIG : (int)s->n;
++}
++
++#endif
+diff --git a/drivers/gpu/drm/gs101/gs101_seq_test.c b/drivers/gpu/drm/gs101/gs101_seq_test.c
+new file mode 100644
+index 000000000..c7ff9151b
+--- /dev/null
++++ b/drivers/gpu/drm/gs101/gs101_seq_test.c
+@@ -0,0 +1,177 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * KUnit-Tests des Ablauf-Ausführers gs101_seq_run() (gs101_seq.c). Statt
++ * MMIO liegen die „Register“ in normalem Speicher; readl/writel greifen
++ * darauf zu. Dazu der Fall aus dem 5b-Review „STOPSTATE bleibt 0“: Der
++ * DSIM-Stopp meldet das Zeitlimit, schaltet PLL und Lanes aber trotzdem aus.
++ *
++ * Lokal für das Pixel 6, nicht für upstream.
++ */
++#include <kunit/device.h>
++#include <kunit/test.h>
++#include <linux/bits.h>
++#include <linux/errno.h>
++
++#include "gs101_dsim_seq.h"
++#include "gs101_regs.h"
++#include "gs101_seq.h"
++
++#define GS101_TEST_RG_SIZE	0x1000
++
++struct gs101_seq_fix {
++	struct gs101_seq_ctx ctx;
++	u32 *rg[GS101_RG_COUNT];
++};
++
++/* Speicher für die Bereiche aus @mask (BIT(GS101_RG_…)), die übrigen fehlen */
++static struct gs101_seq_fix *fix_new(struct kunit *test, unsigned long mask)
++{
++	struct gs101_seq_fix *f = kunit_kzalloc(test, sizeof(*f), GFP_KERNEL);
++	unsigned int i;
++
++	KUNIT_ASSERT_NOT_NULL(test, f);
++	f->ctx.dev = kunit_device_register(test, "gs101-seq-test");
++	KUNIT_ASSERT_NOT_ERR_OR_NULL(test, f->ctx.dev);
++	for (i = 0; i < GS101_RG_COUNT; i++) {
++		if (!(mask & BIT(i)))
++			continue;
++		f->rg[i] = kunit_kzalloc(test, GS101_TEST_RG_SIZE, GFP_KERNEL);
++		KUNIT_ASSERT_NOT_NULL(test, f->rg[i]);
++		f->ctx.base[i] = (void __force __iomem *)f->rg[i];
++	}
++	return f;
++}
++
++static void gs101_test_seq_ops(struct kunit *test)
++{
++	struct gs101_seq_fix *f = fix_new(test, BIT(GS101_RG_DECON));
++	static const struct gs101_seq_op ops[] = {
++		{ GS101_RG_DECON, GS101_OP_WRITE, 0x020, ~0U, 0x00000113 },
++		{ GS101_RG_DECON, GS101_OP_RMW, 0x020, 0x3, 0x0 },
++		{ GS101_RG_DECON, GS101_OP_POLL, 0x020, 0x110, 0x110 },
++		{ GS101_RG_DECON, GS101_OP_POLL_FRAME, 0x020, 0x3, 0x0 },
++		{ GS101_RG_DECON, GS101_OP_RMW, 0xFFC, 0xF0, 0x5A },
++	};
++	u32 *r = f->rg[GS101_RG_DECON];
++
++	KUNIT_EXPECT_EQ(test, gs101_seq_run(&f->ctx, ops, ARRAY_SIZE(ops), "Test", false), 0);
++	KUNIT_EXPECT_EQ(test, r[0x020 / 4], 0x110U);
++	KUNIT_EXPECT_EQ(test, r[0xFFC / 4], 0x50U);	/* nur die Maske 0xF0 geschrieben */
++}
++
++static void gs101_test_seq_timeout(struct kunit *test)
++{
++	struct gs101_seq_fix *f = fix_new(test, BIT(GS101_RG_DECON));
++	static const struct gs101_seq_op ops[] = {
++		{ GS101_RG_DECON, GS101_OP_POLL, 0x010, 0x1, 0x1 },	/* bleibt 0 */
++		{ GS101_RG_DECON, GS101_OP_WRITE, 0x014, ~0U, 0xA5 },
++		{ GS101_RG_DECON, GS101_OP_POLL, 0x018, 0x1, 0x1 },	/* bleibt 0 */
++		{ GS101_RG_DECON, GS101_OP_WRITE, 0x01C, ~0U, 0x5A },
++	};
++	u32 *r = f->rg[GS101_RG_DECON];
++
++	/* ohne „best effort“: Abbruch beim ersten Zeitlimit */
++	KUNIT_EXPECT_EQ(test, gs101_seq_run(&f->ctx, ops, ARRAY_SIZE(ops), "Test", false),
++			-ETIMEDOUT);
++	KUNIT_EXPECT_EQ(test, r[0x014 / 4], 0U);
++	/* mit „best effort“: alle Schritte, der erste Fehler kommt zurück */
++	KUNIT_EXPECT_EQ(test, gs101_seq_run(&f->ctx, ops, ARRAY_SIZE(ops), "Test", true),
++			-ETIMEDOUT);
++	KUNIT_EXPECT_EQ(test, r[0x014 / 4], 0xA5U);
++	KUNIT_EXPECT_EQ(test, r[0x01C / 4], 0x5AU);
++}
++
++/* Programmierfehler brechen auch mit „best effort“ ab */
++static void gs101_test_seq_invalid(struct kunit *test)
++{
++	struct gs101_seq_fix *f = fix_new(test, BIT(GS101_RG_DPP));
++	static const struct gs101_seq_op missing[] = {
++		{ GS101_RG_DMA, GS101_OP_WRITE, 0x000, ~0U, 1 },	/* nicht abgebildet */
++		{ GS101_RG_DPP, GS101_OP_WRITE, 0x000, ~0U, 1 },
++	};
++	static const struct gs101_seq_op kind[] = {
++		{ GS101_RG_DPP, 7, 0x004, ~0U, 1 },			/* unbekannte Art */
++		{ GS101_RG_DPP, GS101_OP_WRITE, 0x008, ~0U, 1 },
++	};
++	static const struct gs101_seq_op region[] = {
++		{ GS101_RG_COUNT, GS101_OP_WRITE, 0x000, ~0U, 1 },
++	};
++	u32 *r = f->rg[GS101_RG_DPP];
++
++	KUNIT_EXPECT_EQ(test, gs101_seq_run(&f->ctx, missing, ARRAY_SIZE(missing), "Test", true),
++			-EINVAL);
++	KUNIT_EXPECT_EQ(test, r[0x000 / 4], 0U);
++	KUNIT_EXPECT_EQ(test, gs101_seq_run(&f->ctx, kind, ARRAY_SIZE(kind), "Test", true),
++			-EINVAL);
++	KUNIT_EXPECT_EQ(test, r[0x008 / 4], 0U);
++	KUNIT_EXPECT_EQ(test, gs101_seq_run(&f->ctx, region, ARRAY_SIZE(region), "Test", true),
++			-EINVAL);
++}
++
++/* SYSREG: ohne Regmap übersprungen, nur per RMW erlaubt */
++static void gs101_test_seq_sysreg(struct kunit *test)
++{
++	struct gs101_seq_fix *f = fix_new(test, BIT(GS101_RG_DSIM));
++	static const struct gs101_seq_op ops[] = {
++		{ GS101_RG_SYSREG, GS101_OP_RMW, SYSREG_DISP_MIPI_PHY_CON,
++		  MIPI_PHY_CON_M_RESETN_M0, 0 },
++		{ GS101_RG_DSIM, GS101_OP_WRITE, DSIM_SWRST, ~0U, SWRST_RESET },
++	};
++	static const struct gs101_seq_op bad[] = {
++		{ GS101_RG_SYSREG, GS101_OP_WRITE, SYSREG_DISP_MIPI_PHY_CON, ~0U, 0 },
++	};
++
++	KUNIT_EXPECT_EQ(test, gs101_seq_run(&f->ctx, ops, ARRAY_SIZE(ops), "Test", false), 0);
++	KUNIT_EXPECT_EQ(test, f->rg[GS101_RG_DSIM][DSIM_SWRST / 4], (u32)SWRST_RESET);
++	KUNIT_EXPECT_EQ(test, gs101_seq_run(&f->ctx, bad, ARRAY_SIZE(bad), "Test", false),
++			-EINVAL);
++}
++
++/*
++ * Review 5b: Hängt der Link, kommt STOPSTATE nie. Der Stopp läuft „best
++ * effort“ weiter: Zeitlimit zurück, HS-Takt, Lanes und PLL trotzdem aus.
++ */
++static void gs101_test_seq_dsim_stuck(struct kunit *test)
++{
++	struct gs101_seq_fix *f = fix_new(test, BIT(GS101_RG_DSIM) |
++					  BIT(GS101_RG_DPHY) | BIT(GS101_RG_BIAS));
++	struct gs101_seq_op *ops;
++	u32 *dphy = f->rg[GS101_RG_DPHY];
++	unsigned int l;
++	int n;
++
++	ops = kunit_kcalloc(test, GS101_SEQ_MAX_OPS, sizeof(*ops), GFP_KERNEL);
++	KUNIT_ASSERT_NOT_NULL(test, ops);
++	n = gs101_dsim_stop_seq(false, ops, GS101_SEQ_MAX_OPS);
++	KUNIT_ASSERT_GT(test, n, 0);
++
++	/* Link wie nach eigener Init: HS-Takt an, PLL und Lanes an; STOPSTATE 0 */
++	f->rg[GS101_RG_DSIM][DSIM_CLK_CTRL / 4] = 0x06131F04;
++	dphy[DPHY_PLL_CON(0) / 4] = 0x00001202;
++	dphy[DPHY_MC_GNR_CON0 / 4] = GNR_CON0_PHY_ENABLE;
++	for (l = 0; l < DPHY_LANES; l++)
++		dphy[DPHY_MD_GNR_CON0(l) / 4] = GNR_CON0_PHY_ENABLE;
++
++	KUNIT_EXPECT_EQ(test, gs101_seq_run(&f->ctx, ops, n, "Stopp", true), -ETIMEDOUT);
++	KUNIT_EXPECT_EQ(test, f->rg[GS101_RG_DSIM][DSIM_CLK_CTRL / 4] &
++			CLK_CTRL_TX_REQUEST_HSCLK, 0U);
++	KUNIT_EXPECT_EQ(test, dphy[DPHY_PLL_CON(0) / 4] & PLL_CON0_PLL_EN, 0U);
++	KUNIT_EXPECT_EQ(test, dphy[DPHY_MC_GNR_CON0 / 4], 0U);
++	for (l = 0; l < DPHY_LANES; l++)
++		KUNIT_EXPECT_EQ(test, dphy[DPHY_MD_GNR_CON0(l) / 4], 0U);
++}
++
++static struct kunit_case gs101_seq_cases[] = {
++	KUNIT_CASE(gs101_test_seq_ops),
++	KUNIT_CASE(gs101_test_seq_timeout),
++	KUNIT_CASE(gs101_test_seq_invalid),
++	KUNIT_CASE(gs101_test_seq_sysreg),
++	KUNIT_CASE(gs101_test_seq_dsim_stuck),
++	{ }
++};
++
++static struct kunit_suite gs101_seq_suite = {
++	.name = "gs101-drm-seq",
++	.test_cases = gs101_seq_cases,
++};
++kunit_test_suite(gs101_seq_suite);

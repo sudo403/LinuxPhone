@@ -1,0 +1,44 @@
+From 6de9aa70b0a539ae05f9e37ee2ec92778a1ff736 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: linux r332 (Videos in Schleife frieren nicht mehr ein)
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ device/testing/linux-postmarketos-gs101/APKBUILD | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 96101e3743..acc6366333 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -3,7 +3,7 @@
+ maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3.9
+-pkgrel=331
++pkgrel=332
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -36,7 +36,7 @@ makedepends="
+ # bcmdhd-gs101 and Google's cpif (modem) from cpif-gs101, each with our changes.
+ _config="config-$_flavor.$arch"
+ # tag of linux-gs101 the code comes from (pkgrel can be higher for packaging changes)
+-_tag="7.3.9-r331"
++_tag="7.3.9-r332"
+ _bcmdhd_ver="1.2"
+ _cpif_ver="1.1"
+ source="
+@@ -102,7 +102,7 @@ package() {
+ }
+ 
+ sha512sums="
+-cd3cd9dccb586e943dc43f3cbf72028eaea8feae1509a7e76acdd1c3cdab620f9932a22729d6d65617a621816c0e11cec35f91f0fa723863abc33c596f0dd207  linux-gs101-7.3.9-r331.tar.gz
++74533038032788a02690a4594d4fc6f0654e3db10913ac5b7fad1d524d6a974ac78ad18f9cd93a7bfceb8f69d3f188a0ee1504e167ae9a4c81015e2cc9198aab  linux-gs101-7.3.9-r332.tar.gz
+ fb2fd21b21fdc6886e58cdfd3b3139cb7155a0f17f7090ff5f5179d43fe381cc204465c91a172c825325dcb0301df0925cdfe7f0174931d5247a7cb9124ab311  bcmdhd-gs101-1.2.tar.gz
+ b99d072c4e6220c881246320274e0d3764fb9dc71bc22c569eef18e9027f1e355282d5e7884c8cd7eaf155ee71516e60727adbdc6723d2120372d005618b8d55  cpif-gs101-1.1.tar.gz
+ 05705ee8a47b6119fa2b1ef650651ea48f08291bf9b8ec927f26c70a3b83de5825588dbb9adbb2577ae24e82bb9dbd87f2749cc5e9207f728131958516520db0  config-postmarketos-gs101.aarch64
+-- 
+2.56.1
+

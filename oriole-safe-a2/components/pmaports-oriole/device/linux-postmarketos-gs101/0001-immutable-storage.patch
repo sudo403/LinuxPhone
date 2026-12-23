@@ -1,0 +1,146 @@
+--- a/drivers/ufs/core/ufs-sysfs.c
++++ b/drivers/ufs/core/ufs-sysfs.c
+@@ -1821,41 +1821,8 @@
+ UFS_ATTRIBUTE_SHOW(_name, _uname)					\
+ static DEVICE_ATTR_RO(_name)
+ 
+-/*
+- * bBootLunEn is writable on the Pixel 6 (gs101), like boot_lun_enabled of Google's ufs-pixel driver: Android's
+- * bootctrl (setActiveBootSlot) switches the boot LU together with the A/B slot in devinfo, otherwise the bootloader
+- * of the old boot LU keeps starting the old slot. 1 = boot LU A, 2 = boot LU B.
+- */
+-UFS_ATTRIBUTE_SHOW(boot_lun_enabled, _BOOT_LU_EN)
+-static ssize_t boot_lun_enabled_store(struct device *dev,
+-				      struct device_attribute *attr,
+-				      const char *buf, size_t count)
+-{
+-	struct ufs_hba *hba = dev_get_drvdata(dev);
+-	u32 value;
+-	int ret;
+-
+-	if (kstrtou32(buf, 0, &value))
+-		return -EINVAL;
+-	if (value != 1 && value != 2)
+-		return -EINVAL;
+-
+-	down(&hba->host_sem);
+-	if (!ufshcd_is_user_access_allowed(hba)) {
+-		ret = -EBUSY;
+-		goto out;
+-	}
+-	ret = ufshcd_rpm_resume_and_get(hba);
+-	if (ret)
+-		goto out;
+-	ret = ufshcd_query_attr_retry(hba, UPIU_QUERY_OPCODE_WRITE_ATTR,
+-				      QUERY_ATTR_IDN_BOOT_LU_EN, 0, 0, &value);
+-	ufshcd_rpm_put_sync(hba);
+-out:
+-	up(&hba->host_sem);
+-	return ret ? ret : count;
+-}
+-static DEVICE_ATTR_RW(boot_lun_enabled);
++/* Never switch the boot LU via sysfs. */
++UFS_ATTRIBUTE(boot_lun_enabled, _BOOT_LU_EN);
+ 
+ UFS_ATTRIBUTE(current_power_mode, _POWER_MODE);
+ UFS_ATTRIBUTE(active_icc_level, _ACTIVE_ICC_LVL);
+--- a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++++ b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+@@ -739,13 +739,7 @@
+ 	eeprom: eeprom@50 {
+ 		compatible = "atmel,24c08";
+ 		reg = <0x50>;
+-		/*
+-		 * Pack EEPROM (local, battery model step 6): only the fuel
+-		 * gauge's learned values (GMSR) and the half cycle counter
+-		 * (CNHS) are writable. Everything else (serial number,
+-		 * pairing data, history) is rejected by at24 with -EPERM.
+-		 */
+-		lokal,schreibbereiche = <0x42 0x17>, <0x5a 0x2>;
++		read-only;
+ 
+ 		/*
+ 		 * Cells as in Android's google_eeprom.c (local): battery ID,
+--- a/drivers/power/supply/max17042_battery.c
++++ b/drivers/power/supply/max17042_battery.c
+@@ -591,10 +591,8 @@
+ MODULE_PARM_DESC(gs101_batt_id,
+ 		 "MAX77759-Akkumodell: Akku-ID erzwingen (-1 = aus dem Pack-EEPROM)");
+ 
+-static int gs101_speichern = MAX77759_FG_SPEICHERN_HAND;
+-module_param(gs101_speichern, int, 0644);
+-MODULE_PARM_DESC(gs101_speichern,
+-		 "MAX77759-Akkumodell, Lernwerte und Zyklen ins Pack-EEPROM: 0 nie, 1 nur von Hand über debugfs (Vorgabe), 2 selbsttätig wie Android");
++/* No module parameter: neither bootargs nor runtime can opt in. */
++static int gs101_speichern = MAX77759_FG_SPEICHERN_NIE;
+ 
+ /*
+  * Local (Pixel 6): on the MAX77759 the upper byte of TAlrtTh holds the
+--- a/drivers/power/supply/max77759_fg_model.c
++++ b/drivers/power/supply/max77759_fg_model.c
+@@ -877,46 +877,15 @@
+ 	return m5_eeprom_lesen(m->dev, e);
+ }
+ 
+-/*
+- * The only write path to the pack EEPROM: only the whole GMSR or the whole
+- * CNHS, byte by byte with 1 ms spacing like gbee_storage_write. The device
+- * tree additionally limits at24 to the same areas (lokal,schreibbereiche).
+- */
++/* The in-memory test double remains usable. No physical writer. */
+ static int m5_eeprom_schreiben(struct max77759_fg_model *m, u32 adr,
+-			       const u8 *buf, size_t len)
+-{
+-	struct nvmem_device *nv;
+-	size_t i;
+-	int ret = 0;
+-
+-	if (!m5_eeprom_schreibbar(adr, len)) {
+-		dev_err_ratelimited(m->dev, "Akkumodell: Schreiben ins Pack-EEPROM abgelehnt (0x%x, %zu Byte)\n",
+-				    adr, len);
+-		return -EPERM;
+-	}
+-
+-	if (m->ee_test) {
+-		memcpy(m->ee_test + adr, buf, len);
+-		m->ee_test_n++;
+-		return 0;
+-	}
+-
+-	nv = of_nvmem_device_get(m->dev->of_node, "pack");
+-	if (IS_ERR(nv))
+-		return PTR_ERR(nv);
+-
+-	for (i = 0; i < len; i++) {
+-		u8 byte = buf[i];
+-
+-		ret = nvmem_device_write(nv, adr + i, 1, &byte);
+-		if (ret < 0)
+-			break;
+-		ret = 0;
+-		msleep(M5_EE_BYTE_WARTE_MS);
+-	}
+-
+-	nvmem_device_put(nv);
+-	return ret;
++                               const u8 *buf, size_t len)
++{
++	if (!m->ee_test || !m5_eeprom_schreibbar(adr, len))
++		return -EROFS;
++	memcpy(m->ee_test + adr, buf, len);
++	m->ee_test_n++;
++	return 0;
+ }
+ 
+ static int m5_speichern_stufe(const struct max77759_fg_model *m)
+--- a/drivers/nvmem/at24.c
++++ b/drivers/nvmem/at24.c
+@@ -795,7 +795,7 @@
+ 	nvmem_config.compat = true;
+ 	nvmem_config.base_dev = dev;
+ 	nvmem_config.reg_read = at24_read;
+-	nvmem_config.reg_write = at24_write;
++	nvmem_config.reg_write = writable ? at24_write : NULL;
+ 	nvmem_config.priv = at24;
+ 	nvmem_config.stride = 1;
+ 	nvmem_config.word_size = 1;

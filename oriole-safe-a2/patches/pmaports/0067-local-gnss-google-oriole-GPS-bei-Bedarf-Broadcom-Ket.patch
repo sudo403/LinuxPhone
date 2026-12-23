@@ -1,0 +1,575 @@
+From 6afa16b0456dfb2536d3405feacb0e37648d521e Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 15 Oct 2026 00:00:00 +0000
+Subject: [PATCH 067/262] local: gnss-google-oriole: GPS bei Bedarf
+ (Broadcom-Kette, privat)
+
+---
+ .../gnss-google-oriole/90-oriole-gnss.conf    |   4 +
+ device/testing/gnss-google-oriole/APKBUILD    |  60 +++++
+ .../android-gnss-root.tar.gz                  | Bin 0 -> 10862677 bytes
+ device/testing/gnss-google-oriole/dummy.pol   | Bin 0 -> 34461 bytes
+ .../gnss-google-oriole/gnss-oriole-kette      |  69 ++++++
+ .../gnss-google-oriole/gnss-oriole-lto        |  14 ++
+ .../gnss-oriole-lto.service                   |   8 +
+ .../gnss-google-oriole/gnss-oriole-lto.timer  |  11 +
+ .../gnss-google-oriole/gnss-oriole-start      |  65 ++++++
+ .../gnss-google-oriole/gnss-oriole.service    |  11 +
+ .../gnss-google-oriole/gnss-oriole.socket     |  10 +
+ .../gnss-google-oriole/gnss-oriole.tmpfiles   |   1 +
+ .../gnss-google-oriole/logdw_empfaenger.py    | 218 ++++++++++++++++++
+ 13 files changed, 471 insertions(+)
+ create mode 100644 device/testing/gnss-google-oriole/90-oriole-gnss.conf
+ create mode 100644 device/testing/gnss-google-oriole/APKBUILD
+ create mode 100644 device/testing/gnss-google-oriole/android-gnss-root.tar.gz
+ create mode 100644 device/testing/gnss-google-oriole/dummy.pol
+ create mode 100755 device/testing/gnss-google-oriole/gnss-oriole-kette
+ create mode 100755 device/testing/gnss-google-oriole/gnss-oriole-lto
+ create mode 100644 device/testing/gnss-google-oriole/gnss-oriole-lto.service
+ create mode 100644 device/testing/gnss-google-oriole/gnss-oriole-lto.timer
+ create mode 100755 device/testing/gnss-google-oriole/gnss-oriole-start
+ create mode 100644 device/testing/gnss-google-oriole/gnss-oriole.service
+ create mode 100644 device/testing/gnss-google-oriole/gnss-oriole.socket
+ create mode 100644 device/testing/gnss-google-oriole/gnss-oriole.tmpfiles
+ create mode 100755 device/testing/gnss-google-oriole/logdw_empfaenger.py
+
+diff --git a/device/testing/gnss-google-oriole/90-oriole-gnss.conf b/device/testing/gnss-google-oriole/90-oriole-gnss.conf
+new file mode 100644
+index 0000000000..aab24c438a
+--- /dev/null
++++ b/device/testing/gnss-google-oriole/90-oriole-gnss.conf
+@@ -0,0 +1,4 @@
++# Pixel 6 (lokal, G.3): NMEA der Broadcom-Kette; die Verbindung startet gnss-oriole.service
++[network-nmea]
++enable=true
++nmea-socket=/run/gnss-share.sock
+diff --git a/device/testing/gnss-google-oriole/APKBUILD b/device/testing/gnss-google-oriole/APKBUILD
+new file mode 100644
+index 0000000000..3f0a4de64e
+--- /dev/null
++++ b/device/testing/gnss-google-oriole/APKBUILD
+@@ -0,0 +1,60 @@
++# Lokal und privat: GPS des Pixel 6 – Broadcom-Kette (lhd/gpsd aus dem Stock-Image
++# Android 17 CP3A.261005.002.A1) in einer bionic-Chroot, gestartet bei Bedarf über
++# systemd-Socket-Aktivierung (GeoClue). Nicht veröffentlichen.
++# Quelle der Dateien: tools/gnss-oriole/ und scripts/export-gnss.sh im Pixel6-Repo.
++pkgname=gnss-google-oriole
++pkgver=1
++pkgrel=0
++pkgdesc="GPS des Pixel 6 (Broadcom-Kette, bei Bedarf, privat)"
++url="https://developers.google.com/android/images"
++arch="aarch64"
++license="proprietary"
++depends="python3 geoclue"
++options="!check !strip !archcheck !tracedeps pmb:cross-native"
++source="
++	android-gnss-root.tar.gz
++	dummy.pol
++	logdw_empfaenger.py
++	gnss-oriole-start
++	gnss-oriole-kette
++	gnss-oriole-lto
++	gnss-oriole.socket
++	gnss-oriole.service
++	gnss-oriole-lto.service
++	gnss-oriole-lto.timer
++	90-oriole-gnss.conf
++	gnss-oriole.tmpfiles
++"
++
++package() {
++	local l="$pkgdir"/usr/lib/gnss-oriole s="$pkgdir"/usr/lib/systemd/system
++	mkdir -p "$l"
++	tar -xzf "$srcdir"/android-gnss-root.tar.gz -C "$l" --no-same-owner
++	install -Dm644 "$srcdir"/dummy.pol "$l"/dummy.pol
++	install -Dm644 "$srcdir"/logdw_empfaenger.py "$l"/logdw_empfaenger.py
++	install -Dm755 "$srcdir"/gnss-oriole-start "$l"/gnss-oriole-start
++	install -Dm755 "$srcdir"/gnss-oriole-kette "$l"/gnss-oriole-kette
++	install -Dm755 "$srcdir"/gnss-oriole-lto "$l"/gnss-oriole-lto
++	for u in gnss-oriole.socket gnss-oriole.service gnss-oriole-lto.service gnss-oriole-lto.timer; do
++		install -Dm644 "$srcdir"/$u "$s"/$u
++	done
++	mkdir -p "$s"/sockets.target.wants "$s"/timers.target.wants
++	ln -s ../gnss-oriole.socket "$s"/sockets.target.wants/gnss-oriole.socket
++	ln -s ../gnss-oriole-lto.timer "$s"/timers.target.wants/gnss-oriole-lto.timer
++	install -Dm644 "$srcdir"/90-oriole-gnss.conf "$pkgdir"/etc/geoclue/conf.d/90-oriole-gnss.conf
++	install -Dm644 "$srcdir"/gnss-oriole.tmpfiles "$pkgdir"/usr/lib/tmpfiles.d/gnss-oriole.conf
++}
++sha512sums="
++7ed209c07c62c72de56dfd92be31da072c4b243dd0ebca8a16136636de1e6e0b30d297dfaf5ae40c1128db577f662f01ddb709396c436b450e67a8d343e42514  android-gnss-root.tar.gz
++345b3b245337cd610d5113ca79038d68a87f5d1a04115f968cca675313b1ff2021748918218c178159b16e523328a2b40abbe3d03cf8fd28c264e4ec7dbd0edb  dummy.pol
++feb0a1106c57444a7d5f7873c68b49b741f6d21dbf18d9634960d55548b17745ab2464e946cdf7b3d534db5bf6f2b11442a736c342df1af0d964b5f1d351a317  logdw_empfaenger.py
++029a266764445274bbea5337b706dc54e019b16ebed30174ff618cb8abd353031ffb82710c767c6a5b0f56b15720829a9cd7c6447dec346420600b4a218fff18  gnss-oriole-start
++25c7a745d1e528cffd47e58319570910f9f21336a1560567de8821e1b51abe7983b5a61ebc5c37a5aff596a3a708bc793824f7beb4e8323048df7f0fdf64387d  gnss-oriole-kette
++ead5be8ca8382f8a66558858d21c48dd6d6f0f4982c32f251f17e666d5fbb8e5229d05a537111d06e9c411a78545df80b54c51a661824cd42fa89f713a5a2868  gnss-oriole-lto
++f3a4afc8de0e8f91b54b2a7d08bf2beff30ef1bd214f03b2c02312a4bc92674a2daed7d13c1b45d73a1c8ed0fa77001851a9a13b624c7ac5afb5c18b796686bb  gnss-oriole.socket
++3fd73f5579f1721aff7fdf224e53c3abfc3dad3902de40049a80b900713b4f1b51d1c191fdda8c9c314866690baf958965071505bacb8037f0469b3df2e0226d  gnss-oriole.service
++ec4918aea9b5b0c818be3f28adfc0a87353cd334a1a74c56545535400ecc274e5a3d8d56e6ebe62eb8f4e6db1877ffcf36bf0658cf4cedbefd9d54d881d050e9  gnss-oriole-lto.service
++78dfd94cc154395aae565018b63498f0ee85b3edb42ac74cb08f0b576f2b5eb0d539fbf55397099b9bcd27b06239f279de097e379a072af96a994be0f576a9d0  gnss-oriole-lto.timer
++712bd2ebdc7cd91b91b15f4649cc669b9999d34f7a391941fed54a6012711ffaecec2fa3061d2b3463f7d7d80c6bf87b6520de7fea695add3a6226a3ed31f069  90-oriole-gnss.conf
++6ddcea88d1430e634d0ab00d647f65c1019d6d54b4fa5701d3db9e0284384892006ee4964f8360b6be22700b707bedd530a9108788cf96bf359d163afdce5e94  gnss-oriole.tmpfiles
++"
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole-kette b/device/testing/gnss-google-oriole/gnss-oriole-kette
+new file mode 100755
+index 0000000000..d1b7394685
+--- /dev/null
++++ b/device/testing/gnss-google-oriole/gnss-oriole-kette
+@@ -0,0 +1,69 @@
++#!/bin/sh
++# gnss-oriole-kette – läuft per unshare -m im eigenen Mount-Namespace:
++# Aufruf: gnss-oriole-kette <chroot> <datenverz> <bereit-datei> <gps.xml in der chroot> "<breite länge genauigkeit>"
++# Bindet /dev, /proc, /sys, selinuxfs und das Datenverzeichnis ein, startet
++# vndservicemanager, fake-sensorservice, lhd (wartet ≤ 20 s auf „bereit“), gpsd und
++# gnss-bridge. SIGTERM → Bridge per SIGINT (stop/cleanup), dann Rest, Code 0.
++# Stirbt ein Teil → Rest stoppen, Code 1; lhd nicht bereit → Code 2.
++R=$1 D=$2 B=$3 XML=$4 POS=$5
++mount --bind /dev "$R/dev" && mount -t proc proc "$R/proc" && mount --bind /sys "$R/sys" &&
++	mount -t selinuxfs selinuxfs "$R/sys/fs/selinux" && mount --bind "$D" "$R/data/vendor/gps" || exit 9
++
++c() { chroot "$R" "$@"; }
++PIDS=
++BRIDGE=
++
++aufraeumen() {
++	if [ -n "$BRIDGE" ] && kill -0 $BRIDGE 2>/dev/null; then
++		kill -INT $BRIDGE
++		i=0
++		while kill -0 $BRIDGE 2>/dev/null && [ $i -lt 40 ]; do sleep 0.25; i=$((i + 1)); done
++	fi
++	kill -TERM $BRIDGE $PIDS 2>/dev/null
++	sleep 1
++	kill -KILL $BRIDGE $PIDS 2>/dev/null
++	wait
++}
++trap 'aufraeumen; exit 0' TERM INT
++
++rm -f "$D/nmea_out"
++mkfifo -m 666 "$D/nmea_out"
++cat "$D/nmea_out" > /dev/null &
++PIDS="$PIDS $!"
++c /vendor/bin/vndservicemanager /dev/vndbinder &
++PIDS="$PIDS $!"
++sleep 1
++c /vendor/bin/fake-sensorservice &
++PIDS="$PIDS $!"
++c /vendor/bin/hw/lhd /vendor/etc/gnss/lhd.conf &
++PIDS="$PIDS $!"
++i=0
++while [ ! -e "$B" ]; do
++	i=$((i + 1))
++	if [ $i -gt 80 ]; then
++		echo "gnss-oriole: lhd nach 20 s nicht bereit" >&2
++		aufraeumen
++		exit 2
++	fi
++	sleep 0.25
++done
++c /vendor/bin/preload-exec /vendor/lib64/libgnss-shim.so /vendor/bin/hw/gpsd -c "$XML" &
++PIDS="$PIDS $!"
++sleep 3
++# $POS absichtlich ohne Anführungszeichen: leer = keine Position, sonst drei Argumente
++c /vendor/bin/gnss-bridge /data/vendor/gps/nmea.sock 1000 $POS &
++BRIDGE=$!
++
++while kill -0 $BRIDGE 2>/dev/null; do
++	for p in $PIDS; do
++		if ! kill -0 $p 2>/dev/null; then
++			echo "gnss-oriole: Prozess $p der Kette beendet" >&2
++			aufraeumen
++			exit 1
++		fi
++	done
++	sleep 1
++done
++echo "gnss-oriole: gnss-bridge beendet" >&2
++aufraeumen
++exit 1
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole-lto b/device/testing/gnss-google-oriole/gnss-oriole-lto
+new file mode 100755
+index 0000000000..7c93ea083d
+--- /dev/null
++++ b/device/testing/gnss-google-oriole/gnss-oriole-lto
+@@ -0,0 +1,14 @@
++#!/bin/sh
++# gnss-oriole-lto – lädt die Broadcom-LTO-Datei (Bahnvorhersage, 4 Tage gültig).
++D=/var/lib/gnss-oriole
++URL=http://gllto2.glpals.com/4day/v5/latest/lto2.dat
++rm -f $D/lto2.dat.neu
++wget -q -T 60 -O $D/lto2.dat.neu "$URL" || { rm -f $D/lto2.dat.neu; echo "gnss-oriole-lto: Download fehlgeschlagen" >&2; exit 1; }
++GR=$(stat -c %s $D/lto2.dat.neu)
++if [ "$GR" -le 50000 ]; then
++	rm -f $D/lto2.dat.neu
++	echo "gnss-oriole-lto: Datei zu klein ($GR Byte)" >&2
++	exit 1
++fi
++mv $D/lto2.dat.neu $D/lto2.dat
++echo "gnss-oriole-lto: lto2.dat aktualisiert ($GR Byte)"
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole-lto.service b/device/testing/gnss-google-oriole/gnss-oriole-lto.service
+new file mode 100644
+index 0000000000..69513e2051
+--- /dev/null
++++ b/device/testing/gnss-google-oriole/gnss-oriole-lto.service
+@@ -0,0 +1,8 @@
++[Unit]
++Description=GPS: LTO-Bahndaten laden
++Wants=network-online.target
++After=network-online.target
++
++[Service]
++Type=oneshot
++ExecStart=/usr/lib/gnss-oriole/gnss-oriole-lto
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole-lto.timer b/device/testing/gnss-google-oriole/gnss-oriole-lto.timer
+new file mode 100644
+index 0000000000..ca4d341f2c
+--- /dev/null
++++ b/device/testing/gnss-google-oriole/gnss-oriole-lto.timer
+@@ -0,0 +1,11 @@
++[Unit]
++Description=GPS: LTO-Bahndaten täglich laden
++
++[Timer]
++OnCalendar=daily
++OnBootSec=5min
++Persistent=true
++RandomizedDelaySec=1h
++
++[Install]
++WantedBy=timers.target
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole-start b/device/testing/gnss-google-oriole/gnss-oriole-start
+new file mode 100755
+index 0000000000..0068593683
+--- /dev/null
++++ b/device/testing/gnss-google-oriole/gnss-oriole-start
+@@ -0,0 +1,65 @@
++#!/bin/sh
++# gnss-oriole-start – Pixel 6 (lokal, G.3): Hauptprozess von gnss-oriole.service.
++# Lädt die SELinux-Dummy-Richtlinie, startet den Empfänger (übernimmt den Socket
++# von systemd über LISTEN_FDS) und die Android-Kette im eigenen Mount-Namespace.
++# Endet der Empfänger (Leerlauf) → Kette stoppen, Code 0; endet die Kette → Fehler.
++L=/usr/lib/gnss-oriole
++D=/var/lib/gnss-oriole
++B=/run/gnss-oriole/lhd-bereit
++XML=/vendor/etc/gnss/gps.xml
++ERSATZ_POSITION=
++[ -r /etc/gnss-oriole.conf ] && . /etc/gnss-oriole.conf
++
++mountpoint -q /sys/fs/selinux || mount -t selinuxfs selinuxfs /sys/fs/selinux || exit 1
++[ "$(cat /sys/fs/selinux/deny_unknown)" = 0 ] || cat $L/dummy.pol > /sys/fs/selinux/load || exit 1
++
++POS=
++if [ -r $D/letzte-position ] && read BR LA < $D/letzte-position && [ -n "$LA" ]; then
++	POS="$BR $LA 50000"
++elif [ -n "$ERSATZ_POSITION" ]; then
++	POS=$ERSATZ_POSITION
++fi
++
++rm -f $B
++if [ "${GNSS_LOG:-}" = voll ]; then
++	XML=/vendor/etc/gnss/gps-diagnose.xml
++	mkdir -p $D/log
++	python3 $L/logdw_empfaenger.py /dev/socket/logdw /run/gnss-share.sock \
++		--position $D/letzte-position --bereit $B > $D/log/logcat-$(date +%Y%m%d-%H%M%S).txt 2>&1 &
++else
++	python3 $L/logdw_empfaenger.py /dev/socket/logdw /run/gnss-share.sock \
++		--position $D/letzte-position --bereit $B &
++fi
++EMPF=$!
++unset LISTEN_FDS LISTEN_PID LISTEN_FDNAMES
++i=0
++while [ ! -S /dev/socket/logdw ] && [ $i -lt 20 ]; do sleep 0.25; i=$((i + 1)); done
++
++unshare -m $L/gnss-oriole-kette $L/root $D $B "$XML" "$POS" 3>&- &
++KETTE=$!
++echo "gnss-oriole: Kette gestartet (Position: ${POS:-keine})"
++
++stopp() {
++	kill -TERM $KETTE 2>/dev/null
++	wait $KETTE
++	kill -TERM $EMPF 2>/dev/null
++	wait $EMPF
++}
++trap 'stopp; exit 0' TERM INT
++
++while kill -0 $EMPF 2>/dev/null && kill -0 $KETTE 2>/dev/null; do sleep 1; done
++if kill -0 $KETTE 2>/dev/null; then
++	wait $EMPF
++	RC=$?
++	echo "gnss-oriole: Leerlauf (Empfänger $RC), Kette wird gestoppt"
++	kill -TERM $KETTE
++	wait $KETTE
++	exit $RC
++fi
++wait $KETTE
++RC=$?
++echo "gnss-oriole: Kette beendet mit $RC" >&2
++kill -TERM $EMPF 2>/dev/null
++wait $EMPF
++[ $RC = 0 ] && exit 1
++exit $RC
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole.service b/device/testing/gnss-google-oriole/gnss-oriole.service
+new file mode 100644
+index 0000000000..d3c1ee160b
+--- /dev/null
++++ b/device/testing/gnss-google-oriole/gnss-oriole.service
+@@ -0,0 +1,11 @@
++[Unit]
++Description=GPS (Broadcom-Kette in der Android-Chroot)
++Requires=gnss-oriole.socket
++After=gnss-oriole.socket
++
++[Service]
++Type=simple
++ExecStart=/usr/lib/gnss-oriole/gnss-oriole-start
++RuntimeDirectory=gnss-oriole
++KillMode=mixed
++TimeoutStopSec=15
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole.socket b/device/testing/gnss-google-oriole/gnss-oriole.socket
+new file mode 100644
+index 0000000000..a980dba797
+--- /dev/null
++++ b/device/testing/gnss-google-oriole/gnss-oriole.socket
+@@ -0,0 +1,10 @@
++[Unit]
++Description=GPS (Broadcom-Kette) bei Bedarf – NMEA-Socket für GeoClue
++
++[Socket]
++ListenStream=/run/gnss-share.sock
++SocketMode=0666
++Accept=no
++
++[Install]
++WantedBy=sockets.target
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole.tmpfiles b/device/testing/gnss-google-oriole/gnss-oriole.tmpfiles
+new file mode 100644
+index 0000000000..c39ac91e7d
+--- /dev/null
++++ b/device/testing/gnss-google-oriole/gnss-oriole.tmpfiles
+@@ -0,0 +1 @@
++d /var/lib/gnss-oriole 0755 root root -
+diff --git a/device/testing/gnss-google-oriole/logdw_empfaenger.py b/device/testing/gnss-google-oriole/logdw_empfaenger.py
+new file mode 100755
+index 0000000000..8a653a202b
+--- /dev/null
++++ b/device/testing/gnss-google-oriole/logdw_empfaenger.py
+@@ -0,0 +1,218 @@
++#!/usr/bin/env python3
++# logdw_empfaenger.py – Pixel 6 (postmarketOS, lokal, G.3)
++# Ersatz für Androids logd-Schreibsocket: nimmt liblog-Datagramme der Broadcom-
++# GNSS-Kette an /dev/socket/logdw an und
++#  - verteilt NMEA-Sätze aus gpsd-Meldungen („GL_NMEA[0][$GPGGA,…“) an alle Clients
++#    eines Unix-Sockets (GeoClue „nmea-socket“); den lauschenden Socket übergibt
++#    systemd (LISTEN_FDS=1, fd 3), sonst wird er selbst angelegt,
++#  - beendet sich mit Code 0, wenn --leerlauf Sekunden lang kein Client verbunden ist,
++#  - schreibt die letzte Position (GGA mit Fix) höchstens einmal pro Minute,
++#  - legt die Bereit-Datei an, sobald lhd „OnLhReady“ meldet,
++#  - gibt nur Fehler (E/F) aus, mit GNSS_LOG=voll alles.
++# Datagramm (liblog logd_writer): 11 Byte Kopf (id u8, tid u16, sec u32, nsec u32),
++# Priorität u8, Tag\0, Text\0; binäre Ereignisse (id 2) werden übersprungen.
++import argparse, os, re, socket, struct, sys, threading, time
++
++NMEA_RE = re.compile(r'GL_NMEA\[\d\]\[(\$G[A-Z]{4},[^\]\s]*)')
++PRIO = {2: 'V', 3: 'D', 4: 'I', 5: 'W', 6: 'E', 7: 'F'}
++SD_LISTEN_FDS_START = 3
++
++
++def zerlege(d):
++    """liblog-Datagramm → (tid, sec, nsec, prio, tag, text) oder None."""
++    if len(d) < 13:
++        return None
++    lid, tid, sec, nsec = struct.unpack_from('<BHII', d, 0)
++    if lid == 2:
++        return None
++    teile = d[12:].split(b'\0')
++    tag = teile[0].decode(errors='replace')
++    text = teile[1].decode(errors='replace') if len(teile) > 1 else ''
++    return tid, sec, nsec, d[11], tag, text
++
++
++def nmea_aus(tag, text):
++    """NMEA-Satz aus einer gpsd-Meldung oder None."""
++    if tag != 'gpsd':
++        return None
++    m = NMEA_RE.search(text)
++    return m.group(1) if m else None
++
++
++def gga_position(satz):
++    """GGA mit Fix (Qualität ≥ 1) → (breite, länge) in Grad, sonst None."""
++    f = satz.split(',')
++    if len(f) < 7 or not f[0].endswith('GGA'):
++        return None
++    try:
++        if int(f[6] or 0) < 1:
++            return None
++        b = int(f[2][:2]) + float(f[2][2:]) / 60
++        l = int(f[4][:3]) + float(f[4][3:]) / 60
++    except ValueError:
++        return None
++    if f[3] == 'S':
++        b = -b
++    if f[5] == 'W':
++        l = -l
++    return b, l
++
++
++class PositionsSpeicher:
++    """Letzte Position für den nächsten Start (inject_location)."""
++
++    def __init__(self, pfad, abstand=60.0, uhr=time.monotonic):
++        self.pfad, self.abstand, self.uhr = pfad, abstand, uhr
++        self.zuletzt = None
++
++    def melde(self, satz):
++        """Schreibt die Position aus satz bei Fix und erreichtem Abstand; True = geschrieben."""
++        pos = gga_position(satz)
++        if pos is None or not self.pfad:
++            return False
++        jetzt = self.uhr()
++        if self.zuletzt is not None and jetzt - self.zuletzt < self.abstand:
++            return False
++        tmp = self.pfad + '.neu'
++        try:
++            with open(tmp, 'w') as f:
++                f.write('%.6f %.6f\n' % pos)
++            os.replace(tmp, self.pfad)
++        except OSError as fehler:
++            print('logdw-empfaenger: Position nicht gespeichert: %s' % fehler, file=sys.stderr, flush=True)
++            return False
++        self.zuletzt = jetzt
++        return True
++
++
++class Verteiler:
++    """Clients am NMEA-Socket; misst, wie lange keiner verbunden ist."""
++
++    def __init__(self, uhr=time.monotonic):
++        self.uhr = uhr
++        self.clients = []
++        self.lock = threading.Lock()
++        self.leer_seit = uhr()
++
++    def neu(self, c):
++        with self.lock:
++            self.clients.append(c)
++
++    def weg(self, c):
++        with self.lock:
++            if c in self.clients:
++                self.clients.remove(c)
++                if not self.clients:
++                    self.leer_seit = self.uhr()
++        try:
++            c.close()
++        except OSError:
++            pass
++
++    def sende(self, satz):
++        """An alle Clients, ohne zu blockieren; wer nicht liest, verpasst den Satz."""
++        daten = (satz + '\r\n').encode()
++        with self.lock:
++            liste = self.clients[:]
++        for c in liste:
++            try:
++                c.send(daten, socket.MSG_DONTWAIT)
++            except BlockingIOError:
++                pass
++            except OSError:
++                self.weg(c)
++
++    def leerlauf(self):
++        """Sekunden ohne Client (0, solange einer verbunden ist)."""
++        with self.lock:
++            return 0.0 if self.clients else self.uhr() - self.leer_seit
++
++
++def beobachte(v, c):
++    """Trennung erkennen: GeoClue schickt nichts, recv liefert erst beim Schließen b''."""
++    try:
++        while c.recv(256):
++            pass
++    except OSError:
++        pass
++    v.weg(c)
++
++
++def annehmen(v, srv):
++    while True:
++        c, _ = srv.accept()
++        v.neu(c)
++        threading.Thread(target=beobachte, args=(v, c), daemon=True).start()
++
++
++def lausch_socket(pfad):
++    """Lauschender NMEA-Socket: von systemd (fd 3) oder selbst angelegt."""
++    if os.environ.pop('LISTEN_FDS', None) == '1':
++        os.environ.pop('LISTEN_PID', None)
++        return socket.socket(fileno=SD_LISTEN_FDS_START)
++    try:
++        os.unlink(pfad)
++    except FileNotFoundError:
++        pass
++    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
++    s.bind(pfad)
++    os.chmod(pfad, 0o666)
++    s.listen(4)
++    return s
++
++
++def logdw_socket(pfad):
++    os.makedirs(os.path.dirname(pfad), exist_ok=True)
++    try:
++        os.unlink(pfad)
++    except FileNotFoundError:
++        pass
++    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
++    s.bind(pfad)
++    os.chmod(pfad, 0o666)
++    s.settimeout(1.0)
++    return s
++
++
++def verarbeite(datagramm, v, speicher, bereit, voll, aus=sys.stdout):
++    z = zerlege(datagramm)
++    if z is None:
++        return
++    tid, sec, nsec, prio, tag, text = z
++    satz = nmea_aus(tag, text)
++    if satz:
++        v.sende(satz)
++        speicher.melde(satz)
++    if bereit and tag == 'lhd' and 'OnLhReady' in text and not os.path.exists(bereit):
++        open(bereit, 'w').close()
++    if voll or prio >= 6:
++        zeit = time.strftime('%H:%M:%S', time.localtime(sec))
++        for t in text.rstrip('\n').split('\n'):
++            print(f'{zeit}.{nsec // 1000000:03d} {tid:5d} {PRIO.get(prio, prio)} {tag}: {t}', file=aus, flush=True)
++
++
++def main(argv=None):
++    a = argparse.ArgumentParser(description='logd-Ersatz und NMEA-Verteiler für die Broadcom-GNSS-Kette')
++    a.add_argument('logdw')
++    a.add_argument('nmea')
++    a.add_argument('--position')
++    a.add_argument('--bereit')
++    a.add_argument('--leerlauf', type=float, default=60.0)
++    o = a.parse_args(argv)
++    voll = os.environ.get('GNSS_LOG') == 'voll'
++    v = Verteiler()
++    speicher = PositionsSpeicher(o.position)
++    srv = lausch_socket(o.nmea)
++    threading.Thread(target=annehmen, args=(v, srv), daemon=True).start()
++    s = logdw_socket(o.logdw)
++    while v.leerlauf() < o.leerlauf:
++        try:
++            d = s.recv(65536)
++        except socket.timeout:
++            continue
++        verarbeite(d, v, speicher, o.bereit, voll)
++    return 0
++
++
++if __name__ == '__main__':
++    sys.exit(main())
+-- 
+2.56.1
+

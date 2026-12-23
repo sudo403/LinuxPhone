@@ -1,0 +1,71 @@
+#!/bin/busybox sh
+# PID 1 for the oriole lab only. Intentionally no debug shell or auto-reboot.
+export PATH=/bin
+/bin/busybox --install -s /bin
+say() {
+    echo "ORIOLE $*"
+    if [ -c /dev/tty1 ]; then echo "ORIOLE $*" >/dev/tty1; fi
+}
+halt_lab() {
+    say "STOP $*"
+    while :; do sleep 60; done
+}
+mount -t devtmpfs devtmpfs /dev || halt_lab dev
+mount -t proc -o nosuid,noexec,nodev proc /proc || halt_lab proc
+mount -t sysfs -o nosuid,noexec,nodev sysfs /sys || halt_lab sysfs
+mount -t tmpfs -o mode=755,nosuid,nodev,size=256m tmpfs /run || halt_lab run
+[ "$(uname -r)" = "$(cat /release)" ] || halt_lab release
+[ "$(cat /sys/module/module/parameters/sig_enforce)" = Y ] || halt_lab module-policy
+# Fail before attaching any removable storage on a wrong or modified DT.
+tr '\000' '\n' </proc/device-tree/compatible | grep -qx 'google,gs101-oriole' || halt_lab board
+for name in ufs@14700000 phy@14704000; do
+    set -- /sys/firmware/devicetree/base/*/"$name"/status
+    [ "$#" = 1 ] && [ -f "$1" ] && [ "$(tr -d '\000' <"$1")" = disabled ] || halt_lab UFS-DT
+done
+for disk in /sys/class/block/sd* /sys/class/block/mmcblk*; do
+    [ ! -e "$disk" ] || halt_lab unexpected-storage
+done
+while read -r mod; do
+    insmod "/modules/$mod" || halt_lab "module $mod"
+done </load
+say "PID1 $(uname -r) UFS-off"
+if [ "$(cat /mode)" = ram ]; then
+    # A unidirectional status beacon. No shell, network or filesystem export.
+    mount -t configfs none /sys/kernel/config || halt_lab configfs
+    cd /sys/kernel/config/usb_gadget || halt_lab gadget
+    mkdir oriole && cd oriole || halt_lab gadget-directory
+    echo 0x1d6b >idVendor && echo 0x0104 >idProduct || halt_lab usb-id
+    mkdir -p strings/0x409 configs/c.1 functions/acm.usb0 || halt_lab acm
+    echo 'Oriole Linux lab' >strings/0x409/manufacturer || halt_lab manufacturer
+    echo 'RAM status only' >strings/0x409/product || halt_lab product
+    ln -s "$PWD/functions/acm.usb0" configs/c.1/ || halt_lab function
+    i=30
+    while [ "$i" -gt 0 ]; do
+        set -- /sys/class/udc/*
+        [ "$#" = 1 ] && [ -e "$1" ] && break
+        sleep 1
+        i=$((i-1))
+    done
+    [ "$i" -gt 0 ] || halt_lab udc
+    basename "$1" >UDC || halt_lab bind
+    cd /
+    mount -o remount,ro,nosuid,nodev,noexec /proc || halt_lab proc-ro
+    mount -o remount,ro,nosuid,nodev,noexec /sys || halt_lab sys-ro
+    # Only standardized thermal and power-supply class reads. Never send identifiers.
+    status() {
+        echo "ORIOLE RAM ONLY $(uname -r) uptime $(cut -d. -f1 /proc/uptime) UFS-off"
+        for f in /sys/class/thermal/thermal_zone*/temp /sys/class/power_supply/*/capacity /sys/class/power_supply/*/temp; do
+            [ -r "$f" ] || continue
+            read -r value <"$f" || continue
+            case "$value" in ''|*[!0-9-]*) continue ;; esac
+            echo "${f#/sys/class/} $value"
+        done
+    }
+    while :; do
+        status >/dev/ttyGS0
+        sleep 3
+    done
+fi
+[ "$(cat /mode)" = external ] || halt_lab mode
+exec /bin/busybox sh /external
+halt_lab exec

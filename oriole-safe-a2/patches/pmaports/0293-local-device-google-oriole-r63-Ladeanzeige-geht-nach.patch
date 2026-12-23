@@ -1,0 +1,50 @@
+From cf5fb4609505ae169c8d67748038f87216539c0f Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH 293/293] local: device-google-oriole r63: Ladeanzeige geht
+ nach 12 s aus
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/device-google-oriole/APKBUILD         | 4 ++--
+ device/testing/device-google-oriole/oriole-lademodus | 2 ++
+ 2 files changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 5416571444..44176f3e7a 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=62
++pkgrel=63
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -249,7 +249,7 @@ cbeddd7a1c4ef01e8337645873dd800588232ad0a579db45ac7f8f30544f250f8fee5f4b451042ac
+ 8ac31cdad54d8a3bf29ef29807f3d8a359d91b381a52d5cb2e7b42b75e1644fc83f86170ec89ee2599df0332fae31f7a4666decfaa77cfb0f9102d0203dc16f1  zurueck-kwin-main.js
+ 9665f730a6ab51306c0bea3fc980103279b2bd24077ed02d8a60c4511b50b0d1c22480370ef287df0a08eac774107f8f493e3c0423f87d77466fb0fe53db81d8  oriole-haptik-kal
+ e43700f2f9025a806550852d974460ecc45657201a7874214b116c6aa859666d42f269f66627c40345f87b6fe6cac722b8f072c0d19cd01ba197a7a315d9ca3a  oriole-haptik-kal.service
+-d1ef8c8c13fa1cb679efa54b439196e934dec1f37e3c585fdbf70c555f0c989c6b478e0b0fe8ac2c2ee7e703462b92065812a2e11ba03a30403652c0a90a690b  oriole-lademodus
++8223b861fc11cfb296ba9f24c3ad01e74041b5f88f2ea7bfa16ee03536ea8daa40684daf3f9a62e30896507fb9f373e7d1b5efb45f28c1646ce638892e3109f7  oriole-lademodus
+ 04a0312ea7137800719c504d615ff73a9449bc684284ff90913da00cae9a28874287961403b2f2e96b1e601a2fe9d128d55bd42a60e80d222f5b64cdf892bf95  oriole-lademodus-generator
+ 0b508f02055ce3c9bb2aece9ff15ca1f213ffc646d0502691a1252518d8fbe5051669e385dbe19705455eb1845d5ed045765d8355b308df7cc6aa1e2ba6c50bd  oriole-laden.target
+ 697ec0fcca687d07bc1500297f04b495016bb162d953aa1ad1d81681d59c9344cd40034d889c8a8aa14408022e7d6f9b26ed59ce2502abaca7a7dc21d6426c2d  oriole-laden.service
+diff --git a/device/testing/device-google-oriole/oriole-lademodus b/device/testing/device-google-oriole/oriole-lademodus
+index dd7d1459ba..9195b3e91a 100644
+--- a/device/testing/device-google-oriole/oriole-lademodus
++++ b/device/testing/device-google-oriole/oriole-lademodus
+@@ -129,6 +129,8 @@ class Anzeige:
+ 
+     def aus(self):
+         if self.an is not False:
++            # Steht das Bild, ruht die Anzeige schon in der Hibernation, und „aus“ bliebe ohne Wirkung: erst kurz wecken
++            schreiben(FB + "blank", 0)
+             schreiben(FB + "blank", 4)
+             self.an = False
+ 
+-- 
+2.56.1
+

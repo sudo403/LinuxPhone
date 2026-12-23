@@ -1,0 +1,40 @@
+From f27e8767ba7ccf3bf5450b290e79042dec2922ed Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: oriole-plasma 1.1.0 (nur eine PIN-Abfrage nach der
+ Anmeldung)
+
+---
+ device/testing/oriole-plasma/APKBUILD | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/device/testing/oriole-plasma/APKBUILD b/device/testing/oriole-plasma/APKBUILD
+index beb1f22421..ba83950d4d 100644
+--- a/device/testing/oriole-plasma/APKBUILD
++++ b/device/testing/oriole-plasma/APKBUILD
+@@ -1,12 +1,12 @@
+ # Plasma Mobile settings of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-plasma
+ pkgname=oriole-plasma
+-pkgver=1.0.0
++pkgver=1.1.0
+ pkgrel=0
+-pkgdesc="Google Pixel 6: Plasma Mobile settings (Android's auto-brightness curve as KWin's start curve, KWin options)"
++pkgdesc="Google Pixel 6: Plasma Mobile settings (auto-brightness curve, one PIN prompt after login, KWin options)"
+ url="https://github.com/Rocho-EL-Locho/oriole-plasma"
+ arch="noarch"
+ license="GPL-3.0-or-later"
+-depends="python3 oriole-sensors"
++depends="python3 oriole-sensors kconfig"
+ replaces="device-google-oriole"
+ source="$pkgname-$pkgver.tar.gz::https://github.com/Rocho-EL-Locho/oriole-plasma/archive/refs/tags/v$pkgver.tar.gz"
+ options="!check"	# tests run in the repository ("make check")
+@@ -16,5 +16,5 @@ package() {
+ }
+ 
+ sha512sums="
+-05b1d23dcfd2be20b37c9ae0b17283a57b1a27fc62af6a14920b7665f91da1f947b51adbf292b16a6697d9f650c69554ca862aaacdd4f8dd127b4774542a2521  oriole-plasma-1.0.0.tar.gz
++de226dd190c798cdfd3fde496c841335d87f196a22b2753c5cb66834ccd444af10a22da99d535d1e67b8e5f0c66dc5b1be5914589cf990fe1efc0a92f9945d08  oriole-plasma-1.1.0.tar.gz
+ "
+-- 
+2.56.1
+

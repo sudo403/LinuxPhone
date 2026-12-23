@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "Retired: use the offline host planner." >&2
+exit 77

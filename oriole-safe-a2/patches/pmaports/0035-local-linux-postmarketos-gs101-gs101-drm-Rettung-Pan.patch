@@ -1,0 +1,418 @@
+From b30480e146f8ad4cae96e184aa9085fc9a0e168e Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 13 Oct 2026 00:00:00 +0000
+Subject: [PATCH 035/262] local: linux-postmarketos-gs101: gs101-drm Rettung,
+ Panel-Diagnose (5b), pkgrel 21
+
+---
+ .../0006-drm-gs101-display.patch              | 116 +++++++++++++++++-
+ .../0007-drm-panel-samsung-s6e3fc3.patch      |  66 +++++++---
+ .../testing/linux-postmarketos-gs101/APKBUILD |   6 +-
+ 3 files changed, 165 insertions(+), 23 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch b/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
+index bc7a377f7b..2e992651ec 100644
+--- a/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
++++ b/device/testing/linux-postmarketos-gs101/0006-drm-gs101-display.patch
+@@ -80,10 +80,10 @@ index 000000000..2e43d88db
+ +obj-$(CONFIG_DRM_GS101) += gs101-drm.o
+ diff --git a/drivers/gpu/drm/gs101/gs101_decon.c b/drivers/gpu/drm/gs101/gs101_decon.c
+ new file mode 100644
+-index 000000000..fd8f6c697
++index 000000000..c76c83576
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_decon.c
+-@@ -0,0 +1,420 @@
++@@ -0,0 +1,425 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * DECON0 – Display-Controller des gs101, in DRM die CRTC.
+@@ -330,6 +330,11 @@ index 000000000..fd8f6c697
+ +			 GS101_FRAME_TIMEOUT_MS, readl(decon->main + DECON_FRAME_COUNT));
+ +}
+ +
+++unsigned int gs101_decon_frames(struct drm_crtc *crtc)
+++{
+++	return READ_ONCE(to_decon(crtc)->frame_dones);
+++}
+++
+ +static void gs101_decon_atomic_flush(struct drm_crtc *crtc,
+ +				     struct drm_atomic_commit *state)
+ +{
+@@ -770,10 +775,10 @@ index 000000000..c9e5c44b9
+ +};
+ diff --git a/drivers/gpu/drm/gs101/gs101_drm.h b/drivers/gpu/drm/gs101/gs101_drm.h
+ new file mode 100644
+-index 000000000..4eba0e579
++index 000000000..ad717e9be
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_drm.h
+-@@ -0,0 +1,26 @@
++@@ -0,0 +1,28 @@
+ +/* SPDX-License-Identifier: GPL-2.0-only */
+ +/*
+ + * Gemeinsame Deklarationen des gs101-Anzeigetreibers.
+@@ -798,6 +803,8 @@ index 000000000..4eba0e579
+ +
+ +/* Trigger maskieren und ein laufendes Bild abwarten (vor dem DSIM-Stopp) */
+ +void gs101_decon_quiesce(struct drm_crtc *crtc);
+++/* „Bildende“-Zähler (IRQ), für die Rettung im DSIM */
+++unsigned int gs101_decon_frames(struct drm_crtc *crtc);
+ +
+ +#endif
+ diff --git a/drivers/gpu/drm/gs101/gs101_drm_drv.c b/drivers/gpu/drm/gs101/gs101_drm_drv.c
+@@ -1059,10 +1066,10 @@ index 000000000..d7c5d2b4f
+ +MODULE_LICENSE("GPL");
+ diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
+ new file mode 100644
+-index 000000000..1bc6acb17
++index 000000000..d269f2643
+ --- /dev/null
+ +++ b/drivers/gpu/drm/gs101/gs101_dsim.c
+-@@ -0,0 +1,683 @@
++@@ -0,0 +1,780 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * DSIM0 – MIPI-DSI-Controller des gs101, DSI-Host für das Panel.
+@@ -1088,10 +1095,12 @@ index 000000000..1bc6acb17
+ +#include <linux/platform_device.h>
+ +#include <linux/regmap.h>
+ +#include <linux/seq_file.h>
+++#include <linux/workqueue.h>
+ +#include <linux/soc/samsung/exynos-pmu.h>
+ +#include <linux/soc/samsung/exynos-regs-pmu.h>
+ +
+ +#include <drm/drm_bridge.h>
+++#include <drm/drm_atomic_helper.h>
+ +#include <drm/drm_bridge_connector.h>
+ +#include <drm/drm_connector.h>
+ +#include <drm/drm_crtc.h>
+@@ -1111,6 +1120,10 @@ index 000000000..1bc6acb17
+ +#define GS101_DSIM_FIFO_TIMEOUT_US	80000
+ +#define GS101_DSIM_RX_TIMEOUT_US	100000
+ +
+++/* Rettung nach DSI-Hänger (Spec 5b 4.5) */
+++#define GS101_DSIM_RECOVER_GAP		(10 * HZ)
+++#define GS101_DSIM_RECOVER_STREAK	3
+++
+ +static bool lp_cmds;
+ +module_param(lp_cmds, bool, 0644);
+ +MODULE_PARM_DESC(lp_cmds, "DSI-Befehle im LP- statt HS-Modus senden (Notschalter, Spec 4.3)");
+@@ -1151,6 +1164,11 @@ index 000000000..1bc6acb17
+ +	unsigned int inits;
+ +	unsigned int stops;
+ +	unsigned int init_errors;
+++	struct work_struct recover_work;
+++	unsigned long next_recover;	/* jiffies: frühestens wieder retten */
+++	unsigned int recover_frames;	/* DECON-Bildende-Zähler bei der letzten Rettung */
+++	unsigned int recover_streak;	/* Rettungen ohne Bild dazwischen */
+++	unsigned int recoveries;
+ +	struct gs101_seq_op init_ops[GS101_SEQ_MAX_OPS];
+ +	struct gs101_seq_op stop_ops[GS101_SEQ_MAX_OPS];
+ +	int n_init;
+@@ -1281,6 +1299,7 @@ index 000000000..1bc6acb17
+ +	seq_printf(s, "Zustand      %s\n", gs101_dsim_state_name[dsim->state]);
+ +	seq_printf(s, "Inits        %u (Fehler %u)\n", dsim->inits, dsim->init_errors);
+ +	seq_printf(s, "Stopps       %u\n", dsim->stops);
+++	seq_printf(s, "Rettungen    %u (in Folge %u)\n", dsim->recoveries, dsim->recover_streak);
+ +	seq_printf(s, "Abläufe      Init %d, Stopp %d Schritte\n", dsim->n_init, dsim->n_stop);
+ +	seq_printf(s, "PMU/SYSREG/TE %s/%s/%s\n", dsim->pmu ? "ja" : "nein",
+ +		   dsim->sysreg ? "ja" : "nein", dsim->pins ? "ja" : "nein");
+@@ -1348,6 +1367,86 @@ index 000000000..1bc6acb17
+ +	return 0;
+ +}
+ +
+++/*
+++ * DSI-Hänger: ein komplettes Aus/An wie Androids exynos_recovery. Immer im
+++ * Work-Item, nie im Commit selbst – der hält die Modeset-Locks, die
+++ * suspend/resume brauchen. Ist das Display aus, stellt resume genau diesen
+++ * Zustand wieder her (es geht also nicht an).
+++ */
+++static void gs101_dsim_recover_work(struct work_struct *work)
+++{
+++	struct gs101_dsim *dsim = container_of(work, struct gs101_dsim, recover_work);
+++	struct drm_device *drm = dsim->encoder.dev;
+++	struct drm_atomic_commit *state;
+++	int ret;
+++
+++	/* beim Herunterfahren nicht wieder einschalten */
+++	if (!drm || system_state != SYSTEM_RUNNING)
+++		return;
+++	dev_warn(dsim->dev, "Rettung: Anzeige aus und wieder an\n");
+++	state = drm_atomic_helper_suspend(drm);
+++	if (IS_ERR(state)) {
+++		dev_err(dsim->dev, "Rettung: Ausschalten fehlgeschlagen: %pe\n", state);
+++		return;
+++	}
+++	ret = drm_atomic_helper_resume(drm, state);
+++	scoped_guard(mutex, &dsim->cmd_lock)
+++		dsim->recoveries++;
+++	dev_info(dsim->dev, "Rettung fertig (%d)\n", ret);
+++}
+++
+++/* cmd_lock gehalten; @forced (debugfs) umgeht Abstand und Folgezähler */
+++static void gs101_dsim_request_recover(struct gs101_dsim *dsim, bool forced)
+++{
+++	struct drm_device *drm = dsim->encoder.dev;
+++	unsigned int frames;
+++
+++	lockdep_assert_held(&dsim->cmd_lock);
+++	if (!drm)
+++		return;		/* noch nicht gebunden (Panel-Probe) */
+++	frames = gs101_decon_frames(drm_crtc_from_index(drm, 0));
+++	if (!forced) {
+++		if (time_before(jiffies, dsim->next_recover))
+++			return;
+++		if (frames != dsim->recover_frames)
+++			dsim->recover_streak = 0;
+++		if (dsim->recover_streak >= GS101_DSIM_RECOVER_STREAK) {
+++			dev_err_ratelimited(dsim->dev,
+++				"%u Rettungen ohne Bild dazwischen: keine weitere\n",
+++				dsim->recover_streak);
+++			return;
+++		}
+++	}
+++	dsim->recover_streak++;
+++	dsim->recover_frames = frames;
+++	dsim->next_recover = jiffies + GS101_DSIM_RECOVER_GAP;
+++	schedule_work(&dsim->recover_work);
+++}
+++
+++static ssize_t gs101_dsim_recover_write(struct file *file, const char __user *ubuf,
+++					size_t len, loff_t *ppos)
+++{
+++	struct gs101_dsim *dsim = file->private_data;
+++	bool go;
+++	int ret;
+++
+++	ret = kstrtobool_from_user(ubuf, len, &go);
+++	if (ret)
+++		return ret;
+++	if (go) {
+++		guard(mutex)(&dsim->cmd_lock);
+++		gs101_dsim_request_recover(dsim, true);
+++	}
+++	return len;
+++}
+++
+++static const struct file_operations gs101_dsim_recover_fops = {
+++	.owner = THIS_MODULE,
+++	.open = simple_open,
+++	.write = gs101_dsim_recover_write,
+++	.llseek = noop_llseek,
+++};
+++
+ +static void gs101_dsim_dump(struct gs101_dsim *dsim, const char *what)
+ +{
+ +	dev_err_ratelimited(dsim->dev,
+@@ -1401,6 +1500,7 @@ index 000000000..1bc6acb17
+ +
+ +err:
+ +	gs101_dsim_dump(dsim, "DSI-Senden hängt");
+++	gs101_dsim_request_recover(dsim, false);
+ +	return ret;
+ +}
+ +
+@@ -1656,6 +1756,8 @@ index 000000000..1bc6acb17
+ +		return -ENOMEM;
+ +	dsim->dev = dev;
+ +	platform_set_drvdata(pdev, dsim);
+++	INIT_WORK(&dsim->recover_work, gs101_dsim_recover_work);
+++	dsim->next_recover = jiffies;
+ +	ret = devm_mutex_init(dev, &dsim->cmd_lock);
+ +	if (ret)
+ +		return ret;
+@@ -1722,6 +1824,8 @@ index 000000000..1bc6acb17
+ +				    gs101_dsim_show);
+ +	debugfs_create_devm_seqfile(dev, "dsim-regs", gs101_debugfs_root,
+ +				    gs101_dsim_regs_show);
+++	debugfs_create_file("recover", 0200, gs101_debugfs_root, dsim,
+++			    &gs101_dsim_recover_fops);
+ +
+ +	/* legt das Panel (DT-Kind panel@0) als DSI-Gerät an */
+ +	dsim->host.dev = dev;
+diff --git a/device/testing/linux-postmarketos-gs101/0007-drm-panel-samsung-s6e3fc3.patch b/device/testing/linux-postmarketos-gs101/0007-drm-panel-samsung-s6e3fc3.patch
+index e81e048729..3cdfc7c646 100644
+--- a/device/testing/linux-postmarketos-gs101/0007-drm-panel-samsung-s6e3fc3.patch
++++ b/device/testing/linux-postmarketos-gs101/0007-drm-panel-samsung-s6e3fc3.patch
+@@ -38,10 +38,10 @@ index 3b523cf37..324daae32 100644
+  obj-$(CONFIG_DRM_PANEL_SAMSUNG_S6E63J0X03) += panel-samsung-s6e63j0x03.o
+ diff --git a/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c b/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c
+ new file mode 100644
+-index 000000000..ea68c4084
++index 000000000..635ba3a25
+ --- /dev/null
+ +++ b/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c
+-@@ -0,0 +1,419 @@
++@@ -0,0 +1,457 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * Samsung S6E3FC3 (AMOLED, MIPI DSI Command-Mode mit DSC) im Pixel 6.
+@@ -56,12 +56,14 @@ index 000000000..ea68c4084
+ + * Lokal für das Pixel 6, nicht für upstream.
+ + */
+ +#include <linux/backlight.h>
+++#include <linux/debugfs.h>
+ +#include <linux/delay.h>
+ +#include <linux/gpio/consumer.h>
+ +#include <linux/module.h>
+ +#include <linux/mutex.h>
+ +#include <linux/of.h>
+ +#include <linux/regulator/consumer.h>
+++#include <linux/seq_file.h>
+ +
+ +#include <drm/display/drm_dsc.h>
+ +#include <drm/drm_mipi_dsi.h>
+@@ -83,9 +85,12 @@ index 000000000..ea68c4084
+ +	struct backlight_device *bl;
+ +	struct mutex lock;	/* powered, on, adopted und DSI-Folgen */
+ +	bool powered;		/* Referenzen auf VCI/VDDI gehalten */
+-+	bool on;		/* initialisiert: Befehle erlaubt */
+++	bool on;		/* Panel zeigt Bild: Befehle wie Helligkeit erlaubt */
+ +	bool adopted;		/* vom Bootloader eingeschaltet übernommen */
+ +	int bl_sent;		/* zuletzt gesendete Helligkeit, -1 = unbekannt */
+++	u8 id[3];		/* zuletzt gelesene Panel-ID */
+++	u8 power_mode;		/* zuletzt gelesener Power-Mode */
+++	const char *state_when;	/* wann gelesen („Übernahme“, „an“, „aus“) */
+ +};
+ +
+ +static const struct drm_display_mode s6e3fc3_mode = {
+@@ -158,6 +163,9 @@ index 000000000..ea68c4084
+ +
+ +	r1 = mipi_dsi_dcs_read(ctx->dsi, MIPI_DCS_GET_DISPLAY_ID, id, sizeof(id));
+ +	r2 = mipi_dsi_dcs_get_power_mode(ctx->dsi, &mode);
+++	memcpy(ctx->id, id, sizeof(ctx->id));
+++	ctx->power_mode = mode;
+++	ctx->state_when = when;
+ +	dev_info(&ctx->dsi->dev, "%s: ID %02x %02x %02x (%zd), Power-Mode 0x%02x (%d)\n",
+ +		 when, id[0], id[1], id[2], r1, mode, r2);
+ +}
+@@ -242,6 +250,11 @@ index 000000000..ea68c4084
+ +	int ret;
+ +
+ +	mutex_lock(&ctx->lock);
+++	if (!ctx->powered) {
+++		mutex_unlock(&ctx->lock);
+++		dev_err(&ctx->dsi->dev, "Einschalten ohne Versorgung (prepare fehlte)\n");
+++		return -EINVAL;
+++	}
+ +	if (ctx->adopted) {
+ +		struct mipi_dsi_multi_context dsi = { .dsi = ctx->dsi };
+ +		u16 level = s6e3fc3_user_level(ctx);
+@@ -289,7 +302,8 @@ index 000000000..ea68c4084
+ +		dev_err(&ctx->dsi->dev,
+ +			"Ausschalten per DSI fehlgeschlagen: %d (Versorgung wird trotzdem abgeschaltet)\n",
+ +			dsi.accum_err);
+-+	s6e3fc3_log_state(ctx, "aus");
+++	scoped_guard(mutex, &ctx->lock)
+++		s6e3fc3_log_state(ctx, "aus");
+ +	return 0;
+ +}
+ +
+@@ -308,6 +322,29 @@ index 000000000..ea68c4084
+ +	return 0;
+ +}
+ +
+++static int s6e3fc3_status_show(struct seq_file *s, void *data)
+++{
+++	struct s6e3fc3 *ctx = s->private;
+++
+++	guard(mutex)(&ctx->lock);
+++	seq_printf(s, "Zustand     %s\n", ctx->adopted ? "übernommen" :
+++		   ctx->on ? "an" : ctx->powered ? "versorgt" : "aus");
+++	seq_printf(s, "ID          %02x %02x %02x\n", ctx->id[0], ctx->id[1], ctx->id[2]);
+++	seq_printf(s, "Power-Mode  0x%02x (%s)\n", ctx->power_mode,
+++		   ctx->state_when ?: "-");
+++	seq_printf(s, "Helligkeit  %d gesendet, %d eingestellt\n", ctx->bl_sent,
+++		   ctx->bl->props.brightness);
+++	return 0;
+++}
+++DEFINE_SHOW_ATTRIBUTE(s6e3fc3_status);
+++
+++/* liegt unter /sys/kernel/debug/dri/<n>/DSI-1/panel/ (Panel-Bridge) */
+++static void s6e3fc3_debugfs_init(struct drm_panel *panel, struct dentry *root)
+++{
+++	debugfs_create_file("status", 0444, root, to_s6e3fc3(panel),
+++			    &s6e3fc3_status_fops);
+++}
+++
+ +static int s6e3fc3_get_modes(struct drm_panel *panel,
+ +			     struct drm_connector *connector)
+ +{
+@@ -320,16 +357,16 @@ index 000000000..ea68c4084
+ +	.disable = s6e3fc3_disable,
+ +	.unprepare = s6e3fc3_unprepare,
+ +	.get_modes = s6e3fc3_get_modes,
+++	.debugfs_init = s6e3fc3_debugfs_init,
+ +};
+ +
+ +static int s6e3fc3_bl_update_status(struct backlight_device *bl)
+ +{
+ +	struct s6e3fc3 *ctx = bl_get_data(bl);
+-+	int level = backlight_get_brightness(bl);
+++	/* Werte < 4 als 4 (Spec 5a 4.3) – auch 0: das Panel kennt kein „aus“ per 0x51 */
+++	int level = max(backlight_get_brightness(bl), S6E3FC3_BL_MIN);
+ +	int ret;
+ +
+-+	if (level > 0 && level < S6E3FC3_BL_MIN)
+-+		level = S6E3FC3_BL_MIN;
+ +	guard(mutex)(&ctx->lock);
+ +	if (!ctx->on)
+ +		return 0;	/* gemerkt, wird beim Einschalten gesetzt */
+@@ -377,9 +414,16 @@ index 000000000..ea68c4084
+ +	if (IS_ERR(ctx->vddi))
+ +		return dev_err_probe(dev, PTR_ERR(ctx->vddi), "vddi fehlt\n");
+ +
+++	/* logisch 0 = nicht im Reset = Pin high, wie vom Bootloader gesetzt */
+++	ctx->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
+++	if (IS_ERR(ctx->reset))
+++		return dev_err_probe(dev, PTR_ERR(ctx->reset), "reset-gpios fehlt\n");
+++
+ +	/*
+ +	 * Übernahme: Referenzen jetzt nehmen – bevor gs101-drm simpledrm
+-+	 * verdrängt, das als letzter Nutzer sonst VCI abschalten würde.
+++	 * verdrängt, das als letzter Nutzer sonst VCI abschalten würde. Erst
+++	 * nach dem Holen der Reset-GPIO: Ein Defer danach ließe VCI sonst kurz
+++	 * fallen.
+ +	 */
+ +	ret = regulator_enable(ctx->vddi);
+ +	if (ret)
+@@ -387,12 +431,6 @@ index 000000000..ea68c4084
+ +	ret = regulator_enable(ctx->vci);
+ +	if (ret)
+ +		goto err_vddi;
+-+	/* logisch 0 = nicht im Reset = Pin high, wie vom Bootloader gesetzt */
+-+	ctx->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
+-+	if (IS_ERR(ctx->reset)) {
+-+		ret = dev_err_probe(dev, PTR_ERR(ctx->reset), "reset-gpios fehlt\n");
+-+		goto err_vci;
+-+	}
+ +	ctx->powered = true;
+ +	ctx->on = true;
+ +	ctx->adopted = true;
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 056381f552..bd32f9152e 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=20
++pkgrel=21
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -84,7 +84,7 @@ sha512sums="
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+ 1cd119ecb7ac5591076e34467be3db3551662e377c6c204be5d43d51864449dfb753f2416372668f04d12ecd303525a1dfdbd9eae8c742ae169cfe1e65b684fd  0004-panfrost-devfreq-gs101.patch
+ ae06db8a08157986870ec96dcbb72c4f60c96fd2dfbaf2b9ff8c9f4b0dcce2728773e0182b514a4ce95830afc282cdeed561192e71467ed567bebb1ed8ff46cc  0005-max17042-kapazitaet-oriole.patch
+-7a86eb0fe45877e76701831b82580508fa363afcadb192b62021252a8cef2330ec827184d5a2296c588e3bec3925e62d9a0ce3d608d5b88a2d9fe952b2ee4003  0006-drm-gs101-display.patch
+-3686278f438b32be38335c22260bbc8dc301f791a529aa4aa9c70fe14d66dd59085047969b0ebc547750b5215abd264104d6978505935c504ebd1d935431e382  0007-drm-panel-samsung-s6e3fc3.patch
++0cb2a2a4c80f02931f6475bebf302bfcefe1ce6a390d1a16f3d02a16d9a03d8d4ca0e1f28baa89d77fbd461f26fe56a5a3dacca7e9bfd9e72a4e13370fc9de4c  0006-drm-gs101-display.patch
++a4f7018f27a3ca6ec278f43c5120bad70bcbd366d37d319aa7e1d6c6115ae80b62f5ea2786ba21fc0491b2eaa1be1e5f4efe4923dcfce271d55d19cb84729c39  0007-drm-panel-samsung-s6e3fc3.patch
+ 88a1e9f8c984556200553314efb5fe4665ebd7b15d3250efa911d1ca5f9e3a20ff585c27c3ca36ad50487a79b48b1a8a8f316bccf3cc118fb077d85d32c3c3ef  0008-dts-gs101-display.patch
+ "
+-- 
+2.56.1
+

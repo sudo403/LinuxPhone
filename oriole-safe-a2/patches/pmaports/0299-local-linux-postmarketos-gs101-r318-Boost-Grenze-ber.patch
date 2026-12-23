@@ -1,0 +1,109 @@
+From 0c7982d80b40360ceec408fa99e18c98c8b4b505 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20r318=20?=
+ =?UTF-8?q?=E2=80=93=20Boost-Grenze=20=C3=BCber=20Runtime-Suspend=20behalt?=
+ =?UTF-8?q?en?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../0214-cs35l41-boostgrenze-behalten.patch   | 54 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 57 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0214-cs35l41-boostgrenze-behalten.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0214-cs35l41-boostgrenze-behalten.patch b/device/testing/linux-postmarketos-gs101/0214-cs35l41-boostgrenze-behalten.patch
+new file mode 100644
+index 0000000000..10074f42d0
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0214-cs35l41-boostgrenze-behalten.patch
+@@ -0,0 +1,54 @@
++From 0bd0ddd29212cd688d1da454f7d2ccd454e930cc Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 17 Dec 2026 16:08:53 +0100
++Subject: [PATCH] =?UTF-8?q?ASoC:=20cs35l41:=20Boost-Spitzenstrom=20=C3=BCb?=
++ =?UTF-8?q?er=20Runtime-Suspend=20behalten?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ sound/soc/codecs/cs35l41.c | 25 ++++++++++++++++++++++++-
++ 1 file changed, 24 insertions(+), 1 deletion(-)
++
++diff --git a/sound/soc/codecs/cs35l41.c b/sound/soc/codecs/cs35l41.c
++index 191d30098..9f5620e8e 100644
++--- a/sound/soc/codecs/cs35l41.c
+++++ b/sound/soc/codecs/cs35l41.c
++@@ -347,8 +347,31 @@ static SOC_ENUM_SINGLE_DECL(cs35l41_boost_current_limit, CS35L41_BSTCVRT_PEAK_CU
++ 			    CS35L41_BST_IPK_SHIFT,
++ 			    cs35l41_boost_current_limit_text);
++ 
+++/*
+++ * Nach jedem Runtime-Resume stellt cs35l41_init_boost() den Wert aus hw_cfg
+++ * wieder her: dort mitführen. Weniger als 1,6 A lehnt es ab.
+++ */
+++static int cs35l41_boost_current_limit_put(struct snd_kcontrol *kcontrol,
+++					   struct snd_ctl_elem_value *ucontrol)
+++{
+++	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
+++	struct cs35l41_private *cs35l41 = snd_soc_component_get_drvdata(component);
+++	unsigned int ipk = 800 + 50 * ucontrol->value.enumerated.item[0];
+++	int ret;
+++
+++	if (ipk < 1600)
+++		return -EINVAL;
+++
+++	ret = snd_soc_put_enum_double(kcontrol, ucontrol);
+++	if (ret >= 0)
+++		cs35l41->hw_cfg.bst_ipk = ipk;
+++
+++	return ret;
+++}
+++
++ static const struct snd_kcontrol_new cs35l41_aud_controls[] = {
++-	SOC_ENUM("Boost Peak Current Limit", cs35l41_boost_current_limit),
+++	SOC_ENUM_EXT("Boost Peak Current Limit", cs35l41_boost_current_limit,
+++		     snd_soc_get_enum_double, cs35l41_boost_current_limit_put),
++ 	SOC_SINGLE("ASPRX1 Slot Position", CS35L41_SP_FRAME_RX_SLOT, 0, 7, 0),
++ 	SOC_SINGLE("ASPRX2 Slot Position", CS35L41_SP_FRAME_RX_SLOT, 8, 7, 0),
++ 	SOC_SINGLE_SX_TLV("Digital PCM Volume", CS35L41_AMP_DIG_VOL_CTRL,
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 6d986163e0..a7b5a36b80 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=317
++pkgrel=318
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -249,6 +249,7 @@ source="
+ 	0211-gs101-csis-m1-m6.patch
+ 	0212-samsung-tty-rts-im-schlaf.patch
+ 	0213-gs101-drm-60hz-sparmodus-video.patch
++	0214-cs35l41-boostgrenze-behalten.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ 	cpif-oriole.tar.gz
+@@ -521,6 +522,7 @@ f5ab48a54a414aba92e2441a89a9604634e63c0f4a7785eb8a1f79fbfd225b266e08bb3c2b51c9c2
+ 0a728fc3f753a0479ea44ddb0f1e62d61da0be6357d917e9349c7c930e532c8a2c9ad7a4a70ec07a11e198fdcac2a99766a1cb6c134000f1bc9cda6a02a33ac7  0211-gs101-csis-m1-m6.patch
+ 40c9dff19a61e21c5249a54e0d79344860c255dd11afe63ca278de3cb7c446bf90cfdf6ff5927299f7867f21ef03a2e576992764cb205a101dcb92d410a9889c  0212-samsung-tty-rts-im-schlaf.patch
+ 49f1f82168d8845e79abae4cda5835631d3b3fff09710b8ffc6b6c81dd80d52b036c8be97f0fa9578c403ef342a0628240b70291c63538fc7d0c65acde792c3b  0213-gs101-drm-60hz-sparmodus-video.patch
++741b8f7c1b7ba0fd38595882a61d22cdb30c8c27c0e811b495be23451a3fcd56116c6b03163e35827630e8cfb579cd5956e74a161207705622b5dba5238403bd  0214-cs35l41-boostgrenze-behalten.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ 65c227ca79a5fe224211ee36dc6203cd78d2121d7ab478762edf8b35193331c220394ba84d3ce971ecccf28a290270356d57a2504ae9c2a9591ec7a9fdea2f5f  cpif-oriole.tar.gz
+-- 
+2.56.1
+

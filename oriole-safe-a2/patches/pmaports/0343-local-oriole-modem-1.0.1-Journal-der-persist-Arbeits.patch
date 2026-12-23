@@ -1,0 +1,34 @@
+From fb0364164b54252ff0560a830e2e256290fe5872 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: oriole-modem 1.0.1 (Journal der persist-Arbeitskopie
+ einspielen)
+
+---
+ device/testing/oriole-modem/APKBUILD | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/device/testing/oriole-modem/APKBUILD b/device/testing/oriole-modem/APKBUILD
+index d857af9a2d..7b18ecc01b 100644
+--- a/device/testing/oriole-modem/APKBUILD
++++ b/device/testing/oriole-modem/APKBUILD
+@@ -1,7 +1,7 @@
+ # Telephony of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-modem
+ pkgname=oriole-modem
+-pkgver=1.0.0
+-pkgrel=1
++pkgver=1.0.1
++pkgrel=0
+ pkgdesc="Google Pixel 6: modem start, ModemManager-compatible service, LTE data, SMS, VoLTE calls, eSIM, headset"
+ url="https://github.com/Rocho-EL-Locho/oriole-modem"
+ arch="noarch"
+@@ -17,5 +17,5 @@ package() {
+ }
+ 
+ sha512sums="
+-7cfb739436f96c31d2ed4f27313747ddd4c5aac1788b43da4779a449d868484a6020f1b26fbf10596e80fd4e4dcda567cbf09c0fe7b16b77c12ac915f2f8a3a3  oriole-modem-1.0.0.tar.gz
++d5a79eb5c06466c01432924ca30d04cedb72ca7db29c9124b4c5bd6d788442417c3995f0a3ae368a527007216399a75cab062ee63de070c7247a3def315f9a51  oriole-modem-1.0.1.tar.gz
+ "
+-- 
+2.56.1
+

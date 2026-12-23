@@ -1,0 +1,33 @@
+{
+  "name": "firmware-google-oriole-audio",
+  "pkgver": "20261005",
+  "pkgrel": 2,
+  "pkgdesc": "Google Pixel 6: AoC and CS35L41 speaker firmware (stock, private)",
+  "url": "https://developers.google.com/android/images",
+  "arch": "aarch64",
+  "license": "proprietary",
+  "depends": [],
+  "provides": [],
+  "replaces": [],
+  "entries": [
+    {"path": "usr/lib/firmware/R-cs35l41-dsp1-spk-cali.bin", "copy": "vendor:/firmware/R-cs35l41-dsp1-spk-cali.bin", "mode": "644", "sha256": "58178e7d84d6c6dffe7747960c51fbdbf882d7de78cad9a5d33d28130a25dd58"},
+    {"path": "usr/lib/firmware/R-cs35l41-dsp1-spk-diag.bin", "copy": "vendor:/firmware/R-cs35l41-dsp1-spk-diag.bin", "mode": "644", "sha256": "bcb984bb9d60cc733af524b6e3c0cc721210f7c70498b5872c2dfa7d971060fa"},
+    {"path": "usr/lib/firmware/R-cs35l41-dsp1-spk-prot.bin", "copy": "vendor:/firmware/R-cs35l41-dsp1-spk-prot.bin", "mode": "644", "sha256": "d6bc07fba542c1c68262c953f6a3070bf4561b1b76e6e1cbad1af86894c65154"},
+    {"path": "usr/lib/firmware/aoc.bin", "copy": "vendor:/firmware/aoc.bin", "mode": "644", "sha256": "9be5662290149cb014d89b630d2a19b36e98a6580c7898eb9b5874cc28985743"},
+    {"path": "usr/lib/firmware/cirrus/cs35l41-dsp1-spk-cali-google-oriole-l.bin", "link": "../cs35l41-dsp1-spk-cali.bin"},
+    {"path": "usr/lib/firmware/cirrus/cs35l41-dsp1-spk-cali-google-oriole-r.bin", "link": "../R-cs35l41-dsp1-spk-cali.bin"},
+    {"path": "usr/lib/firmware/cirrus/cs35l41-dsp1-spk-cali-google-oriole.wmfw", "link": "../cs35l41-dsp1-spk-cali.wmfw"},
+    {"path": "usr/lib/firmware/cirrus/cs35l41-dsp1-spk-diag-google-oriole-l.bin", "link": "../cs35l41-dsp1-spk-diag.bin"},
+    {"path": "usr/lib/firmware/cirrus/cs35l41-dsp1-spk-diag-google-oriole-r.bin", "link": "../R-cs35l41-dsp1-spk-diag.bin"},
+    {"path": "usr/lib/firmware/cirrus/cs35l41-dsp1-spk-diag-google-oriole.wmfw", "link": "../cs35l41-dsp1-spk-diag.wmfw"},
+    {"path": "usr/lib/firmware/cirrus/cs35l41-dsp1-spk-prot-google-oriole-l.bin", "link": "../cs35l41-dsp1-spk-prot.bin"},
+    {"path": "usr/lib/firmware/cirrus/cs35l41-dsp1-spk-prot-google-oriole-r.bin", "link": "../R-cs35l41-dsp1-spk-prot.bin"},
+    {"path": "usr/lib/firmware/cirrus/cs35l41-dsp1-spk-prot-google-oriole.wmfw", "link": "../cs35l41-dsp1-spk-prot.wmfw"},
+    {"path": "usr/lib/firmware/cs35l41-dsp1-spk-cali.bin", "copy": "vendor:/firmware/cs35l41-dsp1-spk-cali.bin", "mode": "644", "sha256": "eab05797cd4e0d1c9b1cc2f38b436f1df4820b7e2bb6d2c559febf660d5c3a4c"},
+    {"path": "usr/lib/firmware/cs35l41-dsp1-spk-cali.wmfw", "copy": "vendor:/firmware/cs35l41-dsp1-spk-cali.wmfw", "mode": "644", "sha256": "cfee644db22850bb4a6ddae98144ba73c0756f98939d7bb5f905ae2b8468a525"},
+    {"path": "usr/lib/firmware/cs35l41-dsp1-spk-diag.bin", "copy": "vendor:/firmware/cs35l41-dsp1-spk-diag.bin", "mode": "644", "sha256": "4c5924a2bafd021e6e20cb1e56f5ee9d656c333d2aeb9b9d26769e3e271cda8b"},
+    {"path": "usr/lib/firmware/cs35l41-dsp1-spk-diag.wmfw", "copy": "vendor:/firmware/cs35l41-dsp1-spk-diag.wmfw", "mode": "644", "sha256": "f90322bc27dd6892e96a151bf0d45241f75fdf5f666cf93a04b5df04f3089d65"},
+    {"path": "usr/lib/firmware/cs35l41-dsp1-spk-prot.bin", "copy": "vendor:/firmware/cs35l41-dsp1-spk-prot.bin", "mode": "644", "sha256": "4b237795c876d5a3dc6708223525647821587acf67100449217b7bf229f36252"},
+    {"path": "usr/lib/firmware/cs35l41-dsp1-spk-prot.wmfw", "copy": "vendor:/firmware/cs35l41-dsp1-spk-prot.wmfw", "mode": "644", "sha256": "cfee644db22850bb4a6ddae98144ba73c0756f98939d7bb5f905ae2b8468a525"}
+  ]
+}

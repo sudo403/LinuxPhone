@@ -1,0 +1,42 @@
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Subject: [PATCH] dpms: keep the display off when a suspend was aborted
+
+When no wakeup source counted, the suspend was aborted before the system slept (for example a wakeup
+pending in firmware). Nothing woke the device, so keep the display as it was before suspend and treat
+the resume as a dark wakeup, like Android, where only user activity turns the screen on. Before, every
+aborted suspend turned the display on (local change for the Pixel 6, not for upstream).
+---
+diff --git a/daemon/actions/bundled/dpms.cpp b/daemon/actions/bundled/dpms.cpp
+index 2b8ec6e..c239307 100644
+--- a/daemon/actions/bundled/dpms.cpp
++++ b/daemon/actions/bundled/dpms.cpp
+@@ -241,6 +241,14 @@ void DPMS::onResumeFromSuspend()
+     m_isAboutToSuspend = false;
+     const auto wakeupType = core()->suspendController()->lastWakeupType();
+ 
++    // No wakeup source counted: the suspend was aborted before the system slept (e.g. a
++    // wakeup pending in firmware). Nothing woke the device, so the display stays as it was
++    // before suspend, like on Android, where only user activity turns the screen on.
++    if (core()->suspendController()->wakeupDevices().isEmpty()) {
++        qCDebug(POWERDEVIL) << "No wakeup source, suspend was aborted: not turning on display";
++        return;
++    }
++
+     // for the following wakeup types, HandleButtonEvents::onIdleTimeout() will automatically
+     // put the device back to sleep again if:
+     // a) no user interaction is observed or,
+diff --git a/daemon/actions/bundled/handlebuttonevents.cpp b/daemon/actions/bundled/handlebuttonevents.cpp
+index 8bf62f9..07a147f 100644
+--- a/daemon/actions/bundled/handlebuttonevents.cpp
++++ b/daemon/actions/bundled/handlebuttonevents.cpp
+@@ -275,8 +275,9 @@ void HandleButtonEvents::onResumeFromSuspend()
+ {
+     // We start with type of resume, if we find we don't like we ask it to suspend directly.
+     const auto wakeupType = core()->suspendController()->lastWakeupType();
++    // an aborted suspend (no wakeup source) is a dark wakeup as well, see DPMS::onResumeFromSuspend()
+     if (wakeupType & SuspendController::WakeupSource::Network || wakeupType & SuspendController::WakeupSource::Telephony
+-        || wakeupType & SuspendController::WakeupSource::Timer) {
++        || wakeupType & SuspendController::WakeupSource::Timer || core()->suspendController()->wakeupDevices().isEmpty()) {
+         qCDebug(POWERDEVIL) << "HandleButtonEvents wakeupType" << wakeupType << "waiting for user input now";
+         // drop the timeouts of a previous dark wakeup, KIdleTime would reuse the one that already fired
+         unregisterIdleTimeouts();

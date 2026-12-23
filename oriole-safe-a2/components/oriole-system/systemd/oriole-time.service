@@ -1,0 +1,7 @@
+[Unit]
+Description=Pixel 6: set the clock from the network, then stay quiet
+After=systemd-timesyncd.service
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/oriole-system/oriole-time

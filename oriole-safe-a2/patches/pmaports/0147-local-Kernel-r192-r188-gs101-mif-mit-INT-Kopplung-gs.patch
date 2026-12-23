@@ -1,0 +1,982 @@
+From aff55ea00dab42727cb5a4784f0e68f531b74262 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 12 Nov 2026 00:00:00 +0000
+Subject: [PATCH 147/262] =?UTF-8?q?local:=20Kernel=20r192=20(=3D=20r188=20?=
+ =?UTF-8?q?+=20gs101-mif=20mit=20INT-Kopplung=20+=20gs101-csis:=20CAM-Stuf?=
+ =?UTF-8?q?e=20=C3=BCber=20die=20ACPM-Firmware;=20Hauptlinie=20=3D=20gefla?=
+ =?UTF-8?q?shter=20Stand=20r191=20+=20S.2.3)=20=E2=80=93=20gebaut,=20noch?=
+ =?UTF-8?q?=20ungetestet?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0094-soc-samsung-gs101-mif.patch          | 435 ++++++++++++++++++
+ .../0095-soc-samsung-gs101-mif-int.patch      | 277 +++++++++++
+ .../0096-media-gs101-csis-cam-dvfs.patch      | 192 ++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   8 +-
+ 4 files changed, 911 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0094-soc-samsung-gs101-mif.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0095-soc-samsung-gs101-mif-int.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0096-media-gs101-csis-cam-dvfs.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0094-soc-samsung-gs101-mif.patch b/device/testing/linux-postmarketos-gs101/0094-soc-samsung-gs101-mif.patch
+new file mode 100644
+index 0000000000..6bd816d554
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0094-soc-samsung-gs101-mif.patch
+@@ -0,0 +1,435 @@
++From 448eba278cc70647a4eed2c9c820bacd5e368ff4 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Wed, 11 Nov 2026 20:44:48 +0100
++Subject: [PATCH] =?UTF-8?q?soc:=20samsung:=20gs101:=20Speichertakt=20(MIF)?=
++ =?UTF-8?q?=20nach=20Bedarf=20=E2=80=93=20CPU-Last=20und=20GPU-Stufe=20zus?=
++ =?UTF-8?q?ammengef=C3=BChrt=20(lokal)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Der Bootloader lässt den DRAM-Takt auf 421 MHz; bisher hob ihn nur das
++GPU-devfreq an. Neu: gs101-mif sammelt die Anforderungen (größte gewinnt)
++und setzt den Takt über clk-acpm. Die CPU-Seite tastet die Auslastung ab,
++angestoßen von cpufreq-Anstiegen: ab 60 % eines Kerns 3172 MHz, ab 30 %
++2028 MHz, ab 15 % 1352 MHz; abgesenkt wird nach vier ruhigen Fenstern.
++Vor dem Suspend gilt 421 MHz wie unter Android. panfrost meldet seinen
++Bedarf nur noch an. Gemessen: 256 MiB kopieren 1850 -> 10330 MiB/s,
++speicherlastige Probe 5,8 s -> 1,27 s; im Leerlauf keine Anhebung.
++Schalter gs101_mif.cpu=0.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++---
++ drivers/gpu/drm/panfrost/panfrost_devfreq.c |  10 +-
++ drivers/soc/samsung/Makefile                |   2 +
++ drivers/soc/samsung/gs101-mif.c             | 330 ++++++++++++++++++++
++ include/linux/soc/samsung/gs101-mif.h       |  19 ++
++ 4 files changed, 358 insertions(+), 3 deletions(-)
++ create mode 100644 drivers/soc/samsung/gs101-mif.c
++ create mode 100644 include/linux/soc/samsung/gs101-mif.h
++
++diff --git a/drivers/gpu/drm/panfrost/panfrost_devfreq.c b/drivers/gpu/drm/panfrost/panfrost_devfreq.c
++index 53c34a13f..a1235df41 100644
++--- a/drivers/gpu/drm/panfrost/panfrost_devfreq.c
+++++ b/drivers/gpu/drm/panfrost/panfrost_devfreq.c
++@@ -8,6 +8,7 @@
++ #include <linux/of.h>
++ #include <linux/platform_device.h>
++ #include <linux/pm_opp.h>
+++#include <linux/soc/samsung/gs101-mif.h>
++ 
++ #include <drm/drm_print.h>
++ 
++@@ -67,9 +68,12 @@ static void panfrost_devfreq_gs101_follow(struct panfrost_devfreq *pfdevfreq,
++ 	if (pfdevfreq->gs101_l2_clk &&
++ 	    clk_set_rate(pfdevfreq->gs101_l2_clk, gs101_dvfs[i].l2))
++ 		dev_warn_once(dev, "gs101: L2-Takt nicht gesetzt\n");
++-	if (pfdevfreq->gs101_mif_clk &&
++-	    clk_set_rate(pfdevfreq->gs101_mif_clk, gs101_dvfs[i].mif))
++-		dev_warn_once(dev, "gs101: MIF-Takt nicht gesetzt\n");
+++	/*
+++	 * Den Speichertakt setzt gs101-mif (größte Anforderung von GPU und
+++	 * CPU-Last gewinnt); hier nur den Bedarf der GPU-Stufe melden.
+++	 */
+++	if (pfdevfreq->gs101_mif_clk)
+++		gs101_mif_anfordern(GS101_MIF_GPU, gs101_dvfs[i].mif / 1000);
++ 
++ 	dev_dbg(dev, "gs101: g3d %lu l2 %lu mif %lu MHz\n", freq / 1000000,
++ 		clk_get_rate(pfdevfreq->gs101_l2_clk) / 1000000,
++diff --git a/drivers/soc/samsung/Makefile b/drivers/soc/samsung/Makefile
++index 2dd855390..7d0de9ee3 100644
++--- a/drivers/soc/samsung/Makefile
+++++ b/drivers/soc/samsung/Makefile
++@@ -8,6 +8,8 @@ obj-$(CONFIG_EXYNOS_USI)	+= exynos-usi.o
++ 
++ obj-$(CONFIG_EXYNOS_PMU)	+= exynos_pmu.o
++ exynos_pmu-y			+= exynos-pmu.o gs101-pmu.o gs101-sleep.o
+++# lokal (Pixel 6): Speichertakt nach Bedarf
+++obj-$(CONFIG_EXYNOS_PMU)	+= gs101-mif.o
++ 
++ obj-$(CONFIG_EXYNOS_PMU_ARM_DRIVERS)	+= exynos3250-pmu.o exynos4-pmu.o \
++ 					exynos5250-pmu.o exynos5420-pmu.o
++diff --git a/drivers/soc/samsung/gs101-mif.c b/drivers/soc/samsung/gs101-mif.c
++new file mode 100644
++index 000000000..7c10a5b79
++--- /dev/null
+++++ b/drivers/soc/samsung/gs101-mif.c
++@@ -0,0 +1,330 @@
+++// SPDX-License-Identifier: GPL-2.0
+++/*
+++ * gs101: Speichertakt (MIF) nach Bedarf – lokal für das Pixel 6, nicht für
+++ * upstream.
+++ *
+++ * Der Bootloader lässt den DRAM-Takt auf der kleinsten Stufe (421 MHz). Unter
+++ * Android hebt ihn ein devfreq-Regler nach der gemessenen Buslast an (bis
+++ * 3172 MHz); in Mainline fordert niemand mehr an, speicherlastige Arbeit läuft
+++ * dann 4- bis 5-mal langsamer. Dieser Baustein führt die Anforderungen
+++ * zusammen (größte gewinnt) und setzt den Takt über die ACPM-Firmware
+++ * (clk-acpm, GS101_CLK_ACPM_DVFS_MIF):
+++ *
+++ *  - GPU: panfrost_devfreq meldet den zur GPU-Stufe passenden Takt,
+++ *  - CPU: Abtastung der Auslastung. Ist ein Kern in einem Abtastfenster stark
+++ *    ausgelastet, wird sofort angehoben; abgesenkt wird erst, wenn mehrere
+++ *    Fenster hintereinander weniger verlangen. Angestoßen wird die Abtastung
+++ *    von einem Frequenzanstieg eines CPU-Clusters (cpufreq-Übergang) – ein
+++ *    aufschiebbarer Zeitgeber taugt dafür nicht, er feuert auf einem
+++ *    schlafenden Kern nicht, während ein anderer rechnet. Im Leerlauf läuft
+++ *    nur ein langsamer Rückfall-Zeitgeber.
+++ *
+++ * Vor dem Schlaf (Suspend) gilt die kleinste Stufe wie unter Android.
+++ *
+++ * Schalter (/sys/module/gs101_mif/parameters): cpu (0 = CPU-Kopplung aus),
+++ * hoch/mittel/niedrig (Schwellen in Prozent), halten (Fenster bis zum
+++ * Absenken); nur lesen: stand, zahl_*.
+++ */
+++#include <linux/clk.h>
+++#include <linux/clk-provider.h>
+++#include <linux/cpufreq.h>
+++#include <linux/cpumask.h>
+++#include <linux/module.h>
+++#include <linux/of.h>
+++#include <linux/percpu.h>
+++#include <linux/spinlock.h>
+++#include <linux/suspend.h>
+++#include <linux/tick.h>
+++#include <linux/workqueue.h>
+++
+++#ifdef GS101_MIF_EXTERN
+++#include "gs101-mif.h"
+++#else
+++#include <linux/soc/samsung/gs101-mif.h>
+++#endif
+++
+++#define MIF_MIN_KHZ	421000		/* Androids Leerlauf- und Suspend-Stufe */
+++#define MIF_STUFE1_KHZ	1352000		/* Androids hispeed_freq */
+++#define MIF_STUFE2_KHZ	2028000
+++#define MIF_MAX_KHZ	3172000
+++#define FENSTER_AKTIV_MS	40
+++#define FENSTER_ERST_MS		20	/* erstes Fenster nach einem Anstoß */
+++#define FENSTER_RUHE_MS		250	/* Rückfall ohne Anstoß */
+++#define VERSUCHE_TAKT		60	/* auf clk-acpm warten, je 1 s */
+++
+++static bool cpu = true;
+++module_param(cpu, bool, 0644);
+++static unsigned int hoch = 60, mittel = 30, niedrig = 15, halten = 4;
+++module_param(hoch, uint, 0644);
+++module_param(mittel, uint, 0644);
+++module_param(niedrig, uint, 0644);
+++module_param(halten, uint, 0644);
+++static unsigned int zahl_setzen, zahl_fehler, zahl_hoch, zahl_mittel, zahl_niedrig;
+++module_param(zahl_setzen, uint, 0444);
+++module_param(zahl_fehler, uint, 0444);
+++module_param(zahl_hoch, uint, 0444);
+++module_param(zahl_mittel, uint, 0444);
+++module_param(zahl_niedrig, uint, 0444);
+++
+++static struct clk *mif_clk;
+++static DEFINE_SPINLOCK(mif_lock);
+++static unsigned long mif_anf[GS101_MIF_QUELLEN];	/* kHz, unter mif_lock */
+++static unsigned long mif_ist;				/* kHz, nur im Setz-Work */
+++static bool mif_schlaf;					/* unter mif_lock */
+++static struct work_struct mif_setz_work;
+++static struct delayed_work mif_aktiv_work, mif_takt_work;
+++static unsigned int mif_tiefer, mif_versuche;
+++static bool mif_frisch;	/* Anstoß: erst die Zähler neu setzen, dann messen */
+++
+++struct mif_cpu {
+++	u64 wall, idle;
+++};
+++static DEFINE_PER_CPU(struct mif_cpu, mif_cpu);
+++
+++static void mif_setzen(struct work_struct *work)
+++{
+++	unsigned long ziel = MIF_MIN_KHZ, flags;
+++	unsigned int i;
+++
+++	if (!mif_clk)
+++		return;
+++	spin_lock_irqsave(&mif_lock, flags);
+++	if (!mif_schlaf)
+++		for (i = 0; i < GS101_MIF_QUELLEN; i++)
+++			ziel = max(ziel, mif_anf[i]);
+++	spin_unlock_irqrestore(&mif_lock, flags);
+++
+++	if (ziel == mif_ist)
+++		return;
+++	if (clk_set_rate(mif_clk, ziel * 1000)) {
+++		zahl_fehler++;
+++		return;
+++	}
+++	mif_ist = ziel;
+++	zahl_setzen++;
+++}
+++
+++void gs101_mif_anfordern(enum gs101_mif_quelle quelle, unsigned long khz)
+++{
+++	unsigned long flags;
+++	bool neu;
+++
+++	if (quelle >= GS101_MIF_QUELLEN)
+++		return;
+++	spin_lock_irqsave(&mif_lock, flags);
+++	neu = mif_anf[quelle] != khz;
+++	mif_anf[quelle] = khz;
+++	spin_unlock_irqrestore(&mif_lock, flags);
+++	if (neu)
+++		queue_work(system_unbound_wq, &mif_setz_work);
+++}
+++EXPORT_SYMBOL_GPL(gs101_mif_anfordern);
+++
+++/* höchste Auslastung eines Kerns seit der letzten Abtastung, in Prozent */
+++static unsigned int mif_auslastung(void)
+++{
+++	unsigned int cpunr, last = 0;
+++
+++	for_each_online_cpu(cpunr) {
+++		struct mif_cpu *c = &per_cpu(mif_cpu, cpunr);
+++		u64 wall, idle = get_cpu_idle_time_us(cpunr, &wall);
+++		u64 dw, di;
+++
+++		if (idle == -1ULL)
+++			continue;
+++		dw = wall - c->wall;
+++		di = idle - c->idle;
+++		c->wall = wall;
+++		c->idle = idle;
+++		/* zu kurze Fenster sagen nichts */
+++		if (dw < 5 * USEC_PER_MSEC || di > dw)
+++			continue;
+++		last = max_t(unsigned int, last, div64_u64(100 * (dw - di), dw));
+++	}
+++	return last;
+++}
+++
+++static void mif_abtasten(struct work_struct *work)
+++{
+++	unsigned long ziel = 0, jetzt, flags;
+++	unsigned int last;
+++
+++	if (!cpu) {
+++		gs101_mif_anfordern(GS101_MIF_CPU, 0);
+++		queue_delayed_work(system_unbound_wq, &mif_aktiv_work, msecs_to_jiffies(1000));
+++		return;
+++	}
+++
+++	last = mif_auslastung();
+++	if (READ_ONCE(mif_frisch)) {
+++		/* nach einem Anstoß: Zähler stehen jetzt neu, kurz messen */
+++		WRITE_ONCE(mif_frisch, false);
+++		queue_delayed_work(system_unbound_wq, &mif_aktiv_work,
+++				   msecs_to_jiffies(FENSTER_ERST_MS));
+++		return;
+++	}
+++	if (last >= hoch) {
+++		ziel = MIF_MAX_KHZ;
+++		zahl_hoch++;
+++	} else if (last >= mittel) {
+++		ziel = MIF_STUFE2_KHZ;
+++		zahl_mittel++;
+++	} else if (last >= niedrig) {
+++		ziel = MIF_STUFE1_KHZ;
+++		zahl_niedrig++;
+++	}
+++
+++	spin_lock_irqsave(&mif_lock, flags);
+++	jetzt = mif_anf[GS101_MIF_CPU];
+++	spin_unlock_irqrestore(&mif_lock, flags);
+++
+++	if (ziel >= jetzt) {
+++		mif_tiefer = 0;
+++		gs101_mif_anfordern(GS101_MIF_CPU, ziel);
+++	} else if (++mif_tiefer >= halten) {
+++		mif_tiefer = 0;
+++		gs101_mif_anfordern(GS101_MIF_CPU, ziel);
+++		jetzt = ziel;
+++	} else {
+++		ziel = jetzt;
+++	}
+++
+++	/* solange angehoben ist, dicht weiter abtasten; sonst nur der Rückfall */
+++	queue_delayed_work(system_unbound_wq, &mif_aktiv_work,
+++			   msecs_to_jiffies(ziel ? FENSTER_AKTIV_MS : FENSTER_RUHE_MS));
+++}
+++
+++/* Ein CPU-Cluster wird schneller: Last kommt auf, sofort neu messen */
+++static int mif_cpufreq(struct notifier_block *nb, unsigned long was, void *daten)
+++{
+++	struct cpufreq_freqs *f = daten;
+++
+++	if (was == CPUFREQ_POSTCHANGE && f->new > f->old && cpu &&
+++	    !READ_ONCE(mif_frisch)) {
+++		unsigned long flags, jetzt;
+++
+++		spin_lock_irqsave(&mif_lock, flags);
+++		jetzt = mif_schlaf ? MIF_MAX_KHZ : mif_anf[GS101_MIF_CPU];
+++		spin_unlock_irqrestore(&mif_lock, flags);
+++		if (jetzt < MIF_MAX_KHZ) {
+++			WRITE_ONCE(mif_frisch, true);
+++			mod_delayed_work(system_unbound_wq, &mif_aktiv_work, 0);
+++		}
+++	}
+++	return NOTIFY_OK;
+++}
+++
+++static struct notifier_block mif_cpufreq_nb = { .notifier_call = mif_cpufreq };
+++
+++static int mif_pm(struct notifier_block *nb, unsigned long was, void *daten)
+++{
+++	unsigned long flags;
+++
+++	switch (was) {
+++	case PM_SUSPEND_PREPARE:
+++	case PM_HIBERNATION_PREPARE:
+++		spin_lock_irqsave(&mif_lock, flags);
+++		mif_schlaf = true;
+++		spin_unlock_irqrestore(&mif_lock, flags);
+++		cancel_delayed_work_sync(&mif_aktiv_work);
+++		spin_lock_irqsave(&mif_lock, flags);
+++		mif_anf[GS101_MIF_CPU] = 0;
+++		spin_unlock_irqrestore(&mif_lock, flags);
+++		queue_work(system_unbound_wq, &mif_setz_work);
+++		flush_work(&mif_setz_work);
+++		break;
+++	case PM_POST_SUSPEND:
+++	case PM_POST_HIBERNATION:
+++		spin_lock_irqsave(&mif_lock, flags);
+++		mif_schlaf = false;
+++		spin_unlock_irqrestore(&mif_lock, flags);
+++		queue_work(system_unbound_wq, &mif_setz_work);
+++		queue_delayed_work(system_unbound_wq, &mif_aktiv_work,
+++				   msecs_to_jiffies(FENSTER_RUHE_MS));
+++		break;
+++	}
+++	return NOTIFY_OK;
+++}
+++
+++static struct notifier_block mif_pm_nb = { .notifier_call = mif_pm };
+++
+++static int mif_stand_get(char *buf, const struct kernel_param *kp)
+++{
+++	unsigned long flags, c, g;
+++
+++	spin_lock_irqsave(&mif_lock, flags);
+++	c = mif_anf[GS101_MIF_CPU];
+++	g = mif_anf[GS101_MIF_GPU];
+++	spin_unlock_irqrestore(&mif_lock, flags);
+++	return sysfs_emit(buf, "ist %lu kHz, cpu %lu, gpu %lu%s%s\n", mif_ist, c, g,
+++			  mif_clk ? "" : ", Takt fehlt", mif_schlaf ? ", Schlaf" : "");
+++}
+++
+++static const struct kernel_param_ops mif_stand_ops = { .get = mif_stand_get };
+++module_param_cb(stand, &mif_stand_ops, NULL, 0444);
+++
+++/* clk-acpm kommt als Modul oder spät: Takt holen, bis er da ist */
+++static void mif_takt_holen(struct work_struct *work)
+++{
+++	struct device_node *np = of_find_node_by_path("/firmware/power-management");
+++	struct of_phandle_args spec = { .np = np, .args_count = 1, .args = { 0 } };
+++	struct clk *clk;
+++
+++	if (!np)
+++		return;
+++	clk = of_clk_get_from_provider(&spec);
+++	of_node_put(np);
+++	if (IS_ERR(clk)) {
+++		if (++mif_versuche < VERSUCHE_TAKT)
+++			schedule_delayed_work(&mif_takt_work, HZ);
+++		else
+++			pr_warn("gs101-mif: ACPM-Takt MIF nicht gefunden (%ld)\n", PTR_ERR(clk));
+++		return;
+++	}
+++	mif_ist = clk_get_rate(clk) / 1000;
+++	mif_clk = clk;
+++	pr_info("gs101-mif: Speichertakt %lu kHz, CPU-Kopplung %s\n", mif_ist, cpu ? "an" : "aus");
+++	register_pm_notifier(&mif_pm_nb);
+++	cpufreq_register_notifier(&mif_cpufreq_nb, CPUFREQ_TRANSITION_NOTIFIER);
+++	queue_work(system_unbound_wq, &mif_setz_work);
+++	queue_delayed_work(system_unbound_wq, &mif_aktiv_work,
+++			   msecs_to_jiffies(FENSTER_RUHE_MS));
+++}
+++
+++static int __init gs101_mif_init(void)
+++{
+++	if (!of_machine_is_compatible("google,gs101"))
+++		return 0;
+++	INIT_WORK(&mif_setz_work, mif_setzen);
+++	INIT_DELAYED_WORK(&mif_aktiv_work, mif_abtasten);
+++	INIT_DELAYED_WORK(&mif_takt_work, mif_takt_holen);
+++	schedule_delayed_work(&mif_takt_work, HZ);
+++	return 0;
+++}
+++
+++#ifdef GS101_MIF_EXTERN
+++static void __exit gs101_mif_exit(void)
+++{
+++	unsigned long flags;
+++
+++	cancel_delayed_work_sync(&mif_takt_work);
+++	if (mif_clk) {
+++		cpufreq_unregister_notifier(&mif_cpufreq_nb, CPUFREQ_TRANSITION_NOTIFIER);
+++		unregister_pm_notifier(&mif_pm_nb);
+++	}
+++	spin_lock_irqsave(&mif_lock, flags);
+++	mif_schlaf = true;	/* zurück auf die kleinste Stufe, kein neuer Anstoß */
+++	spin_unlock_irqrestore(&mif_lock, flags);
+++	cancel_delayed_work_sync(&mif_aktiv_work);
+++	queue_work(system_unbound_wq, &mif_setz_work);
+++	flush_work(&mif_setz_work);
+++	if (mif_clk)
+++		clk_put(mif_clk);
+++}
+++module_init(gs101_mif_init);
+++module_exit(gs101_mif_exit);
+++MODULE_LICENSE("GPL");
+++MODULE_DESCRIPTION("gs101: Speichertakt (MIF) nach Bedarf (Pixel 6, lokal)");
+++#else
+++late_initcall(gs101_mif_init);
+++#endif
++diff --git a/include/linux/soc/samsung/gs101-mif.h b/include/linux/soc/samsung/gs101-mif.h
++new file mode 100644
++index 000000000..3c1ac15e7
++--- /dev/null
+++++ b/include/linux/soc/samsung/gs101-mif.h
++@@ -0,0 +1,19 @@
+++/* SPDX-License-Identifier: GPL-2.0 */
+++/* gs101: Speichertakt (MIF) nach Bedarf – lokal für das Pixel 6 */
+++#ifndef __LINUX_SOC_SAMSUNG_GS101_MIF_H
+++#define __LINUX_SOC_SAMSUNG_GS101_MIF_H
+++
+++enum gs101_mif_quelle {
+++	GS101_MIF_CPU,
+++	GS101_MIF_GPU,
+++	GS101_MIF_QUELLEN,
+++};
+++
+++#if IS_ENABLED(CONFIG_EXYNOS_PMU)
+++/* Mindest-Speichertakt einer Quelle in kHz (0 = keine Anforderung); darf schlafen nicht */
+++void gs101_mif_anfordern(enum gs101_mif_quelle quelle, unsigned long khz);
+++#else
+++static inline void gs101_mif_anfordern(enum gs101_mif_quelle quelle, unsigned long khz) { }
+++#endif
+++
+++#endif
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0095-soc-samsung-gs101-mif-int.patch b/device/testing/linux-postmarketos-gs101/0095-soc-samsung-gs101-mif-int.patch
+new file mode 100644
+index 0000000000..f63a381f09
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0095-soc-samsung-gs101-mif-int.patch
+@@ -0,0 +1,277 @@
++From 73e6c38d37c6cd33720d185d8fce9d48af133b12 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 12 Nov 2026 08:55:09 +0100
++Subject: [PATCH] =?UTF-8?q?soc:=20samsung:=20gs101-mif:=20Bustakt=20INT=20?=
++ =?UTF-8?q?wie=20Android=20mitf=C3=BChren=20(lokal)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++r189 setzte das Handy beim zweiten oder dritten Kamerastart in Folge hart
++zurück, sobald die CPU-Kopplung den Speichertakt angehoben hatte (3 von 3;
++ohne Kopplung 18 von 18 Starts gut). Android hebt mit dem Speichertakt
++immer auch INT an (mif_int_map in gs101.dtsi: 3172 MHz -> 465 MHz,
++2028/1716 -> 332 MHz); bei uns blieb INT auf der Bootloader-Stufe 200 MHz.
++Gegenprobe von Hand: INT 465 MHz -> 18 von 18 gut, zurück auf 200 MHz ->
++Reset beim dritten Start.
++
++gs101-mif setzt INT jetzt nach derselben Tabelle: beim Anheben zuerst INT,
++beim Absenken zuerst MIF; nie unter 200 MHz. Fehlt der INT-Takt, bleibt
++der Speichertakt bei höchstens 1352 MHz. Außerdem system_dfl_wq statt des
++veralteten system_unbound_wq.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/soc/samsung/gs101-mif.c | 102 +++++++++++++++++++++++++-------
++ 1 file changed, 82 insertions(+), 20 deletions(-)
++
++diff --git a/drivers/soc/samsung/gs101-mif.c b/drivers/soc/samsung/gs101-mif.c
++index 7c10a5b79..cd0e80303 100644
++--- a/drivers/soc/samsung/gs101-mif.c
+++++ b/drivers/soc/samsung/gs101-mif.c
++@@ -19,6 +19,13 @@
++  *    schlafenden Kern nicht, während ein anderer rechnet. Im Leerlauf läuft
++  *    nur ein langsamer Rückfall-Zeitgeber.
++  *
+++ * Der Bustakt INT wird wie unter Android mitgeführt (Tabelle mif_int_map aus
+++ * Androids gs101.dtsi, devfreq_mif): Ein hoher Speichertakt bei INT auf der
+++ * Bootloader-Stufe 200 MHz setzt das Gerät beim Kamerastart hart zurück
+++ * (r189, 2026-11-12). Beim Anheben kommt INT zuerst, beim Absenken MIF zuerst.
+++ * Unter 200 MHz geht INT hier nicht (Androids Leerlaufstufe 100 MHz ist bei uns
+++ * ungeprüft).
+++ *
++  * Vor dem Schlaf (Suspend) gilt die kleinste Stufe wie unter Android.
++  *
++  * Schalter (/sys/module/gs101_mif/parameters): cpu (0 = CPU-Kopplung aus),
++@@ -47,6 +54,7 @@
++ #define MIF_STUFE1_KHZ	1352000		/* Androids hispeed_freq */
++ #define MIF_STUFE2_KHZ	2028000
++ #define MIF_MAX_KHZ	3172000
+++#define INT_BASIS_KHZ	200000		/* Bootloader-Stufe, darunter nicht */
++ #define FENSTER_AKTIV_MS	40
++ #define FENSTER_ERST_MS		20	/* erstes Fenster nach einem Anstoß */
++ #define FENSTER_RUHE_MS		250	/* Rückfall ohne Anstoß */
++@@ -66,10 +74,21 @@ module_param(zahl_hoch, uint, 0444);
++ module_param(zahl_mittel, uint, 0444);
++ module_param(zahl_niedrig, uint, 0444);
++ 
++-static struct clk *mif_clk;
+++/* Androids mif_int_map (gs101.dtsi, devfreq_mif): Speichertakt -> Bustakt, kHz */
+++static const struct {
+++	unsigned int mif, intr;
+++} mif_int_map[] = {
+++	{ 3172000, 465000 }, { 2730000, 465000 }, { 2535000, 465000 },
+++	{ 2288000, 465000 }, { 2028000, 332000 }, { 1716000, 332000 },
+++	{ 1539000, 267000 }, { 1352000, 200000 }, { 1014000, 155000 },
+++	{  845000, 155000 }, {  676000, 155000 }, {  546000, 100000 },
+++	{  421000, 100000 },
+++};
+++
+++static struct clk *mif_clk, *int_clk;
++ static DEFINE_SPINLOCK(mif_lock);
++ static unsigned long mif_anf[GS101_MIF_QUELLEN];	/* kHz, unter mif_lock */
++-static unsigned long mif_ist;				/* kHz, nur im Setz-Work */
+++static unsigned long mif_ist, int_ist;			/* kHz, nur im Setz-Work */
++ static bool mif_schlaf;					/* unter mif_lock */
++ static struct work_struct mif_setz_work;
++ static struct delayed_work mif_aktiv_work, mif_takt_work;
++@@ -81,9 +100,21 @@ struct mif_cpu {
++ };
++ static DEFINE_PER_CPU(struct mif_cpu, mif_cpu);
++ 
+++/* wie Androids mif_to_int_freq(): die kleinste Tabellenstufe ab dem Speichertakt */
+++static unsigned long mif_int_zu(unsigned long mif)
+++{
+++	unsigned int i;
+++
+++	for (i = 0; i < ARRAY_SIZE(mif_int_map); i++)
+++		if (mif > mif_int_map[i].mif)
+++			break;
+++	i = i ? i - 1 : i;
+++	return max_t(unsigned long, mif_int_map[i].intr, INT_BASIS_KHZ);
+++}
+++
++ static void mif_setzen(struct work_struct *work)
++ {
++-	unsigned long ziel = MIF_MIN_KHZ, flags;
+++	unsigned long ziel = MIF_MIN_KHZ, intz, flags;
++ 	unsigned int i;
++ 
++ 	if (!mif_clk)
++@@ -94,14 +125,31 @@ static void mif_setzen(struct work_struct *work)
++ 			ziel = max(ziel, mif_anf[i]);
++ 	spin_unlock_irqrestore(&mif_lock, flags);
++ 
+++	/* ohne INT-Takt nur so hoch, wie die Bootloader-Stufe von INT trägt */
+++	if (!int_clk)
+++		ziel = min_t(unsigned long, ziel, MIF_STUFE1_KHZ);
++ 	if (ziel == mif_ist)
++ 		return;
+++	intz = mif_int_zu(ziel);
+++	if (int_clk && intz > int_ist) {
+++		if (clk_set_rate(int_clk, intz * 1000)) {
+++			zahl_fehler++;
+++			return;
+++		}
+++		int_ist = intz;
+++	}
++ 	if (clk_set_rate(mif_clk, ziel * 1000)) {
++ 		zahl_fehler++;
++ 		return;
++ 	}
++ 	mif_ist = ziel;
++ 	zahl_setzen++;
+++	if (int_clk && intz < int_ist) {
+++		if (clk_set_rate(int_clk, intz * 1000))
+++			zahl_fehler++;
+++		else
+++			int_ist = intz;
+++	}
++ }
++ 
++ void gs101_mif_anfordern(enum gs101_mif_quelle quelle, unsigned long khz)
++@@ -116,7 +164,7 @@ void gs101_mif_anfordern(enum gs101_mif_quelle quelle, unsigned long khz)
++ 	mif_anf[quelle] = khz;
++ 	spin_unlock_irqrestore(&mif_lock, flags);
++ 	if (neu)
++-		queue_work(system_unbound_wq, &mif_setz_work);
+++		queue_work(system_dfl_wq, &mif_setz_work);
++ }
++ EXPORT_SYMBOL_GPL(gs101_mif_anfordern);
++ 
++@@ -151,7 +199,7 @@ static void mif_abtasten(struct work_struct *work)
++ 
++ 	if (!cpu) {
++ 		gs101_mif_anfordern(GS101_MIF_CPU, 0);
++-		queue_delayed_work(system_unbound_wq, &mif_aktiv_work, msecs_to_jiffies(1000));
+++		queue_delayed_work(system_dfl_wq, &mif_aktiv_work, msecs_to_jiffies(1000));
++ 		return;
++ 	}
++ 
++@@ -159,7 +207,7 @@ static void mif_abtasten(struct work_struct *work)
++ 	if (READ_ONCE(mif_frisch)) {
++ 		/* nach einem Anstoß: Zähler stehen jetzt neu, kurz messen */
++ 		WRITE_ONCE(mif_frisch, false);
++-		queue_delayed_work(system_unbound_wq, &mif_aktiv_work,
+++		queue_delayed_work(system_dfl_wq, &mif_aktiv_work,
++ 				   msecs_to_jiffies(FENSTER_ERST_MS));
++ 		return;
++ 	}
++@@ -190,7 +238,7 @@ static void mif_abtasten(struct work_struct *work)
++ 	}
++ 
++ 	/* solange angehoben ist, dicht weiter abtasten; sonst nur der Rückfall */
++-	queue_delayed_work(system_unbound_wq, &mif_aktiv_work,
+++	queue_delayed_work(system_dfl_wq, &mif_aktiv_work,
++ 			   msecs_to_jiffies(ziel ? FENSTER_AKTIV_MS : FENSTER_RUHE_MS));
++ }
++ 
++@@ -208,7 +256,7 @@ static int mif_cpufreq(struct notifier_block *nb, unsigned long was, void *daten
++ 		spin_unlock_irqrestore(&mif_lock, flags);
++ 		if (jetzt < MIF_MAX_KHZ) {
++ 			WRITE_ONCE(mif_frisch, true);
++-			mod_delayed_work(system_unbound_wq, &mif_aktiv_work, 0);
+++			mod_delayed_work(system_dfl_wq, &mif_aktiv_work, 0);
++ 		}
++ 	}
++ 	return NOTIFY_OK;
++@@ -230,7 +278,7 @@ static int mif_pm(struct notifier_block *nb, unsigned long was, void *daten)
++ 		spin_lock_irqsave(&mif_lock, flags);
++ 		mif_anf[GS101_MIF_CPU] = 0;
++ 		spin_unlock_irqrestore(&mif_lock, flags);
++-		queue_work(system_unbound_wq, &mif_setz_work);
+++		queue_work(system_dfl_wq, &mif_setz_work);
++ 		flush_work(&mif_setz_work);
++ 		break;
++ 	case PM_POST_SUSPEND:
++@@ -238,8 +286,8 @@ static int mif_pm(struct notifier_block *nb, unsigned long was, void *daten)
++ 		spin_lock_irqsave(&mif_lock, flags);
++ 		mif_schlaf = false;
++ 		spin_unlock_irqrestore(&mif_lock, flags);
++-		queue_work(system_unbound_wq, &mif_setz_work);
++-		queue_delayed_work(system_unbound_wq, &mif_aktiv_work,
+++		queue_work(system_dfl_wq, &mif_setz_work);
+++		queue_delayed_work(system_dfl_wq, &mif_aktiv_work,
++ 				   msecs_to_jiffies(FENSTER_RUHE_MS));
++ 		break;
++ 	}
++@@ -256,8 +304,10 @@ static int mif_stand_get(char *buf, const struct kernel_param *kp)
++ 	c = mif_anf[GS101_MIF_CPU];
++ 	g = mif_anf[GS101_MIF_GPU];
++ 	spin_unlock_irqrestore(&mif_lock, flags);
++-	return sysfs_emit(buf, "ist %lu kHz, cpu %lu, gpu %lu%s%s\n", mif_ist, c, g,
++-			  mif_clk ? "" : ", Takt fehlt", mif_schlaf ? ", Schlaf" : "");
+++	return sysfs_emit(buf, "ist %lu kHz, cpu %lu, gpu %lu, int %lu%s%s%s\n", mif_ist, c, g,
+++			  int_ist, mif_clk ? "" : ", Takt fehlt",
+++			  mif_clk && !int_clk ? ", INT fehlt" : "",
+++			  mif_schlaf ? ", Schlaf" : "");
++ }
++ 
++ static const struct kernel_param_ops mif_stand_ops = { .get = mif_stand_get };
++@@ -268,26 +318,36 @@ static void mif_takt_holen(struct work_struct *work)
++ {
++ 	struct device_node *np = of_find_node_by_path("/firmware/power-management");
++ 	struct of_phandle_args spec = { .np = np, .args_count = 1, .args = { 0 } };
++-	struct clk *clk;
+++	struct clk *clk, *iclk;
++ 
++ 	if (!np)
++ 		return;
++ 	clk = of_clk_get_from_provider(&spec);
+++	spec.args[0] = 1;	/* GS101_CLK_ACPM_DVFS_INT */
+++	iclk = IS_ERR(clk) ? ERR_PTR(-ENOENT) : of_clk_get_from_provider(&spec);
++ 	of_node_put(np);
++ 	if (IS_ERR(clk)) {
++ 		if (++mif_versuche < VERSUCHE_TAKT)
++-			schedule_delayed_work(&mif_takt_work, HZ);
+++			queue_delayed_work(system_dfl_wq, &mif_takt_work, HZ);
++ 		else
++ 			pr_warn("gs101-mif: ACPM-Takt MIF nicht gefunden (%ld)\n", PTR_ERR(clk));
++ 		return;
++ 	}
++ 	mif_ist = clk_get_rate(clk) / 1000;
+++	if (IS_ERR(iclk)) {
+++		pr_warn("gs101-mif: ACPM-Takt INT nicht gefunden (%ld), Speichertakt höchstens %u kHz\n",
+++			PTR_ERR(iclk), MIF_STUFE1_KHZ);
+++	} else {
+++		int_ist = clk_get_rate(iclk) / 1000;
+++		int_clk = iclk;
+++	}
++ 	mif_clk = clk;
++-	pr_info("gs101-mif: Speichertakt %lu kHz, CPU-Kopplung %s\n", mif_ist, cpu ? "an" : "aus");
+++	pr_info("gs101-mif: Speichertakt %lu kHz, Bustakt INT %lu kHz, CPU-Kopplung %s\n",
+++		mif_ist, int_ist, cpu ? "an" : "aus");
++ 	register_pm_notifier(&mif_pm_nb);
++ 	cpufreq_register_notifier(&mif_cpufreq_nb, CPUFREQ_TRANSITION_NOTIFIER);
++-	queue_work(system_unbound_wq, &mif_setz_work);
++-	queue_delayed_work(system_unbound_wq, &mif_aktiv_work,
+++	queue_work(system_dfl_wq, &mif_setz_work);
+++	queue_delayed_work(system_dfl_wq, &mif_aktiv_work,
++ 			   msecs_to_jiffies(FENSTER_RUHE_MS));
++ }
++ 
++@@ -298,7 +358,7 @@ static int __init gs101_mif_init(void)
++ 	INIT_WORK(&mif_setz_work, mif_setzen);
++ 	INIT_DELAYED_WORK(&mif_aktiv_work, mif_abtasten);
++ 	INIT_DELAYED_WORK(&mif_takt_work, mif_takt_holen);
++-	schedule_delayed_work(&mif_takt_work, HZ);
+++	queue_delayed_work(system_dfl_wq, &mif_takt_work, HZ);
++ 	return 0;
++ }
++ 
++@@ -316,8 +376,10 @@ static void __exit gs101_mif_exit(void)
++ 	mif_schlaf = true;	/* zurück auf die kleinste Stufe, kein neuer Anstoß */
++ 	spin_unlock_irqrestore(&mif_lock, flags);
++ 	cancel_delayed_work_sync(&mif_aktiv_work);
++-	queue_work(system_unbound_wq, &mif_setz_work);
+++	queue_work(system_dfl_wq, &mif_setz_work);
++ 	flush_work(&mif_setz_work);
+++	if (int_clk)
+++		clk_put(int_clk);
++ 	if (mif_clk)
++ 		clk_put(mif_clk);
++ }
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/0096-media-gs101-csis-cam-dvfs.patch b/device/testing/linux-postmarketos-gs101/0096-media-gs101-csis-cam-dvfs.patch
+new file mode 100644
+index 0000000000..a1df5ab48a
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0096-media-gs101-csis-cam-dvfs.patch
+@@ -0,0 +1,192 @@
++From 16df54e0a8c7c713a4cb93b0a28f000088bcdb56 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 12 Nov 2026 14:46:52 +0100
++Subject: [PATCH] =?UTF-8?q?media:=20gs101-csis:=20CAM-Stufe=20=C3=BCber=20?=
++ =?UTF-8?q?die=20ACPM-Firmware=20wie=20Android=20(lokal)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Der Treiber stellte den CSIS-Bustakt je Stream direkt in CMU_TOP um
++(Mux und Teiler von CLKCMU_CSIS_BUS). Die DVFS-Domäne CAM der
++ACPM-Firmware blieb dabei auf 67 MHz, also auf der niedrigsten
++Spannungsstufe. Bei eingeschaltetem Display hält die Domäne DISP die
++gemeinsame Versorgung hoch genug; sind DPU und DISP stromlos, läuft der
++CSIS-Block mit 465 MHz (GN1) unterversorgt: synchronous external abort
++beim Registerzugriff, das Handy startet neu (2026-11-12).
++
++Android setzt die Stufe über PM-QoS CAM (devfreq CAM, ACPM_DVFS_CAM,
++67000 bis 664000 kHz); die Firmware stellt Spannung, Mux und Teiler
++gemeinsam. Der Treiber setzt die Stufe jetzt über den ACPM-Takt
++"dvfs" und geht nach dem Stream auf 67000 kHz zurück. Ohne den Takt
++im DT bleibt der alte Weg.
++
++Gemessen (Display aus, DPU/DISP stromlos): CAM 664 MHz 8 von 8 Streams
++gut, CAM 67 MHz mit 465 MHz Bustakt Reset.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../exynos/google/gs101-oriole-camera.dtsi    |  9 +++--
++ .../platform/samsung/gs101-csis/gs101_csis.h  |  1 +
++ .../samsung/gs101-csis/gs101_csis_drv.c       |  9 +++++
++ .../samsung/gs101-csis/gs101_csis_hw.h        |  3 ++
++ .../samsung/gs101-csis/gs101_csis_stream.c    | 38 ++++++++++++++++---
++ 5 files changed, 51 insertions(+), 9 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index 40737f829..9712785e7 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -198,12 +198,15 @@ csis: csis@1a440000 {
++ 			 <&cmu_top CLK_FOUT_SHARED3_PLL>,
++ 			 <&cmu_top CLK_DOUT_CMU_SHARED0_DIV4>,
++ 			 <&cmu_top CLK_DOUT_CMU_SHARED1_DIV4>,
++-			 <&cmu_top CLK_DOUT_CMU_SHARED2_DIV2>;
+++			 <&cmu_top CLK_DOUT_CMU_SHARED2_DIV2>,
+++			 <&acpm_ipc GS101_CLK_ACPM_DVFS_CAM>;
++ 		clock-names = "bus", "bus_mux", "bus_div", "shared3",
++-			      "shared0_div4", "shared1_div4", "shared2_div2";
+++			      "shared0_div4", "shared1_div4", "shared2_div2",
+++			      "dvfs";
++ 		/*
++ 		 * Android: CSIS-Bus in der DVFS-Domäne CAM (ECT), Stufe je
++-		 * Stream (Treiber, K.6c). Die Reset-Vorgabe /6 (66,56 MHz) ist
+++		 * Stream über den ACPM-Takt „dvfs“ (Firmware stellt Spannung,
+++		 * Mux und Teiler). Die Reset-Vorgabe /6 (66,56 MHz) ist
++ 		 * zu langsam für den Datenweg (K.3 r125); bis zum ersten Stream
++ 		 * die Boot-Stufe NM von VDD_INT (PLL_SHARED2_DIV2 / 1).
++ 		 */
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++index 8f0713e0c..06f5ec632 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis.h
++@@ -75,6 +75,7 @@ struct gs101_csis {
++ 	struct clk *bus_clk;			/* CMU_TOP CSIS_BUS */
++ 	struct clk *bus_mux, *bus_div;		/* Stufenwahl, NULL: fester Takt */
++ 	struct clk *bus_parent[8];		/* Mux-Eingänge der CAM-Stufen */
+++	struct clk *dvfs;			/* ACPM-DVFS-Domäne CAM, NULL: Mux/Teiler von Hand */
++ 	int irq[GS101_CSIS_LINKS];
++ 	unsigned int link_id;			/* benutzter Link */
++ 
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++index 9e60f3668..336ecba54 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_drv.c
++@@ -95,6 +95,15 @@ static int gs101_csis_get_bus_clks(struct gs101_csis *c)
++ 	};
++ 	unsigned int i;
++ 
+++	/*
+++	 * Android stellt die CAM-Stufe über die ACPM-Firmware (PM-QoS CAM):
+++	 * sie setzt Spannung und CLKCMU_CSIS_BUS gemeinsam. Mux und Teiler
+++	 * allein lassen die Spannung auf der 67-MHz-Stufe – bei stromlosem
+++	 * DISP reicht sie nicht für 465 MHz (externer Abbruch, 2026-11-12).
+++	 */
+++	c->dvfs = devm_clk_get_optional(c->dev, "dvfs");
+++	if (IS_ERR(c->dvfs))
+++		return dev_err_probe(c->dev, PTR_ERR(c->dvfs), "Takt dvfs\n");
++ 	c->bus_mux = devm_clk_get_optional(c->dev, "bus_mux");
++ 	if (IS_ERR(c->bus_mux))
++ 		return dev_err_probe(c->dev, PTR_ERR(c->bus_mux), "Takt bus_mux\n");
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++index 6ae6e93b5..d659a12d1 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_hw.h
++@@ -51,6 +51,9 @@ struct gs101_csis_bus_level {
++ 	u8 div;			/* Teiler - 1 */
++ };
++ 
+++/* Ruhestufe der DVFS-Domäne CAM (Android devfreq CAM: Minimum) */
+++#define GS101_CSIS_BUS_IDLE_KHZ	67000
+++
++ const struct gs101_csis_bus_level *gs101_csis_bus_level(u64 need_hz);
++ u64 gs101_csis_bus_need(u64 pixel_rate, u64 link_freq, unsigned int lanes, bool cphy, u32 bpp);
++ u32 gs101_csis_cmn_ctrl(u32 old, unsigned int lanes, bool cphy, bool enable);
++diff --git a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++index 72fc92430..c1fc23c63 100644
++--- a/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
+++++ b/drivers/media/platform/samsung/gs101-csis/gs101_csis_stream.c
++@@ -403,17 +403,23 @@ static int gs101_csis_set_bus(struct gs101_csis *c, s64 freq)
++ 	int ret;
++ 
++ 	c->stream_bus_khz = 0;
++-	if (!c->bus_mux)
+++	if (!c->dvfs && !c->bus_mux)
++ 		return 0;
++ 	ctrl = v4l2_ctrl_find(c->sensor->ctrl_handler, V4L2_CID_PIXEL_RATE);
++ 	if (ctrl)
++ 		pixel_rate = v4l2_ctrl_g_ctrl_int64(ctrl);
++ 	lv = gs101_csis_bus_level(gs101_csis_bus_need(pixel_rate, freq, c->stream_lanes,
++ 						      c->stream_cphy, 10));
++-	parent = c->bus_parent[lv->parent];
++-	ret = clk_set_parent(c->bus_mux, parent);
++-	if (!ret)
++-		ret = clk_set_rate(c->bus_div, clk_get_rate(parent) / (lv->div + 1));
+++	if (c->dvfs) {
+++		/* Firmware stellt Spannung, Mux und Teiler (wie Android) */
+++		ret = clk_set_rate(c->dvfs, (unsigned long)lv->khz * 1000);
+++	} else {
+++		parent = c->bus_parent[lv->parent];
+++		ret = clk_set_parent(c->bus_mux, parent);
+++		if (!ret)
+++			ret = clk_set_rate(c->bus_div,
+++					   clk_get_rate(parent) / (lv->div + 1));
+++	}
++ 	if (ret) {
++ 		dev_err(c->dev, "CSIS-Bustakt %u kHz: %d\n", lv->khz, ret);
++ 		return ret;
++@@ -422,6 +428,22 @@ static int gs101_csis_set_bus(struct gs101_csis *c, s64 freq)
++ 	return 0;
++ }
++ 
+++/*
+++ * Nach dem Stream zurück auf Androids Ruhestufe der Domäne CAM
+++ * (devfreq CAM: freq_info Minimum 67000 kHz). Erst nach dem Abschalten des
+++ * Blocks aufrufen: 67 MHz sind für den Datenweg zu langsam (K.3 r125).
+++ */
+++static void gs101_csis_bus_idle(struct gs101_csis *c)
+++{
+++	int ret;
+++
+++	if (!c->dvfs)
+++		return;
+++	ret = clk_set_rate(c->dvfs, GS101_CSIS_BUS_IDLE_KHZ * 1000UL);
+++	if (ret)
+++		dev_warn(c->dev, "CAM-Ruhestufe: %d\n", ret);
+++}
+++
++ /*
++  * PD-Strom des aktiven Sensors für das Bildformat width x height (K.6e):
++  * Eintrag auf VC 1 mit RAW10 im Frame-Deskriptor, Größe als Breite | Höhe
++@@ -534,8 +556,10 @@ static int gs101_csis_stream_on(struct gs101_csis *c, const struct v4l2_mbus_fra
++ 		return ret;
++ 
++ 	ret = gs101_csis_power(c, true);
++-	if (ret)
+++	if (ret) {
+++		gs101_csis_bus_idle(c);
++ 		return ret;
+++	}
++ 	base = c->link[c->stream_link];
++ 
++ 	ret = gs101_csis_hal_power_up(c);
++@@ -615,6 +639,7 @@ static int gs101_csis_stream_on(struct gs101_csis *c, const struct v4l2_mbus_fra
++ err_power:
++ 	gs101_csis_hal_stop(c);
++ 	gs101_csis_power(c, false);
+++	gs101_csis_bus_idle(c);
++ 	return ret;
++ }
++ 
++@@ -649,6 +674,7 @@ static void gs101_csis_stream_off(struct gs101_csis *c)
++ 	gs101_csis_hw_stop(c);
++ 	gs101_csis_hal_stop(c);
++ 	gs101_csis_power(c, false);
+++	gs101_csis_bus_idle(c);
++ 	c->streaming = false;
++ 	dev_info(c->dev, "Stream aus: FS %llu FE %llu IRQs %llu\n", c->fs, c->fe, c->irqs);
++ }
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 8c221565c7..689b387a0e 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=188
++pkgrel=192
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -129,6 +129,9 @@ source="
+ 	0091-exynos-pmu-gs101-cpd-hotplug.patch
+ 	0092-ufs-exynos-gs101-resume-iocc-acg.patch
+ 	0093-pinctrl-samsung-gs101-frueh-zurueck.patch
++	0094-soc-samsung-gs101-mif.patch
++	0095-soc-samsung-gs101-mif-int.patch
++	0096-media-gs101-csis-cam-dvfs.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -270,6 +273,9 @@ fc0b2741a36b01d0fc486c157b351bf9b9703d74129d7d7aab5f19b70e205fce1af03990b76f549c
+ 08d0c25e22062326d00769144e8b22ef6c4bc67d9742b2a8a48fe7e5de3925a908fea8d84a53d61b4b9ddc55af187be79dd63745b560b60800db6a9804bdc6aa  0091-exynos-pmu-gs101-cpd-hotplug.patch
+ 4f7ff139a62793e02ad0f010d59c442a69f85cae057462870eb88f36f041b846610794d2e2a821829c9561c920f7f5a38e8de93f1eec2f0567f62cf9b2f41cb1  0092-ufs-exynos-gs101-resume-iocc-acg.patch
+ 779018a2def95f7b2c952506646e0bc7ebd71fff6ce7465e634856c345886f8ce1c17d8d61d6394677cb8794915032a0c9b6dc2a5ed3f0344a85cf13ae498317  0093-pinctrl-samsung-gs101-frueh-zurueck.patch
++e4f757490ae308b18491515199cec217daf3c598ae707701f5e37e6aa0dcd19302879323334ef942b4ece3846e91d46f8abddd2e27496698f2714cb9aa30bff1  0094-soc-samsung-gs101-mif.patch
++bccd52c96fec708448f2739b286730279c96f753a8c39076f2cc4afb2c9dfc1e7ecbb4cbb2f7ea7b45222dee90ac7d99e910513bf3142ff4ad07bf460ebc56ba  0095-soc-samsung-gs101-mif-int.patch
++c53836ed86b36c9f1a026496935593fdb958d788ae231e7cf82cd7baf0b23d30fdb76784d6be3ef8700e768ac4b443cb5a24b3e219d2cec66fe87b7045d3277e  0096-media-gs101-csis-cam-dvfs.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

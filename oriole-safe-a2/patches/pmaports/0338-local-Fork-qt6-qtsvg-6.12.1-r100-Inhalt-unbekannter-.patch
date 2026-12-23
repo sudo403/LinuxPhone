@@ -1,0 +1,193 @@
+From e17d3457c4a3465fdede2cf0d883d933503e1fa2 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20Fork=20qt6-qtsvg=206.12.1-r100=20(Inha?=
+ =?UTF-8?q?lt=20unbekannter=20SVG-Elemente=20nicht=20zeichnen,=20schwarze?=
+ =?UTF-8?q?=20K=C3=A4sten=20bei=20GNOME-Symbolen)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ ...-the-content-of-unsupported-elements.patch | 53 +++++++++++++++
+ temp/qt6-qtsvg/APKBUILD                       | 64 +++++++++++++++++++
+ temp/qt6-qtsvg/fork.conf                      |  3 +
+ temp/qt6-qtsvg/fork.diff                      | 25 ++++++++
+ 4 files changed, 145 insertions(+)
+ create mode 100644 temp/qt6-qtsvg/0001-Do-not-render-the-content-of-unsupported-elements.patch
+ create mode 100644 temp/qt6-qtsvg/APKBUILD
+ create mode 100644 temp/qt6-qtsvg/fork.conf
+ create mode 100644 temp/qt6-qtsvg/fork.diff
+
+diff --git a/temp/qt6-qtsvg/0001-Do-not-render-the-content-of-unsupported-elements.patch b/temp/qt6-qtsvg/0001-Do-not-render-the-content-of-unsupported-elements.patch
+new file mode 100644
+index 0000000000..3a1aea616c
+--- /dev/null
++++ b/temp/qt6-qtsvg/0001-Do-not-render-the-content-of-unsupported-elements.patch
+@@ -0,0 +1,53 @@
++From b55cc94bfb1c0215b18f8477a46252419410ddf5 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 19 Dec 2026 12:16:04 +0100
++Subject: [PATCH] Do not render the content of unsupported elements
++
++The children of an element the handler does not know (for example
++<clipPath>, which is not supported) were added to the parent node and
++rendered. A <clipPath> outside of <defs> with a <rect> in it, as in
++recent GNOME app icons, then shows as a black square. Skip the whole
++subtree of an unknown element, as SVG viewers do; the content of <a>,
++which the handler does not know either, is still rendered.
++
++Local change for the Pixel 6 port, not for upstream.
++---
++ src/svg/qsvghandler.cpp | 15 ++++++++++++++-
++ 1 file changed, 14 insertions(+), 1 deletion(-)
++
++diff --git a/src/svg/qsvghandler.cpp b/src/svg/qsvghandler.cpp
++index 9a736001..e79b7113 100644
++--- a/src/svg/qsvghandler.cpp
+++++ b/src/svg/qsvghandler.cpp
++@@ -3832,6 +3832,18 @@ bool QSvgHandler::startElement(const QString localName, const QXmlStreamAttribut
++     if (!m_skipNodes.isEmpty() && m_skipNodes.top() == Doc)
++         return true;
++ 
+++    /*
+++     * The content of an element we do not support is not rendered either,
+++     * like the element itself. Otherwise the children of an unsupported
+++     * container are drawn as if they were part of the document: e.g. the
+++     * <rect> inside a <clipPath> outside of <defs>, as in recent GNOME app
+++     * icons, is drawn as a black square. (<a> is not skipped, see below.)
+++     */
+++    if (!m_skipNodes.isEmpty() && m_skipNodes.top() == Unknown) {
+++        m_skipNodes.push(Unknown);
+++        return true;
+++    }
+++
++     if (FactoryMethod method = findGroupFactory(localName, options())) {
++         //group
++         if (!m_doc) {
++@@ -3993,7 +4005,8 @@ bool QSvgHandler::startElement(const QString localName, const QXmlStreamAttribut
++         }
++     } else {
++         qCDebug(lcSvgHandler) << "Skipping unknown element" << localName;
++-        m_skipNodes.push(Unknown);
+++        // <a> is a transparent container: its content is rendered as before
+++        m_skipNodes.push(localName == QLatin1String("a") ? Style : Unknown);
++         return true;
++     }
++ 
++-- 
++2.56.1
++
+diff --git a/temp/qt6-qtsvg/APKBUILD b/temp/qt6-qtsvg/APKBUILD
+new file mode 100644
+index 0000000000..e3ea87c9ae
+--- /dev/null
++++ b/temp/qt6-qtsvg/APKBUILD
+@@ -0,0 +1,64 @@
++# The group tag is just to easily find this APKBUILD by some scripts for automation
++# group=qt6
++# Fork of Alpine community/qt6-qtsvg (local change for the Pixel 6, not for upstream):
++# patch 0001 stops drawing the content of unsupported elements; the <clipPath> of recent GNOME app icons showed as a
++# black square in Plasma.
++# Contributor: Bart Ribbers <bribbers@disroot.org>
++maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
++pkgname=qt6-qtsvg
++pkgver=6.12.1
++pkgrel=100
++pkgdesc="Classes for displaying the contents of SVG files"
++url="https://qt.io/"
++arch="all"
++license="LGPL-2.1-only AND LGPL-3.0-only AND GPL-3.0-only AND Qt-GPL-exception-1.0"
++depends_dev="vulkan-headers"
++makedepends="$depends_dev
++	cmake
++	perl
++	qt6-qtbase-dev
++	qt6-qtbase-private-dev
++	samurai
++	"
++subpackages="$pkgname-dev"
++options="!check" # No tests
++builddir="$srcdir/qtsvg-everywhere-src-${pkgver/_/-}"
++
++case $pkgver in
++	*_alpha*|*_beta*|*_rc*) _rel=development_releases;;
++	*) _rel=official_releases;;
++esac
++source="https://download.qt.io/$_rel/qt/${pkgver%.*}/${pkgver/_/-}/submodules/qtsvg-everywhere-src-${pkgver/_/-}.tar.xz
++	0001-Do-not-render-the-content-of-unsupported-elements.patch
++	"
++# Local change: the module uses Qt's private API and the phone pins it to our repository (@oriole), so it must
++# never sit next to a newer qt6-qtbase: apk then refuses the Qt update until this fork is rebuilt.
++depends="qt6-qtbase~$pkgver"
++
++# secfixes:
++#   6.5.0-r1:
++#     - CVE-2023-32573
++
++build() {
++	export CFLAGS="$CFLAGS -g1 -flto=auto"
++	export CXXFLAGS="$CXXFLAGS -g1 -flto=auto"
++	cmake -B build -G Ninja \
++		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
++		-DCMAKE_INSTALL_PREFIX=/usr
++	cmake --build build
++}
++
++package() {
++	DESTDIR="$pkgdir" cmake --install build
++}
++
++dev() {
++	default_dev
++
++	amove usr/lib/qt6/sbom
++}
++
++sha512sums="
++3e29dfbf73d60d26c27748c983ef7e3aa780215bd1949025cd56cf78e95cfda9a1cf323abac374e82c0589c8056a437abefee0564bb7372a93da168c34dc90ad  qtsvg-everywhere-src-6.12.1.tar.xz
++3fb03bb65f326634bd221097eb14f675410a7b5d616b9c5774b3f2b1e87a5e1fd3e018d0c8224cda4c9db969fa61b6b834ca4d5f14b5eb1433e12d5cc607d3fa  0001-Do-not-render-the-content-of-unsupported-elements.patch
++"
+diff --git a/temp/qt6-qtsvg/fork.conf b/temp/qt6-qtsvg/fork.conf
+new file mode 100644
+index 0000000000..f832accdc1
+--- /dev/null
++++ b/temp/qt6-qtsvg/fork.conf
+@@ -0,0 +1,3 @@
++# upstream recipe this fork follows, and our own files kept as they are (see tools/refresh-fork.py)
++upstream=alpine:community/qt6-qtsvg
++ours=0001-Do-not-render-the-content-of-unsupported-elements.patch
+diff --git a/temp/qt6-qtsvg/fork.diff b/temp/qt6-qtsvg/fork.diff
+new file mode 100644
+index 0000000000..037494863a
+--- /dev/null
++++ b/temp/qt6-qtsvg/fork.diff
+@@ -0,0 +1,25 @@
++--- a/APKBUILD
+++++ b/APKBUILD
++@@ -1,5 +1,8 @@
++ # The group tag is just to easily find this APKBUILD by some scripts for automation
++ # group=qt6
+++# Fork of Alpine community/qt6-qtsvg (local change for the Pixel 6, not for upstream):
+++# patch 0001 stops drawing the content of unsupported elements; the <clipPath> of recent GNOME app icons showed as a
+++# black square in Plasma.
++ pkgname=qt6-qtsvg
++ pkgver=6.12.1
++ pkgrel=0
++@@ -23,7 +26,12 @@
++ 	*_alpha*|*_beta*|*_rc*) _rel=development_releases;;
++ 	*) _rel=official_releases;;
++ esac
++-source="https://download.qt.io/$_rel/qt/${pkgver%.*}/${pkgver/_/-}/submodules/qtsvg-everywhere-src-${pkgver/_/-}.tar.xz"
+++source="https://download.qt.io/$_rel/qt/${pkgver%.*}/${pkgver/_/-}/submodules/qtsvg-everywhere-src-${pkgver/_/-}.tar.xz
+++	0001-Do-not-render-the-content-of-unsupported-elements.patch
+++	"
+++# Local change: the module uses Qt's private API and the phone pins it to our repository (@oriole), so it must
+++# never sit next to a newer qt6-qtbase: apk then refuses the Qt update until this fork is rebuilt.
+++depends="qt6-qtbase~$pkgver"
++ 
++ # secfixes:
++ #   6.5.0-r1:
+-- 
+2.56.1
+

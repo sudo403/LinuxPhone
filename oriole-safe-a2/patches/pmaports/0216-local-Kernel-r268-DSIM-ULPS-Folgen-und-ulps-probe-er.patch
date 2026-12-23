@@ -1,0 +1,788 @@
+From ae7057b5ca712640e7dcc38cc97292bdc108dbf5 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 00:00:00 +0000
+Subject: [PATCH 216/262] =?UTF-8?q?local:=20Kernel=20r268=20(DSIM-ULPS-Fol?=
+ =?UTF-8?q?gen=20und=20ulps-probe)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0154-gs101-drm-ulps-folgen-probe.patch    | 733 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 736 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0154-gs101-drm-ulps-folgen-probe.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0154-gs101-drm-ulps-folgen-probe.patch b/device/testing/linux-postmarketos-gs101/0154-gs101-drm-ulps-folgen-probe.patch
+new file mode 100644
+index 0000000000..964972f2a6
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0154-gs101-drm-ulps-folgen-probe.patch
+@@ -0,0 +1,733 @@
++From f1544adcb0838ec471cff24741469f164a18ce0f Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Wed, 25 Nov 2026 13:56:12 +0100
++Subject: [PATCH 1/2] drm/gs101: DSIM-ULPS-Folgen wie Android als Daten
++ (Hibernation, Schritt 1)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Schritt 1 aus docs/phase5/2026-11-25-decon-hibernation-plan.md, ohne
++Wirkung (noch kein Aufrufer):
++
++- gs101_dsim_ulps_enter_seq() = dsim_reg_stop_and_enter_ulps() für eine
++  Samsung-DDI (cal_9845): HS-Takt aus, Stop-Zustand, ULPS anfordern und
++  abwarten, Anforderung löschen, OSC, D-PHY aus, PLL aus, Reset – anders als
++  der Stopp ohne D-PHY-Reset über das SYSREG und mit Escape-Takt der Lanes.
++- gs101_dsim_ulps_exit_seq() = _dsim_exit_ulps_locked(): volles
++  dsim_reg_init(), dann dsim_reg_exit_ulps_and_start() (ULPS anfordern,
++  verlassen, 100 µs wie der Code der CAL, Anforderungen löschen, Start).
++- Die Init ist dafür in seq_init()/seq_start() geteilt; ihre Folge bleibt
++  Schritt für Schritt gleich (KUnit gs101_test_ulps_exit_is_init).
++- Neue Folgen-Operation GS101_OP_DELAY (fsleep), Registerbits ESCMODE
++  TX_ULPS_* und DPHY_STATUS ULPS_DAT/ULPS_CLK nach cal_9845/regs-dsim.h.
++- KUnit: Registermodell meldet ULPS; Reihenfolge des Eintritts, kein
++  SYSREG, Escape-Takt bleibt; nach Eintritt + Austritt jedes Register wie im
++  Bootloader-Dump. 42/42 grün, Gegenprobe (Wartezeit 10 µs) rot.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/gpu/drm/gs101/gs101_dsim_seq.c      | 143 +++++++++++++++---
++ drivers/gpu/drm/gs101/gs101_dsim_seq.h      |   3 +
++ drivers/gpu/drm/gs101/gs101_dsim_seq_test.c | 157 ++++++++++++++++++++
++ drivers/gpu/drm/gs101/gs101_regs.h          |   7 +
++ drivers/gpu/drm/gs101/gs101_seq.c           |   5 +-
++ drivers/gpu/drm/gs101/gs101_seq.h           |   6 +
++ 6 files changed, 298 insertions(+), 23 deletions(-)
++
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim_seq.c b/drivers/gpu/drm/gs101/gs101_dsim_seq.c
++index b745d98c2..2f35934ff 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim_seq.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim_seq.c
++@@ -211,14 +211,10 @@ static void seq_config(struct gs101_seq *s)
++ 	seq_w(s, GS101_RG_DSIM, DSIM_CMD_TE_CTRL1, GS101_DSIM_TE_CTRL1);
++ }
++ 
++-/*
++- * dsim_reg_init() + dsim_reg_start(). Die PMU-Isolation schaltet der
++- * Treiber vorher selbst aus (phy_power_on, gs101_dsim.c).
++- */
++-int gs101_dsim_init_seq(bool sysreg, struct gs101_seq_op *ops, size_t max)
+++/* dsim_reg_init(): bis einschließlich dsim_reg_set_config() */
+++static int seq_init(struct gs101_seq *s, bool sysreg)
++ {
++ 	u32 esc_div = gs101_dsim_esc_div(GS101_DSI_HS_MBPS, GS101_DSI_ESC_MHZ);
++-	struct gs101_seq s = { .ops = ops, .max = max };
++ 	struct gs101_dphy_timing t;
++ 	int b;
++ 
++@@ -229,31 +225,134 @@ int gs101_dsim_init_seq(bool sysreg, struct gs101_seq_op *ops, size_t max)
++ 		return b;
++ 
++ 	if (sysreg)	/* D-PHY-Reset kommt aus dem SYSREG */
++-		seq_rmw(&s, GS101_RG_SYSREG, SYSREG_DISP_MIPI_PHY_CON,
+++		seq_rmw(s, GS101_RG_SYSREG, SYSREG_DISP_MIPI_PHY_CON,
++ 			MIPI_PHY_CON_SEL_RESET_DPHY0, 0);
++-	seq_rmw(&s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_CLOCK_SEL, 0);	/* OSC */
++-	seq_w(&s, GS101_RG_DSIM, DSIM_SWRST, SWRST_RESET);
++-	seq_poll(&s, GS101_RG_DSIM, DSIM_SWRST, SWRST_RESET, 0);
++-	seq_rmw(&s, GS101_RG_DSIM, DSIM_CONFIG, DSIM_CFG_LANES_EN, DSIM_CFG_LANES_EN);
+++	seq_rmw(s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_CLOCK_SEL, 0);	/* OSC */
+++	seq_w(s, GS101_RG_DSIM, DSIM_SWRST, SWRST_RESET);
+++	seq_poll(s, GS101_RG_DSIM, DSIM_SWRST, SWRST_RESET, 0);
+++	seq_rmw(s, GS101_RG_DSIM, DSIM_CONFIG, DSIM_CFG_LANES_EN, DSIM_CFG_LANES_EN);
++ 	/* dsim_reg_set_esc_clk_on_lane(): (0x1F >> 1) | Taktlane = alle fünf */
++-	seq_rmw(&s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_LANE_ESCCLK_EN,
+++	seq_rmw(s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_LANE_ESCCLK_EN,
++ 		CLK_CTRL_LANE_ESCCLK_EN);
++-	seq_rmw(&s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_WORDCLK_EN, CLK_CTRL_WORDCLK_EN);
+++	seq_rmw(s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_WORDCLK_EN, CLK_CTRL_WORDCLK_EN);
++ 	if (sysreg)
++-		seq_rmw(&s, GS101_RG_SYSREG, SYSREG_DISP_MIPI_PHY_CON,
+++		seq_rmw(s, GS101_RG_SYSREG, SYSREG_DISP_MIPI_PHY_CON,
++ 			MIPI_PHY_CON_M_RESETN_M0, 0);
++-	seq_clocks(&s, esc_div, &t, b);
++-	seq_lanes(&s, true);
+++	seq_clocks(s, esc_div, &t, b);
+++	seq_lanes(s, true);
++ 	if (sysreg)
++-		seq_rmw(&s, GS101_RG_SYSREG, SYSREG_DISP_MIPI_PHY_CON,
+++		seq_rmw(s, GS101_RG_SYSREG, SYSREG_DISP_MIPI_PHY_CON,
++ 			MIPI_PHY_CON_M_RESETN_M0, MIPI_PHY_CON_M_RESETN_M0);
++-	seq_rmw(&s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_CLOCK_SEL, CLK_CTRL_CLOCK_SEL);
++-	seq_config(&s);
++-	/* dsim_reg_start(): HS-Takt anfordern (nicht-kontinuierlich: ohne Warten) */
++-	seq_rmw(&s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_TX_REQUEST_HSCLK,
+++	seq_rmw(s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_CLOCK_SEL, CLK_CTRL_CLOCK_SEL);
+++	seq_config(s);
+++	return 0;
+++}
+++
+++/* dsim_reg_start(): HS-Takt anfordern (nicht-kontinuierlich: ohne Warten) */
+++static void seq_start(struct gs101_seq *s)
+++{
+++	seq_rmw(s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_TX_REQUEST_HSCLK,
++ 		CLK_CTRL_TX_REQUEST_HSCLK);
++-	seq_w(&s, GS101_RG_DSIM, DSIM_INTMSK, GS101_DSIM_INTMSK);
+++	seq_w(s, GS101_RG_DSIM, DSIM_INTMSK, GS101_DSIM_INTMSK);
+++	seq_w(s, GS101_RG_DSIM, DSIM_INTSRC, ~0U);
+++}
+++
+++/*
+++ * dsim_reg_init() + dsim_reg_start(). Die PMU-Isolation schaltet der
+++ * Treiber vorher selbst aus (phy_power_on, gs101_dsim.c).
+++ */
+++int gs101_dsim_init_seq(bool sysreg, struct gs101_seq_op *ops, size_t max)
+++{
+++	struct gs101_seq s = { .ops = ops, .max = max };
+++	int ret = seq_init(&s, sysreg);
+++
+++	if (ret)
+++		return ret;
+++	seq_start(&s);
+++	return seq_end(&s);
+++}
+++
+++/* Hibernation: dsim_reg_enter_ulps(1) bzw. (0) – ULPS für Takt- und Datenlanes anfordern */
+++static void seq_ulps_request(struct gs101_seq *s, bool an)
+++{
+++	u32 m = ESCMODE_TX_ULPS_CLK | ESCMODE_TX_ULPS_DATA;
+++
+++	seq_rmw(s, GS101_RG_DSIM, DSIM_ESCMODE, m, an ? m : 0);
+++}
+++
+++/* dsim_reg_exit_ulps(1) bzw. (0) */
+++static void seq_ulps_exit_request(struct gs101_seq *s, bool an)
+++{
+++	u32 m = ESCMODE_TX_ULPS_CLK_EXIT | ESCMODE_TX_ULPS_DATA_EXIT;
+++
+++	seq_rmw(s, GS101_RG_DSIM, DSIM_ESCMODE, m, an ? m : 0);
+++}
+++
+++/* dsim_reg_wait_enter_ulps_state(): alle vier Datenlanes und die Taktlane im ULPS */
+++static void seq_ulps_wait_enter(struct gs101_seq *s)
+++{
+++	u32 m = DPHY_STATUS_ULPS_DAT | DPHY_STATUS_ULPS_CLK;
+++
+++	seq_poll(s, GS101_RG_DSIM, DSIM_DPHY_STATUS, m, m);
+++}
+++
+++/*
+++ * Hibernation, Eintritt: dsim_reg_stop_and_enter_ulps() für eine Samsung-DDI
+++ * (dsim_reg_set_smddi_ulps(…, 1)). Gegenüber gs101_dsim_stop_seq(): ULPS
+++ * vor „Lanes aus“, kein D-PHY-Reset über das SYSREG, Escape-Takt der Lanes
+++ * bleibt an. Interrupts maskiert der Treiber ohnehin (er pollt). Die
+++ * PMU-Isolation schaltet der Treiber danach selbst ein.
+++ */
+++int gs101_dsim_ulps_enter_seq(struct gs101_seq_op *ops, size_t max)
+++{
+++	struct gs101_seq s = { .ops = ops, .max = max };
+++
++ 	seq_w(&s, GS101_RG_DSIM, DSIM_INTSRC, ~0U);
+++	/* 1. Taktlane aus dem HS-Modus, auf Stop-Zustand warten */
+++	seq_rmw(&s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_TX_REQUEST_HSCLK, 0);
+++	seq_poll(&s, GS101_RG_DSIM, DSIM_DPHY_STATUS, DPHY_STATUS_STOPSTATE_CLK,
+++		 DPHY_STATUS_STOPSTATE_CLK);
+++	/* 2. ULPS anfordern, warten, Anforderung löschen */
+++	seq_ulps_request(&s, true);
+++	seq_ulps_wait_enter(&s);
+++	seq_ulps_request(&s, false);
+++	/* 3. Command-Mode: kein Warten auf Leerlauf; OSC, D-PHY aus, PLL aus, Reset */
+++	seq_rmw(&s, GS101_RG_DSIM, DSIM_CLK_CTRL, CLK_CTRL_CLOCK_SEL, 0);
+++	seq_lanes(&s, false);
+++	/* dsim_reg_set_clocks(…, 0): Escape-Teiler 0xFF (ESCCLK aus), PLL aus */
+++	seq_rmw(&s, GS101_RG_DSIM, DSIM_CLK_CTRL,
+++		CLK_CTRL_ESCCLK_EN | CLK_CTRL_ESC_PRESCALER,
+++		FIELD_PREP(CLK_CTRL_ESC_PRESCALER, 0xff));
+++	seq_rmw(&s, GS101_RG_DPHY, DPHY_PLL_CON(0), PLL_CON0_PLL_EN, 0);
+++	seq_poll(&s, GS101_RG_DPHY, DPHY_PLL_STAT0, PLL_STAT0_LOCK, 0);
+++	seq_w(&s, GS101_RG_DSIM, DSIM_SWRST, SWRST_RESET);
+++	seq_poll(&s, GS101_RG_DSIM, DSIM_SWRST, SWRST_RESET, 0);
+++	return seq_end(&s);
+++}
+++
+++/*
+++ * Hibernation, Austritt wie _dsim_exit_ulps_locked(): volles dsim_reg_init(),
+++ * dann dsim_reg_exit_ulps_and_start() für eine Samsung-DDI: ULPS anfordern
+++ * und abwarten, verlassen und abwarten, 100 µs (Kommentar der CAL: 1 ms
+++ * Twakeup, Code 100 µs), beide Anforderungen löschen, dsim_reg_start().
+++ * Die PMU-Isolation schaltet der Treiber vorher selbst aus.
+++ */
+++int gs101_dsim_ulps_exit_seq(bool sysreg, struct gs101_seq_op *ops, size_t max)
+++{
+++	struct gs101_seq s = { .ops = ops, .max = max };
+++	int ret = seq_init(&s, sysreg);
+++
+++	if (ret)
+++		return ret;
+++	seq_ulps_request(&s, true);
+++	seq_ulps_wait_enter(&s);
+++	seq_ulps_exit_request(&s, true);
+++	seq_poll(&s, GS101_RG_DSIM, DSIM_DPHY_STATUS,
+++		 DPHY_STATUS_ULPS_DAT | DPHY_STATUS_ULPS_CLK, 0);
+++	seq_delay(&s, 100);
+++	seq_ulps_request(&s, false);
+++	seq_ulps_exit_request(&s, false);
+++	seq_start(&s);
++ 	return seq_end(&s);
++ }
++ 
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim_seq.h b/drivers/gpu/drm/gs101/gs101_dsim_seq.h
++index 8eb4ce290..7d8bd02fd 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim_seq.h
+++++ b/drivers/gpu/drm/gs101/gs101_dsim_seq.h
++@@ -36,5 +36,8 @@ int gs101_dphy_b_dphyctl(u32 esc_mhz);
++ int gs101_dphy_timing(u32 hs_mbps, struct gs101_dphy_timing *t);
++ int gs101_dsim_init_seq(bool sysreg, struct gs101_seq_op *ops, size_t max);
++ int gs101_dsim_stop_seq(bool sysreg, struct gs101_seq_op *ops, size_t max);
+++/* Hibernation (Phase 5, Plan docs/phase5/2026-11-25-decon-hibernation-plan.md, Schritt 1) */
+++int gs101_dsim_ulps_enter_seq(struct gs101_seq_op *ops, size_t max);
+++int gs101_dsim_ulps_exit_seq(bool sysreg, struct gs101_seq_op *ops, size_t max);
++ 
++ #endif
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c b/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c
++index d16045640..9fee34c19 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim_seq_test.c
++@@ -91,6 +91,17 @@ static void model_hw(struct gs101_model *m)
++ 		dsim[DSIM_DPHY_STATUS / 4] &= ~DPHY_STATUS_STOPSTATE_CLK;
++ 	else
++ 		dsim[DSIM_DPHY_STATUS / 4] |= DPHY_STATUS_STOPSTATE_CLK;
+++	/*
+++	 * Hibernation: Mit Austrittsanforderung verlassen die Lanes den ULPS,
+++	 * mit ULPS-Anforderung bei laufender PHY betreten sie ihn; danach
+++	 * bleiben sie darin, bis sie verlassen oder abgeschaltet werden.
+++	 */
+++	if (!(dphy[DPHY_MC_GNR_CON0 / 4] & GNR_CON0_PHY_READY) ||
+++	    (dsim[DSIM_ESCMODE / 4] & (ESCMODE_TX_ULPS_CLK_EXIT | ESCMODE_TX_ULPS_DATA_EXIT)))
+++		dsim[DSIM_DPHY_STATUS / 4] &= ~(DPHY_STATUS_ULPS_DAT | DPHY_STATUS_ULPS_CLK);
+++	else if ((dsim[DSIM_ESCMODE / 4] & (ESCMODE_TX_ULPS_CLK | ESCMODE_TX_ULPS_DATA)) ==
+++		 (ESCMODE_TX_ULPS_CLK | ESCMODE_TX_ULPS_DATA))
+++		dsim[DSIM_DPHY_STATUS / 4] |= DPHY_STATUS_ULPS_DAT | DPHY_STATUS_ULPS_CLK;
++ }
++ 
++ static void model_run(struct kunit *test, struct gs101_model *m,
++@@ -122,6 +133,8 @@ static void model_run(struct kunit *test, struct gs101_model *m,
++ 					    "Schritt %d wartet vergeblich (Bereich %u +0x%03x)",
++ 					    i, op->region, op->off);
++ 			break;
+++		case GS101_OP_DELAY:
+++			break;
++ 		default:
++ 			KUNIT_FAIL(test, "Schritt %d: unbekannte Art %u", i, op->kind);
++ 		}
++@@ -406,6 +419,145 @@ static void gs101_test_reinit(struct kunit *test)
++ 	expect_dump(test, m);
++ }
++ 
+++/* Hibernation-Abläufe bauen */
+++static int ulps_build(struct kunit *test, bool enter, bool sysreg, struct gs101_seq_op **ops)
+++{
+++	int n;
+++
+++	*ops = kunit_kcalloc(test, GS101_SEQ_MAX_OPS, sizeof(**ops), GFP_KERNEL);
+++	KUNIT_ASSERT_NOT_NULL(test, *ops);
+++	n = enter ? gs101_dsim_ulps_enter_seq(*ops, GS101_SEQ_MAX_OPS) :
+++		    gs101_dsim_ulps_exit_seq(sysreg, *ops, GS101_SEQ_MAX_OPS);
+++	KUNIT_ASSERT_GT(test, n, 0);
+++	return n;
+++}
+++
+++/*
+++ * ULPS-Eintritt nach Init (mit SYSREG) wie dsim_reg_stop_and_enter_ulps():
+++ * HS aus → Stop-Zustand → ULPS anfordern → ULPS erreicht → Anforderung weg →
+++ * OSC → Lanes aus → PLL aus → Reset; kein SYSREG, Escape-Takt der Lanes bleibt.
+++ */
+++static void gs101_test_ulps_enter(struct kunit *test)
+++{
+++	struct gs101_model *m = model_new(test);
+++	struct gs101_seq_op *init, *ulps;
+++	int ni = seq_build(test, true, true, &init);
+++	int nu = ulps_build(test, true, false, &ulps);
+++	u32 *dphy = m->rg[GS101_RG_DPHY];
+++	u32 st = DPHY_STATUS_ULPS_DAT | DPHY_STATUS_ULPS_CLK;
+++	u32 req = ESCMODE_TX_ULPS_CLK | ESCMODE_TX_ULPS_DATA;
+++	int i_stop, i_req, i_wait, i_clr, i_osc, i_lane, i_pll, i;
+++	unsigned int l;
+++
+++	for (i = 0; i < nu; i++) {
+++		KUNIT_EXPECT_NE_MSG(test, ulps[i].region, GS101_RG_SYSREG,
+++				    "Schritt %d: kein D-PHY-Reset im ULPS-Eintritt", i);
+++		KUNIT_EXPECT_FALSE_MSG(test, ulps[i].kind == GS101_OP_RMW &&
+++				       ulps[i].off == DSIM_CLK_CTRL &&
+++				       (ulps[i].mask & CLK_CTRL_LANE_ESCCLK_EN),
+++				       "Schritt %d: Escape-Takt der Lanes bleibt an", i);
+++	}
+++	model_run(test, m, init, ni);
+++	model_run(test, m, ulps, nu);
+++	KUNIT_EXPECT_EQ(test, dphy[DPHY_PLL_CON(0) / 4] & PLL_CON0_PLL_EN, 0U);
+++	KUNIT_EXPECT_EQ(test, dphy[DPHY_MC_GNR_CON0 / 4], 0U);
+++	for (l = 0; l < DPHY_LANES; l++)
+++		KUNIT_EXPECT_EQ(test, dphy[DPHY_MD_GNR_CON0(l) / 4], 0U);
+++	KUNIT_EXPECT_EQ(test, m->rg[GS101_RG_SYSREG][SYSREG_DISP_MIPI_PHY_CON / 4] &
+++			MIPI_PHY_CON_M_RESETN_M0, (u32)MIPI_PHY_CON_M_RESETN_M0);
+++	KUNIT_EXPECT_EQ(test, ulps[nu - 1].kind, GS101_OP_POLL);
+++	KUNIT_EXPECT_EQ(test, ulps[nu - 1].off, DSIM_SWRST);
+++
+++	i_stop = find_op(ulps, nu, GS101_RG_DSIM, GS101_OP_POLL, DSIM_DPHY_STATUS,
+++			 DPHY_STATUS_STOPSTATE_CLK, DPHY_STATUS_STOPSTATE_CLK);
+++	i_req = find_op(ulps, nu, GS101_RG_DSIM, GS101_OP_RMW, DSIM_ESCMODE, req, req);
+++	i_wait = find_op(ulps, nu, GS101_RG_DSIM, GS101_OP_POLL, DSIM_DPHY_STATUS, st, st);
+++	i_clr = find_op(ulps, nu, GS101_RG_DSIM, GS101_OP_RMW, DSIM_ESCMODE, req, 0);
+++	i_osc = find_op(ulps, nu, GS101_RG_DSIM, GS101_OP_RMW, DSIM_CLK_CTRL,
+++			CLK_CTRL_CLOCK_SEL, 0);
+++	i_lane = find_op(ulps, nu, GS101_RG_DPHY, GS101_OP_WRITE, DPHY_MC_GNR_CON0, ~0U, 0);
+++	i_pll = find_op(ulps, nu, GS101_RG_DPHY, GS101_OP_RMW, DPHY_PLL_CON(0),
+++			PLL_CON0_PLL_EN, 0);
+++	KUNIT_EXPECT_GE(test, i_stop, 0);
+++	KUNIT_EXPECT_GT(test, i_req, i_stop);
+++	KUNIT_EXPECT_GT(test, i_wait, i_req);
+++	KUNIT_EXPECT_GT(test, i_clr, i_wait);
+++	KUNIT_EXPECT_GT(test, i_osc, i_clr);
+++	KUNIT_EXPECT_GT(test, i_lane, i_osc);
+++	KUNIT_EXPECT_GT(test, i_pll, i_lane);
+++}
+++
+++/*
+++ * ULPS-Austritt aus dem ULPS-Eintritt (mit und ohne SYSREG): danach jedes
+++ * Register wie im Bootloader-Dump (= wie nach der Init), ULPS-Bits weg,
+++ * HS-Takt erst nach dem Verlassen und den 100 µs.
+++ */
+++static void gs101_test_ulps_exit(struct kunit *test)
+++{
+++	u32 st = DPHY_STATUS_ULPS_DAT | DPHY_STATUS_ULPS_CLK;
+++	u32 req = ESCMODE_TX_ULPS_CLK | ESCMODE_TX_ULPS_DATA;
+++	u32 ex = ESCMODE_TX_ULPS_CLK_EXIT | ESCMODE_TX_ULPS_DATA_EXIT;
+++	unsigned int sysreg;
+++
+++	for (sysreg = 0; sysreg < 2; sysreg++) {
+++		struct gs101_model *m = model_new(test);
+++		struct gs101_seq_op *init, *enter, *exit;
+++		int ni = seq_build(test, true, sysreg, &init);
+++		int nen = ulps_build(test, true, sysreg, &enter);
+++		int nex = ulps_build(test, false, sysreg, &exit);
+++		int i_wait, i_ex, i_left, i_delay, i_clr, i_exclr, i_hs;
+++
+++		model_run(test, m, init, ni);
+++		model_run(test, m, enter, nen);
+++		model_run(test, m, exit, nex);
+++		expect_dump(test, m);
+++		KUNIT_EXPECT_EQ(test, m->rg[GS101_RG_DSIM][DSIM_DPHY_STATUS / 4] & st, 0U);
+++		KUNIT_EXPECT_EQ(test, m->rg[GS101_RG_DSIM][DSIM_ESCMODE / 4] & (req | ex), 0U);
+++
+++		i_wait = find_op(exit, nex, GS101_RG_DSIM, GS101_OP_POLL, DSIM_DPHY_STATUS, st, st);
+++		i_ex = find_op(exit, nex, GS101_RG_DSIM, GS101_OP_RMW, DSIM_ESCMODE, ex, ex);
+++		i_left = find_op(exit, nex, GS101_RG_DSIM, GS101_OP_POLL, DSIM_DPHY_STATUS, st, 0);
+++		i_delay = find_op(exit, nex, GS101_RG_DSIM, GS101_OP_DELAY, 0, 0, 0);
+++		i_clr = find_op(exit, nex, GS101_RG_DSIM, GS101_OP_RMW, DSIM_ESCMODE, req, 0);
+++		i_exclr = find_op(exit, nex, GS101_RG_DSIM, GS101_OP_RMW, DSIM_ESCMODE, ex, 0);
+++		i_hs = find_op(exit, nex, GS101_RG_DSIM, GS101_OP_RMW, DSIM_CLK_CTRL,
+++			       CLK_CTRL_TX_REQUEST_HSCLK, CLK_CTRL_TX_REQUEST_HSCLK);
+++		KUNIT_EXPECT_GE(test, i_wait, 0);
+++		KUNIT_EXPECT_GT(test, i_ex, i_wait);
+++		KUNIT_EXPECT_GT(test, i_left, i_ex);
+++		KUNIT_EXPECT_GT(test, i_delay, i_left);
+++		KUNIT_EXPECT_EQ(test, exit[i_delay].val, 100U);
+++		KUNIT_EXPECT_GT(test, i_clr, i_delay);
+++		KUNIT_EXPECT_GT(test, i_exclr, i_clr);
+++		KUNIT_EXPECT_GT(test, i_hs, i_exclr);
+++	}
+++}
+++
+++/* Die bisherige Init ist durch die Aufteilung unverändert: Init = Austritt ohne ULPS-Schritte */
+++static void gs101_test_ulps_exit_is_init(struct kunit *test)
+++{
+++	struct gs101_seq_op *init, *exit;
+++	int ni = seq_build(test, true, true, &init);
+++	int nex = ulps_build(test, false, true, &exit);
+++	int i, j = 0;
+++
+++	for (i = 0; i < nex; i++) {
+++		if (exit[i].off == DSIM_ESCMODE && exit[i].region == GS101_RG_DSIM &&
+++		    exit[i].kind == GS101_OP_RMW &&
+++		    (exit[i].mask & (ESCMODE_TX_ULPS_CLK | ESCMODE_TX_ULPS_CLK_EXIT)))
+++			continue;
+++		if (exit[i].kind == GS101_OP_DELAY ||
+++		    (exit[i].region == GS101_RG_DSIM && exit[i].kind == GS101_OP_POLL &&
+++		     exit[i].off == DSIM_DPHY_STATUS && (exit[i].mask & DPHY_STATUS_ULPS_CLK)))
+++			continue;
+++		KUNIT_ASSERT_LT(test, j, ni);
+++		KUNIT_EXPECT_EQ_MSG(test, memcmp(&exit[i], &init[j], sizeof(*init)), 0,
+++				    "Austritt Schritt %d gegen Init Schritt %d", i, j);
+++		j++;
+++	}
+++	KUNIT_EXPECT_EQ(test, j, ni);
+++}
+++
++ /* zu kleiner Puffer: Fehler statt Überlauf */
++ static void gs101_test_overflow(struct kunit *test)
++ {
++@@ -414,6 +566,8 @@ static void gs101_test_overflow(struct kunit *test)
++ 	memset(ops, 0xa5, sizeof(ops));
++ 	KUNIT_EXPECT_EQ(test, gs101_dsim_init_seq(false, ops, 10), -E2BIG);
++ 	KUNIT_EXPECT_EQ(test, gs101_dsim_stop_seq(true, ops, 10), -E2BIG);
+++	KUNIT_EXPECT_EQ(test, gs101_dsim_ulps_enter_seq(ops, 10), -E2BIG);
+++	KUNIT_EXPECT_EQ(test, gs101_dsim_ulps_exit_seq(true, ops, 10), -E2BIG);
++ 	KUNIT_EXPECT_EQ(test, ops[10].region, (u8)0xa5);
++ 	KUNIT_EXPECT_EQ(test, ops[10].off, (u16)0xa5a5);
++ }
++@@ -426,6 +580,9 @@ static struct kunit_case gs101_dsim_seq_cases[] = {
++ 	KUNIT_CASE(gs101_test_init_order),
++ 	KUNIT_CASE(gs101_test_stop),
++ 	KUNIT_CASE(gs101_test_reinit),
+++	KUNIT_CASE(gs101_test_ulps_enter),
+++	KUNIT_CASE(gs101_test_ulps_exit),
+++	KUNIT_CASE(gs101_test_ulps_exit_is_init),
++ 	KUNIT_CASE(gs101_test_overflow),
++ 	{ }
++ };
++diff --git a/drivers/gpu/drm/gs101/gs101_regs.h b/drivers/gpu/drm/gs101/gs101_regs.h
++index dcde46e9a..7499b9528 100644
++--- a/drivers/gpu/drm/gs101/gs101_regs.h
+++++ b/drivers/gpu/drm/gs101/gs101_regs.h
++@@ -93,7 +93,9 @@
++ #define DSIM_SWRST			0x0004
++ #define  SWRST_RESET			BIT(0)
++ #define DSIM_DPHY_STATUS		0x001C
+++#define  DPHY_STATUS_ULPS_CLK		BIT(9)	/* Hibernation: Taktlane im ULPS */
++ #define  DPHY_STATUS_STOPSTATE_CLK	BIT(8)
+++#define  DPHY_STATUS_ULPS_DAT		GENMASK(7, 4)	/* je Datenlane: im ULPS */
++ #define DSIM_CLK_CTRL			0x0020
++ #define  CLK_CTRL_CLOCK_SEL		BIT(26)	/* 1 = Wort-Takt, 0 = OSC */
++ #define  CLK_CTRL_NONCONT_CLOCK_LANE	BIT(25)
++@@ -106,6 +108,11 @@
++ #define  DESKEW_CTRL_HW_EN		BIT(15)
++ #define DSIM_TIMEOUT			0x0028
++ #define  ESCMODE_STOP_STATE_CNT		GENMASK(31, 21)
+++/* Hibernation (cal_9845/regs-dsim.h): ULPS anfordern bzw. verlassen */
+++#define  ESCMODE_TX_ULPS_DATA		BIT(3)
+++#define  ESCMODE_TX_ULPS_DATA_EXIT	BIT(2)
+++#define  ESCMODE_TX_ULPS_CLK		BIT(1)
+++#define  ESCMODE_TX_ULPS_CLK_EXIT	BIT(0)
++ #define DSIM_NUM_OF_TRANSFER		0x0030
++ #define DSIM_UNDERRUN_CTRL		0x0034
++ #define DSIM_THRESHOLD			0x0038
++diff --git a/drivers/gpu/drm/gs101/gs101_seq.c b/drivers/gpu/drm/gs101/gs101_seq.c
++index 9aaa80cd2..3eaa79157 100644
++--- a/drivers/gpu/drm/gs101/gs101_seq.c
+++++ b/drivers/gpu/drm/gs101/gs101_seq.c
++@@ -5,6 +5,7 @@
++  *
++  * Lokal für das Pixel 6, nicht für upstream.
++  */
+++#include <linux/delay.h>
++ #include <linux/device.h>
++ #include <linux/errno.h>
++ #include <linux/io.h>
++@@ -35,7 +36,9 @@ int gs101_seq_run(struct gs101_seq_ctx *ctx, const struct gs101_seq_op *ops,
++ 		op = &ops[i];
++ 		err = 0;
++ 		base = op->region < GS101_RG_COUNT ? ctx->base[op->region] : NULL;
++-		if (op->region == GS101_RG_SYSREG) {
+++		if (op->kind == GS101_OP_DELAY) {
+++			fsleep(op->val);
+++		} else if (op->region == GS101_RG_SYSREG) {
++ 			if (op->kind != GS101_OP_RMW)
++ 				err = -EINVAL;
++ 			else if (ctx->sysreg)
++diff --git a/drivers/gpu/drm/gs101/gs101_seq.h b/drivers/gpu/drm/gs101/gs101_seq.h
++index 38feae6dd..90c2cdec7 100644
++--- a/drivers/gpu/drm/gs101/gs101_seq.h
+++++ b/drivers/gpu/drm/gs101/gs101_seq.h
++@@ -39,6 +39,7 @@ enum gs101_seq_kind {
++ 	GS101_OP_RMW,		/* reg = (reg & ~mask) | (val & mask) */
++ 	GS101_OP_POLL,		/* warten, bis (reg & mask) == val; ≤ GS101_SEQ_POLL_US */
++ 	GS101_OP_POLL_FRAME,	/* dito, ≤ GS101_SEQ_FRAME_US (DECON-Stopp) */
+++	GS101_OP_DELAY,		/* val µs warten (Hibernation: ULPS-Austritt); Bereich egal */
++ };
++ 
++ struct gs101_seq_op {
++@@ -130,6 +131,11 @@ static inline void seq_poll_frame(struct gs101_seq *s, u8 rg, u16 off, u32 mask,
++ 	seq_op(s, rg, GS101_OP_POLL_FRAME, off, mask, val);
++ }
++ 
+++static inline void seq_delay(struct gs101_seq *s, u32 us)
+++{
+++	seq_op(s, GS101_RG_DSIM, GS101_OP_DELAY, 0, 0, us);
+++}
+++
++ static inline int seq_end(const struct gs101_seq *s)
++ {
++ 	return s->n > s->max ? -E2BIG : (int)s->n;
++-- 
++2.56.1
++
++
++From ba00b51431c0c382b0516283f4a1cef9fa185a9a Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Wed, 25 Nov 2026 13:58:05 +0100
++Subject: [PATCH 2/2] =?UTF-8?q?drm/gs101:=20debugfs=20ulps-probe=20?=
++ =?UTF-8?q?=E2=80=93=20DSIM-ULPS=20bei=20Display=20an=20(Hibernation,=20Sc?=
++ =?UTF-8?q?hritt=202)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Messhilfe aus Schritt 2 von docs/phase5/2026-11-25-decon-hibernation-plan.md
++(wird später entfernt): Schreiben von <ms> nach gs101-drm/ulps-probe hält
++bei eingeschaltetem Display unter allen Modeset-Sperren den DECON an, führt
++den ULPS-Eintritt wie Android aus, isoliert die PHY, wartet <ms>, hebt die
++Isolation auf, führt den ULPS-Austritt wie Android aus und schickt danach
++ohne neues Bild ein DCS-NOP und get_power_mode. DPHY_STATUS vor/im/nach
++ULPS, LINK_STATUS1 (CMD_LOCK) nach Austritt und nach dem Befehl, Zeiten und
++Ergebnisse stehen in debugfs gs101-drm/dsim und im Kernel-Log. Domänen und
++DECON bleiben an; scheitert der Austritt, gilt der DSIM als „fehler“ und die
++Rettung (recover) richtet ihn neu ein.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/gpu/drm/gs101/gs101_dsim.c | 154 ++++++++++++++++++++++++++++-
++ 1 file changed, 153 insertions(+), 1 deletion(-)
++
++diff --git a/drivers/gpu/drm/gs101/gs101_dsim.c b/drivers/gpu/drm/gs101/gs101_dsim.c
++index ccabb43fb..ba9718078 100644
++--- a/drivers/gpu/drm/gs101/gs101_dsim.c
+++++ b/drivers/gpu/drm/gs101/gs101_dsim.c
++@@ -13,6 +13,7 @@
++  */
++ #include <linux/component.h>
++ #include <linux/debugfs.h>
+++#include <linux/delay.h>
++ #include <linux/io.h>
++ #include <linux/iopoll.h>
++ #include <linux/mfd/syscon.h>
++@@ -108,6 +109,19 @@ struct gs101_dsim {
++ 	struct gs101_seq_op stop_ops[GS101_SEQ_MAX_OPS];
++ 	int n_init;
++ 	int n_stop;
+++	/* Hibernation Schritt 2 (Messhilfe): ULPS-Folgen und Ergebnis der letzten Probe */
+++	struct gs101_seq_op ulps_in_ops[GS101_SEQ_MAX_OPS];
+++	struct gs101_seq_op ulps_out_ops[GS101_SEQ_MAX_OPS];
+++	int n_ulps_in;
+++	int n_ulps_out;
+++	struct dentry *ulps_file;
+++	unsigned int ulps_ok, ulps_fehler;
+++	struct {
+++		u32 dphy_vor, dphy_ulps, dphy_nach, link1_nach, link1_befehl;
+++		int ret_ein, ret_aus, ret_lesen, ret_nop;
+++		u8 power_mode;
+++		s64 us_ein, us_aus;
+++	} ulps;
++ 	struct mipi_dsi_host host;
++ 	struct drm_panel *panel;
++ 	struct drm_encoder encoder;
++@@ -190,7 +204,14 @@ static int gs101_dsim_show(struct seq_file *s, void *data)
++ 	seq_printf(s, "Inits        %u (Fehler %u)\n", dsim->inits, dsim->init_errors);
++ 	seq_printf(s, "Stopps       %u\n", dsim->stops);
++ 	seq_printf(s, "Rettungen    %u (in Folge %u)\n", dsim->recoveries, dsim->recover_streak);
++-	seq_printf(s, "Abläufe      Init %d, Stopp %d Schritte\n", dsim->n_init, dsim->n_stop);
+++	seq_printf(s, "Abläufe      Init %d, Stopp %d, ULPS-Eintritt %d, ULPS-Austritt %d Schritte\n",
+++		   dsim->n_init, dsim->n_stop, dsim->n_ulps_in, dsim->n_ulps_out);
+++	if (dsim->ulps_ok || dsim->ulps_fehler)
+++		seq_printf(s, "ULPS-Probe   ok %u, Fehler %u; zuletzt DPHY_STATUS vor 0x%08x, im ULPS 0x%08x, nach 0x%08x, LINK_STATUS1 nach Austritt 0x%08x, nach Befehl 0x%08x, Eintritt %d (%lld µs), Austritt %d (%lld µs), NOP %d, Lesen %d (Power-Mode 0x%02x)\n",
+++			   dsim->ulps_ok, dsim->ulps_fehler, dsim->ulps.dphy_vor, dsim->ulps.dphy_ulps,
+++			   dsim->ulps.dphy_nach, dsim->ulps.link1_nach, dsim->ulps.link1_befehl,
+++			   dsim->ulps.ret_ein, dsim->ulps.us_ein, dsim->ulps.ret_aus, dsim->ulps.us_aus,
+++			   dsim->ulps.ret_nop, dsim->ulps.ret_lesen, dsim->ulps.power_mode);
++ 	seq_printf(s, "PMU/SYSREG/TE %s/%s/%s\n", dsim->pmu ? "ja" : "nein",
++ 		   dsim->sysreg ? "ja" : "nein", dsim->pins ? "ja" : "nein");
++ 	seq_printf(s, "Domäne       %s (an %u, aus %u)\n",
++@@ -530,6 +551,125 @@ static ssize_t gs101_dsim_transfer(struct mipi_dsi_host *host,
++ 	return ret;
++ }
++ 
+++/*
+++ * Hibernation, Schritt 2 des Plans (Messhilfe, wird später entfernt):
+++ * debugfs „ulps-probe“, Schreiben von <ms> (1–60000). Bei eingeschaltetem
+++ * Display unter allen Modeset-Sperren (phoc wartet): DECON anhalten
+++ * (gs101_decon_quiesce), ULPS-Eintritt wie Android, PHY isolieren, <ms>
+++ * warten, Isolation aus, ULPS-Austritt wie Android, dann ohne neues Bild ein
+++ * DCS-NOP und get_power_mode. Die Domänen bleiben an, der DECON wird nicht
+++ * gestoppt; das nächste Bild startet ihn wie jeder Commit. Ergebnis in
+++ * debugfs „dsim“ (Zeile ULPS-Probe). Klärt vor allem, ob der DSIM nach dem
+++ * Austritt Befehle annimmt (CMD_LOCK, LINK_STATUS1).
+++ */
+++static int gs101_dsim_ulps_probe(struct gs101_dsim *dsim, unsigned int ms)
+++{
+++	struct drm_device *drm = dsim->encoder.dev;
+++	static const u8 nop = MIPI_DCS_NOP, power = MIPI_DCS_GET_POWER_MODE;
+++	struct mipi_dsi_msg msg_nop = {
+++		.type = MIPI_DSI_DCS_SHORT_WRITE, .tx_len = 1, .tx_buf = &nop,
+++	};
+++	struct mipi_dsi_msg msg_power = {
+++		.type = MIPI_DSI_DCS_READ, .tx_len = 1, .tx_buf = &power,
+++		.rx_len = 1,
+++	};
+++	struct drm_modeset_acquire_ctx ctx;
+++	ktime_t t0;
+++	u8 mode = 0;
+++	int ret;
+++
+++	if (!drm)
+++		return -ENODEV;
+++	DRM_MODESET_LOCK_ALL_BEGIN(drm, ctx, 0, ret);
+++	if (!drm_crtc_from_index(drm, 0)->state->active) {
+++		ret = -ENODEV;
+++		goto unlock;
+++	}
+++	gs101_decon_quiesce(drm_crtc_from_index(drm, 0));
+++
+++	scoped_guard(mutex, &dsim->cmd_lock) {
+++		if ((dsim->state != GS101_DSIM_ON && dsim->state != GS101_DSIM_ADOPTED) ||
+++		    !dsim->pd.held || dsim->phy_isolated) {
+++			ret = -ENODEV;
+++			break;
+++		}
+++		memset(&dsim->ulps, 0, sizeof(dsim->ulps));
+++		dsim->ulps.dphy_vor = readl(dsim->regs + DSIM_DPHY_STATUS);
+++		t0 = ktime_get();
+++		ret = gs101_dsim_run(dsim, dsim->ulps_in_ops, dsim->n_ulps_in, "ULPS-Eintritt",
+++				     false);
+++		dsim->ulps.us_ein = ktime_us_delta(ktime_get(), t0);
+++		dsim->ulps.ret_ein = ret;
+++		dsim->ulps.dphy_ulps = readl(dsim->regs + DSIM_DPHY_STATUS);
+++		if (!ret)
+++			dsim->phy_isolated = !gs101_dsim_phy_power(dsim, false);
+++		msleep(ms);
+++		if (dsim->phy_isolated && !gs101_dsim_phy_power(dsim, true))
+++			dsim->phy_isolated = false;
+++		t0 = ktime_get();
+++		dsim->ulps.ret_aus = gs101_dsim_run(dsim, dsim->ulps_out_ops, dsim->n_ulps_out,
+++						    "ULPS-Austritt", false);
+++		dsim->ulps.us_aus = ktime_us_delta(ktime_get(), t0);
+++		dsim->ulps.dphy_nach = readl(dsim->regs + DSIM_DPHY_STATUS);
+++		dsim->ulps.link1_nach = readl(dsim->regs + DSIM_LINK_STATUS1);
+++		if (dsim->ulps.ret_aus) {
+++			/* wie eine gescheiterte Init: Rettung über Aus/An */
+++			dsim->state = GS101_DSIM_ERROR;
+++			ret = dsim->ulps.ret_aus;
+++		}
+++	}
+++	if (ret)
+++		goto unlock;
+++
+++	/* ohne neues Bild: Schreib- und Lesebefehl über den normalen Weg */
+++	msg_power.rx_buf = &mode;
+++	dsim->ulps.ret_nop = gs101_dsim_transfer(&dsim->host, &msg_nop) < 0 ? -EIO : 0;
+++	ret = gs101_dsim_transfer(&dsim->host, &msg_power);
+++	dsim->ulps.ret_lesen = ret < 0 ? ret : 0;
+++	dsim->ulps.power_mode = mode;
+++	scoped_guard(mutex, &dsim->cmd_lock)
+++		dsim->ulps.link1_befehl = readl(dsim->regs + DSIM_LINK_STATUS1);
+++	ret = dsim->ulps.ret_nop ?: dsim->ulps.ret_lesen;
+++unlock:
+++	DRM_MODESET_LOCK_ALL_END(drm, ctx, ret);
+++
+++	scoped_guard(mutex, &dsim->cmd_lock) {
+++		if (ret)
+++			dsim->ulps_fehler++;
+++		else
+++			dsim->ulps_ok++;
+++	}
+++	dev_info(dsim->dev,
+++		 "ULPS-Probe %u ms: %d; DPHY_STATUS 0x%08x → 0x%08x → 0x%08x, LINK_STATUS1 0x%08x / 0x%08x, Power-Mode 0x%02x, Eintritt %lld µs, Austritt %lld µs\n",
+++		 ms, ret, dsim->ulps.dphy_vor, dsim->ulps.dphy_ulps, dsim->ulps.dphy_nach,
+++		 dsim->ulps.link1_nach, dsim->ulps.link1_befehl, dsim->ulps.power_mode,
+++		 dsim->ulps.us_ein, dsim->ulps.us_aus);
+++	return ret;
+++}
+++
+++static ssize_t gs101_dsim_ulps_write(struct file *file, const char __user *ubuf,
+++				     size_t len, loff_t *ppos)
+++{
+++	struct gs101_dsim *dsim = file->private_data;
+++	unsigned int ms;
+++	int ret;
+++
+++	ret = kstrtouint_from_user(ubuf, len, 0, &ms);
+++	if (ret)
+++		return ret;
+++	if (!ms || ms > 60000)
+++		return -EINVAL;
+++	ret = gs101_dsim_ulps_probe(dsim, ms);
+++	return ret ?: len;
+++}
+++
+++static const struct file_operations gs101_dsim_ulps_fops = {
+++	.owner = THIS_MODULE,
+++	.open = simple_open,
+++	.write = gs101_dsim_ulps_write,
+++	.llseek = noop_llseek,
+++};
+++
++ static void gs101_dsim_log_stop(struct gs101_dsim *dsim, int ret)
++ {
++ 	u32 pll = readl(dsim->dphy + DPHY_PLL_CON(0));
++@@ -709,6 +849,7 @@ static void gs101_dsim_cleanup(void *data)
++ {
++ 	struct gs101_dsim *dsim = data;
++ 
+++	debugfs_remove(dsim->ulps_file);
++ 	debugfs_remove(dsim->recover_file);
++ 	cancel_work_sync(&dsim->recover_work);
++ }
++@@ -781,6 +922,15 @@ static int gs101_dsim_probe(struct platform_device *pdev)
++ 	if (ret < 0)
++ 		return dev_err_probe(dev, ret, "Stopp-Ablauf\n");
++ 	dsim->n_stop = ret;
+++	ret = gs101_dsim_ulps_enter_seq(dsim->ulps_in_ops, ARRAY_SIZE(dsim->ulps_in_ops));
+++	if (ret < 0)
+++		return dev_err_probe(dev, ret, "ULPS-Eintritt-Ablauf\n");
+++	dsim->n_ulps_in = ret;
+++	ret = gs101_dsim_ulps_exit_seq(dsim->sysreg != NULL, dsim->ulps_out_ops,
+++				       ARRAY_SIZE(dsim->ulps_out_ops));
+++	if (ret < 0)
+++		return dev_err_probe(dev, ret, "ULPS-Austritt-Ablauf\n");
+++	dsim->n_ulps_out = ret;
++ 
++ 	/* Domänen an (Bootloader): Runtime-PM „aktiv“ mit Referenz (Phase 5d.2) */
++ 	ret = gs101_pd_init(&dsim->pd, dev, false);
++@@ -824,6 +974,8 @@ static int gs101_dsim_probe(struct platform_device *pdev)
++ 	/* erst jetzt: Eine Rettung braucht den angemeldeten Host (Review 5b) */
++ 	dsim->recover_file = debugfs_create_file("recover", 0200, gs101_debugfs_root,
++ 						 dsim, &gs101_dsim_recover_fops);
+++	dsim->ulps_file = debugfs_create_file("ulps-probe", 0200, gs101_debugfs_root,
+++					      dsim, &gs101_dsim_ulps_fops);
++ 	return 0;
++ }
++ 
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 27a4d9d40b..3754af737d 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=267
++pkgrel=268
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -189,6 +189,7 @@ source="
+ 	0151-exynos-pmu-cpd-betrieb.patch
+ 	0152-panfrost-gs101-g3d-stufe-nach-schlaf.patch
+ 	0153-sicd-trockenlauf-idle-ip.patch
++	0154-gs101-drm-ulps-folgen-probe.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -390,6 +391,7 @@ a49a1a7a19af90225d68f57af261d36d24c80a4c5d881220e6e1c7fdea4748ca351340fc233ced3f
+ 364c55cc5f493f7fe9be6f3b542bf99e3a3dce1df72d206d5dc95db1860747d22313445b51328596437727cb05346321913da908fd909c5b3e375b74d2c93e28  0151-exynos-pmu-cpd-betrieb.patch
+ 9f5624990fedc42e4482b5f310c716fa3c33c200ba15520c23247a3a4cb1f2218665f2b464652e4b9b6e648e622bfaf8e3cc310a7f74dfc160175e721bb30ef7  0152-panfrost-gs101-g3d-stufe-nach-schlaf.patch
+ c0175bffdc619c25598fbcd1ec25d2fa8ac182786bab4ae26469b69f20f15d7cc9f993ff4ba26ec4ffad1499cbca34a5b949c5620ec36c141f040e61af2c6aa2  0153-sicd-trockenlauf-idle-ip.patch
++f74006a05d4fd26803b5306fa3fe4d8c28e761b7a51514ebe1dc30cdf8a5541b78e6fcb31ae90b59967f67be71a24d691c3bc2c7c03d2fb62768fbaac121269d  0154-gs101-drm-ulps-folgen-probe.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ e2dce1f43e7f81e80c618ac6bf5ec8efd269acdd87efaea4ed3d889e0f4e9243d80ebcb58603d72e47bb646d39fa15d0d2f642a460725d79c0d6302752fae8fa  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

@@ -1,0 +1,51 @@
+From 08e416bfed949f1f96a937dc5ce981cc86bbbd37 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 12 Oct 2026 00:00:00 +0000
+Subject: [PATCH 013/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20sy?=
+ =?UTF-8?q?scon-poweroff=20aktivieren=20(Ausschalten=20=C3=BCber=20PMU=20P?=
+ =?UTF-8?q?WR=5FHOLD)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ device/testing/linux-postmarketos-gs101/APKBUILD              | 4 ++--
+ .../config-postmarketos-gs101.aarch64                         | 2 +-
+ 2 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 53f39eed37..3b1e8c676d 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=1
++pkgrel=2
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -70,5 +70,5 @@ package() {
+ 
+ sha512sums="
+ 10dde8872a1d917254bd713ac3aba7fd288cb4d6ae0c2475b7eb33a055826e67dbe9939e0c38822118d6a62a1761e2b40fcf13a83afd25bde1a58ffd3c772320  linux-postmarketos-gs101-e8f42849a581ea8e915ad0f10c25951e696dc6b5.tar.gz
+-eb1e99fb141425132919ec9f67d0be209bd30151e19471b6e89db8aaadd0800e910aadc8b27994004aba20ae088d0f5cfeaad0cf5a08d4f49637be9925bf1c0d  config-postmarketos-gs101.aarch64
++f668b4eaeca4ae4ff67755686cfb81f97b1c276a631d889c940402eefeb3d5e6bf4caa62f50e0d0a2c91c39f065f5f1415f32785cb5b16d80cd7686c22e3bc6c  config-postmarketos-gs101.aarch64
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64 b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+index 2971f62819..5fd1275414 100644
+--- a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
++++ b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+@@ -3147,7 +3147,7 @@ CONFIG_POWER_RESET=y
+ # CONFIG_POWER_RESET_RESTART is not set
+ CONFIG_POWER_RESET_XGENE=y
+ CONFIG_POWER_RESET_SYSCON=y
+-# CONFIG_POWER_RESET_SYSCON_POWEROFF is not set
++CONFIG_POWER_RESET_SYSCON_POWEROFF=y
+ CONFIG_REBOOT_MODE=y
+ CONFIG_SYSCON_REBOOT_MODE=y
+ CONFIG_NVMEM_REBOOT_MODE=y
+-- 
+2.56.1
+

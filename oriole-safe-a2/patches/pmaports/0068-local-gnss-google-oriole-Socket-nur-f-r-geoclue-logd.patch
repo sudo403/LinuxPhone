@@ -1,0 +1,89 @@
+From 6060b415547e571e5c30aca870bf91b82bd6966f Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 15 Oct 2026 00:00:00 +0000
+Subject: [PATCH 068/262] =?UTF-8?q?local:=20gnss-google-oriole:=20Socket?=
+ =?UTF-8?q?=20nur=20f=C3=BCr=20geoclue,=20logdw/nmea=5Fout=20nur=20root,?=
+ =?UTF-8?q?=20pkgrel=201?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ device/testing/gnss-google-oriole/APKBUILD            | 8 ++++----
+ device/testing/gnss-google-oriole/gnss-oriole-kette   | 2 +-
+ device/testing/gnss-google-oriole/gnss-oriole.socket  | 4 +++-
+ device/testing/gnss-google-oriole/logdw_empfaenger.py | 2 +-
+ 4 files changed, 9 insertions(+), 7 deletions(-)
+
+diff --git a/device/testing/gnss-google-oriole/APKBUILD b/device/testing/gnss-google-oriole/APKBUILD
+index 3f0a4de64e..b5c8a0a778 100644
+--- a/device/testing/gnss-google-oriole/APKBUILD
++++ b/device/testing/gnss-google-oriole/APKBUILD
+@@ -4,7 +4,7 @@
+ # Quelle der Dateien: tools/gnss-oriole/ und scripts/export-gnss.sh im Pixel6-Repo.
+ pkgname=gnss-google-oriole
+ pkgver=1
+-pkgrel=0
++pkgrel=1
+ pkgdesc="GPS des Pixel 6 (Broadcom-Kette, bei Bedarf, privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+@@ -47,11 +47,11 @@ package() {
+ sha512sums="
+ 7ed209c07c62c72de56dfd92be31da072c4b243dd0ebca8a16136636de1e6e0b30d297dfaf5ae40c1128db577f662f01ddb709396c436b450e67a8d343e42514  android-gnss-root.tar.gz
+ 345b3b245337cd610d5113ca79038d68a87f5d1a04115f968cca675313b1ff2021748918218c178159b16e523328a2b40abbe3d03cf8fd28c264e4ec7dbd0edb  dummy.pol
+-feb0a1106c57444a7d5f7873c68b49b741f6d21dbf18d9634960d55548b17745ab2464e946cdf7b3d534db5bf6f2b11442a736c342df1af0d964b5f1d351a317  logdw_empfaenger.py
++c5b6804f8c50b6d1d126529c78fe5d935b87bab084339c27d69b68a5fd0b60f1f83bf3ca4ec48888611d4b8730ae31ca30096bb130bff1a83825f9c619d086ee  logdw_empfaenger.py
+ 029a266764445274bbea5337b706dc54e019b16ebed30174ff618cb8abd353031ffb82710c767c6a5b0f56b15720829a9cd7c6447dec346420600b4a218fff18  gnss-oriole-start
+-25c7a745d1e528cffd47e58319570910f9f21336a1560567de8821e1b51abe7983b5a61ebc5c37a5aff596a3a708bc793824f7beb4e8323048df7f0fdf64387d  gnss-oriole-kette
++4040d9d5741f3814b352974cb52fa7b852ed02b0fe8de65604dc711368cc4a9a7b2577a09667070bcc3b31bfe8e6c37806c2fe756b637288d36183c119805be9  gnss-oriole-kette
+ ead5be8ca8382f8a66558858d21c48dd6d6f0f4982c32f251f17e666d5fbb8e5229d05a537111d06e9c411a78545df80b54c51a661824cd42fa89f713a5a2868  gnss-oriole-lto
+-f3a4afc8de0e8f91b54b2a7d08bf2beff30ef1bd214f03b2c02312a4bc92674a2daed7d13c1b45d73a1c8ed0fa77001851a9a13b624c7ac5afb5c18b796686bb  gnss-oriole.socket
++7d8ecaabbc03fdb9c097d8d3801e72ba8571ff9df3356b0af8180d5da197f5075320fb8832831933afd6005b69e1961a7a92f60abbad4747c784f6673c3749e0  gnss-oriole.socket
+ 3fd73f5579f1721aff7fdf224e53c3abfc3dad3902de40049a80b900713b4f1b51d1c191fdda8c9c314866690baf958965071505bacb8037f0469b3df2e0226d  gnss-oriole.service
+ ec4918aea9b5b0c818be3f28adfc0a87353cd334a1a74c56545535400ecc274e5a3d8d56e6ebe62eb8f4e6db1877ffcf36bf0658cf4cedbefd9d54d881d050e9  gnss-oriole-lto.service
+ 78dfd94cc154395aae565018b63498f0ee85b3edb42ac74cb08f0b576f2b5eb0d539fbf55397099b9bcd27b06239f279de097e379a072af96a994be0f576a9d0  gnss-oriole-lto.timer
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole-kette b/device/testing/gnss-google-oriole/gnss-oriole-kette
+index d1b7394685..8979e7051b 100755
+--- a/device/testing/gnss-google-oriole/gnss-oriole-kette
++++ b/device/testing/gnss-google-oriole/gnss-oriole-kette
+@@ -27,7 +27,7 @@ aufraeumen() {
+ trap 'aufraeumen; exit 0' TERM INT
+ 
+ rm -f "$D/nmea_out"
+-mkfifo -m 666 "$D/nmea_out"
++mkfifo -m 600 "$D/nmea_out"
+ cat "$D/nmea_out" > /dev/null &
+ PIDS="$PIDS $!"
+ c /vendor/bin/vndservicemanager /dev/vndbinder &
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole.socket b/device/testing/gnss-google-oriole/gnss-oriole.socket
+index a980dba797..2d658f8836 100644
+--- a/device/testing/gnss-google-oriole/gnss-oriole.socket
++++ b/device/testing/gnss-google-oriole/gnss-oriole.socket
+@@ -3,7 +3,9 @@ Description=GPS (Broadcom-Kette) bei Bedarf – NMEA-Socket für GeoClue
+ 
+ [Socket]
+ ListenStream=/run/gnss-share.sock
+-SocketMode=0666
++# Nur GeoClue (prüft die App-Berechtigung) und root lesen die Position
++SocketMode=0660
++SocketGroup=geoclue
+ Accept=no
+ 
+ [Install]
+diff --git a/device/testing/gnss-google-oriole/logdw_empfaenger.py b/device/testing/gnss-google-oriole/logdw_empfaenger.py
+index 8a653a202b..9b46276aed 100755
+--- a/device/testing/gnss-google-oriole/logdw_empfaenger.py
++++ b/device/testing/gnss-google-oriole/logdw_empfaenger.py
+@@ -169,7 +169,7 @@ def logdw_socket(pfad):
+         pass
+     s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+     s.bind(pfad)
+-    os.chmod(pfad, 0o666)
++    os.chmod(pfad, 0o600)   # nur die Kette (root) schreibt; sonst ließe sich NMEA fälschen
+     s.settimeout(1.0)
+     return s
+ 
+-- 
+2.56.1
+

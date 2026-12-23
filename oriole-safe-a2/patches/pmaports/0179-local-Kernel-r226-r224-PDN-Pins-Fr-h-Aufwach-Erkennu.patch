@@ -1,0 +1,556 @@
+From b75635bc8abf9c2a69bd25b4670b913962bcbd72 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 00:00:00 +0000
+Subject: [PATCH 179/262] =?UTF-8?q?local:=20Kernel=20r226=20(=3D=20r224=20?=
+ =?UTF-8?q?+=20PDN-Pins,=20Fr=C3=BCh-Aufwach-Erkennung,=20Dom=C3=A4ne=20HS?=
+ =?UTF-8?q?I0=20angelegt/immer=20an)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../0118-dts-gs101-pdn-pins.patch             | 110 ++++++++++
+ .../0119-gs101-sleep-frueh-aufwachen.patch    | 180 ++++++++++++++++
+ .../0120-pmdomain-gs101-hsi0-domaene.patch    | 192 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   8 +-
+ 4 files changed, 489 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0118-dts-gs101-pdn-pins.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0119-gs101-sleep-frueh-aufwachen.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0120-pmdomain-gs101-hsi0-domaene.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0118-dts-gs101-pdn-pins.patch b/device/testing/linux-postmarketos-gs101/0118-dts-gs101-pdn-pins.patch
+new file mode 100644
+index 0000000000..cb52b5a143
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0118-dts-gs101-pdn-pins.patch
+@@ -0,0 +1,110 @@
++From b073355f16dee42c5cad60da81c8508920837c1f Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 21 Nov 2026 21:25:24 +0100
++Subject: [PATCH] arm64: dts: gs101-pixel: Schlafzustand (PDN) weiterer Pins
++ wie im Stock-dtbo (lokal)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++PDN-Felder für Pins ohne Treiberknoten im Port (SPI6, Verstärker-Resets,
++eSE/NFC, UWB, bt-timesync, wc_en) aus dem Stock-dtbo (0x20202/0x10000).
++Nur PERIC0/PERIC1; die Modem-Pins an HSI1 bleiben aus (Registerzugriff
++dort ohne Takt nicht sicher).
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ .../dts/exynos/google/gs101-pixel-common.dtsi | 69 +++++++++++++++++++
++ 1 file changed, 69 insertions(+)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++index e13bcd1ef..1fed5af51 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++@@ -1022,6 +1022,46 @@ wlan_dev_wake: wlan-dev-wake-pins {
++ };
++ 
++ &pinctrl_peric0 {
+++	/*
+++	 * Lokal (S.2.3): Schlafzustand (PDN) der Pins wie im Stock-dtbo
+++	 * (Eintrag 0x20202/0x10000), für die es hier keinen Treiberknoten
+++	 * gibt. Nur die PDN-Felder, Funktion und Pull im Betrieb bleiben.
+++	 * Wirkt nur im echten SLEEP (Pad-Haltung).
+++	 */
+++	pinctrl-names = "default";
+++	pinctrl-0 = <&pdn_spi6_bus &pdn_spi6_cs &pdn_cs35l41_l_rst
+++		     &pdn_dw3xxx_ap_rst &pdn_bt_timesync>;
+++
+++	pdn_spi6_bus: pdn-spi6-bus-pins {
+++		samsung,pins = "gpp12-0", "gpp12-1", "gpp12-2";
+++		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+++		samsung,pin-pud-pdn = <GS101_PIN_PULL_DOWN>;
+++	};
+++
+++	pdn_spi6_cs: pdn-spi6-cs-pins {
+++		samsung,pins = "gpp12-3";
+++		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+++		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
+++	};
+++
+++	pdn_cs35l41_l_rst: pdn-cs35l41-l-rst-pins {
+++		samsung,pins = "gpp16-3";
+++		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+++		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
+++	};
+++
+++	pdn_dw3xxx_ap_rst: pdn-dw3xxx-ap-rst-pins {
+++		samsung,pins = "gpp11-0";
+++		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+++		samsung,pin-pud-pdn = <GS101_PIN_PULL_UP>;
+++	};
+++
+++	pdn_bt_timesync: pdn-bt-timesync-pins {
+++		samsung,pins = "gpp11-1";
+++		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+++		samsung,pin-pud-pdn = <GS101_PIN_PULL_DOWN>;
+++	};
+++
++ 	/* GNSS: MCU-Request, MCU-Response, nStandby (G.1) */
++ 	gps_mcu_req: gps-mcu-req-pins {
++ 		samsung,pins = "gpp1-1";
++@@ -1078,6 +1118,35 @@ cfg_wlanen: cfg-wlanen-pins {
++ };
++ 
++ &pinctrl_peric1 {
+++	/* Lokal (S.2.3): PDN wie im Stock-dtbo, siehe pinctrl_peric0 */
+++	pinctrl-names = "default";
+++	pinctrl-0 = <&pdn_ese1_spi_rst &pdn_nfc_pidle &pdn_cs35l41_r_rst
+++		     &pdn_wc_en>;
+++
+++	pdn_ese1_spi_rst: pdn-ese1-spi-rst-pins {
+++		samsung,pins = "gpp26-3";
+++		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+++		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
+++	};
+++
+++	pdn_nfc_pidle: pdn-nfc-pidle-pins {
+++		samsung,pins = "gpp26-2";
+++		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+++		samsung,pin-pud-pdn = <GS101_PIN_PULL_UP>;
+++	};
+++
+++	pdn_cs35l41_r_rst: pdn-cs35l41-r-rst-pins {
+++		samsung,pins = "gpp23-7";
+++		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+++		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
+++	};
+++
+++	pdn_wc_en: pdn-wc-en-pins {
+++		samsung,pins = "gpp27-3";
+++		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
+++		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
+++	};
+++
++ 	ts_reset: ts-reset {
++ 		samsung,pins = "gpp26-0";
++ 		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/0119-gs101-sleep-frueh-aufwachen.patch b/device/testing/linux-postmarketos-gs101/0119-gs101-sleep-frueh-aufwachen.patch
+new file mode 100644
+index 0000000000..9c78b04b14
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0119-gs101-sleep-frueh-aufwachen.patch
+@@ -0,0 +1,180 @@
++From fcc7a7ff90803d571d5821d8b9e78bf441f1e699 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 21 Nov 2026 21:25:24 +0100
++Subject: [PATCH] soc: samsung: gs101-sleep: vorzeitiges Aufwachen wie Android
++ erkennen (lokal)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Wie exynos_pm_syscore_resume: bleibt der ACPM-Zähler apsocdn (Puffer
++FLEXPMU_DBG im APM-SRAM, nur gelesen) über den Schlaf gleich, war der SoC
++nie aus – dann die Folge earlywkup_sleep statt exit_sleep.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/soc/samsung/gs101-sleep.c | 104 +++++++++++++++++++++++++++---
++ 1 file changed, 96 insertions(+), 8 deletions(-)
++
++diff --git a/drivers/soc/samsung/gs101-sleep.c b/drivers/soc/samsung/gs101-sleep.c
++index fbc669249..521df873b 100644
++--- a/drivers/soc/samsung/gs101-sleep.c
+++++ b/drivers/soc/samsung/gs101-sleep.c
++@@ -12,10 +12,9 @@
++  * stammen aus Androids flexpmu_cal_system_gs101.h (gs101-sleep-cal.h, erzeugt
++  * mit scripts/gen-gs101-sleep-cal.py).
++  *
++- * Noch nicht wie Android: Die Erkennung eines vorzeitigen Aufwachens (ACPM-
++- * Zähler „apsocdn“ im Puffer FLEXPMU_DBG → earlywkup_sleep statt exit_sleep)
++- * fehlt; es läuft immer exit_sleep. Ebenso fehlt der einmalige ACPM-Aufruf,
++- * der die TCXO-Anforderung von HSI0 zurücknimmt.
+++ * Vorzeitiges Aufwachen wie Android (exynos_pm_syscore_resume): Hat sich der
+++ * ACPM-Zähler „apsocdn“ im Puffer FLEXPMU_DBG über den Schlaf nicht erhöht,
+++ * war der SoC nie aus – dann earlywkup_sleep statt exit_sleep.
++  */
++ #include <linux/bitmap.h>
++ #include <linux/delay.h>
++@@ -217,6 +216,81 @@ static int gs101_slp_probe_set(const char *val, const struct kernel_param *kp)
++ static const struct kernel_param_ops gs101_slp_probe_ops = { .set = gs101_slp_probe_set };
++ module_param_cb(gs101_deep_probe, &gs101_slp_probe_ops, NULL, 0200);
++ 
+++/*
+++ * ACPM-Puffer FLEXPMU_DBG im APM-SRAM, nur lesend (wie Androids
+++ * acpm_flexpmu_dbg.c / scripts/acpm-flexpmu.py). Der Anfang des SRAM ist
+++ * geschützt – dort hängt jeder Lesezugriff das Gerät auf; darum wird jede
+++ * Adresse geprüft, bevor ihr gefolgt wird.
+++ */
+++#define GS101_SRAM_BASIS	0x02039000
+++#define GS101_SRAM_LAENGE	0x40000
+++#define GS101_SRAM_FREI_AB	0x5250
+++#define GS101_SRAM_INITDATA	0xa000
+++#define GS101_FLEXPMU_APSOCDN	(16 * 22 + 8 + 4)	/* DID_AP_COUNT_SLEEP, Wort 1 */
+++
+++static void __iomem *gs101_sram;
+++static u32 gs101_flexpmu;	/* Offset des Puffers, 0 = nicht gefunden */
+++static u32 gs101_apsocdn_vor;
+++static unsigned int gs101_deep_frueh;
+++module_param(gs101_deep_frueh, uint, 0444);
+++
+++static bool gs101_sram_ok(u32 off)
+++{
+++	return off >= GS101_SRAM_FREI_AB && off <= GS101_SRAM_LAENGE - 0x40 &&
+++	       !(off & 3);
+++}
+++
+++static void gs101_flexpmu_suchen(struct device *dev)
+++{
+++	u32 plugins, anzahl, i;
+++
+++	gs101_sram = devm_ioremap(dev, GS101_SRAM_BASIS, GS101_SRAM_LAENGE);
+++	if (!gs101_sram)
+++		return;
+++	plugins = readl(gs101_sram + GS101_SRAM_INITDATA);
+++	anzahl = readl(gs101_sram + GS101_SRAM_INITDATA + 4);
+++	if (anzahl > 32)
+++		return;
+++	for (i = 0; i < anzahl; i++) {
+++		u32 p = plugins + 48 * i, ops, nxt, runden = 0;
+++
+++		if (!gs101_sram_ok(p))
+++			return;
+++		ops = readl(gs101_sram + p + 12);
+++		if (!ops)
+++			continue;
+++		if (!gs101_sram_ok(ops))
+++			return;
+++		/* ops + 60: Byte 3 = „stream“, ops + 64: Byte 0 = major */
+++		if ((readl(gs101_sram + ops + 60) >> 24) ||
+++		    !(readl(gs101_sram + ops + 64) & 0xff))
+++			continue;
+++		nxt = readl(gs101_sram + ops + 68);
+++		while (nxt && runden++ < 64) {
+++			u32 adr;
+++
+++			if (!gs101_sram_ok(nxt))
+++				return;
+++			adr = readl(gs101_sram + nxt + 4);
+++			/* Name „FLEXPMU_DBG“ ab nxt + 12 */
+++			if (readl(gs101_sram + nxt + 12) == 0x58454c46 &&
+++			    readl(gs101_sram + nxt + 16) == 0x5f554d50 &&
+++			    (readl(gs101_sram + nxt + 20) & 0xffffff) == 0x474244) {
+++				if (gs101_sram_ok(adr))
+++					gs101_flexpmu = adr;
+++				return;
+++			}
+++			nxt = readl(gs101_sram + nxt + 8);
+++		}
+++	}
+++}
+++
+++static u32 gs101_apsocdn(void)
+++{
+++	return gs101_flexpmu ?
+++	       readl(gs101_sram + gs101_flexpmu + GS101_FLEXPMU_APSOCDN) : 0;
+++}
+++
++ static int gs101_slp_suspend(void *data)
++ {
++ 	if (!gs101_deep) {
++@@ -235,12 +309,14 @@ static int gs101_slp_suspend(void *data)
++ 	gs101_slp_sichern();
++ 	gs101_slp_folge(gs101_slp_enter, ARRAY_SIZE(gs101_slp_enter));
++ 	gs101_deep_zahl++;
+++	gs101_apsocdn_vor = gs101_apsocdn();
++ 	return 0;
++ }
++ 
++ static void gs101_slp_resume(void *data)
++ {
++ 	unsigned int v;
+++	bool frueh;
++ 
++ 	if (!gs101_deep)
++ 		return;
++@@ -255,11 +331,21 @@ static void gs101_slp_resume(void *data)
++ 	 */
++ 	samsung_pinctrl_frueh_zurueck();
++ 
++-	/* pmucal_system_exit(SYS_SLEEP) */
++-	gs101_slp_folge(gs101_slp_exit, ARRAY_SIZE(gs101_slp_exit));
+++	/*
+++	 * pmucal_system_exit(SYS_SLEEP) bzw. pmucal_system_earlywakeup(),
+++	 * wenn der SoC laut ACPM-Zähler nie aus war.
+++	 */
+++	frueh = gs101_flexpmu && gs101_apsocdn() == gs101_apsocdn_vor;
+++	if (frueh) {
+++		gs101_deep_frueh++;
+++		gs101_slp_folge(gs101_slp_early, ARRAY_SIZE(gs101_slp_early));
+++	} else {
+++		gs101_slp_folge(gs101_slp_exit, ARRAY_SIZE(gs101_slp_exit));
+++	}
++ 	gs101_slp_zurueckschreiben();
++ 	regmap_write(gs101_slp_pmu, GS101_CPU_INFORM(smp_processor_id()), 0);
++-	pr_info("gs101-sleep: aufgewacht, WAKEUP_STAT 0x%08x WAKEUP2_STAT 0x%08x, %u Register, Fehler %u\n",
+++	pr_info("gs101-sleep: aufgewacht%s, WAKEUP_STAT 0x%08x WAKEUP2_STAT 0x%08x, %u Register, Fehler %u\n",
+++		frueh ? " (vorzeitig, SoC war nicht aus)" : "",
++ 		gs101_deep_wakeup_stat, gs101_deep_wakeup2_stat, gs101_deep_gesichert,
++ 		gs101_deep_fehler);
++ }
++@@ -341,7 +427,6 @@ int gs101_sleep_init(struct device *dev, struct regmap *pmureg)
++ {
++ 	unsigned int i;
++ 
++-	BUILD_BUG_ON(ARRAY_SIZE(gs101_slp_early) == 0);	/* Tabelle für später */
++ 	for (i = 0; i < ARRAY_SIZE(gs101_slp_basen); i++) {
++ 		if (gs101_slp_basen[i] == GS101_SLP_PMU)
++ 			continue;
++@@ -350,6 +435,9 @@ int gs101_sleep_init(struct device *dev, struct regmap *pmureg)
++ 			return -ENOMEM;
++ 	}
++ 	gs101_slp_pmu = pmureg;
+++	gs101_flexpmu_suchen(dev);
+++	dev_info(dev, "gs101-sleep: FLEXPMU_DBG %s (0x%x)\n",
+++		 gs101_flexpmu ? "gefunden" : "nicht gefunden", gs101_flexpmu);
++ 	register_syscore(&gs101_slp_syscore);
++ 	return 0;
++ }
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/0120-pmdomain-gs101-hsi0-domaene.patch b/device/testing/linux-postmarketos-gs101/0120-pmdomain-gs101-hsi0-domaene.patch
+new file mode 100644
+index 0000000000..8318a6c10a
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0120-pmdomain-gs101-hsi0-domaene.patch
+@@ -0,0 +1,192 @@
++From d4f69c444e2c992bfb0f16dd898a1e4ceb4667c0 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sat, 21 Nov 2026 21:58:27 +0100
++Subject: [PATCH] =?UTF-8?q?pmdomain/dts:=20gs101:=20Energiedom=C3=A4ne=20H?=
++ =?UTF-8?q?SI0=20anlegen,=20vorerst=20immer=20an=20(lokal)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Schritt 1 der HSI0-Portierung (docs/suspend/2026-11-21-hsi0-portierungsplan.md):
++pd_hsi0 mit Androids hsi0_save-Liste und dem Vor-Aus-Schritt
++PLL_CON0_PLL_USB, dtzpc_hsi0. Noch ohne Verbraucher; der Schalter
++exynos_pm_domains.hsi0_immer_an (Vorgabe an) hält die Domäne an.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ arch/arm64/boot/dts/exynos/google/gs101.dtsi  | 20 +++++++
++ .../pmdomain/samsung/exynos-pd-gs101-cal.h    | 56 +++++++++++++++++++
++ drivers/pmdomain/samsung/exynos-pm-domains.c  | 22 +++++++-
++ 3 files changed, 95 insertions(+), 3 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++index 1b72969a9..9607f1d88 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++@@ -2104,6 +2104,11 @@ spi_13: spi@10d60000 {
++ 			};
++ 		};
++ 
+++		dtzpc_hsi0: dtzpc@11010000 {
+++			compatible = "google,gs101-dtzpc";
+++			reg = <0x11010000 0x10000>;
+++		};
+++
++ 		cmu_hsi0: clock-controller@11000000 {
++ 			compatible = "google,gs101-cmu-hsi0";
++ 			reg = <0x11000000 0x10000>;
++@@ -2395,6 +2400,21 @@ pd_eh: power-domain@1c00 {
++ 				samsung,dtzpc = <&dtzpc_eh>;
++ 			};
++ 
+++			/*
+++			 * Lokal (S.2.3): HSI0 (USB) wie Android – an, solange
+++			 * der Typ-C-Port eine Datenrolle hat. Verbraucher
+++			 * (cmu_hsi0, PHY, dwc3-Glue mit Runtime-PM) kommen
+++			 * schrittweise dazu; bis dahin hält
+++			 * exynos_pm_domains.hsi0_immer_an die Domäne an.
+++			 */
+++			pd_hsi0: power-domain@2080 {
+++				compatible = "google,gs101-pd";
+++				reg = <0x2080 0x80>;
+++				#power-domain-cells = <0>;
+++				label = "hsi0";
+++				samsung,dtzpc = <&dtzpc_hsi0>;
+++			};
+++
++ 			pd_g3d: power-domain@1e00 {
++ 				compatible = "google,gs101-pd";
++ 				reg = <0x1e00 0x80>;
++diff --git a/drivers/pmdomain/samsung/exynos-pd-gs101-cal.h b/drivers/pmdomain/samsung/exynos-pd-gs101-cal.h
++index 046f55516..f289942b2 100644
++--- a/drivers/pmdomain/samsung/exynos-pd-gs101-cal.h
+++++ b/drivers/pmdomain/samsung/exynos-pd-gs101-cal.h
++@@ -25,6 +25,61 @@ static const struct gs101_pd_cal_op gs101_cal_eh_save[] = {
++ 	{ GS101_CAL_SAVE_RESTORE, 0x17020108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_DPU_MEMCLK */
++ };
++ 
+++static const struct gs101_pd_cal_op gs101_cal_hsi0_save[] = {
+++	{ GS101_CAL_SAVE_RESTORE, 0x11000004, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_LOCKTIME_PLL_USB */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11000148, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON2_PLL_USB */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11000150, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON4_PLL_USB */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11001800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_HSI0_USB31DRD */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11001000, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_MUX_MUX_CLK_HSI0_BUS */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11001004, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_MUX_MUX_CLK_HSI0_USB20_REF */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11001008, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_MUX_MUX_CLK_HSI0_USB31DRD */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11000660, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_HSI0_USPDPDBG_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11000650, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_HSI0_USB31DRD_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11000640, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_HSI0_USB20_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11000630, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_HSI0_TCXO_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11000620, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_HSI0_DPGTC_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11000610, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_HSI0_BUS_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11000600, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_HSI0_ALT_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1100014c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON3_PLL_USB */
+++	{ GS101_CAL_CHECK_SKIP, 0x1100014c, 0x80000000, 0x00000000, 0, 0, 0 }, /* PLL_CON3_PLL_USB */
+++	{ GS101_CAL_WAIT, 0x1100014c, 0x20000000, 0x20000000, 0, 0, 0 }, /* PLL_CON3_PLL_USB */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11000140, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_PLL_USB */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11000144, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON1_PLL_USB */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11003078, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_USB31DRD_QCH_SLV_LINK */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11003074, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_USB31DRD_QCH_SLV_CTRL */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11003070, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_USB31DRD_QCH_PCS */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1100306c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_USB31DRD_QCH_DBG */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11003068, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_USB31DRD_QCH_APB */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11003064, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_UASC_HSI0_LINK_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11003060, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_UASC_HSI0_CTRL_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1100305c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSREG_HSI0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11003058, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSMMU_USB_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11003054, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SSMT_USB_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11003050, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_HSI0_BUS0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1100304c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_PPMU_HSI0_AOC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11003048, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_D_HSI0AOC_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11003044, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_ACEL_D_HSI0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11003040, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_P_HSI0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1100303c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_P_AOCHSI0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11003038, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_G_ETR_HSI0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11003034, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_HSI0_CMU_HSI0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11003030, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GPC_HSI0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1100302c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_ETR_MIU_QCH_PCLK */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11003028, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_ETR_MIU_QCH_ACLK */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11003024, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_D_TZPC_HSI0_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11003020, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_DP_LINK_QCH_PCLK */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1100301c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_DP_LINK_QCH_GTC_CLK */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11003004, 0xffffffff, 0x00000000, 0, 0, 0 }, /* DMYQCH_CON_USB31DRD_QCH_REF */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11003000, 0xffffffff, 0x00000000, 0, 0, 0 }, /* DMYQCH_CON_USB31DRD_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11000800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* HSI0_CMU_HSI0_CONTROLLER_OPTION */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11020104, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_HSI0_BUS_COMPONENT_DRCG_EN */
+++	{ GS101_CAL_SAVE_RESTORE, 0x11020108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_HSI0_MEMCLK */
+++};
+++
+++static const struct gs101_pd_cal_op gs101_cal_hsi0_pre_off[] = {
+++	{ GS101_CAL_WRITE, 0x11000140, 0x00000010, 0x00000000, 0, 0, 0 }, /* PLL_CON0_PLL_USB */
+++};
+++
++ static const struct gs101_pd_cal_op gs101_cal_dpu_save[] = {
++ 	{ GS101_CAL_SAVE_RESTORE, 0x1c001800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_DPU_BUSP */
++ 	{ GS101_CAL_SAVE_RESTORE, 0x1c000600, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_DPU_BUS_USER */
++@@ -664,6 +719,7 @@ static const struct gs101_pd_cal_op gs101_cal_embedded_g3d_post_off[] = {
++ 
++ static const struct gs101_pd_cal gs101_pd_cals[] = {
++ 	{ 0x1c00, gs101_cal_eh_save, ARRAY_SIZE(gs101_cal_eh_save), NULL, 0, NULL, 0, NULL, 0 }, /* eh */
+++	{ 0x2080, gs101_cal_hsi0_save, ARRAY_SIZE(gs101_cal_hsi0_save), gs101_cal_hsi0_pre_off, ARRAY_SIZE(gs101_cal_hsi0_pre_off), NULL, 0, NULL, 0 }, /* hsi0 */
++ 	{ 0x2200, gs101_cal_dpu_save, ARRAY_SIZE(gs101_cal_dpu_save), NULL, 0, NULL, 0, NULL, 0 }, /* dpu */
++ 	{ 0x2280, gs101_cal_disp_save, ARRAY_SIZE(gs101_cal_disp_save), NULL, 0, NULL, 0, NULL, 0 }, /* disp */
++ 	{ 0x2300, gs101_cal_g2d_save, ARRAY_SIZE(gs101_cal_g2d_save), NULL, 0, NULL, 0, NULL, 0 }, /* g2d */
++diff --git a/drivers/pmdomain/samsung/exynos-pm-domains.c b/drivers/pmdomain/samsung/exynos-pm-domains.c
++index 70e72471e..0c803d8bd 100644
++--- a/drivers/pmdomain/samsung/exynos-pm-domains.c
+++++ b/drivers/pmdomain/samsung/exynos-pm-domains.c
++@@ -19,6 +19,7 @@
++ #include <linux/mfd/syscon.h>
++ #include <linux/pm_domain.h>
++ #include <linux/delay.h>
+++#include <linux/moduleparam.h>
++ #include <linux/of.h>
++ #include <linux/of_address.h>
++ #include <linux/pm_runtime.h>
++@@ -110,6 +111,10 @@ struct exynos_pm_domain {
++ 	unsigned int cal_restores;
++ };
++ 
+++/* gs101: HSI0 (USB) nie abschalten – Verhalten vor der HSI0-Portierung */
+++static bool hsi0_immer_an = true;
+++module_param(hsi0_immer_an, bool, 0444);
+++
++ static int exynos_pd_access_controller_power(struct exynos_pm_domain *pd,
++ 					     bool power_on)
++ {
++@@ -257,10 +262,14 @@ static void exynos_pd_cal_pre_off(struct exynos_pm_domain *pd)
++ 	for (i = 0; i < cal->num_pre_off; i++) {
++ 		const struct gs101_pd_cal_op *op = &cal->pre_off[i];
++ 		void __iomem *va = exynos_pd_cal_va(pd, op->pa);
++-		u32 cond = readl(exynos_pd_cal_va(pd, op->cond_pa));
++ 
++-		if ((cond & op->cond_mask) != op->cond_value)
++-			continue;
+++		/* hsi0_off schreibt unbedingt (PLL_USB auf Umgehung) */
+++		if (op->type == GS101_CAL_COND_WRITE) {
+++			u32 cond = readl(exynos_pd_cal_va(pd, op->cond_pa));
+++
+++			if ((cond & op->cond_mask) != op->cond_value)
+++				continue;
+++		}
++ 		writel((readl(va) & ~op->mask) | (op->value & op->mask), va);
++ 	}
++ }
++@@ -639,6 +648,13 @@ static int exynos_pd_probe(struct platform_device *pdev)
++ 
++ 	on = val & pd->cfg->local_pwr_cfg;
++ 
+++	/*
+++	 * Lokal (Pixel 6, S.2.3): HSI0 (USB) vorerst nie abschalten, bis PHY,
+++	 * dwc3 und CMU_HSI0 als Verbraucher mit Runtime-PM angehängt sind.
+++	 */
+++	if (hsi0_immer_an && on && !strcmp(pd->pd.name, "hsi0"))
+++		pd->pd.flags |= GENPD_FLAG_ALWAYS_ON;
+++
++ 	pm_genpd_init(&pd->pd, NULL, !on);
++ 	ret = of_genpd_add_provider_simple(np, &pd->pd);
++ 
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 67ea63fed8..1012c8677e 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=224
++pkgrel=226
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -153,6 +153,9 @@ source="
+ 	0115-aoc-geraeteknoten-nur-root.patch
+ 	0116-regulator-s2mpg1x-schlafsteuerung.patch
+ 	0117-gs101-sleep-lpm-init.patch
++	0118-dts-gs101-pdn-pins.patch
++	0119-gs101-sleep-frueh-aufwachen.patch
++	0120-pmdomain-gs101-hsi0-domaene.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -318,6 +321,9 @@ c58215ab2e2caea5fd887e8c6f9275c659c7c3532cb3d68f46f835f660f09e314c501ddca49a3e1e
+ 44d9ac7bb6cb4b934e78b9c95b690a17a425c5341012ec4d3b0910583551318989ef5880338299ae971fc53b66b728e2575c6fd334d2b0993534f8fbf17cbb24  0115-aoc-geraeteknoten-nur-root.patch
+ 5364774678e472fdd564c10be0e7fbce7507d84db23c948205a464964bba12a1c6fcf2c9257fa026cf21a48d0ec3821cfaca649c16412d46c489dbfa17efbee1  0116-regulator-s2mpg1x-schlafsteuerung.patch
+ b99069df6ef46aadf505a3e4b0df916052d85d0a8747435ceba6b7525464f8b489a8f4f27aec3bb9acfc16758bd3a301f35bddd760f119eaea96da7082f3e6bd  0117-gs101-sleep-lpm-init.patch
++7e0903ae1709b9bc24ba2925515345fa55d183bde20b41195e60ca1648b29555925b3eda436158c002437372f6e1fc9abe22db70ac694de879338e6908907b4f  0118-dts-gs101-pdn-pins.patch
++237b4f170a957212ff42977a7a14722fbce9fcf5f8febf2ecee25019d4ca02f7e3c1befcd01f5826c08b3d2535117c79e1ff0917b6a7914a30b19e735420d382  0119-gs101-sleep-frueh-aufwachen.patch
++37dab8b8237f6886ff7ab44d3ac5c09fb43c5083cceb010a7f054bc47c664bb8949397ce6a3d5b077a391cbdb5d57e39d89d36b85f62bbcab52d3c0160fac864  0120-pmdomain-gs101-hsi0-domaene.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

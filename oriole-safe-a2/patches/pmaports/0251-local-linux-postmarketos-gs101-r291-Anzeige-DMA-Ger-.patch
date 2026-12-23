@@ -1,0 +1,960 @@
+From fed409ddbdbc0251705357a8b5f432e764b39f90 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 00:00:00 +0000
+Subject: [PATCH 251/262] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20r2?=
+ =?UTF-8?q?91=20Anzeige:=20DMA-Ger=C3=A4t=20DECON=20(5e.3=20Schritt=203)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Patch 0171 (Kernel b1cc2ecfb): gs101-drm ohne IOMMU vorbereitet.
+DMA-Gerät der DRM-Karte ist der DECON statt der DPP (wie Androids
+iommu_client), 32-Bit-Maske und Segmentgröße am DECON, Puffer weiter aus
+dem globalen CMA-Bereich. Gerätelink DPP -> DECON (Runtime-PM), damit die
+Ebene nur bei aktivem DECON läuft. Fehler-Handler für Seitenfehler der
+SysMMU vorbereitet; samsung-iommu bekommt dafür eine Schnittstelle für
+Kunden (include/linux/samsung-iommu.h). Gerätebaum unverändert: weiterhin
+kein "iommus" am DECON.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../0171-gs101-drm-dma-geraet-decon.patch     | 897 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 900 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0171-gs101-drm-dma-geraet-decon.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0171-gs101-drm-dma-geraet-decon.patch b/device/testing/linux-postmarketos-gs101/0171-gs101-drm-dma-geraet-decon.patch
+new file mode 100644
+index 0000000000..1bc0924669
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0171-gs101-drm-dma-geraet-decon.patch
+@@ -0,0 +1,897 @@
++From b1cc2ecfba827c61e8380597e1d35078c7fd6961 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Mon, 14 Dec 2026 00:08:29 +0100
++Subject: [PATCH] =?UTF-8?q?drm/gs101:=20DMA-Ger=C3=A4t=20der=20Anzeige=20i?=
++ =?UTF-8?q?st=20der=20DECON=20(5e.3=20Schritt=203)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Vorbereitung für die SysMMU der DPU, noch ohne IOMMU: Im Gerätebaum ändert
++sich nichts, das Verhalten bleibt das von r290.
++
++DMA-Gerät: drm_dev_set_dma_dev() zeigt jetzt auf den DECON statt auf die
++DPP, wie Androids priv->iommu_client (decon_bind) - Kunde der SysMMU ist
++bei Android drmdecon0, die DPP-Knoten haben kein "iommus". Die
++32-Bit-Maske (RDMA_BASEADDR_Y8 hat 32 Bit) wandert vom DPP zum DECON, wie
++Androids decon_probe. GEM-Puffer kommen weiter aus dem globalen
++CMA-Bereich (cma=128M bei 0xf0800000): keins der beiden Geräte hat einen
++eigenen Bereich (kein memory-region, kein of_reserved_mem_device_init),
++dev_get_cma_area() liefert für beide den Vorgabe-Bereich, und beide sind
++nicht kohärent - der Weg durch dma_alloc_wc() ist derselbe.
++gs101_dpp_check_addr() prüft die Adresse weiter je Commit.
++
++Reihenfolge DPP <-> DECON: Der DMA der Ebene darf nur laufen, solange der
++DECON Runtime-aktiv ist (ab Schritt 5 ist die SysMMU nur dann
++programmiert). Der Ablauf hält das ein (CRTC holt seine Referenz vor dem
++ersten Ebenen-Commit, gestartet wird nur in an/übernommen mit gehaltener
++Referenz, beim Abschalten ist die Ebene zurückgesetzt, bevor der DECON
++abgibt). Nicht hart galt es, wenn das Einschalten der Domäne am DECON
++scheitert (die Ebene richtete sich dann mit eigener Referenz allein ein)
++und nach pd_keep=1 über einen Hibernation-Eintritt (Display aus gibt dann
++nur die Referenz des DECON ab). Darum ein Gerätelink DPP -> DECON mit
++DL_FLAG_PM_RUNTIME | DL_FLAG_RPM_ACTIVE | DL_FLAG_STATELESS, angelegt beim
++Binden wie der Link DSIM -> DECON: DPP aktiv => DECON aktiv, der DECON
++schläft erst nach dem DPP; im Systemschlaf ruht der DPP vor dem DECON.
++
++Fehler-Handler: gs101_decon_iommu_fault() wie Androids
++dpu_sysmmu_fault_handler - zählen, Stand von DECON und Ebene ausgeben
++(Fehleradresse gegen das Bild der Ebene: innerhalb/außerhalb), Rückgabe 0.
++Der Kern dieses Baums kennt iommu_register_device_fault_handler() nicht
++mehr, und iommu_set_fault_handler() geht nicht an der DMA-Domäne; darum
++bekommt samsung-iommu eine Schnittstelle für Kunden
++(include/linux/samsung-iommu.h): samsung_iommu_register_fault_handler(),
++_unregister_ und samsung_iommu_client_mode() (kein Kunde / Durchlass /
++Übersetzung). Der IRQ-Thread meldet zuerst an den Handler des Kunden,
++ohne Handler wie bisher über report_iommu_fault(). Ohne "iommus" am DECON
++liefert das Anmelden -ENODEV: angemeldet wird der Handler erst mit
++Schritt 4, auslösen kann er erst mit einer Übersetzungsdomäne (Schritt 5).
++
++Bewusste Abweichungen von Android:
++- dma_set_mask_and_coherent() statt dma_set_mask(): die GEM-Puffer kommen
++  über dma_alloc_wc() (Android: dma-buf-Heaps);
++- dma_set_max_seg_size(UINT_MAX) am DECON (Android: nicht gesetzt) - damit
++  ein importierter Puffer hinter der SysMMU in einem Stück abgebildet
++  werden kann;
++- der Fehler-Handler gibt gedrosselt aus (zwei je 10 s) statt jedes Mal
++  alle Register: im Stall-Modus folgt Fehler auf Fehler;
++- Gerätelink DPP -> DECON (Android: die DPP hat kein eigenes Runtime-PM).
++
++debugfs: gs101-drm/decon zeigt "SysMMU <kein Kunde|Kunde, Durchlass|
++Kunde, Übersetzung>, Fehler-Handler …, Seitenfehler N", gs101-drm/dpp
++"Gerätelink DECON ja". Startmeldung "DMA-Gerät der Anzeige, SysMMU: …".
++
++KUnit: gs101-drm 46/46 (neu gs101_dpp_addr_in_frame), samsung-iommu 16/16
++(neu Schnittstelle für Kunden). W=1 (arm64/clang) ohne Warnung.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++---
++ drivers/gpu/drm/gs101/gs101_decon.c   | 113 +++++++++++++++++++++++
++ drivers/gpu/drm/gs101/gs101_dpp.c     |  90 ++++++++++++++++--
++ drivers/gpu/drm/gs101/gs101_drm.h     |  11 +++
++ drivers/gpu/drm/gs101/gs101_hw.c      |  14 +++
++ drivers/gpu/drm/gs101/gs101_hw.h      |   1 +
++ drivers/gpu/drm/gs101/gs101_hw_test.c |  23 +++++
++ drivers/iommu/samsung-iommu-fault.c   |  18 ++--
++ drivers/iommu/samsung-iommu-test.c    | 127 +++++++++++++++++++++++++-
++ drivers/iommu/samsung-iommu.c         |  90 ++++++++++++++++++
++ drivers/iommu/samsung-iommu.h         |   7 ++
++ include/linux/samsung-iommu.h         |  59 ++++++++++++
++ 11 files changed, 537 insertions(+), 16 deletions(-)
++ create mode 100644 include/linux/samsung-iommu.h
++
++diff --git a/drivers/gpu/drm/gs101/gs101_decon.c b/drivers/gpu/drm/gs101/gs101_decon.c
++index 1d7554120..9a4c11c3a 100644
++--- a/drivers/gpu/drm/gs101/gs101_decon.c
+++++ b/drivers/gpu/drm/gs101/gs101_decon.c
++@@ -15,14 +15,18 @@
++ #include <linux/clk.h>
++ #include <linux/component.h>
++ #include <linux/debugfs.h>
+++#include <linux/dma-mapping.h>
++ #include <linux/interrupt.h>
++ #include <linux/io.h>
+++#include <linux/iommu.h>
++ #include <linux/iopoll.h>
++ #include <linux/module.h>
++ #include <linux/of.h>
++ #include <linux/platform_device.h>
++ #include <linux/pm_domain.h>
++ #include <linux/pm_runtime.h>
+++#include <linux/ratelimit.h>
+++#include <linux/samsung-iommu.h>
++ #include <linux/seq_file.h>
++ #include <linux/spinlock.h>
++ #include <linux/sysfs.h>
++@@ -113,6 +117,11 @@ struct gs101_decon {
++ 	struct gs101_seq_buf reset_seq;
++ 	/* Hibernation Schritt 4 (gs101_hiber.c); Android: decon->hibernation */
++ 	struct gs101_hiber hiber;
+++	/* 5e.3 Schritt 3: Seitenfehler der SysMMU (Handler unten) */
+++	bool iommu_handler;		/* bei der SysMMU angemeldet */
+++	unsigned int iommu_faults;
+++	unsigned long iommu_fault_iova;	/* zuletzt */
+++	struct ratelimit_state iommu_rs;
++ };
++ 
++ static inline struct gs101_decon *to_decon(struct drm_crtc *crtc)
++@@ -142,6 +151,19 @@ static struct attribute *gs101_decon_attrs[] = {
++ };
++ ATTRIBUTE_GROUPS(gs101_decon);
++ 
+++/* 5e.3: Betriebsart des DECON als Kunde der SysMMU (ab Schritt 4 im DT) */
+++static const char *gs101_decon_iommu_mode(struct gs101_decon *decon)
+++{
+++	switch (samsung_iommu_client_mode(decon->dev)) {
+++	case SAMSUNG_IOMMU_DURCHLASS:
+++		return "Kunde, Durchlass";
+++	case SAMSUNG_IOMMU_UEBERSETZUNG:
+++		return "Kunde, Übersetzung";
+++	default:
+++		return "kein Kunde";
+++	}
+++}
+++
++ static int gs101_decon_show(struct seq_file *s, void *data)
++ {
++ 	struct gs101_decon *decon = dev_get_drvdata(s->private);
++@@ -159,6 +181,10 @@ static int gs101_decon_show(struct seq_file *s, void *data)
++ 	seq_printf(s, "Runtime-PM     Gates aus %u, an %u, Nutzung %d\n",
++ 		   READ_ONCE(decon->rpm_suspends), READ_ONCE(decon->rpm_resumes),
++ 		   atomic_read(&decon->dev->power.usage_count));
+++	seq_printf(s, "SysMMU         %s, Fehler-Handler %s, Seitenfehler %u (zuletzt 0x%lx)\n",
+++		   gs101_decon_iommu_mode(decon),
+++		   decon->iommu_handler ? "angemeldet" : "nicht angemeldet",
+++		   READ_ONCE(decon->iommu_faults), READ_ONCE(decon->iommu_fault_iova));
++ 	seq_printf(s, "frame_starts   %u\n", decon->frame_starts);
++ 	seq_printf(s, "frame_dones    %u\n", decon->frame_dones);
++ 	seq_printf(s, "timeouts       %u\n", decon->timeouts);
++@@ -364,6 +390,60 @@ static void gs101_decon_log(struct gs101_decon *decon, const char *what, int ret
++ 		 readl(decon->sub + DSC_OFFSET(0) + DSC_CONTROL_1));
++ }
++ 
+++/*
+++ * 5e.3 Schritt 3: Seitenfehler der SysMMU, wie Androids
+++ * dpu_sysmmu_fault_handler (exynos_drm_decon.c): nur festhalten und den
+++ * Stand von DECON und Ebene ausgeben, Rückgabe 0 – was danach geschieht,
+++ * entscheidet der SysMMU-Treiber (Android: panic-action; im Port Interrupt
+++ * löschen und weiterlaufen, Panik mit samsung_iommu.fehler_panik=1). Läuft
+++ * im IRQ-Thread der SysMMU. Abweichung: Android gibt jedes Mal alle
+++ * Register aus (decon_dump_all), hier gedrosselt – im Stall-Modus folgt bei
+++ * fehlender Abbildung Fehler auf Fehler. Wie Android nichts, solange der
+++ * DECON nicht läuft (decon_is_effectively_active); gezählt wird trotzdem.
+++ *
+++ * Angemeldet wird beim Binden; ohne SysMMU am DECON (bis Schritt 3, oder
+++ * SysMMU-Knoten „disabled“) gibt es nichts anzumelden. Auslösen kann er
+++ * erst mit einer Übersetzungsdomäne (samsung_iommu.durchlass=0, Schritt 5).
+++ */
+++static int gs101_decon_iommu_fault(struct device *dev, unsigned long iova,
+++				   int flags, void *token)
+++{
+++	struct gs101_decon *decon = token;
+++	enum gs101_decon_state st = READ_ONCE(decon->state);
+++
+++	WRITE_ONCE(decon->iommu_faults, decon->iommu_faults + 1);
+++	WRITE_ONCE(decon->iommu_fault_iova, iova);
+++	if (!__ratelimit(&decon->iommu_rs))
+++		return 0;
+++
+++	dev_err(decon->dev, "SysMMU-Seitenfehler %u bei 0x%lx (%s), DECON %s\n",
+++		decon->iommu_faults, iova,
+++		flags & IOMMU_FAULT_WRITE ? "Schreiben" : "Lesen",
+++		gs101_decon_state_name[st]);
+++	if (st != GS101_DECON_ADOPTED && st != GS101_DECON_ON)
+++		return 0;
+++	if (gs101_pd_active(&decon->pd)) {
+++		gs101_decon_log(decon, "SysMMU-Seitenfehler", 0);
+++		gs101_pd_idle(&decon->pd);
+++	}
+++	gs101_dpp_fault_dump(decon->crtc.primary, iova);
+++	return 0;
+++}
+++
+++static void gs101_decon_iommu_init(struct gs101_decon *decon)
+++{
+++	int ret;
+++
+++	ret = samsung_iommu_register_fault_handler(decon->dev, gs101_decon_iommu_fault,
+++						   decon);
+++	decon->iommu_handler = !ret;
+++	/* -ENODEV: der DECON hängt an keiner SysMMU */
+++	if (ret && ret != -ENODEV)
+++		dev_warn(decon->dev, "Fehler-Handler der SysMMU nicht angemeldet: %d\n", ret);
+++	dev_info(decon->dev, "DMA-Gerät der Anzeige, SysMMU: %s\n",
+++		 gs101_decon_iommu_mode(decon));
+++}
+++
++ /*
++  * Phase 5d.2: genpd meldet „DPU geht gleich an“ (PRE_ON). Das Elternteil
++  * DISP ist dann schon an und seine Zugriffsrechte sind hergestellt (EL3).
++@@ -821,6 +901,19 @@ static int gs101_decon_bind(struct device *dev, struct device *master,
++ 	drm_crtc_helper_add(&decon->crtc, &gs101_decon_helper_funcs);
++ 	primary->possible_crtcs = drm_crtc_mask(&decon->crtc);
++ 	decon->hiber.crtc = &decon->crtc;
+++
+++	/*
+++	 * 5e.3 Schritt 3: GEM-Puffer gegen den DECON anlegen und abbilden, wie
+++	 * Androids priv->iommu_client (decon_bind) – der DECON ist der Kunde
+++	 * der SysMMU, nicht die DPP. Ohne IOMMU wie bisher am DPP: 32-Bit-Maske
+++	 * (Probe), Puffer aus dem globalen CMA-Bereich (cma=…, keine
+++	 * memory-region am Gerät).
+++	 */
+++	drm_dev_set_dma_dev(drm, dev);
+++	ret = gs101_dpp_link_decon(primary, dev);
+++	if (ret)
+++		return ret;
+++	gs101_decon_iommu_init(decon);
++ 	return 0;
++ }
++ 
++@@ -841,6 +934,10 @@ static void gs101_decon_unbind(struct device *dev, struct device *master,
++ 		synchronize_irq(decon->irqs[i]);
++ 	cancel_delayed_work_sync(&decon->watchdog);
++ 	decon->event = NULL;
+++	samsung_iommu_unregister_fault_handler(dev);
+++	decon->iommu_handler = false;
+++	if (decon->crtc.primary)
+++		gs101_dpp_unlink_decon(decon->crtc.primary);
++ }
++ 
++ static const struct component_ops gs101_decon_component_ops = {
++@@ -884,8 +981,24 @@ static int gs101_decon_probe(struct platform_device *pdev)
++ 	decon->dev = dev;
++ 	spin_lock_init(&decon->reg_lock);
++ 	INIT_DELAYED_WORK(&decon->watchdog, gs101_decon_watchdog);
+++	/* SysMMU-Seitenfehler: höchstens zwei Ausgaben je 10 s */
+++	ratelimit_state_init(&decon->iommu_rs, 10 * HZ, 2);
++ 	platform_set_drvdata(pdev, decon);
++ 
+++	/*
+++	 * 5e.3 Schritt 3: Der DECON ist das DMA-Gerät der Karte. Wie Androids
+++	 * decon_probe 32 Bit – RDMA_BASEADDR_Y8 hat 32 Bit, mit SysMMU liegen
+++	 * damit auch die IOVA unter 4 GiB. Abweichungen: Android setzt nur
+++	 * dma_set_mask(); hier auch die kohärente Maske, weil die GEM-Puffer
+++	 * über dma_alloc_wc() kommen (Android: dma-buf-Heaps), und die
+++	 * Segmentgröße (Vorgabe 64 KiB), damit ein importierter Puffer hinter
+++	 * der SysMMU in einem Stück abgebildet werden kann (Plan 5e.3, 5.3).
+++	 */
+++	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
+++	if (ret)
+++		return dev_err_probe(dev, ret, "keine 32-Bit-DMA-Maske\n");
+++	dma_set_max_seg_size(dev, UINT_MAX);
+++
++ 	decon->main = gs101_map(pdev, "main", &decon->main_phys);
++ 	if (IS_ERR(decon->main))
++ 		return PTR_ERR(decon->main);
++diff --git a/drivers/gpu/drm/gs101/gs101_dpp.c b/drivers/gpu/drm/gs101/gs101_dpp.c
++index f94d5bc88..066b9353f 100644
++--- a/drivers/gpu/drm/gs101/gs101_dpp.c
+++++ b/drivers/gpu/drm/gs101/gs101_dpp.c
++@@ -12,7 +12,6 @@
++ #include <linux/clk.h>
++ #include <linux/component.h>
++ #include <linux/debugfs.h>
++-#include <linux/dma-mapping.h>
++ #include <linux/io.h>
++ #include <linux/module.h>
++ #include <linux/of.h>
++@@ -55,6 +54,7 @@ struct gs101_dpp {
++ 	phys_addr_t dma_phys;
++ 	phys_addr_t dpp_phys;
++ 	struct gs101_pd pd;		/* Phase 5d.2: Domänen DPU/DISP */
+++	struct device_link *decon_link;	/* 5e.3 Schritt 3: DPP → DECON (Runtime-PM) */
++ 	struct drm_plane plane;
++ 	u32 format_override;	/* debugfs; > 0x3f = aus (Formattest, Aufgabe 5) */
++ 	/* Phase 5c: geändert nur im Commit-Ablauf (DRM arbeitet ihn je CRTC der Reihe nach ab) */
++@@ -103,6 +103,7 @@ static int gs101_dpp_show(struct seq_file *s, void *data)
++ 	seq_printf(s, "Stopps           %u\n", dpp->stops);
++ 	seq_printf(s, "Domäne           %s (an %u, aus %u)\n",
++ 		   dpp->pd.held ? "gehalten" : "abgegeben", dpp->pd.ons, dpp->pd.offs);
+++	seq_printf(s, "Gerätelink DECON %s\n", dpp->decon_link ? "ja" : "nein");
++ 	seq_printf(s, "format_override 0x%x\n", dpp->format_override);
++ 	if (!gs101_pd_active(&dpp->pd)) {
++ 		seq_puts(s, "# Domäne aus: Register nicht gelesen\n");
++@@ -272,6 +273,79 @@ static void gs101_dpp_atomic_disable(struct drm_plane *plane,
++ 	gs101_pd_off(&dpp->pd);
++ }
++ 
+++/*
+++ * 5e.3 Schritt 3: Gerätelink DPP → DECON mit DL_FLAG_PM_RUNTIME, wie der
+++ * Link DSIM → DECON (gs101_dsim.c). Kunde der SysMMU ist der DECON
+++ * (Android: iommus an drmdecon0, die DPP-Knoten haben keins); die SysMMU
+++ * ist nur zwischen Runtime-Resume und -Suspend des DECON programmiert. Der
+++ * DMA der Ebene darf darum nur laufen, solange der DECON aktiv ist.
+++ *
+++ * Der Ablauf hält das schon ein: Beim Einschalten holt der CRTC seine
+++ * Referenz vor dem ersten Commit der Ebene (modeset_enables vor
+++ * commit_planes), der DECON startet nur in den Zuständen an/übernommen und
+++ * hält dort seine Referenz, und beim Abschalten ist die Ebene
+++ * zurückgesetzt, bevor der DECON abgibt (gs101_decon_atomic_disable). Nicht
+++ * hart galt es in zwei Fällen: Scheitert das Einschalten der Domäne am
+++ * DECON (Zustand fehler), richtete der folgende Ebenen-Commit den DPP mit
+++ * eigener Referenz allein ein; und hielt pd_keep=1 beim Eintritt in die
+++ * Hibernation die Referenzen, gibt Display aus danach nur die des DECON
+++ * ab. Mit dem Link weckt jedes Resume des DPP zuerst den DECON (und der
+++ * seine Lieferanten), und der DECON schläft erst nach dem DPP.
+++ *
+++ * Wie beim DSIM: beim Binden, mit DL_FLAG_RPM_ACTIVE (der DPP ist seit dem
+++ * Probe aktiv) und DL_FLAG_STATELESS. Der Link stellt den DPP in der
+++ * Geräteliste hinter den DECON: Im Systemschlaf ruht der DPP vor ihm
+++ * (suspend_late) und wacht nach ihm auf.
+++ */
+++int gs101_dpp_link_decon(struct drm_plane *plane, struct device *decon)
+++{
+++	struct gs101_dpp *dpp = to_dpp(plane);
+++
+++	if (dpp->decon_link)
+++		return 0;
+++	dpp->decon_link = device_link_add(dpp->dev, decon,
+++					  DL_FLAG_STATELESS | DL_FLAG_PM_RUNTIME |
+++					  DL_FLAG_RPM_ACTIVE);
+++	if (!dpp->decon_link)
+++		return dev_err_probe(dpp->dev, -EINVAL, "Gerätelink zum DECON\n");
+++	return 0;
+++}
+++
+++void gs101_dpp_unlink_decon(struct drm_plane *plane)
+++{
+++	struct gs101_dpp *dpp = to_dpp(plane);
+++
+++	if (dpp->decon_link)
+++		device_link_del(dpp->decon_link);
+++	dpp->decon_link = NULL;
+++}
+++
+++/*
+++ * 5e.3 Schritt 3: Stand der Ebene bei einem SysMMU-Seitenfehler (Android:
+++ * decon_dump_all aus dpu_sysmmu_fault_handler). Läuft im IRQ-Thread der
+++ * SysMMU; Register nur, wenn der DPP aktiv ist.
+++ */
+++void gs101_dpp_fault_dump(struct drm_plane *plane, unsigned long iova)
+++{
+++	struct gs101_dpp *dpp = to_dpp(plane);
+++	u32 base, shd, size;
+++
+++	if (!gs101_pd_active(&dpp->pd)) {
+++		dev_err(dpp->dev, "SysMMU-Seitenfehler bei 0x%lx: Ebene %s, Domäne aus\n",
+++			iova, gs101_dpp_state_name[READ_ONCE(dpp->state)]);
+++		return;
+++	}
+++	base = readl(dpp->dma + RDMA_BASEADDR_Y8);
+++	shd = readl(dpp->dma + DMA_SHD_OFFSET + RDMA_BASEADDR_Y8);
+++	size = readl(dpp->dma + DMA_SHD_OFFSET + RDMA_SRC_SIZE);
+++	dev_err(dpp->dev,
+++		"SysMMU-Seitenfehler bei 0x%lx (%s des Bilds): Ebene %s, BASEADDR_Y8 0x%08x Schatten 0x%08x SRC_SIZE 0x%08x RDMA_ENABLE 0x%08x\n",
+++		iova, gs101_dpp_addr_in_frame(iova, shd, size) ? "innerhalb" : "außerhalb",
+++		gs101_dpp_state_name[READ_ONCE(dpp->state)], base, shd, size,
+++		readl(dpp->dma + RDMA_ENABLE));
+++	gs101_pd_idle(&dpp->pd);
+++}
+++
++ static const struct drm_plane_helper_funcs gs101_dpp_helper_funcs = {
++ 	.atomic_check = gs101_dpp_atomic_check,
++ 	.atomic_update = gs101_dpp_atomic_update,
++@@ -355,9 +429,7 @@ static int gs101_dpp_bind(struct device *dev, struct device *master,
++ 	struct drm_device *drm = data;
++ 	int ret;
++ 
++-	/* GEM-Puffer gegen den DPP anlegen: 32-Bit-DMA-Maske, CMA, kein IOMMU */
++-	drm_dev_set_dma_dev(drm, dev);
++-
+++	/* DMA-Gerät der Karte ist ab 5e.3 Schritt 3 der DECON (gs101_decon_bind) */
++ 	ret = drm_universal_plane_init(drm, &dpp->plane, 0,
++ 				       &gs101_dpp_plane_funcs,
++ 				       gs101_dpp_formats,
++@@ -405,11 +477,11 @@ static int gs101_dpp_probe(struct platform_device *pdev)
++ 	if (ret)
++ 		return dev_err_probe(dev, ret, "DPP-Abläufe\n");
++ 
++-	/* RDMA_BASEADDR_Y8 hat 32 Bit, die SysMMU bleibt umgangen (Spec 4.1) */
++-	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
++-	if (ret)
++-		return dev_err_probe(dev, ret, "keine 32-Bit-DMA-Maske\n");
++-
+++	/*
+++	 * RDMA_BASEADDR_Y8 hat 32 Bit; die passende DMA-Maske trägt ab 5e.3
+++	 * Schritt 3 der DECON als DMA-Gerät (Android ebenso: die DPP hat keine).
+++	 * gs101_dpp_check_addr() prüft die Adresse je Commit.
+++	 */
++ 	/* Domänen an, Takte laufen (Bootloader): Runtime-PM „aktiv“ (Phase 5d.2) */
++ 	ret = gs101_pd_init(&dpp->pd, dev, true);
++ 	if (ret)
++diff --git a/drivers/gpu/drm/gs101/gs101_drm.h b/drivers/gpu/drm/gs101/gs101_drm.h
++index d9dc24c34..5e20b36cb 100644
++--- a/drivers/gpu/drm/gs101/gs101_drm.h
+++++ b/drivers/gpu/drm/gs101/gs101_drm.h
++@@ -32,6 +32,17 @@ bool gs101_dpp_ready(struct drm_plane *plane);
++ /* DECON-Gerät (Gerätelink DSIM → DECON, Hibernation Schritt 4) */
++ struct device *gs101_decon_device(struct drm_crtc *crtc);
++ 
+++/*
+++ * 5e.3 Schritt 3: Der DECON ist das DMA-Gerät der Karte (Androids
+++ * priv->iommu_client) und ab Schritt 4 Kunde der SysMMU. Der Gerätelink
+++ * DPP → DECON erzwingt „DPP aktiv ⇒ DECON aktiv“ (und damit später
+++ * „⇒ SysMMU programmiert“); gs101_dpp_fault_dump() gibt bei einem
+++ * SysMMU-Seitenfehler den Stand der Ebene aus.
+++ */
+++int gs101_dpp_link_decon(struct drm_plane *plane, struct device *decon);
+++void gs101_dpp_unlink_decon(struct drm_plane *plane);
+++void gs101_dpp_fault_dump(struct drm_plane *plane, unsigned long iova);
+++
++ /*
++  * Phase 5d.2: Energiedomänen DPU/DISP über Runtime-PM. Jedes Gerät (DECON,
++  * DPP, DSIM) hält seine Referenz, solange es läuft; gibt das letzte sie ab,
++diff --git a/drivers/gpu/drm/gs101/gs101_hw.c b/drivers/gpu/drm/gs101/gs101_hw.c
++index db8276574..688ecbc23 100644
++--- a/drivers/gpu/drm/gs101/gs101_hw.c
+++++ b/drivers/gpu/drm/gs101/gs101_hw.c
++@@ -239,6 +239,20 @@ int gs101_dpp_check_addr(u64 addr, u64 size)
++ 	return 0;
++ }
++ 
+++/*
+++ * 5e.3 Schritt 3 (Fehler-Handler der SysMMU): Liegt @addr in dem Bild, das
+++ * der DMA gerade liest? @base = RDMA_BASEADDR_Y8, @src_size = RDMA_SRC_SIZE
+++ * (Höhe in Bit 31:16, Breite in Bit 15:0, 4 Byte je Pixel). Ein Fehler
+++ * innerhalb heißt „Abbildung fehlt oder schon gelöst“, außerhalb „der DMA
+++ * liest über das Bild hinaus“ (Vorabruf) oder die Adresse stimmt nicht.
+++ */
+++bool gs101_dpp_addr_in_frame(u64 addr, u32 base, u32 src_size)
+++{
+++	u64 len = (u64)(src_size & 0xffff) * (src_size >> 16) * 4;
+++
+++	return base && len && addr >= base && addr - base < len;
+++}
+++
++ int gs101_decon_check_boot(const struct gs101_decon_boot *b, const char **why)
++ {
++ 	const u32 need = GLOBAL_CON_DECON_EN | GLOBAL_CON_DECON_EN_F |
++diff --git a/drivers/gpu/drm/gs101/gs101_hw.h b/drivers/gpu/drm/gs101/gs101_hw.h
++index 06ecae0d1..883484e90 100644
++--- a/drivers/gpu/drm/gs101/gs101_hw.h
+++++ b/drivers/gpu/drm/gs101/gs101_hw.h
++@@ -110,6 +110,7 @@ u32 gs101_shd_up_req(void);
++ int gs101_dpp_format(u32 fourcc);
++ int gs101_dpp_check_layout(const struct gs101_layout *l);
++ int gs101_dpp_check_addr(u64 addr, u64 size);
+++bool gs101_dpp_addr_in_frame(u64 addr, u32 base, u32 src_size);
++ int gs101_decon_check_boot(const struct gs101_decon_boot *b, const char **why);
++ int gs101_dpp_check_boot(u32 img_size, u32 base, const char **why);
++ int gs101_dsim_check_boot(u32 link_status1, const char **why);
++diff --git a/drivers/gpu/drm/gs101/gs101_hw_test.c b/drivers/gpu/drm/gs101/gs101_hw_test.c
++index efb90b12f..0d68b14a0 100644
++--- a/drivers/gpu/drm/gs101/gs101_hw_test.c
+++++ b/drivers/gpu/drm/gs101/gs101_hw_test.c
++@@ -54,6 +54,28 @@ static void gs101_test_dpp_addr(struct kunit *test)
++ 	KUNIT_EXPECT_EQ(test, gs101_dpp_check_addr(0, 4096), -EINVAL);
++ }
++ 
+++/* 5e.3 Schritt 3: Fehleradresse der SysMMU gegen das Bild der Ebene */
+++static void gs101_test_dpp_addr_in_frame(struct kunit *test)
+++{
+++	const u32 size = gs101_rdma_size(1088, 2400);
+++	const u32 base = 0xf0800000;
+++	const u64 len = 1088ULL * 2400 * 4;
+++
+++	KUNIT_EXPECT_TRUE(test, gs101_dpp_addr_in_frame(base, base, size));
+++	KUNIT_EXPECT_TRUE(test, gs101_dpp_addr_in_frame(base + len - 1, base, size));
+++	/* erstes Byte hinter dem Bild (Vorabruf) und davor */
+++	KUNIT_EXPECT_FALSE(test, gs101_dpp_addr_in_frame(base + len, base, size));
+++	KUNIT_EXPECT_FALSE(test, gs101_dpp_addr_in_frame(base - 1, base, size));
+++	/* Ebene zurückgesetzt: BASEADDR 0 bzw. Größe 0 */
+++	KUNIT_EXPECT_FALSE(test, gs101_dpp_addr_in_frame(0x1000, 0, size));
+++	KUNIT_EXPECT_FALSE(test, gs101_dpp_addr_in_frame(base, base, 0));
+++	/* Bild bis an die 4-GiB-Grenze: kein Überlauf */
+++	KUNIT_EXPECT_TRUE(test, gs101_dpp_addr_in_frame(0xffffffffULL, 0xfffff000,
+++						       gs101_rdma_size(1024, 1)));
+++	KUNIT_EXPECT_FALSE(test, gs101_dpp_addr_in_frame(0x100000000ULL, 0xfffff000,
+++							gs101_rdma_size(1024, 1)));
+++}
+++
++ static void gs101_test_watchdog(struct kunit *test)
++ {
++ 	/* kein Bild gestartet: Ereignis schicken ist sicher (Trigger ist maskiert) */
++@@ -347,6 +369,7 @@ static struct kunit_case gs101_hw_cases[] = {
++ 	KUNIT_CASE(gs101_test_dpp_format),
++ 	KUNIT_CASE(gs101_test_layout),
++ 	KUNIT_CASE(gs101_test_dpp_addr),
+++	KUNIT_CASE(gs101_test_dpp_addr_in_frame),
++ 	KUNIT_CASE(gs101_test_watchdog),
++ 	KUNIT_CASE(gs101_test_decon_stop_state),
++ 	KUNIT_CASE(gs101_test_decon_decisions),
++diff --git a/drivers/iommu/samsung-iommu-fault.c b/drivers/iommu/samsung-iommu-fault.c
++index e35fca129..dbcad6077 100644
++--- a/drivers/iommu/samsung-iommu-fault.c
+++++ b/drivers/iommu/samsung-iommu-fault.c
++@@ -8,8 +8,10 @@
++  *
++  * Abweichungen von Android:
++  *  - kein Secure-Zweig (kein Secure-IRQ, secure_base wird nie angefasst);
++- *  - der Kunde wird über report_iommu_fault() benachrichtigt (Android:
++- *    iommu_report_device_fault() über die Gruppe);
+++ *  - der Kunde wird über seinen Handler aus
+++ *    samsung_iommu_register_fault_handler() benachrichtigt, ohne Handler
+++ *    über report_iommu_fault() (Android: iommu_report_device_fault() über
+++ *    die Gruppe);
++  *  - statt „panic-action“ (Scan-to-DRAM) wird der Interrupt gelöscht und
++  *    gezählt, Panik nur mit samsung_iommu.fehler_panik=1;
++  *  - ein Interrupt ohne angebundene Domäne oder bei ruhender SysMMU sperrt
++@@ -432,10 +434,14 @@ irqreturn_t samsung_sysmmu_irq_thread(int irq, void *dev_id)
++ 	spin_unlock_irqrestore(&drvdata->lock, flags);
++ 
++ 	/* Android: iommu_report_device_fault() an jedes Gerät der Gruppe */
++-	if (domain && client)
++-		ret = report_iommu_fault(domain, client, addr,
++-					 IS_READ_FAULT(info) ? IOMMU_FAULT_READ :
++-							       IOMMU_FAULT_WRITE);
+++	if (domain && client) {
+++		int flags = IS_READ_FAULT(info) ? IOMMU_FAULT_READ :
+++						  IOMMU_FAULT_WRITE;
+++
+++		ret = samsung_sysmmu_melde_kunden(client, addr, flags);
+++		if (ret == -ENOENT)
+++			ret = report_iommu_fault(domain, client, addr, flags);
+++	}
++ 	if (ret == -EAGAIN) {
++ 		phys_addr_t pgtable;
++ 
++diff --git a/drivers/iommu/samsung-iommu-test.c b/drivers/iommu/samsung-iommu-test.c
++index 63533be95..6c7df39e4 100644
++--- a/drivers/iommu/samsung-iommu-test.c
+++++ b/drivers/iommu/samsung-iommu-test.c
++@@ -12,7 +12,8 @@
++  * Stufe-2-Tabellen, das Lösen über Abschnittsgrenzen, die Schreibfolgen beim
++  * Ein- und Ausschalten gegen Androids Reihenfolge, die TLB-Eigenschaften der
++  * drei DPU-Knoten und – als Kern von Schritt 2 – dass ohne angebundene
++- * Domäne kein Register geschrieben oder gelesen wird.
+++ * Domäne kein Register geschrieben oder gelesen wird; dazu die Schnittstelle
+++ * für Kunden (Fehler-Handler, Betriebsart).
++  */
++ 
++ #include <kunit/device.h>
++@@ -695,6 +696,129 @@ static void sysmmu_test_anbinden_mehrfach(struct kunit *test)
++ 	KUNIT_EXPECT_EQ(test, data->attached_count[0], 0);
++ }
++ 
+++static void sysmmu_test_kunde_weg(void *dev)
+++{
+++	((struct device *)dev)->iommu = NULL;
+++}
+++
+++/*
+++ * Macht das Testgerät zum Kunden der Test-SysMMU, wie es der IOMMU-Kern nach
+++ * of_xlate und probe_device hinterlässt (dev->iommu mit Kundendaten).
+++ */
+++static void sysmmu_test_kunde(struct kunit *test)
+++{
+++	struct sysmmu_test *t = test->priv;
+++	struct dev_iommu *di;
+++
+++	di = kunit_kzalloc(test, sizeof(*di), GFP_KERNEL);
+++	KUNIT_ASSERT_NOT_NULL(test, di);
+++	t->data->iommu.ops = &samsung_sysmmu_ops;
+++	di->iommu_dev = &t->data->iommu;
+++	di->priv = &t->client;
+++	t->dev->iommu = di;
+++	KUNIT_ASSERT_EQ(test, 0,
+++			kunit_add_action_or_reset(test, sysmmu_test_kunde_weg, t->dev));
+++}
+++
+++static struct {
+++	struct device *dev;
+++	unsigned long iova;
+++	int flags;
+++	void *token;
+++	unsigned int n;
+++	int ret;
+++} sysmmu_test_fehler;
+++
+++static int sysmmu_test_fehler_handler(struct device *dev, unsigned long iova,
+++				      int flags, void *token)
+++{
+++	sysmmu_test_fehler.dev = dev;
+++	sysmmu_test_fehler.iova = iova;
+++	sysmmu_test_fehler.flags = flags;
+++	sysmmu_test_fehler.token = token;
+++	sysmmu_test_fehler.n++;
+++	return sysmmu_test_fehler.ret;
+++}
+++
+++/*
+++ * Schnittstelle für Kunden: Ein Gerät ohne SysMMU wird abgewiesen, der
+++ * Handler eines Kunden bekommt Adresse, Richtung und sein Token, und die
+++ * Betriebsart folgt der angebundenen Domäne. Nichts davon fasst ein Register
+++ * an.
+++ */
+++static void sysmmu_test_kunden_schnittstelle(struct kunit *test)
+++{
+++	struct sysmmu_test *t = test->priv;
+++	int token;
+++
+++	sysmmu_test_hw(test, DPU_CAPA1, NULL, 0);
+++	memset(&sysmmu_test_fehler, 0, sizeof(sysmmu_test_fehler));
+++
+++	/* kein Kunde: nichts anzumelden, nichts zu melden */
+++	KUNIT_EXPECT_EQ(test, -ENODEV,
+++			samsung_iommu_register_fault_handler(t->dev,
+++							     sysmmu_test_fehler_handler,
+++							     &token));
+++	KUNIT_EXPECT_EQ(test, -ENODEV, samsung_iommu_client_mode(t->dev));
+++	KUNIT_EXPECT_EQ(test, -ENOENT,
+++			samsung_sysmmu_melde_kunden(t->dev, 0x1000, IOMMU_FAULT_READ));
+++	samsung_iommu_unregister_fault_handler(t->dev);
+++
+++	sysmmu_test_kunde(test);
+++
+++	/* Kunde ohne Handler: der Aufrufer fällt auf report_iommu_fault() zurück */
+++	KUNIT_EXPECT_EQ(test, -ENOENT,
+++			samsung_sysmmu_melde_kunden(t->dev, 0x1000, IOMMU_FAULT_READ));
+++	KUNIT_EXPECT_EQ(test, -EINVAL,
+++			samsung_iommu_register_fault_handler(t->dev, NULL, &token));
+++
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_iommu_register_fault_handler(t->dev,
+++							     sysmmu_test_fehler_handler,
+++							     &token));
+++	KUNIT_EXPECT_EQ(test, -EBUSY,
+++			samsung_iommu_register_fault_handler(t->dev,
+++							     sysmmu_test_fehler_handler,
+++							     &token));
+++	KUNIT_EXPECT_EQ(test, 0,
+++			samsung_sysmmu_melde_kunden(t->dev, 0xfac01000,
+++						    IOMMU_FAULT_READ));
+++	KUNIT_EXPECT_EQ(test, sysmmu_test_fehler.n, 1);
+++	KUNIT_EXPECT_PTR_EQ(test, sysmmu_test_fehler.dev, t->dev);
+++	KUNIT_EXPECT_EQ(test, sysmmu_test_fehler.iova, 0xfac01000UL);
+++	KUNIT_EXPECT_EQ(test, sysmmu_test_fehler.flags, IOMMU_FAULT_READ);
+++	KUNIT_EXPECT_PTR_EQ(test, sysmmu_test_fehler.token, (void *)&token);
+++
+++	/* Rückgabe des Handlers geht unverändert an den IRQ-Thread (-EAGAIN) */
+++	sysmmu_test_fehler.ret = -EAGAIN;
+++	KUNIT_EXPECT_EQ(test, -EAGAIN,
+++			samsung_sysmmu_melde_kunden(t->dev, 0x2000, IOMMU_FAULT_WRITE));
+++	KUNIT_EXPECT_EQ(test, sysmmu_test_fehler.flags, IOMMU_FAULT_WRITE);
+++
+++	/* Bis hierher kein Registerzugriff */
+++	KUNIT_EXPECT_EQ(test, modell.n_schreiben, 0);
+++	KUNIT_EXPECT_EQ(test, modell.n_lesen, 0);
+++
+++	/*
+++	 * Betriebsart: Durchlass, mit Übersetzungsdomäne Übersetzung (das
+++	 * Anbinden schaltet hier ein: ohne Runtime-PM gilt das Gerät als aktiv)
+++	 */
+++	KUNIT_EXPECT_EQ(test, SAMSUNG_IOMMU_DURCHLASS,
+++			samsung_iommu_client_mode(t->dev));
+++	KUNIT_ASSERT_EQ(test, 0,
+++			samsung_sysmmu_attach_client(t->domain, &t->client, t->dev));
+++	KUNIT_EXPECT_EQ(test, SAMSUNG_IOMMU_UEBERSETZUNG,
+++			samsung_iommu_client_mode(t->dev));
+++	samsung_sysmmu_detach_client(&t->client, t->dev);
+++	KUNIT_EXPECT_EQ(test, SAMSUNG_IOMMU_DURCHLASS,
+++			samsung_iommu_client_mode(t->dev));
+++
+++	samsung_iommu_unregister_fault_handler(t->dev);
+++	KUNIT_EXPECT_EQ(test, -ENOENT,
+++			samsung_sysmmu_melde_kunden(t->dev, 0x1000, IOMMU_FAULT_READ));
+++	KUNIT_EXPECT_EQ(test, sysmmu_test_fehler.n, 2);
+++}
+++
++ /* TLB-Eigenschaften der drei DPU-Knoten gegen die TLB-Anzahl aus CAPA1 */
++ static void sysmmu_test_tlb_eigenschaften(struct kunit *test)
++ {
++@@ -756,6 +880,7 @@ static struct kunit_case sysmmu_test_cases[] = {
++ 	KUNIT_CASE(sysmmu_test_ohne_kunden_kein_zugriff),
++ 	KUNIT_CASE(sysmmu_test_rpm_mit_kunde),
++ 	KUNIT_CASE(sysmmu_test_anbinden_mehrfach),
+++	KUNIT_CASE(sysmmu_test_kunden_schnittstelle),
++ 	KUNIT_CASE(sysmmu_test_tlb_eigenschaften),
++ 	{}
++ };
++diff --git a/drivers/iommu/samsung-iommu.c b/drivers/iommu/samsung-iommu.c
++index 085803c08..b475395d2 100644
++--- a/drivers/iommu/samsung-iommu.c
+++++ b/drivers/iommu/samsung-iommu.c
++@@ -35,6 +35,10 @@
++  *
++  * Nicht portiert: Secure-IRQ und secure_base, PASID/VID 1–7, dma-window,
++  * Gruppenknoten, pKVM-S2MPU, panic-action.
+++ *
+++ * Für Kunden (include/linux/samsung-iommu.h): Fehler-Handler je Gerät wie
+++ * Androids iommu_register_device_fault_handler() und die Abfrage
+++ * Durchlass/Übersetzung.
++  */
++ 
++ #define pr_fmt(fmt) "sysmmu: " fmt
++@@ -530,6 +534,92 @@ static int samsung_sysmmu_identity_attach(struct iommu_domain *identity_domain,
++ 	return 0;
++ }
++ 
+++/*
+++ * Schnittstelle für Kunden (5e.3 Schritt 3). Android hängt den Handler über
+++ * iommu_register_device_fault_handler() an das Gerät und meldet mit
+++ * iommu_report_device_fault(); hier liegt er in den Kundendaten. Der Mutex
+++ * hält den Handler fest, solange der IRQ-Thread ihn ausführt.
+++ */
+++static DEFINE_MUTEX(sysmmu_fault_lock);
+++
+++/* Kundendaten nur, wenn das Gerät an einer SysMMU dieses Treibers hängt */
+++static struct sysmmu_clientdata *sysmmu_kundendaten(struct device *dev)
+++{
+++	if (!dev || !dev->iommu || !dev->iommu->iommu_dev ||
+++	    dev->iommu->iommu_dev->ops != &samsung_sysmmu_ops)
+++		return NULL;
+++
+++	return dev_iommu_priv_get(dev);
+++}
+++
+++int samsung_iommu_register_fault_handler(struct device *dev,
+++					 samsung_iommu_fault_handler_t handler,
+++					 void *token)
+++{
+++	struct sysmmu_clientdata *client = sysmmu_kundendaten(dev);
+++	int ret = 0;
+++
+++	if (!client)
+++		return -ENODEV;
+++	if (!handler)
+++		return -EINVAL;
+++
+++	mutex_lock(&sysmmu_fault_lock);
+++	if (client->fault_handler) {
+++		ret = -EBUSY;
+++	} else {
+++		client->fault_handler = handler;
+++		client->fault_token = token;
+++	}
+++	mutex_unlock(&sysmmu_fault_lock);
+++
+++	return ret;
+++}
+++EXPORT_SYMBOL_GPL(samsung_iommu_register_fault_handler);
+++
+++void samsung_iommu_unregister_fault_handler(struct device *dev)
+++{
+++	struct sysmmu_clientdata *client = sysmmu_kundendaten(dev);
+++
+++	if (!client)
+++		return;
+++
+++	mutex_lock(&sysmmu_fault_lock);
+++	client->fault_handler = NULL;
+++	client->fault_token = NULL;
+++	mutex_unlock(&sysmmu_fault_lock);
+++}
+++EXPORT_SYMBOL_GPL(samsung_iommu_unregister_fault_handler);
+++
+++/* -ENODEV: kein Kunde einer SysMMU; sonst SAMSUNG_IOMMU_DURCHLASS/_UEBERSETZUNG */
+++int samsung_iommu_client_mode(struct device *dev)
+++{
+++	struct sysmmu_clientdata *client = sysmmu_kundendaten(dev);
+++
+++	if (!client)
+++		return -ENODEV;
+++
+++	return READ_ONCE(client->domain) ? SAMSUNG_IOMMU_UEBERSETZUNG :
+++					   SAMSUNG_IOMMU_DURCHLASS;
+++}
+++EXPORT_SYMBOL_GPL(samsung_iommu_client_mode);
+++
+++int samsung_sysmmu_melde_kunden(struct device *dev, unsigned long iova, int flags)
+++{
+++	struct sysmmu_clientdata *client = sysmmu_kundendaten(dev);
+++	int ret = -ENOENT;
+++
+++	if (!client)
+++		return ret;
+++
+++	mutex_lock(&sysmmu_fault_lock);
+++	if (client->fault_handler)
+++		ret = client->fault_handler(dev, iova, flags, client->fault_token);
+++	mutex_unlock(&sysmmu_fault_lock);
+++
+++	return ret;
+++}
+++
++ static const struct iommu_domain_ops samsung_sysmmu_identity_ops = {
++ 	.attach_dev = samsung_sysmmu_identity_attach,
++ };
++diff --git a/drivers/iommu/samsung-iommu.h b/drivers/iommu/samsung-iommu.h
++index ee4d248cb..8d781846d 100644
++--- a/drivers/iommu/samsung-iommu.h
+++++ b/drivers/iommu/samsung-iommu.h
++@@ -19,6 +19,7 @@
++ #include <linux/kernel.h>
++ #include <linux/list.h>
++ #include <linux/ratelimit.h>
+++#include <linux/samsung-iommu.h>
++ #include <linux/spinlock.h>
++ 
++ #define PT_BASE_SHIFT 12
++@@ -89,6 +90,9 @@ struct sysmmu_clientdata {
++ 	unsigned int sysmmu_count;
++ 	/* Im Port: angebundene Übersetzungsdomäne, NULL = Durchlass */
++ 	struct iommu_domain *domain;
+++	/* Im Port: Fehler-Handler des Kunden (Android: am Gerät im IOMMU-Kern) */
+++	samsung_iommu_fault_handler_t fault_handler;
+++	void *fault_token;
++ };
++ 
++ enum {
++@@ -240,6 +244,9 @@ static inline sysmmu_pte_t *section_entry(sysmmu_pte_t *pgtable,
++ /* Schalter samsung_iommu.fehler_panik (samsung-iommu.c) */
++ extern bool samsung_iommu_fehler_panik;
++ 
+++/* Fehler an den Handler des Kunden melden; -ENOENT, wenn er keinen hat */
+++int samsung_sysmmu_melde_kunden(struct device *dev, unsigned long iova, int flags);
+++
++ irqreturn_t samsung_sysmmu_irq_thread(int irq, void *dev_id);
++ irqreturn_t samsung_sysmmu_irq(int irq, void *dev_id);
++ 
++diff --git a/include/linux/samsung-iommu.h b/include/linux/samsung-iommu.h
++new file mode 100644
++index 000000000..928a727c6
++--- /dev/null
+++++ b/include/linux/samsung-iommu.h
++@@ -0,0 +1,59 @@
+++/* SPDX-License-Identifier: GPL-2.0-only */
+++/*
+++ * Schnittstelle des SysMMU-v8-Treibers (samsung-iommu) für seine Kunden.
+++ *
+++ * Android meldet einen Seitenfehler über iommu_register_device_fault_handler()
+++ * an den Kunden. Der Kern dieses Baums kennt das für Geräte an der
+++ * DMA-Domäne nicht mehr (iommu_set_fault_handler() geht nur an eigenen
+++ * Domänen); darum hält der Treiber den Handler je Kunde selbst.
+++ *
+++ * Lokal für das Pixel 6, nicht für upstream.
+++ */
+++#ifndef __LINUX_SAMSUNG_IOMMU_H
+++#define __LINUX_SAMSUNG_IOMMU_H
+++
+++#include <linux/errno.h>
+++#include <linux/kconfig.h>
+++
+++struct device;
+++
+++/*
+++ * Läuft im IRQ-Thread der SysMMU (darf schlafen). @flags: IOMMU_FAULT_READ
+++ * oder IOMMU_FAULT_WRITE. Rückgabe wie bei Android: -EAGAIN = Fehler
+++ * behoben, nur kurz melden; alles andere = Vorgabe des Treibers (Dump,
+++ * Interrupt löschen bzw. Panik mit samsung_iommu.fehler_panik=1).
+++ */
+++typedef int (*samsung_iommu_fault_handler_t)(struct device *dev,
+++					     unsigned long iova, int flags,
+++					     void *token);
+++
+++/* Betriebsart eines Kunden, samsung_iommu_client_mode() */
+++#define SAMSUNG_IOMMU_DURCHLASS		0	/* Identitätsdomäne, SysMMU unberührt */
+++#define SAMSUNG_IOMMU_UEBERSETZUNG	1	/* Übersetzungsdomäne angebunden */
+++
+++#if IS_ENABLED(CONFIG_SAMSUNG_IOMMU)
+++int samsung_iommu_register_fault_handler(struct device *dev,
+++					 samsung_iommu_fault_handler_t handler,
+++					 void *token);
+++void samsung_iommu_unregister_fault_handler(struct device *dev);
+++int samsung_iommu_client_mode(struct device *dev);
+++#else
+++static inline int
+++samsung_iommu_register_fault_handler(struct device *dev,
+++				     samsung_iommu_fault_handler_t handler,
+++				     void *token)
+++{
+++	return -ENODEV;
+++}
+++
+++static inline void samsung_iommu_unregister_fault_handler(struct device *dev)
+++{
+++}
+++
+++static inline int samsung_iommu_client_mode(struct device *dev)
+++{
+++	return -ENODEV;
+++}
+++#endif
+++
+++#endif /* __LINUX_SAMSUNG_IOMMU_H */
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index bd437aedd6..9aec20d9c0 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=290
++pkgrel=291
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -206,6 +206,7 @@ source="
+ 	0168-samsung-iommu-geruest-nur-lesen.patch
+ 	0169-dt-bindings-samsung-sysmmu-v8.patch
+ 	0170-samsung-iommu-vollstaendiger-treiber-ohne-kunden.patch
++	0171-gs101-drm-dma-geraet-decon.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -424,6 +425,7 @@ e34367ce5ceaafe97d8a47e5f8d6de8ba1e2ffd7dff3dab8706b7c185f362831b3b7f1b661a6263c
+ 1cb056df6b5dd90401eb5695af8c3a403a53ec3fa1aebdac6b2397cd1a922984e4f63d60e2c6b1421fe020a84e9d613a65d6495c5c8ca7a61783e6e40fd6e436  0168-samsung-iommu-geruest-nur-lesen.patch
+ 96daab39dc37969af232f93d4839d4788c52a63301851d5876fb63a935e54a463f1ec00abd53fac5308f235417228a0b5d4a86c964e73d0d3f6f62f9c2f92da4  0169-dt-bindings-samsung-sysmmu-v8.patch
+ 773940bd2eb30038180e2cbf3a103e5ba81837c5b096b49f52c86feab391597ca36f95bfa7393936d85f0f919305777d101f669e7731c06684187e9c72a76f0f  0170-samsung-iommu-vollstaendiger-treiber-ohne-kunden.patch
++f02cc053fea30110ac25a9b377d3e2bd384601be43eb5131fbd2166f8190f0fdf1edb8d04252353cddd5654a29c8d405990537f2f13b54151ed74cc4be4d03d8  0171-gs101-drm-dma-geraet-decon.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

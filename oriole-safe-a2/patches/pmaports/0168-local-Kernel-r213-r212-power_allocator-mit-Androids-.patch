@@ -1,0 +1,333 @@
+From 77805053c8bb51ab34b842cdf7990131eb61f6e8 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 13 Nov 2026 00:00:00 +0000
+Subject: [PATCH 168/262] =?UTF-8?q?local:=20Kernel=20r213=20(=3D=20r212=20?=
+ =?UTF-8?q?+=20power=5Fallocator=20mit=20Androids=20PI-Beiwerten=20f=C3=BC?=
+ =?UTF-8?q?r=20die=20CPU-Zonen)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0106-thermal-gs101-tmu-interrupt.patch    | 120 +++++++++++++-----
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 91 insertions(+), 33 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/0106-thermal-gs101-tmu-interrupt.patch b/device/testing/linux-postmarketos-gs101/0106-thermal-gs101-tmu-interrupt.patch
+index 75664e2a1c..5a7bde74f9 100644
+--- a/device/testing/linux-postmarketos-gs101/0106-thermal-gs101-tmu-interrupt.patch
++++ b/device/testing/linux-postmarketos-gs101/0106-thermal-gs101-tmu-interrupt.patch
+@@ -1,4 +1,4 @@
+-From 233e39a5ea0025cffc710ee961d845445e888067 Mon Sep 17 00:00:00 2001
++From 60221fb5c84d4832bfa4043ad7a614c3d83071cc Mon Sep 17 00:00:00 2001
+ From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Fri, 13 Nov 2026 09:05:30 +0100
+ Subject: [PATCH] thermal: samsung: gs101-acpm-tmu: Schwellen an die Firmware,
+@@ -7,25 +7,36 @@ Subject: [PATCH] thermal: samsung: gs101-acpm-tmu: Schwellen an die Firmware,
+ Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+ Claude-Session: (entfernt)
+ ---
+- arch/arm64/boot/dts/exynos/google/gs101.dtsi  | 151 +++++++++++++++---
++ arch/arm64/boot/dts/exynos/google/gs101.dtsi  | 162 +++++++++++++++---
+  drivers/firmware/samsung/exynos-acpm-tmu.c    |  26 +++
+  drivers/firmware/samsung/exynos-acpm-tmu.h    |   3 +
+  drivers/firmware/samsung/exynos-acpm.c        |   1 +
+- drivers/thermal/samsung/gs101-acpm-tmu.c      | 125 +++++++++++++--
++ drivers/thermal/samsung/gs101-acpm-tmu.c      | 158 ++++++++++++++++-
++ drivers/thermal/thermal_core.c                |   2 +
+  .../firmware/samsung/exynos-acpm-protocol.h   |   3 +
+- 6 files changed, 275 insertions(+), 34 deletions(-)
++ 7 files changed, 321 insertions(+), 34 deletions(-)
+ 
+ diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+-index 0cbc123e2..db01607ec 100644
++index 0cbc123e2..a07ae632e 100644
+ --- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+ +++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+-@@ -507,31 +507,44 @@ acpm_ipc: power-management {
++@@ -507,31 +507,55 @@ acpm_ipc: power-management {
+  			/* Lokal (Pixel 6): SoC-Temperaturen über den TMU-Kanal */
+  			tmu: tmu {
+  				compatible = "google,gs101-acpm-tmu";
+ +				/* TMU_TOP (BIG/MID/LITTLE), TMU_SUB (G3D/ISP/TPU) */
+ +				interrupts = <GIC_SPI 769 IRQ_TYPE_LEVEL_HIGH 0>,
+ +					     <GIC_SPI 770 IRQ_TYPE_LEVEL_HIGH 0>;
+++				/*
+++				 * Androids PI-Beiwerte je Zone (BIG, MID, LITTLE,
+++				 * G3D, ISP, TPU); 0 = Regler der Zone bleibt
+++				 * step_wise. G3D: das GPU-Kühlgerät hat kein
+++				 * Leistungsmodell.
+++				 */
+++				google,k-po = <60 60 20 0 0 0>;
+++				google,k-pu = <60 60 20 0 0 0>;
+++				google,k-i = <50 20 20 0 0 0>;
+++				google,integral-cutoff = <10 20 20 0 0 0>;
+  				#thermal-sensor-cells = <1>;
+  			};
+  		};
+@@ -48,14 +59,15 @@ index 0cbc123e2..db01607ec 100644
+ +	 * Kälteschwelle der Firmware – stehen Plätze auf 0 °C oder vertauscht,
+ +	 * bremst die Firmware die Kerne dauerhaft, gemessen r210). Plätze nie
+ +	 * umsortieren oder weglassen.
+-+	 * Abweichungen von Android, weil Linux statt Androids PI-Regler
+-+	 * step_wise nutzt: Platz 1 (70 °C) ist „passive“, damit Linux ab dort
+-+	 * alle 50 ms abfragt; die Regelschwelle (Platz 2) hat 15 °C Hysterese
+-+	 * (step_wise hält die Stufe bis dahin; mit 5 °C pendelte die Zone);
+-+	 * „hardlimit“ (BIG 103, MID/G3D 98 °C) setzt sofort die höchste
+-+	 * Drosselstufe (Zahl = max_state des Kühlgeräts: cpu6 16, cpu4 13,
+-+	 * GPU 11 – bei geänderten OPP-Tabellen anpassen). Androids Stilllegen
+-+	 * der Kerne bei 108 °C („pause“) ist nicht umgesetzt.
+++	 * Die CPU-Zonen regelt power_allocator mit Androids PI-Beiwerten
+++	 * (Knoten tmu, sustainable-power wie Android) auf die Regelschwelle
+++	 * (Platz 2); Platz 1 (70 °C) ist „passive“, damit ab dort geregelt
+++	 * und alle 50 ms abgefragt wird. Die G3D-Zone bleibt bei step_wise
+++	 * (15 °C Hysterese hält die Stufe) mit „hardlimit“ 98 °C = höchste
+++	 * Drosselstufe. Die hardlimit-Zuordnungen der CPU-Zonen wirken nur,
+++	 * wenn eine Zone von Hand auf step_wise gestellt wird (Zahl =
+++	 * max_state des Kühlgeräts: cpu6 16, cpu4 13, GPU 11). Androids
+++	 * Stilllegen der Kerne bei 108 °C („pause“) ist nicht umgesetzt.
+  	 */
+  	thermal-zones {
+  		big-thermal {
+@@ -75,7 +87,7 @@ index 0cbc123e2..db01607ec 100644
+  				switch-on {
+  					temperature = <70000>;
+  					hysteresis = <2000>;
+-@@ -544,10 +557,28 @@ big_passive: passive {
++@@ -544,10 +568,28 @@ big_passive: passive {
+  					type = "passive";
+  				};
+  
+@@ -105,7 +117,7 @@ index 0cbc123e2..db01607ec 100644
+  				};
+  
+  				hot {
+-@@ -560,16 +591,10 @@ hot {
++@@ -560,16 +602,10 @@ hot {
+  			cooling-maps {
+  				map0 {
+  					trip = <&big_passive>;
+@@ -122,7 +134,7 @@ index 0cbc123e2..db01607ec 100644
+  				map1 {
+  					trip = <&big_hardlimit>;
+  					cooling-device = <&cpu6 16 16>,
+-@@ -581,10 +606,16 @@ map1 {
++@@ -581,10 +617,16 @@ map1 {
+  		mid-thermal {
+  			polling-delay-passive = <50>;
+  			polling-delay = <500>;
+@@ -140,7 +152,7 @@ index 0cbc123e2..db01607ec 100644
+  				switch-on {
+  					temperature = <70000>;
+  					hysteresis = <2000>;
+-@@ -597,10 +628,28 @@ mid_passive: passive {
++@@ -597,10 +639,28 @@ mid_passive: passive {
+  					type = "passive";
+  				};
+  
+@@ -170,7 +182,7 @@ index 0cbc123e2..db01607ec 100644
+  				};
+  
+  				hot {
+-@@ -617,7 +666,6 @@ map0 {
++@@ -617,7 +677,6 @@ map0 {
+  							 <&cpu5 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+  				};
+  
+@@ -178,7 +190,7 @@ index 0cbc123e2..db01607ec 100644
+  				map1 {
+  					trip = <&mid_hardlimit>;
+  					cooling-device = <&cpu4 13 13>,
+-@@ -629,10 +677,16 @@ map1 {
++@@ -629,10 +688,16 @@ map1 {
+  		little-thermal {
+  			polling-delay-passive = <50>;
+  			polling-delay = <500>;
+@@ -196,7 +208,7 @@ index 0cbc123e2..db01607ec 100644
+  				switch-on {
+  					temperature = <70000>;
+  					hysteresis = <2000>;
+-@@ -645,6 +699,30 @@ little_passive: passive {
++@@ -645,6 +710,30 @@ little_passive: passive {
+  					type = "passive";
+  				};
+  
+@@ -227,7 +239,7 @@ index 0cbc123e2..db01607ec 100644
+  				hot {
+  					temperature = <115000>;
+  					hysteresis = <3000>;
+-@@ -666,10 +744,16 @@ map0 {
++@@ -666,10 +755,16 @@ map0 {
+  		g3d-thermal {
+  			polling-delay-passive = <50>;
+  			polling-delay = <500>;
+@@ -245,7 +257,7 @@ index 0cbc123e2..db01607ec 100644
+  				switch-on {
+  					temperature = <70000>;
+  					hysteresis = <2000>;
+-@@ -682,10 +766,28 @@ g3d_passive: passive {
++@@ -682,10 +777,28 @@ g3d_passive: passive {
+  					type = "passive";
+  				};
+  
+@@ -275,7 +287,7 @@ index 0cbc123e2..db01607ec 100644
+  				};
+  
+  				hot {
+-@@ -701,7 +803,6 @@ map0 {
++@@ -701,7 +814,6 @@ map0 {
+  					cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+  				};
+  
+@@ -354,10 +366,10 @@ index 942a2e9f0..bfd6063a6 100644
+  		.tz_control = acpm_tmu_tz_control,
+  		.clear_tz_irq = acpm_tmu_clear_tz_irq,
+ diff --git a/drivers/thermal/samsung/gs101-acpm-tmu.c b/drivers/thermal/samsung/gs101-acpm-tmu.c
+-index 0d50cb141..3c2ae91da 100644
++index 0d50cb141..86553d8e1 100644
+ --- a/drivers/thermal/samsung/gs101-acpm-tmu.c
+ +++ b/drivers/thermal/samsung/gs101-acpm-tmu.c
+-@@ -1,12 +1,15 @@
++@@ -1,29 +1,46 @@
+  // SPDX-License-Identifier: GPL-2.0
+  /*
+   * Google Tensor gs101: SoC-Temperaturen über die ACPM-Firmware (TMU-Kanal).
+@@ -377,8 +389,10 @@ index 0d50cb141..3c2ae91da 100644
+  #include <linux/module.h>
+  #include <linux/of.h>
+  #include <linux/platform_device.h>
+-@@ -14,16 +17,28 @@
++ #include <linux/thermal.h>
+  
+++#include "../thermal_core.h"
+++
+  #define GS101_TMU_KANAL		9	/* Androids acpm_tmu: acpm-ipc-channel */
+  #define GS101_TMU_ZONEN		6
+ +#define GS101_TMU_JE_IRQ		3	/* Zonen 0–2 an TMU_TOP, 3–5 an TMU_SUB */
+@@ -407,7 +421,7 @@ index 0d50cb141..3c2ae91da 100644
+  };
+  
+  static int gs101_tmu_get_temp(struct thermal_zone_device *tz, int *temp)
+-@@ -43,6 +58,61 @@ static const struct thermal_zone_device_ops gs101_tmu_ops = {
++@@ -43,6 +60,91 @@ static const struct thermal_zone_device_ops gs101_tmu_ops = {
+  	.get_temp = gs101_tmu_get_temp,
+  };
+  
+@@ -448,6 +462,36 @@ index 0d50cb141..3c2ae91da 100644
+ +	ops->tz_control(tmu->handle, GS101_TMU_KANAL, s->id, true);
+ +}
+ +
+++/*
+++ * Androids PI-Regler (gs_tmu, use-pi-thermal) entspricht dem Regler
+++ * power_allocator. Zonen mit google,k-po ≠ 0 bekommen ihn samt Androids
+++ * Beiwerten; Regelziel ist die letzte „passive“-Schwelle, ab der ersten wird
+++ * geregelt. Androids i_max hat kein Gegenstück.
+++ */
+++static void gs101_tmu_regler(struct device *dev, struct thermal_zone_device *tz,
+++			     unsigned int i)
+++{
+++	static char pa[] = "power_allocator";
+++	struct device_node *np = dev->of_node;
+++	u32 k_po = 0, k_pu = 0, k_i = 0, cutoff = 0;
+++	int ret;
+++
+++	of_property_read_u32_index(np, "google,k-po", i, &k_po);
+++	of_property_read_u32_index(np, "google,k-pu", i, &k_pu);
+++	of_property_read_u32_index(np, "google,k-i", i, &k_i);
+++	of_property_read_u32_index(np, "google,integral-cutoff", i, &cutoff);
+++	if (!k_po || !k_pu || !tz->tzp)
+++		return;
+++	tz->tzp->k_po = k_po;
+++	tz->tzp->k_pu = k_pu;
+++	tz->tzp->k_i = k_i;
+++	tz->tzp->integral_cutoff = cutoff;
+++	ret = thermal_zone_device_set_policy(tz, pa);
+++	if (ret)
+++		dev_warn(dev, "Zone %u: power_allocator nicht gesetzt (%d)\n",
+++			 i, ret);
+++}
+++
+ +static irqreturn_t gs101_tmu_irq(int irq, void *arg)
+ +{
+ +	struct gs101_tmu_irq *ti = arg;
+@@ -469,7 +513,7 @@ index 0d50cb141..3c2ae91da 100644
+  static int gs101_tmu_probe(struct platform_device *pdev)
+  {
+  	struct device *dev = &pdev->dev;
+-@@ -62,6 +132,14 @@ static int gs101_tmu_probe(struct platform_device *pdev)
++@@ -62,6 +164,14 @@ static int gs101_tmu_probe(struct platform_device *pdev)
+  	sensoren = tmu->sensor;
+  	platform_set_drvdata(pdev, tmu);
+  
+@@ -484,13 +528,14 @@ index 0d50cb141..3c2ae91da 100644
+  	for (i = 0; i < GS101_TMU_ZONEN; i++) {
+  		struct thermal_zone_device *tz;
+  
+-@@ -77,10 +155,40 @@ static int gs101_tmu_probe(struct platform_device *pdev)
++@@ -77,10 +187,41 @@ static int gs101_tmu_probe(struct platform_device *pdev)
+  			return dev_err_probe(dev, PTR_ERR(tz),
+  					     "Zone %u nicht angemeldet\n", i);
+  		}
+ -		sensoren[i].angemeldet = true;
+ +		sensoren[i].tz = tz;
+ +		thermal_zone_for_each_trip(tz, gs101_tmu_trip, &sensoren[i]);
+++		gs101_tmu_regler(dev, tz, i);
+  		n++;
+  	}
+ -	dev_info(dev, "%u Zonen über ACPM\n", n);
+@@ -527,7 +572,7 @@ index 0d50cb141..3c2ae91da 100644
+  	return 0;
+  }
+  
+-@@ -111,8 +219,7 @@ static int gs101_tmu_resume(struct device *dev)
++@@ -111,8 +252,7 @@ static int gs101_tmu_resume(struct device *dev)
+  	if (ret)
+  		dev_warn(dev, "ACPM_TMU_RESUME: %d\n", ret);
+  	for (i = 0; i < GS101_TMU_ZONEN; i++)
+@@ -537,6 +582,19 @@ index 0d50cb141..3c2ae91da 100644
+  	return 0;
+  }
+  
++diff --git a/drivers/thermal/thermal_core.c b/drivers/thermal/thermal_core.c
++index 82e2f0d8a..400e5507d 100644
++--- a/drivers/thermal/thermal_core.c
+++++ b/drivers/thermal/thermal_core.c
++@@ -153,6 +153,8 @@ int thermal_zone_device_set_policy(struct thermal_zone_device *tz,
++ 
++ 	return ret;
++ }
+++/* lokal (Pixel 6): gs101-acpm-tmu wählt den Regler je Zone */
+++EXPORT_SYMBOL_GPL(thermal_zone_device_set_policy);
++ 
++ int thermal_build_list_of_policies(char *buf)
++ {
+ diff --git a/include/linux/firmware/samsung/exynos-acpm-protocol.h b/include/linux/firmware/samsung/exynos-acpm-protocol.h
+ index c6b35c0ff..a41b1942c 100644
+ --- a/include/linux/firmware/samsung/exynos-acpm-protocol.h
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 7a2f5835ac..d0c9755f0e 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=212
++pkgrel=213
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -295,7 +295,7 @@ c730ab54d2d3dd1d40f3e51b2bf2388412f4054aa8b0756bfe1f5060892be54ca1543913d696de84
+ ada281ca8263280870ee86947e8cac3f990a917ac5a515242a43085e9c14a9fb7b453855822d5c255371f9d8ee7392a0be8aa21e9b15252f7a16bf71c863d7be  0103-dts-gs101-thermal-einschaltschwelle.patch
+ cc758f1f957c29e8633ca9665c3041bdb7b91bcf9bc8ad4fd2e17798f134c68db52c72c91de36f819966199a55053f3aa640e3f13718ffbf01a0b61a77107b66  0104-dts-gs101-gpu-848mhz.patch
+ 5e2068ee81476a711a58936b58f9891c8635350c343e3ab6243e70b650b7482339084bc8626cc980bf74b868994ccdda2ba06982f7610c63248a64661299df2c  0105-dts-oriole-taschenlampe-125ma.patch
+-03129607413668f7fc16f046b4022c5725fd46c704852e520e222b2d66d8d9693b7dbb1097c1abb8a266c1fdc42d648c28a2ad20233206031c6fe6d8deeac75d  0106-thermal-gs101-tmu-interrupt.patch
++3fe0f506f6b1cda9f3d58f1a126e6dce2c9d3a2a31c4daafe380f0c1ead7bbdf8992037bb68e7a958d4bf00f83da74ca97a4755f7b4a93263d7a401555dacf77  0106-thermal-gs101-tmu-interrupt.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

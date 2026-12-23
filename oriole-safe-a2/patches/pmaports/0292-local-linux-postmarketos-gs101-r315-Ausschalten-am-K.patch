@@ -1,0 +1,118 @@
+From 74fc7bb69173cc0c695dcf8d89d1e1e084f29c26 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH 292/293] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20r3?=
+ =?UTF-8?q?15=20=E2=80=93=20Ausschalten=20am=20Kabel=20meldet=20den=20Lade?=
+ =?UTF-8?q?modus?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../0208-rtc-s2mpg10-ausschalten-wtsr.patch   | 63 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 66 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0208-rtc-s2mpg10-ausschalten-wtsr.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0208-rtc-s2mpg10-ausschalten-wtsr.patch b/device/testing/linux-postmarketos-gs101/0208-rtc-s2mpg10-ausschalten-wtsr.patch
+new file mode 100644
+index 0000000000..bedf505bda
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0208-rtc-s2mpg10-ausschalten-wtsr.patch
+@@ -0,0 +1,63 @@
++From 8b047fea7c3103438aeeb48719f28a2f808fb9da Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 17 Dec 2026 13:11:10 +0100
++Subject: [PATCH] rtc: s5m: S2MPG10: beim Ausschalten WTSR, COLDRST und SMPL
++ abschalten wie Android
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ drivers/rtc/rtc-s5m.c | 31 +++++++++++++++++++++++++++++++
++ 1 file changed, 31 insertions(+)
++
++diff --git a/drivers/rtc/rtc-s5m.c b/drivers/rtc/rtc-s5m.c
++index d65452db5..2621abc49 100644
++--- a/drivers/rtc/rtc-s5m.c
+++++ b/drivers/rtc/rtc-s5m.c
++@@ -708,6 +708,28 @@ static int s5m_rtc_restart_s2mpg10(struct sys_off_data *data)
++ 	return ret ? NOTIFY_BAD : NOTIFY_DONE;
++ }
++ 
+++/*
+++ * Lokal (Pixel 6), wie Androids s2m_rtc_shutdown(): Beim Ausschalten die
+++ * Wiederanlauf-Sicherung (WTSR, COLDRST, SMPL) abschalten. Bleibt COLDRST
+++ * stehen, hält der Bootloader das spätere Einschalten durch das Ladegerät für
+++ * einen Neustart und fährt hoch, statt nur die Ladeanzeige zu verlangen
+++ * (androidboot.mode=charger). Beim Neustart setzt s5m_rtc_restart_s2mpg10()
+++ * die Bits wieder.
+++ */
+++static int s5m_rtc_poweroff_s2mpg10(struct sys_off_data *data)
+++{
+++	struct s5m_rtc_info *info = data->cb_data;
+++	int ret, ret2;
+++
+++	ret = regmap_clear_bits(info->regmap, S2MPG10_RTC_SMPL, BIT(0) /* SMPL_EN */);
+++	ret2 = regmap_clear_bits(info->regmap, S2MPG10_RTC_WTSR,
+++				 S2MPG10_WTSR_WTSR_EN | S2MPG10_WTSR_COLDRST);
+++	if (ret || ret2)
+++		dev_err(info->dev, "WTSR/SMPL nicht abgeschaltet: %d, %d\n", ret, ret2);
+++
+++	return NOTIFY_DONE;
+++}
+++
++ static int s5m_rtc_probe(struct platform_device *pdev)
++ {
++ 	struct sec_pmic_dev *s5m87xx = dev_get_drvdata(pdev->dev.parent);
++@@ -822,6 +844,15 @@ static int s5m_rtc_probe(struct platform_device *pdev)
++ 		if (ret)
++ 			return dev_err_probe(&pdev->dev, ret,
++ 				       "Failed to register restart handler\n");
+++
+++		ret = devm_register_sys_off_handler(&pdev->dev,
+++						    SYS_OFF_MODE_POWER_OFF_PREPARE,
+++						    SYS_OFF_PRIO_DEFAULT,
+++						    s5m_rtc_poweroff_s2mpg10,
+++						    info);
+++		if (ret)
+++			return dev_err_probe(&pdev->dev, ret,
+++				       "Failed to register power-off handler\n");
++ 	}
++ 
++ 	return devm_rtc_register_device(info->rtc_dev);
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index a6cec3c272..0331dcc966 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=314
++pkgrel=315
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -243,6 +243,7 @@ source="
+ 	0205-dwc3-host-haelt-wach.patch
+ 	0206-hci-bcm-4389-aus-wie-android.patch
+ 	0207-aoc-knoten-mmap-haerten.patch
++	0208-rtc-s2mpg10-ausschalten-wtsr.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ 	cpif-oriole.tar.gz
+@@ -509,6 +510,7 @@ b2530853c63ef618562210b61091d7340c17dc4053e310811f16951a01e15690013aafd4b74bbf1a
+ 410a5bf1cce1ab875c4da3bd2d78b400216daf45b86a62603dc2da177719b2081c867d4aff1de0b8bdced7fbaf0ce8f4a41bbe2f838e0662edeec2e31deff0ac  0205-dwc3-host-haelt-wach.patch
+ 827b889e81f864baa6caa6923adc6584ab23c79f29129563f1ad0d52ddf6f47ecadfc6cd947955cfc02a562b92370d79b46dd6566661a32e7168efbd3dd76c8c  0206-hci-bcm-4389-aus-wie-android.patch
+ 5192e79ec1c2be617f7db390cf3634358345525f2e36d49a0cfde94c2a8a2fc9683d70367825eb21413c72773cc3a2899fcf166b47729b7aa26da846c6e06cb3  0207-aoc-knoten-mmap-haerten.patch
++c5d54e8917a42d466c69596211db0e7beb96f042801ba0ed5c6ab5048ea74c77b246a5a1189c579195b37865122dcc9cad98c803cf45f49877a67c2caeef7df2  0208-rtc-s2mpg10-ausschalten-wtsr.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ 65c227ca79a5fe224211ee36dc6203cd78d2121d7ab478762edf8b35193331c220394ba84d3ce971ecccf28a290270356d57a2504ae9c2a9591ec7a9fdea2f5f  cpif-oriole.tar.gz
+-- 
+2.56.1
+

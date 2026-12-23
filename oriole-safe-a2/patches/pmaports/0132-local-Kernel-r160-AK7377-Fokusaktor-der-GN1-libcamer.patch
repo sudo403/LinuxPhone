@@ -1,0 +1,1405 @@
+From fe7d8ad93b53e047e1264d0389a841577e040982 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 00:00:00 +0000
+Subject: [PATCH 132/262] local: Kernel r160 (AK7377-Fokusaktor der GN1) +
+ libcamera r34 (Linsenweg, Kontraststatistik, Kontrast-AF) (K.6d)
+
+---
+ .../0078-ak7377-fokusaktor.patch              | 348 ++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   6 +-
+ .../config-postmarketos-gs101.aarch64         |   1 +
+ ...Pass-a-focus-lens-to-the-soft-IPA-an.patch | 198 +++++++++
+ ...her-contrast-statistics-for-autofocu.patch | 174 ++++++++
+ ...a-contrast-autofocus-algorithm-local.patch | 389 ++++++++++++++++++
+ ...e-every-statistics-frame-calmer-resc.patch |  82 ++++
+ ...vel-of-the-AF-window-from-the-downsc.patch |  60 +++
+ temp/libcamera/APKBUILD                       |  14 +-
+ temp/libcamera/s5kgn1.yaml                    |   8 +
+ 10 files changed, 1276 insertions(+), 4 deletions(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0078-ak7377-fokusaktor.patch
+ create mode 100644 temp/libcamera/0033-pipeline-simple-Pass-a-focus-lens-to-the-soft-IPA-an.patch
+ create mode 100644 temp/libcamera/0034-software_isp-Gather-contrast-statistics-for-autofocu.patch
+ create mode 100644 temp/libcamera/0035-ipa-simple-Add-a-contrast-autofocus-algorithm-local.patch
+ create mode 100644 temp/libcamera/0036-ipa-simple-af-Use-every-statistics-frame-calmer-resc.patch
+ create mode 100644 temp/libcamera/0037-ipa-simple-af-Level-of-the-AF-window-from-the-downsc.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0078-ak7377-fokusaktor.patch b/device/testing/linux-postmarketos-gs101/0078-ak7377-fokusaktor.patch
+new file mode 100644
+index 0000000000..e0270592e4
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0078-ak7377-fokusaktor.patch
+@@ -0,0 +1,348 @@
++From 56bcf286372980981ab2b953f1c50b6b3efc6554 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 15:53:24 +0100
++Subject: [PATCH] media: i2c: ak7377: Fokusaktor der Hauptkamera GN1, DT
++ lens-focus (Kamera K.6d)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Abläufe aus Googles Kamera-HAL (Ak73Family, Grundvariante der GN1): 48 ms
++nach dem Einschalten, Aktiv CONT1 = 0x00 + 4 ms, Standby 0x40 + 0,8 ms,
++12-Bit-Position als zwei einzelne Byte-Schreibzugriffe, kein AUTO_CLIP
++(schreibt den NVM). Strom folgt den Positionswünschen (libcamera hält die
++Linse offen), 2 s Autosuspend.
++
++Lokal für das Pixel 6, nicht für upstream.
++---
++ .../exynos/google/gs101-oriole-camera.dtsi    |  10 +
++ drivers/media/i2c/Kconfig                     |   9 +
++ drivers/media/i2c/Makefile                    |   1 +
++ drivers/media/i2c/ak7377.c                    | 255 ++++++++++++++++++
++ 4 files changed, 275 insertions(+)
++ create mode 100644 drivers/media/i2c/ak7377.c
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++index bd509bbb7..40737f829 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-camera.dtsi
++@@ -280,6 +280,15 @@ &hsi2c_1 {
++ 	pinctrl-names = "default";
++ 	pinctrl-0 = <&hsi2c1_bus &sensor_mclk4_fn>;
++ 
+++	/* Fokusaktor der GN1 (Android-DT actuator@0 „act-ak7377“) */
+++	ak7377: lens@c {
+++		compatible = "asahi-kasei,ak7377";
+++		reg = <0x0c>;
+++		ldo1-supply = <&slg51000_ldo1>;
+++		ldo2-supply = <&slg51000_ldo2>;
+++		ldo3-supply = <&slg51000_ldo3>;
+++	};
+++
++ 	gn1: sensor@3d {
++ 		compatible = "samsung,s5kgn1";
++ 		reg = <0x3d>;
++@@ -292,6 +301,7 @@ gn1: sensor@3d {
++ 		vdd3-supply = <&slg51000_ldo3>;
++ 		orientation = <1>;	/* Rückkamera */
++ 		rotation = <270>;	/* Snapshot: 90 stand auf dem Kopf */
+++		lens-focus = <&ak7377>;
++ 
++ 		port {
++ 			/* C-PHY, 3 Trios, ~2716 Msps (HAL), CSIS-Link 0 */
++diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
++index e4cfbabdb..961f7d084 100644
++--- a/drivers/media/i2c/Kconfig
+++++ b/drivers/media/i2c/Kconfig
++@@ -930,6 +930,15 @@ config VIDEO_AD5820
++ 	  This is a driver for the AD5820 camera lens voice coil.
++ 	  It is used for example in Nokia N900 (RX-51).
++ 
+++config VIDEO_AK7377
+++	tristate "AK7377 lens voice coil support (Pixel 6 main camera)"
+++	depends on I2C && VIDEO_DEV
+++	select MEDIA_CONTROLLER
+++	select VIDEO_V4L2_SUBDEV_API
+++	help
+++	  Asahi Kasei AK7377 VCM driver for the focus lens of the Google
+++	  Pixel 6 main camera. Local, not for upstream.
+++
++ config VIDEO_AK7375
++ 	tristate "AK7375 lens voice coil support"
++ 	help
++diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
++index 6babbee5a..9135d2738 100644
++--- a/drivers/media/i2c/Makefile
+++++ b/drivers/media/i2c/Makefile
++@@ -16,6 +16,7 @@ obj-$(CONFIG_VIDEO_ADV7511) += adv7511-v4l2.o
++ obj-$(CONFIG_VIDEO_ADV7604) += adv7604.o
++ obj-$(CONFIG_VIDEO_ADV7842) += adv7842.o
++ obj-$(CONFIG_VIDEO_AK7375) += ak7375.o
+++obj-$(CONFIG_VIDEO_AK7377) += ak7377.o
++ obj-$(CONFIG_VIDEO_AK881X) += ak881x.o
++ obj-$(CONFIG_VIDEO_ALVIUM_CSI2) += alvium-csi2.o
++ obj-$(CONFIG_VIDEO_APTINA_PLL) += aptina-pll.o
++diff --git a/drivers/media/i2c/ak7377.c b/drivers/media/i2c/ak7377.c
++new file mode 100644
++index 000000000..72c0a2e0b
++--- /dev/null
+++++ b/drivers/media/i2c/ak7377.c
++@@ -0,0 +1,255 @@
+++// SPDX-License-Identifier: GPL-2.0
+++/*
+++ * Asahi Kasei AK7377 VCM driver, focus lens of the Pixel 6 main camera GN1.
+++ *
+++ * Sequences from Google's camera HAL (liblyric_hwl.so, Ak73Family driver,
+++ * basic variant for the GN1; REA docs/kamera/k6/2026-10-25-k6d-af-rea.md):
+++ * power ldo1..ldo3, at least 48 ms after power-on before the first access,
+++ * active mode CONT1 = 0x00 then 4 ms, standby CONT1 = 0x40 then 0.8 ms.
+++ * The 12-bit position is written as two single byte writes (POSITION1 =
+++ * DAC >> 4, POSITION2 = (DAC & 0xf) << 4), without a ramp. AUTO_CLIP is not
+++ * used: it writes the non-volatile memory of the chip.
+++ *
+++ * Local for the Pixel 6, not for upstream.
+++ */
+++
+++#include <linux/delay.h>
+++#include <linux/i2c.h>
+++#include <linux/ktime.h>
+++#include <linux/module.h>
+++#include <linux/pm_runtime.h>
+++#include <linux/regulator/consumer.h>
+++#include <media/v4l2-ctrls.h>
+++#include <media/v4l2-device.h>
+++
+++#define AK7377_REG_POSITION1	0x00
+++#define AK7377_REG_POSITION2	0x01
+++#define AK7377_REG_CONT1	0x02
+++#define  AK7377_CONT1_ACTIVE	0x00
+++#define  AK7377_CONT1_STANDBY	0x40
+++#define AK7377_REG_AD_POSI1	0x84	/* hall readout, 2 bytes */
+++
+++#define AK7377_MAX_DAC		4095
+++#define AK7377_POWER_DELAY_US	48000
+++#define AK7377_ACTIVE_DELAY_US	4000
+++#define AK7377_STANDBY_DELAY_US	800
+++
+++static const char * const ak7377_supplies[] = { "ldo1", "ldo2", "ldo3" };
+++
+++struct ak7377 {
+++	struct v4l2_subdev sd;
+++	struct v4l2_ctrl_handler ctrls;
+++	struct v4l2_ctrl *focus;
+++	struct regulator_bulk_data supplies[ARRAY_SIZE(ak7377_supplies)];
+++	ktime_t power_on;
+++	bool active;
+++	int dac;		/* last written position, -1 = none */
+++};
+++
+++static inline struct ak7377 *to_ak7377(struct v4l2_subdev *sd)
+++{
+++	return container_of(sd, struct ak7377, sd);
+++}
+++
+++static int ak7377_write(struct ak7377 *ak, u8 reg, u8 val)
+++{
+++	struct i2c_client *client = v4l2_get_subdevdata(&ak->sd);
+++	int ret = i2c_smbus_write_byte_data(client, reg, val);
+++
+++	if (ret < 0)
+++		dev_err(&client->dev, "Schreiben 0x%02x = 0x%02x: %d\n", reg, val, ret);
+++	return ret < 0 ? ret : 0;
+++}
+++
+++static int ak7377_set_position(struct ak7377 *ak, u32 dac)
+++{
+++	int ret;
+++
+++	if (ak->dac == dac)
+++		return 0;
+++	ret = ak7377_write(ak, AK7377_REG_POSITION1, dac >> 4);
+++	ret = ret ?: ak7377_write(ak, AK7377_REG_POSITION2, (dac & 0xf) << 4);
+++	ak->dac = ret ? -1 : dac;
+++	return ret;
+++}
+++
+++/*
+++ * Power follows the position requests, not the open file: libcamera keeps
+++ * the lens open as long as a camera manager runs, the shared supplies of
+++ * the sensor would stay on. The control executes on every write (the IPA
+++ * repeats the position with each frame while streaming), off again 2 s
+++ * after the last request.
+++ */
+++static int ak7377_set_ctrl(struct v4l2_ctrl *ctrl)
+++{
+++	struct ak7377 *ak = container_of(ctrl->handler, struct ak7377, ctrls);
+++	struct device *dev = ak->sd.dev;
+++	int ret;
+++
+++	if (ctrl->id != V4L2_CID_FOCUS_ABSOLUTE)
+++		return -EINVAL;
+++
+++	ret = pm_runtime_resume_and_get(dev);	/* resume writes ctrl->val */
+++	if (ret)
+++		return ret;
+++	if (pm_runtime_active(dev) && ak->active)
+++		ret = ak7377_set_position(ak, ctrl->val);
+++	pm_runtime_mark_last_busy(dev);
+++	pm_runtime_put_autosuspend(dev);
+++	return ret;
+++}
+++
+++static const struct v4l2_ctrl_ops ak7377_ctrl_ops = {
+++	.s_ctrl = ak7377_set_ctrl,
+++};
+++
+++static const struct v4l2_subdev_ops ak7377_ops = { };
+++
+++static int ak7377_power_off(struct device *dev)
+++{
+++	struct ak7377 *ak = to_ak7377(dev_get_drvdata(dev));
+++	int ret;
+++
+++	if (ak->active) {
+++		ak7377_write(ak, AK7377_REG_CONT1, AK7377_CONT1_STANDBY);
+++		usleep_range(AK7377_STANDBY_DELAY_US, AK7377_STANDBY_DELAY_US + 100);
+++		ak->active = false;
+++		ak->dac = -1;
+++	}
+++	/* HAL: ldo3, 2 ms, ldo2, 1 ms, ldo1 (shared with the sensor) */
+++	ret = regulator_disable(ak->supplies[2].consumer);
+++	usleep_range(2000, 2100);
+++	ret = regulator_disable(ak->supplies[1].consumer) ?: ret;
+++	usleep_range(1000, 1100);
+++	return regulator_disable(ak->supplies[0].consumer) ?: ret;
+++}
+++
+++static int ak7377_power_on(struct device *dev)
+++{
+++	struct ak7377 *ak = to_ak7377(dev_get_drvdata(dev));
+++	unsigned int i;
+++	s64 since;
+++	int ret;
+++
+++	for (i = 0; i < ARRAY_SIZE(ak->supplies); i++) {
+++		ret = regulator_enable(ak->supplies[i].consumer);
+++		if (ret)
+++			goto err;
+++		usleep_range(1000, 1100);
+++	}
+++	ak->power_on = ktime_get();
+++
+++	since = ktime_us_delta(ktime_get(), ak->power_on);
+++	if (since < AK7377_POWER_DELAY_US)
+++		fsleep(AK7377_POWER_DELAY_US - since);
+++
+++	ret = ak7377_write(ak, AK7377_REG_CONT1, AK7377_CONT1_ACTIVE);
+++	if (ret)
+++		goto err;
+++	usleep_range(AK7377_ACTIVE_DELAY_US, AK7377_ACTIVE_DELAY_US + 100);
+++	ak->active = true;
+++
+++	ret = ak7377_set_position(ak, ak->focus->val);
+++	if (ret) {
+++		ak7377_power_off(dev);
+++		return ret;
+++	}
+++	return 0;
+++
+++err:
+++	while (i--)
+++		regulator_disable(ak->supplies[i].consumer);
+++	return ret;
+++}
+++
+++static int ak7377_probe(struct i2c_client *client)
+++{
+++	struct device *dev = &client->dev;
+++	struct ak7377 *ak;
+++	unsigned int i;
+++	int ret;
+++
+++	ak = devm_kzalloc(dev, sizeof(*ak), GFP_KERNEL);
+++	if (!ak)
+++		return -ENOMEM;
+++
+++	for (i = 0; i < ARRAY_SIZE(ak7377_supplies); i++)
+++		ak->supplies[i].supply = ak7377_supplies[i];
+++	ret = devm_regulator_bulk_get(dev, ARRAY_SIZE(ak->supplies), ak->supplies);
+++	if (ret)
+++		return dev_err_probe(dev, ret, "Regler\n");
+++
+++	v4l2_i2c_subdev_init(&ak->sd, client, &ak7377_ops);
+++	ak->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
+++	ak->sd.entity.function = MEDIA_ENT_F_LENS;
+++
+++	v4l2_ctrl_handler_init(&ak->ctrls, 1);
+++	/* Start at the low end; libcamera sets the position */
+++	ak->focus = v4l2_ctrl_new_std(&ak->ctrls, &ak7377_ctrl_ops, V4L2_CID_FOCUS_ABSOLUTE,
+++				      0, AK7377_MAX_DAC, 1, 0);
+++	if (ak->ctrls.error) {
+++		ret = ak->ctrls.error;
+++		goto err_ctrls;
+++	}
+++	ak->focus->flags |= V4L2_CTRL_FLAG_EXECUTE_ON_WRITE;
+++	ak->dac = -1;
+++	ak->sd.ctrl_handler = &ak->ctrls;
+++
+++	ret = media_entity_pads_init(&ak->sd.entity, 0, NULL);
+++	if (ret)
+++		goto err_ctrls;
+++
+++	pm_runtime_enable(dev);
+++	pm_runtime_set_autosuspend_delay(dev, 2000);
+++	pm_runtime_use_autosuspend(dev);
+++
+++	ret = v4l2_async_register_subdev(&ak->sd);
+++	if (ret)
+++		goto err_pm;
+++
+++	dev_info(dev, "AK7377 bereit\n");
+++	return 0;
+++
+++err_pm:
+++	pm_runtime_disable(dev);
+++	media_entity_cleanup(&ak->sd.entity);
+++err_ctrls:
+++	v4l2_ctrl_handler_free(&ak->ctrls);
+++	return ret;
+++}
+++
+++static void ak7377_remove(struct i2c_client *client)
+++{
+++	struct v4l2_subdev *sd = i2c_get_clientdata(client);
+++	struct ak7377 *ak = to_ak7377(sd);
+++
+++	v4l2_async_unregister_subdev(sd);
+++	pm_runtime_disable(&client->dev);
+++	if (!pm_runtime_status_suspended(&client->dev))
+++		ak7377_power_off(&client->dev);
+++	pm_runtime_set_suspended(&client->dev);
+++	media_entity_cleanup(&sd->entity);
+++	v4l2_ctrl_handler_free(&ak->ctrls);
+++}
+++
+++static DEFINE_RUNTIME_DEV_PM_OPS(ak7377_pm, ak7377_power_off, ak7377_power_on, NULL);
+++
+++static const struct of_device_id ak7377_of_match[] = {
+++	{ .compatible = "asahi-kasei,ak7377" },
+++	{ }
+++};
+++MODULE_DEVICE_TABLE(of, ak7377_of_match);
+++
+++static struct i2c_driver ak7377_driver = {
+++	.driver = {
+++		.name = "ak7377",
+++		.pm = pm_ptr(&ak7377_pm),
+++		.of_match_table = ak7377_of_match,
+++	},
+++	.probe = ak7377_probe,
+++	.remove = ak7377_remove,
+++};
+++module_i2c_driver(ak7377_driver);
+++
+++MODULE_DESCRIPTION("AK7377 VCM driver (Pixel 6 main camera)");
+++MODULE_LICENSE("GPL");
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 6e2d8778c7..77fb799e86 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=158
++pkgrel=160
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -113,6 +113,7 @@ source="
+ 	0075-gs101-csis-bustakt-cam-pd.patch
+ 	0076-dts-gn1-wieder-am-csis.patch
+ 	0077-s5kgn1-bayer-gbrg.patch
++	0078-ak7377-fokusaktor.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -162,7 +163,7 @@ package() {
+ 
+ sha512sums="
+ 10dde8872a1d917254bd713ac3aba7fd288cb4d6ae0c2475b7eb33a055826e67dbe9939e0c38822118d6a62a1761e2b40fcf13a83afd25bde1a58ffd3c772320  linux-postmarketos-gs101-e8f42849a581ea8e915ad0f10c25951e696dc6b5.tar.gz
+-882915753a62dff40f758a2d6413bbf7dcb96048f6d554ddc8aaafcd1a1804cac1b66cad78df443600aa48b3c8d6bf987767140a22903f9e9ea2b0f876f66de9  config-postmarketos-gs101.aarch64
++29b601d3a36de6b37af980aa3b524595c3c8316c441b939cb444babe4fda8bfe7337234184eca879fc03bf463e7fdd8f617eeefa62841f54b2cc3d18378ea33c  config-postmarketos-gs101.aarch64
+ 638480308b5bd515a216218b6d034ad4fc834a645e8ca0c834cde6364315a0c0dd594092e71b13b799d4cfd754d9ff4ae80fce548d7d48e1a9108140f4b6298d  0001-drm-panfrost-add-Mali-G78.patch
+ 6b5aad02af7f041d992708f2d87f1b77f0bd36302f9f2bafc3ab9140ab8905fc1454f932d521a25decf3c15ef3912712a25a4af8f6ca56b967fb46e85668a9d8  0002-drm-sysfb-cache-sync.patch
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+@@ -238,6 +239,7 @@ eb3f62d3c450c5ff2fdb02741b98dadc110f37276b532dd90e86fcf0c28bb9ca7b7d0206e566a8e7
+ 847d3c5aa7fd0fa3892cbd9c24a2a7a347b339f70d25d073a69bf1b0051f2767d84773af78320eedf2c11fcf0cf644d892ec7331b9ba75e53364bf6df8e2df4d  0075-gs101-csis-bustakt-cam-pd.patch
+ f856d63609796998749226fa3295563d66835aa2662071e3f793cc24f9263f1283284b2853f2f607087eb1c2d9797bfb2dcbea2eb74942e87be6263f843dd988  0076-dts-gn1-wieder-am-csis.patch
+ c1eb750bc2b36b4df3b8d6d0e757c785f9669fe32e6d1761f506598503d24eea9fc25063671e1911c8c911a2bda291f078cac610e34ffc7f567efedec2d4981c  0077-s5kgn1-bayer-gbrg.patch
++ae71550402f54a0221cf31691cb16b1dab26a347a4de6fad02c57da38f202f8115bc7d73a8265f0b3d386da92b56fa53bdcb9f98bfc4ed16aa1443a7824e9d01  0078-ak7377-fokusaktor.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64 b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+index e73424c85a..735a6e955b 100644
+--- a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
++++ b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+@@ -8055,3 +8055,4 @@ CONFIG_SND_SOC_CS35L41=m
+ CONFIG_SND_SOC_CS35L41_SPI=m
+ CONFIG_AOC_ALSA=m
+ CONFIG_VIDEO_GS101_CSIS=m
++CONFIG_VIDEO_AK7377=m
+diff --git a/temp/libcamera/0033-pipeline-simple-Pass-a-focus-lens-to-the-soft-IPA-an.patch b/temp/libcamera/0033-pipeline-simple-Pass-a-focus-lens-to-the-soft-IPA-an.patch
+new file mode 100644
+index 0000000000..544923f495
+--- /dev/null
++++ b/temp/libcamera/0033-pipeline-simple-Pass-a-focus-lens-to-the-soft-IPA-an.patch
+@@ -0,0 +1,198 @@
++From 4022401a8b3385cd58753f4a7820cd8f26963d68 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 15:53:46 +0100
++Subject: [PATCH 1/3] pipeline: simple: Pass a focus lens to the soft IPA and
++ apply its position (local)
++
++The IPA gets the controls of the lens with the configuration and returns
++V4L2_CID_FOCUS_ABSOLUTE beside the sensor controls; the pipeline sets it
++on the CameraLens right away, like rkisp1. Pixel 6 port, not for upstream.
++---
++ .../internal/software_isp/software_isp.h         |  4 ++--
++ include/libcamera/ipa/soft.mojom                 |  4 +++-
++ src/ipa/simple/ipa_context.h                     | 11 +++++++++++
++ src/ipa/simple/soft_simple.cpp                   | 16 +++++++++++++++-
++ src/libcamera/pipeline/simple/simple.cpp         | 14 ++++++++++++--
++ src/libcamera/software_isp/software_isp.cpp      |  5 +++--
++ 6 files changed, 46 insertions(+), 8 deletions(-)
++
++diff --git a/include/libcamera/internal/software_isp/software_isp.h b/include/libcamera/internal/software_isp/software_isp.h
++index 4f72dce..bf2cfea 100644
++--- a/include/libcamera/internal/software_isp/software_isp.h
+++++ b/include/libcamera/internal/software_isp/software_isp.h
++@@ -86,11 +86,11 @@ public:
++ 	Signal<FrameBuffer *> outputBufferReady;
++ 	Signal<uint32_t, uint32_t> ispStatsReady;
++ 	Signal<uint32_t, const ControlList &> metadataReady;
++-	Signal<const ControlList &> setSensorControls;
+++	Signal<const ControlList &, const ControlList &> setSensorControls;
++ 
++ private:
++ 	void saveIspParams();
++-	void setSensorCtrls(const ControlList &sensorControls);
+++	void setSensorCtrls(const ControlList &sensorControls, const ControlList &lensControls);
++ 	void statsReady(uint32_t frame, uint32_t bufferId);
++ 	void inputReady(FrameBuffer *input);
++ 	void outputReady(FrameBuffer *output);
++diff --git a/include/libcamera/ipa/soft.mojom b/include/libcamera/ipa/soft.mojom
++index 9978826..4f38ee9 100644
++--- a/include/libcamera/ipa/soft.mojom
+++++ b/include/libcamera/ipa/soft.mojom
++@@ -11,6 +11,7 @@ import "include/libcamera/ipa/core.mojom";
++ struct IPAConfigInfo {
++ 	libcamera.ControlInfoMap sensorControls;
++ 	libcamera.IPACameraSensorInfo sensorInfo;
+++	libcamera.ControlInfoMap lensControls;
++ };
++ 
++ interface IPASoftInterface {
++@@ -33,7 +34,8 @@ interface IPASoftInterface {
++ };
++ 
++ interface IPASoftEventInterface {
++-	setSensorControls(libcamera.ControlList sensorControls);
+++	setSensorControls(libcamera.ControlList sensorControls,
+++			  libcamera.ControlList lensControls);
++ 	setIspParams();
++ 	metadataReady(uint32 frame, libcamera.ControlList metadata);
++ };
++diff --git a/src/ipa/simple/ipa_context.h b/src/ipa/simple/ipa_context.h
++index 4052edd..a1889c2 100644
++--- a/src/ipa/simple/ipa_context.h
+++++ b/src/ipa/simple/ipa_context.h
++@@ -49,9 +49,20 @@ struct IPASessionConfiguration {
++ 	struct {
++ 		std::optional<uint8_t> level;
++ 	} black;
+++	/* Focus lens (V4L2_CID_FOCUS_ABSOLUTE), if the camera has one */
+++	struct {
+++		bool present;
+++		int32_t min, max, def;
+++	} lens;
++ };
++ 
++ struct IPAActiveState {
+++	/* Lens position to apply, set by the Af algorithm */
+++	struct {
+++		int32_t position;
+++		bool valid;
+++	} lens;
+++
++ 	struct {
++ 		int32_t exposure;
++ 		double again;
++diff --git a/src/ipa/simple/soft_simple.cpp b/src/ipa/simple/soft_simple.cpp
++index 19f6555..43b02de 100644
++--- a/src/ipa/simple/soft_simple.cpp
+++++ b/src/ipa/simple/soft_simple.cpp
++@@ -80,6 +80,7 @@ private:
++ 	SwIspStats *stats_;
++ 	std::unique_ptr<CameraSensorHelper> camHelper_;
++ 	ControlInfoMap sensorInfoMap_;
+++	ControlInfoMap lensInfoMap_;
++ 
++ 	/* Local parameter storage */
++ 	struct IPAContext context_;
++@@ -209,6 +210,7 @@ int IPASoftSimple::init(const IPASettings &settings,
++ int IPASoftSimple::configure(const IPAConfigInfo &configInfo)
++ {
++ 	sensorInfoMap_ = configInfo.sensorControls;
+++	lensInfoMap_ = configInfo.lensControls;
++ 	context_.sensorInfo = configInfo.sensorInfo;
++ 
++ 	const ControlInfo &exposureInfo = sensorInfoMap_.find(V4L2_CID_EXPOSURE)->second;
++@@ -219,6 +221,14 @@ int IPASoftSimple::configure(const IPAConfigInfo &configInfo)
++ 	context_.activeState = {};
++ 	context_.frameContexts.clear();
++ 
+++	const auto focusInfo = lensInfoMap_.find(V4L2_CID_FOCUS_ABSOLUTE);
+++	if (focusInfo != lensInfoMap_.end()) {
+++		context_.configuration.lens.present = true;
+++		context_.configuration.lens.min = focusInfo->second.min().get<int32_t>();
+++		context_.configuration.lens.max = focusInfo->second.max().get<int32_t>();
+++		context_.configuration.lens.def = focusInfo->second.def().get<int32_t>();
+++	}
+++
++ 	context_.configuration.agc.lineDuration =
++ 		context_.sensorInfo.minLineLength * 1.0s / context_.sensorInfo.pixelRate;
++ 
++@@ -405,7 +415,11 @@ void IPASoftSimple::processStats(const uint32_t frame,
++ 			  static_cast<int32_t>(std::lround(frameContext.sensor.dgain *
++ 							   *context_.configuration.agc.dgainUnity)));
++ 
++-	setSensorControls.emit(ctrls);
+++	ControlList lensCtrls(lensInfoMap_);
+++	if (context_.configuration.lens.present && context_.activeState.lens.valid)
+++		lensCtrls.set(V4L2_CID_FOCUS_ABSOLUTE, context_.activeState.lens.position);
+++
+++	setSensorControls.emit(ctrls, lensCtrls);
++ }
++ 
++ std::string IPASoftSimple::logPrefix() const
++diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
++index 877acf3..95e3a89 100644
++--- a/src/libcamera/pipeline/simple/simple.cpp
+++++ b/src/libcamera/pipeline/simple/simple.cpp
++@@ -33,6 +33,7 @@
++ #include <libcamera/stream.h>
++ 
++ #include "libcamera/internal/camera.h"
+++#include "libcamera/internal/camera_lens.h"
++ #include "libcamera/internal/camera_manager.h"
++ #include "libcamera/internal/camera_sensor.h"
++ #include "libcamera/internal/camera_sensor_properties.h"
++@@ -372,7 +373,8 @@ private:
++ 
++ 	void ispStatsReady(uint32_t frame, uint32_t bufferId);
++ 	void metadataReady(uint32_t frame, const ControlList &metadata);
++-	void setSensorControls(const ControlList &sensorControls);
+++	void setSensorControls(const ControlList &sensorControls,
+++			       const ControlList &lensControls);
++ };
++ 
++ class SimpleCameraConfiguration : public CameraConfiguration
++@@ -1050,8 +1052,14 @@ void SimpleCameraData::metadataReady(uint32_t frame, const ControlList &metadata
++ 	tryCompleteRequest(info->request);
++ }
++ 
++-void SimpleCameraData::setSensorControls(const ControlList &sensorControls)
+++void SimpleCameraData::setSensorControls(const ControlList &sensorControls,
+++					 const ControlList &lensControls)
++ {
+++	/* The focus lens takes its position right away (like rkisp1) */
+++	CameraLens *lens = sensor_->focusLens();
+++	if (lens && lensControls.contains(V4L2_CID_FOCUS_ABSOLUTE))
+++		lens->setFocusPosition(lensControls.get(V4L2_CID_FOCUS_ABSOLUTE).get<int32_t>());
+++
++ 	delayedCtrls_->push(sensorControls);
++ 	/*
++ 	 * Directly apply controls now if there is no frameStart signal.
++@@ -1623,6 +1631,8 @@ int SimplePipelineHandler::configure(Camera *camera, CameraConfiguration *c)
++ 	} else {
++ 		ipa::soft::IPAConfigInfo configInfo;
++ 		configInfo.sensorControls = data->sensor_->controls();
+++		if (data->sensor_->focusLens())
+++			configInfo.lensControls = data->sensor_->focusLens()->controls();
++ 		/*
++ 		 * The sensor info given to the IPA at init time describes the
++ 		 * sensor mode at that time. Pass the configured one, the crop
++diff --git a/src/libcamera/software_isp/software_isp.cpp b/src/libcamera/software_isp/software_isp.cpp
++index 74973d9..b34c8aa 100644
++--- a/src/libcamera/software_isp/software_isp.cpp
+++++ b/src/libcamera/software_isp/software_isp.cpp
++@@ -445,9 +445,10 @@ void SoftwareIsp::saveIspParams()
++ 	debayerParams_ = *sharedParams_;
++ }
++ 
++-void SoftwareIsp::setSensorCtrls(const ControlList &sensorControls)
+++void SoftwareIsp::setSensorCtrls(const ControlList &sensorControls,
+++				 const ControlList &lensControls)
++ {
++-	setSensorControls.emit(sensorControls);
+++	setSensorControls.emit(sensorControls, lensControls);
++ }
++ 
++ void SoftwareIsp::statsReady(uint32_t frame, uint32_t bufferId)
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/0034-software_isp-Gather-contrast-statistics-for-autofocu.patch b/temp/libcamera/0034-software_isp-Gather-contrast-statistics-for-autofocu.patch
+new file mode 100644
+index 0000000000..b487767e70
+--- /dev/null
++++ b/temp/libcamera/0034-software_isp-Gather-contrast-statistics-for-autofocu.patch
+@@ -0,0 +1,174 @@
++From f4351aacb1762f488201ce296429e5593bb1734b Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 15:53:46 +0100
++Subject: [PATCH 2/3] software_isp: Gather contrast statistics for autofocus
++ (local)
++
++A 16x12 grid of the squared differences of same-colour neighbours, two
++pixels apart, on the sampled lines at full horizontal resolution of the
++packed 10-bit formats. Pixel 6 port, not for upstream.
++---
++ .../internal/software_isp/swisp_stats.h       | 13 +++++
++ .../internal/software_isp/swstats_cpu.h       |  4 ++
++ src/libcamera/software_isp/swstats_cpu.cpp    | 50 +++++++++++++++++++
++ 3 files changed, 67 insertions(+)
++
++diff --git a/include/libcamera/internal/software_isp/swisp_stats.h b/include/libcamera/internal/software_isp/swisp_stats.h
++index 96c7f50..73fcf4c 100644
++--- a/include/libcamera/internal/software_isp/swisp_stats.h
+++++ b/include/libcamera/internal/software_isp/swisp_stats.h
++@@ -83,6 +83,19 @@ struct SwIspStats {
++ 	 */
++ 	std::array<std::array<uint16_t, kThumbWidth * kThumbHeight>, 3> thumbSum;
++ 	std::array<uint8_t, kThumbWidth * kThumbHeight> thumbCount;
+++	/**
+++	 * \brief Size of the contrast (focus) statistics grid
+++	 */
+++	static constexpr unsigned int kAfGridWidth = 16;
+++	static constexpr unsigned int kAfGridHeight = 12;
+++	static constexpr unsigned int kAfZones = kAfGridWidth * kAfGridHeight;
+++	/**
+++	 * \brief Contrast per zone: sums of the squared differences of
+++	 * same-colour neighbours (two pixels apart, 8 bit) on the sampled lines
+++	 * at full horizontal resolution, and their counts. Valid with aeValid.
+++	 */
+++	std::array<uint64_t, kAfZones> afSharp;
+++	std::array<uint32_t, kAfZones> afCount;
++ 	/**
++ 	 * \brief True if the exposure grid and the downscaled image are valid
++ 	 */
++diff --git a/include/libcamera/internal/software_isp/swstats_cpu.h b/include/libcamera/internal/software_isp/swstats_cpu.h
++index 0a3c3d1..999b5e2 100644
++--- a/include/libcamera/internal/software_isp/swstats_cpu.h
+++++ b/include/libcamera/internal/software_isp/swstats_cpu.h
++@@ -112,6 +112,7 @@ private:
++ 	void accumulateAe(SwIspStats &stats, unsigned int block, unsigned int r,
++ 			  unsigned int gr, unsigned int gb, unsigned int b);
++ 	void processQuadBayerFrame(MappedFrameBuffer &in);
+++	void accumulateAf(SwIspStats &stats, const uint8_t *line, unsigned int widthInBytes);
++ 
++ 	processFrameFn processFrame_;
++ 
++@@ -138,6 +139,9 @@ private:
++ 	std::vector<uint16_t> thumbX_;
++ 	unsigned int aeZoneRow_ = 0;
++ 	unsigned int thumbRow_ = 0;
+++	/* Contrast grid column per 4-pixel group, row offset per line */
+++	std::vector<uint16_t> afZoneX_;
+++	unsigned int afRow_ = 0;
++ 
++ 	std::vector<SwIspStats> stats_;
++ 	SharedMemObject<SwIspStats> sharedStats_;
++diff --git a/src/libcamera/software_isp/swstats_cpu.cpp b/src/libcamera/software_isp/swstats_cpu.cpp
++index e6d1e64..988f26b 100644
++--- a/src/libcamera/software_isp/swstats_cpu.cpp
+++++ b/src/libcamera/software_isp/swstats_cpu.cpp
++@@ -312,6 +312,11 @@ void SwStatsCpu::statsBGGR10PLine0(const uint8_t *src[], SwIspStats &stats)
++ 		SWSTATS_ACCUMULATE_LINE_STATS(1)
++ 	}
++ 
+++	if (aeGrid_) {
+++		accumulateAf(stats, src0, widthInBytes);
+++		accumulateAf(stats, src1, widthInBytes);
+++	}
+++
++ 	SWSTATS_FINISH_LINE_STATS()
++ }
++ 
++@@ -340,6 +345,11 @@ void SwStatsCpu::statsGBRG10PLine0(const uint8_t *src[], SwIspStats &stats)
++ 		SWSTATS_ACCUMULATE_LINE_STATS(1)
++ 	}
++ 
+++	if (aeGrid_) {
+++		accumulateAf(stats, src0, widthInBytes);
+++		accumulateAf(stats, src1, widthInBytes);
+++	}
+++
++ 	SWSTATS_FINISH_LINE_STATS()
++ }
++ 
++@@ -451,6 +461,8 @@ void SwStatsCpu::startFrame(uint32_t frame)
++ 			for (auto &plane : s.thumbSum)
++ 				plane.fill(0);
++ 			s.thumbCount.fill(0);
+++			s.afSharp.fill(0);
+++			s.afCount.fill(0);
++ 		}
++ 	}
++ }
++@@ -486,6 +498,8 @@ void SwStatsCpu::finishFrame(uint32_t frame, uint32_t bufferId)
++ 			sharedStats_->aeSatCount = first.aeSatCount;
++ 			sharedStats_->thumbSum = first.thumbSum;
++ 			sharedStats_->thumbCount = first.thumbCount;
+++			sharedStats_->afSharp = first.afSharp;
+++			sharedStats_->afCount = first.afCount;
++ 			for (size_t i = 1; i < stats_.size(); i++) {
++ 				const SwIspStats &s = stats_[i];
++ 				for (unsigned int c = 0; c < 4; c++) {
++@@ -496,6 +510,10 @@ void SwStatsCpu::finishFrame(uint32_t frame, uint32_t bufferId)
++ 						sharedStats_->aeSatCount[c][z] += s.aeSatCount[c][z];
++ 					}
++ 				}
+++				for (unsigned int z = 0; z < SwIspStats::kAfZones; z++) {
+++					sharedStats_->afSharp[z] += s.afSharp[z];
+++					sharedStats_->afCount[z] += s.afCount[z];
+++				}
++ 				for (unsigned int t = 0; t < s.thumbCount.size(); t++) {
++ 					for (unsigned int c = 0; c < 3; c++)
++ 						sharedStats_->thumbSum[c][t] += s.thumbSum[c][t];
++@@ -694,6 +712,7 @@ void SwStatsCpu::setupAeGrid()
++ {
++ 	aeZoneX_.clear();
++ 	thumbX_.clear();
+++	afZoneX_.clear();
++ 	if (!aeGrid_ || !window_.width || !window_.height)
++ 		return;
++ 
++@@ -706,6 +725,12 @@ void SwStatsCpu::setupAeGrid()
++ 		thumbX_[i] = std::min(4 * i * SwIspStats::kThumbWidth / window_.width,
++ 				      SwIspStats::kThumbWidth - 1);
++ 	}
+++
+++	/* One entry per 4-pixel group (5 bytes) of the packed line */
+++	afZoneX_.resize(blocks);
+++	for (unsigned int i = 0; i < blocks; i++)
+++		afZoneX_[i] = std::min(4 * i * SwIspStats::kAfGridWidth / window_.width,
+++				       SwIspStats::kAfGridWidth - 1);
++ }
++ 
++ void SwStatsCpu::setAeRow(unsigned int y)
++@@ -719,6 +744,31 @@ void SwStatsCpu::setAeRow(unsigned int y)
++ 	thumbRow_ = std::min(y * SwIspStats::kThumbHeight / window_.height,
++ 			     SwIspStats::kThumbHeight - 1) *
++ 		    SwIspStats::kThumbWidth;
+++	afRow_ = std::min(y * SwIspStats::kAfGridHeight / window_.height,
+++			  SwIspStats::kAfGridHeight - 1) *
+++		 SwIspStats::kAfGridWidth;
+++}
+++
+++/*
+++ * Contrast of one packed 10-bit line (MSB bytes, 8 bit): squared differences
+++ * of the same-colour neighbours two pixels apart, summed per grid zone. Like
+++ * the contrast AF statistics of a hardware ISP, at full resolution.
+++ */
+++void SwStatsCpu::accumulateAf(SwIspStats &stats, const uint8_t *line, unsigned int widthInBytes)
+++{
+++	const unsigned int groups = std::min<size_t>(widthInBytes / 5, afZoneX_.size());
+++
+++	for (unsigned int i = 0; i + 1 < groups; i++) {
+++		const uint8_t *p = line + 5 * i;
+++		const int d0 = p[0] - p[2];
+++		const int d1 = p[1] - p[3];
+++		const int d2 = p[2] - p[5];
+++		const int d3 = p[3] - p[6];
+++		const unsigned int zone = afRow_ + afZoneX_[i];
+++
+++		stats.afSharp[zone] += d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3;
+++		stats.afCount[zone] += 4;
+++	}
++ }
++ 
++ void SwStatsCpu::accumulateAe(SwIspStats &stats, unsigned int block, unsigned int r,
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/0035-ipa-simple-Add-a-contrast-autofocus-algorithm-local.patch b/temp/libcamera/0035-ipa-simple-Add-a-contrast-autofocus-algorithm-local.patch
+new file mode 100644
+index 0000000000..ca14426536
+--- /dev/null
++++ b/temp/libcamera/0035-ipa-simple-Add-a-contrast-autofocus-algorithm-local.patch
+@@ -0,0 +1,389 @@
++From 9d0ee397f2ccea08e8031bb927dd2cd814562b96 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 15:53:46 +0100
++Subject: [PATCH 3/3] ipa: simple: Add a contrast autofocus algorithm (local)
++
++Continuous and triggered contrast AF: coarse sweep from infinity towards
++macro, fine search with a parabolic fit, rescan on contrast or brightness
++change. Lens codes of infinity and macro from the tuning file. Pixel 6
++port, not for upstream.
++---
++ src/ipa/simple/algorithms/af.cpp      | 269 ++++++++++++++++++++++++++
++ src/ipa/simple/algorithms/af.h        |  76 ++++++++
++ src/ipa/simple/algorithms/meson.build |   1 +
++ 3 files changed, 346 insertions(+)
++ create mode 100644 src/ipa/simple/algorithms/af.cpp
++ create mode 100644 src/ipa/simple/algorithms/af.h
++
++diff --git a/src/ipa/simple/algorithms/af.cpp b/src/ipa/simple/algorithms/af.cpp
++new file mode 100644
++index 0000000..c6fb034
++--- /dev/null
+++++ b/src/ipa/simple/algorithms/af.cpp
++@@ -0,0 +1,269 @@
+++/* SPDX-License-Identifier: LGPL-2.1-or-later */
+++/*
+++ * Contrast autofocus for the simple IPA (Pixel 6 port, local)
+++ *
+++ * Continuous and triggered contrast AF on the focus statistics of the
+++ * software ISP (SwIspStats::afSharp): a coarse sweep from infinity towards
+++ * macro, a fine search around the peak with a parabolic fit, then watching
+++ * the scene and scanning again when the contrast or the brightness changes.
+++ * The lens codes of infinity and macro come from the tuning file.
+++ *
+++ * The statistics come every fourth frame. The lens moves right after a
+++ * statistics frame, the next statistics frame shows the new position.
+++ */
+++
+++#include "af.h"
+++
+++#include <algorithm>
+++#include <cmath>
+++
+++#include <libcamera/base/log.h>
+++
+++#include <libcamera/control_ids.h>
+++
+++namespace libcamera {
+++
+++namespace ipa::soft::algorithms {
+++
+++LOG_DEFINE_CATEGORY(IPASoftAf)
+++
+++/* Centre window of the 16x12 contrast grid: the middle third of the image */
+++static constexpr unsigned int kWinX0 = 5, kWinX1 = 11;
+++static constexpr unsigned int kWinY0 = 4, kWinY1 = 8;
+++
+++int Af::init(IPAContext &context, const ValueNode &tuningData)
+++{
+++	infinity_ = tuningData["infinity"].get<int32_t>(infinity_);
+++	macro_ = tuningData["macro"].get<int32_t>(macro_);
+++	macroDioptres_ = tuningData["macroDioptres"].get<float>(macroDioptres_);
+++	coarseSteps_ = tuningData["coarseSteps"].get<unsigned int>(coarseSteps_);
+++	fineSteps_ = tuningData["fineSteps"].get<unsigned int>(fineSteps_);
+++	rescanContrast_ = tuningData["rescanContrast"].get<double>(rescanContrast_);
+++	rescanLuma_ = tuningData["rescanLuma"].get<double>(rescanLuma_);
+++
+++	context.ctrlMap[&controls::AfMode] =
+++		ControlInfo(controls::AfModeValues, controls::AfModeContinuous);
+++	context.ctrlMap[&controls::AfTrigger] = ControlInfo(controls::AfTriggerValues);
+++	context.ctrlMap[&controls::LensPosition] =
+++		ControlInfo(0.0f, macroDioptres_, 0.0f);
+++
+++	return 0;
+++}
+++
+++int Af::configure(IPAContext &context, [[maybe_unused]] const IPAConfigInfo &configInfo)
+++{
+++	enabled_ = context.configuration.lens.present;
+++	if (!enabled_)
+++		return 0;
+++
+++	const auto &lens = context.configuration.lens;
+++	infinity_ = std::clamp(infinity_, lens.min, lens.max);
+++	macro_ = std::clamp(macro_, lens.min, lens.max);
+++
+++	mode_ = controls::AfModeContinuous;
+++	state_ = controls::AfStateIdle;
+++	phase_ = Phase::Idle;
+++	startScan(context);
+++
+++	return 0;
+++}
+++
+++void Af::queueRequest(typename Module::Context &context,
+++		      [[maybe_unused]] const uint32_t frame,
+++		      [[maybe_unused]] typename Module::FrameContext &frameContext,
+++		      const ControlList &controls)
+++{
+++	if (!enabled_)
+++		return;
+++
+++	const auto &mode = controls.get(controls::AfMode);
+++	if (mode && *mode != mode_) {
+++		mode_ = *mode;
+++		phase_ = Phase::Idle;
+++		state_ = controls::AfStateIdle;
+++		if (mode_ == controls::AfModeContinuous)
+++			startScan(context);
+++	}
+++
+++	const auto &lensPos = controls.get(controls::LensPosition);
+++	if (mode_ == controls::AfModeManual && lensPos) {
+++		const float f = std::clamp(*lensPos / macroDioptres_, 0.0f, 1.0f);
+++		moveTo(context, infinity_ + std::lround(f * (macro_ - infinity_)));
+++	}
+++
+++	const auto &trigger = controls.get(controls::AfTrigger);
+++	if (mode_ == controls::AfModeAuto && trigger) {
+++		if (*trigger == controls::AfTriggerStart)
+++			startScan(context);
+++		else if (*trigger == controls::AfTriggerCancel) {
+++			phase_ = Phase::Idle;
+++			state_ = controls::AfStateIdle;
+++		}
+++	}
+++}
+++
+++/* Normalised contrast of the centre window and its mean level (8 bit) */
+++double Af::measure(const SwIspStats *stats, double *luma) const
+++{
+++	uint64_t sharp = 0, count = 0;
+++
+++	for (unsigned int y = kWinY0; y < kWinY1; y++) {
+++		for (unsigned int x = kWinX0; x < kWinX1; x++) {
+++			const unsigned int z = y * SwIspStats::kAfGridWidth + x;
+++			sharp += stats->afSharp[z];
+++			count += stats->afCount[z];
+++		}
+++	}
+++
+++	*luma = stats->sumCount_ ? static_cast<double>(stats->sum_.g()) / stats->sumCount_ : 0.0;
+++	if (!count)
+++		return 0.0;
+++
+++	/* Squared differences scale with the square of the brightness */
+++	const double l = std::max(*luma, 4.0);
+++	return static_cast<double>(sharp) / count / (l * l);
+++}
+++
+++void Af::startScan(IPAContext &context)
+++{
+++	samples_.clear();
+++	step_ = (macro_ - infinity_) / static_cast<int32_t>(std::max(coarseSteps_, 2u) - 1);
+++	phase_ = Phase::Coarse;
+++	state_ = controls::AfStateScanning;
+++	changed_ = 0;
+++	moveTo(context, infinity_);
+++}
+++
+++void Af::moveTo(IPAContext &context, int32_t position)
+++{
+++	const auto &lens = context.configuration.lens;
+++
+++	position_ = std::clamp(position, lens.min, lens.max);
+++	context.activeState.lens.position = position_;
+++	context.activeState.lens.valid = true;
+++	/* The next statistics frame may still be exposed during the move */
+++	settle_ = true;
+++}
+++
+++/* Lens code of the contrast maximum, parabola through the best three */
+++int32_t Af::peak(const std::vector<Sample> &samples) const
+++{
+++	auto best = std::max_element(samples.begin(), samples.end(),
+++				     [](const Sample &a, const Sample &b) {
+++					     return a.contrast < b.contrast;
+++				     });
+++	if (best == samples.begin() || best + 1 == samples.end())
+++		return best->position;
+++
+++	const Sample &a = *(best - 1), &b = *best, &c = *(best + 1);
+++	const double denom = (a.contrast - 2 * b.contrast + c.contrast);
+++	if (denom >= 0.0)
+++		return b.position;
+++
+++	const double offset = 0.5 * (a.contrast - c.contrast) / denom;
+++	const double h = 0.5 * (c.position - a.position);
+++	return b.position + std::lround(std::clamp(offset, -1.0, 1.0) * h);
+++}
+++
+++float Af::dioptres(int32_t position) const
+++{
+++	if (macro_ == infinity_)
+++		return 0.0f;
+++	const float f = static_cast<float>(position - infinity_) / (macro_ - infinity_);
+++	return std::clamp(f, 0.0f, 1.0f) * macroDioptres_;
+++}
+++
+++void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
+++		 [[maybe_unused]] IPAFrameContext &frameContext,
+++		 const SwIspStats *stats, ControlList &metadata)
+++{
+++	if (!enabled_)
+++		return;
+++
+++	metadata.set(controls::AfState, state_);
+++	metadata.set(controls::LensPosition, dioptres(position_));
+++
+++	if (!stats->valid || !stats->aeValid || phase_ == Phase::Idle)
+++		return;
+++
+++	/* One statistics period for the lens to settle after a move */
+++	if (settle_) {
+++		settle_ = false;
+++		return;
+++	}
+++
+++	double luma;
+++	const double contrast = measure(stats, &luma);
+++
+++	switch (phase_) {
+++	case Phase::Coarse: {
+++		samples_.push_back({ position_, contrast });
+++		const double best = std::max_element(samples_.begin(), samples_.end(),
+++						     [](const Sample &a, const Sample &b) {
+++							     return a.contrast < b.contrast;
+++						     })->contrast;
+++		const size_t n = samples_.size();
+++		/* Past the peak: two falling samples well below the best */
+++		const bool falling = n >= 3 &&
+++				     samples_[n - 1].contrast < samples_[n - 2].contrast &&
+++				     samples_[n - 2].contrast < samples_[n - 3].contrast &&
+++				     contrast < 0.8 * best;
+++		if (position_ == macro_ || falling) {
+++			const int32_t centre = peak(samples_);
+++			const int32_t span = std::abs(step_);
+++			const int32_t fine = std::max<int32_t>(1, 2 * span / static_cast<int32_t>(std::max(fineSteps_, 2u)));
+++			samples_.clear();
+++			step_ = macro_ > infinity_ ? fine : -fine;
+++			phase_ = Phase::Fine;
+++			moveTo(context, centre - (macro_ > infinity_ ? span : -span));
+++		} else {
+++			int32_t next = position_ + step_;
+++			if ((step_ > 0 && next > macro_) || (step_ < 0 && next < macro_))
+++				next = macro_;
+++			moveTo(context, next);
+++		}
+++		break;
+++	}
+++
+++	case Phase::Fine:
+++		samples_.push_back({ position_, contrast });
+++		if (samples_.size() > fineSteps_) {
+++			moveTo(context, peak(samples_));
+++			phase_ = Phase::Focused;
+++			focusedContrast_ = 0.0;
+++			state_ = controls::AfStateFocused;
+++		} else {
+++			moveTo(context, position_ + step_);
+++		}
+++		break;
+++
+++	case Phase::Focused:
+++		/* The first measurement at the final position is the reference */
+++		if (focusedContrast_ == 0.0) {
+++			focusedContrast_ = contrast;
+++			focusedLuma_ = luma;
+++			LOG(IPASoftAf, Debug) << "Focused at " << position_
+++					      << ", contrast " << contrast;
+++			break;
+++		}
+++		if (mode_ != controls::AfModeContinuous)
+++			break;
+++		if (contrast < rescanContrast_ * focusedContrast_ ||
+++		    std::abs(luma - focusedLuma_) > rescanLuma_ * std::max(focusedLuma_, 1.0))
+++			changed_++;
+++		else
+++			changed_ = 0;
+++		if (changed_ >= rescanFrames_)
+++			startScan(context);
+++		break;
+++
+++	case Phase::Idle:
+++		break;
+++	}
+++}
+++
+++REGISTER_IPA_ALGORITHM(Af, "Af")
+++
+++} /* namespace ipa::soft::algorithms */
+++
+++} /* namespace libcamera */
++diff --git a/src/ipa/simple/algorithms/af.h b/src/ipa/simple/algorithms/af.h
++new file mode 100644
++index 0000000..1a954ce
++--- /dev/null
+++++ b/src/ipa/simple/algorithms/af.h
++@@ -0,0 +1,76 @@
+++/* SPDX-License-Identifier: LGPL-2.1-or-later */
+++/*
+++ * Contrast autofocus for the simple IPA (Pixel 6 port, local)
+++ */
+++
+++#pragma once
+++
+++#include <vector>
+++
+++#include "algorithm.h"
+++
+++namespace libcamera {
+++
+++namespace ipa::soft::algorithms {
+++
+++class Af : public Algorithm
+++{
+++public:
+++	Af() = default;
+++	~Af() = default;
+++
+++	int init(IPAContext &context, const ValueNode &tuningData) override;
+++	int configure(IPAContext &context, const IPAConfigInfo &configInfo) override;
+++	void queueRequest(typename Module::Context &context, const uint32_t frame,
+++			  typename Module::FrameContext &frameContext,
+++			  const ControlList &controls) override;
+++	void process(IPAContext &context, const uint32_t frame,
+++		     IPAFrameContext &frameContext, const SwIspStats *stats,
+++		     ControlList &metadata) override;
+++
+++private:
+++	enum class Phase {
+++		Idle,		/* manual mode or nothing to do */
+++		Coarse,		/* sweep from infinity towards macro */
+++		Fine,		/* small steps around the coarse peak */
+++		Focused,	/* watch the scene, rescan when it changes */
+++	};
+++
+++	struct Sample {
+++		int32_t position;
+++		double contrast;
+++	};
+++
+++	double measure(const SwIspStats *stats, double *luma) const;
+++	void startScan(IPAContext &context);
+++	void moveTo(IPAContext &context, int32_t position);
+++	int32_t peak(const std::vector<Sample> &samples) const;
+++	float dioptres(int32_t position) const;
+++
+++	/* Tuning */
+++	int32_t infinity_ = 0;		/* lens code at infinity focus */
+++	int32_t macro_ = 1023;		/* lens code at the closest focus */
+++	float macroDioptres_ = 10.0f;	/* closest focus distance in dioptres */
+++	unsigned int coarseSteps_ = 12;
+++	unsigned int fineSteps_ = 6;
+++	double rescanContrast_ = 0.7;	/* fraction of the focused contrast */
+++	double rescanLuma_ = 0.3;	/* relative luminance change */
+++	unsigned int rescanFrames_ = 3;	/* statistics periods in a row */
+++
+++	/* State */
+++	bool enabled_ = false;
+++	int32_t mode_;
+++	int32_t state_;
+++	Phase phase_ = Phase::Idle;
+++	std::vector<Sample> samples_;
+++	int32_t position_ = 0;
+++	int32_t step_ = 0;
+++	double focusedContrast_ = 0.0;
+++	double focusedLuma_ = 0.0;
+++	unsigned int changed_ = 0;
+++	bool settle_ = false;
+++};
+++
+++} /* namespace ipa::soft::algorithms */
+++
+++} /* namespace libcamera */
++diff --git a/src/ipa/simple/algorithms/meson.build b/src/ipa/simple/algorithms/meson.build
++index bca64fc..4da17ef 100644
++--- a/src/ipa/simple/algorithms/meson.build
+++++ b/src/ipa/simple/algorithms/meson.build
++@@ -2,6 +2,7 @@
++ 
++ soft_simple_ipa_algorithms = files([
++     'adjust.cpp',
+++    'af.cpp',
++     'awb.cpp',
++     'agc.cpp',
++     'blc.cpp',
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/0036-ipa-simple-af-Use-every-statistics-frame-calmer-resc.patch b/temp/libcamera/0036-ipa-simple-af-Use-every-statistics-frame-calmer-resc.patch
+new file mode 100644
+index 0000000000..8242c340c8
+--- /dev/null
++++ b/temp/libcamera/0036-ipa-simple-af-Use-every-statistics-frame-calmer-resc.patch
+@@ -0,0 +1,82 @@
++From d88954f34ecd29395ff1bf70da068973080f70e8 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 15:59:40 +0100
++Subject: [PATCH] ipa: simple: af: Use every statistics frame, calmer rescans
++ (local)
++
++---
++ src/ipa/simple/algorithms/af.cpp | 12 +++---------
++ src/ipa/simple/algorithms/af.h   |  5 ++---
++ 2 files changed, 5 insertions(+), 12 deletions(-)
++
++diff --git a/src/ipa/simple/algorithms/af.cpp b/src/ipa/simple/algorithms/af.cpp
++index c6fb034..c0ec878 100644
++--- a/src/ipa/simple/algorithms/af.cpp
+++++ b/src/ipa/simple/algorithms/af.cpp
++@@ -9,7 +9,8 @@
++  * The lens codes of infinity and macro come from the tuning file.
++  *
++  * The statistics come every fourth frame. The lens moves right after a
++- * statistics frame, the next statistics frame shows the new position.
+++ * statistics frame and has three frames (about 200 ms) to settle before the
+++ * next one (AK7377 settles in a few ms), so every statistics frame counts.
++  */
++ 
++ #include "af.h"
++@@ -40,6 +41,7 @@ int Af::init(IPAContext &context, const ValueNode &tuningData)
++ 	fineSteps_ = tuningData["fineSteps"].get<unsigned int>(fineSteps_);
++ 	rescanContrast_ = tuningData["rescanContrast"].get<double>(rescanContrast_);
++ 	rescanLuma_ = tuningData["rescanLuma"].get<double>(rescanLuma_);
+++	rescanFrames_ = tuningData["rescanFrames"].get<unsigned int>(rescanFrames_);
++ 
++ 	context.ctrlMap[&controls::AfMode] =
++ 		ControlInfo(controls::AfModeValues, controls::AfModeContinuous);
++@@ -141,8 +143,6 @@ void Af::moveTo(IPAContext &context, int32_t position)
++ 	position_ = std::clamp(position, lens.min, lens.max);
++ 	context.activeState.lens.position = position_;
++ 	context.activeState.lens.valid = true;
++-	/* The next statistics frame may still be exposed during the move */
++-	settle_ = true;
++ }
++ 
++ /* Lens code of the contrast maximum, parabola through the best three */
++@@ -186,12 +186,6 @@ void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
++ 	if (!stats->valid || !stats->aeValid || phase_ == Phase::Idle)
++ 		return;
++ 
++-	/* One statistics period for the lens to settle after a move */
++-	if (settle_) {
++-		settle_ = false;
++-		return;
++-	}
++-
++ 	double luma;
++ 	const double contrast = measure(stats, &luma);
++ 
++diff --git a/src/ipa/simple/algorithms/af.h b/src/ipa/simple/algorithms/af.h
++index 1a954ce..dce968e 100644
++--- a/src/ipa/simple/algorithms/af.h
+++++ b/src/ipa/simple/algorithms/af.h
++@@ -53,9 +53,9 @@ private:
++ 	float macroDioptres_ = 10.0f;	/* closest focus distance in dioptres */
++ 	unsigned int coarseSteps_ = 12;
++ 	unsigned int fineSteps_ = 6;
++-	double rescanContrast_ = 0.7;	/* fraction of the focused contrast */
+++	double rescanContrast_ = 0.6;	/* fraction of the focused contrast */
++ 	double rescanLuma_ = 0.3;	/* relative luminance change */
++-	unsigned int rescanFrames_ = 3;	/* statistics periods in a row */
+++	unsigned int rescanFrames_ = 5;	/* statistics periods in a row */
++ 
++ 	/* State */
++ 	bool enabled_ = false;
++@@ -68,7 +68,6 @@ private:
++ 	double focusedContrast_ = 0.0;
++ 	double focusedLuma_ = 0.0;
++ 	unsigned int changed_ = 0;
++-	bool settle_ = false;
++ };
++ 
++ } /* namespace ipa::soft::algorithms */
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/0037-ipa-simple-af-Level-of-the-AF-window-from-the-downsc.patch b/temp/libcamera/0037-ipa-simple-af-Level-of-the-AF-window-from-the-downsc.patch
+new file mode 100644
+index 0000000000..407937ba1a
+--- /dev/null
++++ b/temp/libcamera/0037-ipa-simple-af-Level-of-the-AF-window-from-the-downsc.patch
+@@ -0,0 +1,60 @@
++From 8449d2b39ce20530b89a3aa9de575ba616643444 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 16:01:56 +0100
++Subject: [PATCH] ipa: simple: af: Level of the AF window from the downscaled
++ image, log rescans (local)
++
++---
++ src/ipa/simple/algorithms/af.cpp | 21 ++++++++++++++++++---
++ 1 file changed, 18 insertions(+), 3 deletions(-)
++
++diff --git a/src/ipa/simple/algorithms/af.cpp b/src/ipa/simple/algorithms/af.cpp
++index c0ec878..71d65e6 100644
++--- a/src/ipa/simple/algorithms/af.cpp
+++++ b/src/ipa/simple/algorithms/af.cpp
++@@ -117,7 +117,18 @@ double Af::measure(const SwIspStats *stats, double *luma) const
++ 		}
++ 	}
++ 
++-	*luma = stats->sumCount_ ? static_cast<double>(stats->sum_.g()) / stats->sumCount_ : 0.0;
+++	/* Mean green level (8 bit) of the same window in the downscaled image */
+++	uint64_t gSum = 0, gCount = 0;
+++	for (unsigned int y = kWinY0 * SwIspStats::kThumbHeight / SwIspStats::kAfGridHeight;
+++	     y < kWinY1 * SwIspStats::kThumbHeight / SwIspStats::kAfGridHeight; y++) {
+++		for (unsigned int x = kWinX0 * SwIspStats::kThumbWidth / SwIspStats::kAfGridWidth;
+++		     x < kWinX1 * SwIspStats::kThumbWidth / SwIspStats::kAfGridWidth; x++) {
+++			const unsigned int t = y * SwIspStats::kThumbWidth + x;
+++			gSum += stats->thumbSum[1][t];
+++			gCount += stats->thumbCount[t];
+++		}
+++	}
+++	*luma = gCount ? static_cast<double>(gSum) / gCount : 0.0;
++ 	if (!count)
++ 		return 0.0;
++ 
++@@ -237,7 +248,7 @@ void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
++ 			focusedContrast_ = contrast;
++ 			focusedLuma_ = luma;
++ 			LOG(IPASoftAf, Debug) << "Focused at " << position_
++-					      << ", contrast " << contrast;
+++					      << ", contrast " << contrast << ", level " << luma;
++ 			break;
++ 		}
++ 		if (mode_ != controls::AfModeContinuous)
++@@ -247,8 +258,12 @@ void Af::process(IPAContext &context, [[maybe_unused]] const uint32_t frame,
++ 			changed_++;
++ 		else
++ 			changed_ = 0;
++-		if (changed_ >= rescanFrames_)
+++		if (changed_ >= rescanFrames_) {
+++			LOG(IPASoftAf, Debug) << "Scene changed: contrast " << contrast << " (focused "
+++					      << focusedContrast_ << "), level " << luma << " (focused "
+++					      << focusedLuma_ << ")";
++ 			startScan(context);
+++		}
++ 		break;
++ 
++ 	case Phase::Idle:
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/APKBUILD b/temp/libcamera/APKBUILD
+index 663fecfae9..17a3a29c96 100644
+--- a/temp/libcamera/APKBUILD
++++ b/temp/libcamera/APKBUILD
+@@ -3,7 +3,7 @@ maintainer="Robert Mader <robert.mader@collabora.com>"
+ pkgname=libcamera
+ _pkgver=0.7.2
+ pkgver=9999$_pkgver
+-pkgrel=31
++pkgrel=34
+ pkgdesc="Linux camera framework"
+ url="https://libcamera.org/"
+ arch="all"
+@@ -92,6 +92,11 @@ source="https://gitlab.freedesktop.org/camera/libcamera/-/archive/v$_pkgver/libc
+ 	0030-ipa-simple-lsc-Fade-out-only-the-luminance-part-at-h.patch
+ 	0031-libcamera-Add-Sony-IMX386-sensor-properties-and-help.patch
+ 	0032-libcamera-Add-Samsung-S5KGN1-sensor-properties-and-h.patch
++	0033-pipeline-simple-Pass-a-focus-lens-to-the-soft-IPA-an.patch
++	0034-software_isp-Gather-contrast-statistics-for-autofocu.patch
++	0035-ipa-simple-Add-a-contrast-autofocus-algorithm-local.patch
++	0036-ipa-simple-af-Use-every-statistics-frame-calmer-resc.patch
++	0037-ipa-simple-af-Level-of-the-AF-window-from-the-downsc.patch
+ 	qcam.desktop
+ 	$_tuning_files
+ 	"
+@@ -238,11 +243,16 @@ a6e27c411e4c326faef3efca4c67d2df5673503b1837a3367a0a9a07168d248f2f40ecfccd864af7
+ 63fd3a8b82e0ae26b434aec5cdf1604abce19d3ca982c2c7b71bca5af7d391ab67f9c64034170bb0d5f1fef527eca938dfd8b0582e6f3b16066e3d059af104ed  0030-ipa-simple-lsc-Fade-out-only-the-luminance-part-at-h.patch
+ 9625a259a1ebd30f37a9160cac70a530dd0eb9b67fa2edb06a62c502c6acb48e8915cba7009351f4fddf97262322e95c07ff16a2e0148e132bda9455ba625c41  0031-libcamera-Add-Sony-IMX386-sensor-properties-and-help.patch
+ 0a1b3a8af7eae3583c00b9bb113e522713d431aa88dd0443c065a3d12344d9a45a3b9d90bd93e0f891d143b1e0ccaff6c4eac3c1d858a111f10e3bc616c913c8  0032-libcamera-Add-Samsung-S5KGN1-sensor-properties-and-h.patch
++0cfd9bf5fc2d7f461b2b1a4326e0a46e708eae2aeef9d3ce04e21af9e88e9300184deaf8f418e4d5fa9546bd9e105bf24761134a2eda812e635d43de3f24a710  0033-pipeline-simple-Pass-a-focus-lens-to-the-soft-IPA-an.patch
++6282b919e3f3f5f80c74d7642cb9b8de91e3851f81095ad4ab408c147935511069cfa98aa7140f121d8f0963f1c3de2277fa69b5173b16d2fbc4038f7c35322b  0034-software_isp-Gather-contrast-statistics-for-autofocu.patch
++c0cddfa313f6f5fee3bf6f0fef61b9a09f1efb2c17cd9e73cfb7de0329db720f77bcbdbdd364fda2aa93ad0b815ff963ced5ed1e30e01dc51b4f71196c6f7ca8  0035-ipa-simple-Add-a-contrast-autofocus-algorithm-local.patch
++869988e937ab9ee24b0d4e0df0c89fa2f2e37eb05ffc4aeb62721d8ed166de911668da1a292f1cc31217e0a40dadfd8541b4ed0d55e0018654aeafb6b00183aa  0036-ipa-simple-af-Use-every-statistics-frame-calmer-resc.patch
++a34f70ea03ad4fb885fde0e50bc989f48424ec64153043834db2c361a5e9488e53758cc25edf01dbdfec1d3f8946218791042c390844496d23e9a636329644ed  0037-ipa-simple-af-Level-of-the-AF-window-from-the-downsc.patch
+ 22167a4eceb6d1b40b0b7c45fdf116c71684f5340de7f767535cb8e160ad9d2ae0f00cb3d461f73a344520a48a4641cf46226841d78bee06bfbfd2a91337f754  qcam.desktop
+ 2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+ 183a61fca9b8fbc7c009c89536b5d6bf8c118ce5596d1ef7e433a699c62ed1fac327f4548d2d7f5248ff342f33d61f0c52c83128839bd68c2992be55c4e28944  imx355.yaml
+ 51e26eb49c368b0b58085850c2f033b4c4eeb2286c259bdf517dbe12f2cd0527a239d93813cc9ad36884ebffcd265bbda82036175475d5e617827f5c28d6b4df  imx386.yaml
+-ea32abd9845758981840582768419515649adf2a3c972d600614ec95313b536917e63a725a1c92d4b9ef6035941418117950f44d6d894c5728ee4e53ce5bbcb2  s5kgn1.yaml
++1614d74451747de0629b5e98208d854b6399c2e007ba83aaa31af26a79869d50d413fd78a08aff9f79191d40c255a56de69304dc67dc0ca4cea178acdfa78d96  s5kgn1.yaml
+ 285c6d0d712df341c0117c3762ddc139f53f44e6be36c3388d1a62696429175e2916f392163131e21f410c3676f02f5d125f375171f45f8d82ad278aa5076c62  imx363.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx371.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx376.yaml
+-- 
+2.56.1
+

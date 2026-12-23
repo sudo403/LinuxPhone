@@ -1,0 +1,7 @@
+[Unit]
+Description=Pixel 6: set the clock from the network after boot and twice a day
+
+[Timer]
+OnBootSec=60
+OnCalendar=*-*-* 05,17:00
+AccuracySec=10min

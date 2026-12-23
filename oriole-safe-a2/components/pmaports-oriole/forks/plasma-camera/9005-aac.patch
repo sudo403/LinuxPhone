@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 02:59:11 +0100
+Subject: [PATCH] Record sound as AAC
+
+MP3 in MP4 files is unusual and some players do not know it. AAC is what
+Android uses.
+
+Local change for the Pixel 6.
+---
+ src/plasmacameramanager.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/plasmacameramanager.cpp b/src/plasmacameramanager.cpp
+index 6c909ba..6d35803 100644
+--- a/src/plasmacameramanager.cpp
++++ b/src/plasmacameramanager.cpp
+@@ -371,7 +371,7 @@ void PlasmaCameraManager::updateRecorderSettings()
+ 
+     // We use mp4 container with mp3 audio stream for simplicity
+     m_format.setFileFormat(QMediaFormat::FileFormat::MPEG4);
+-    m_format.setAudioCodec(QMediaFormat::AudioCodec::MP3);
++    m_format.setAudioCodec(QMediaFormat::AudioCodec::AAC);
+ 
+     switch (m_videoCodec) {
+     case PlasmaCameraManager::MPEG2:
+-- 
+2.56.1
+

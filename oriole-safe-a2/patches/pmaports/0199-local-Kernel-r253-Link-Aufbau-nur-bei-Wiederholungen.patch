@@ -1,0 +1,101 @@
+From 493ab719934c33392530d65b88b3dc6f6de954d6 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 00:00:00 +0000
+Subject: [PATCH 199/262] =?UTF-8?q?local:=20Kernel=20r253=20(Link-Aufbau?=
+ =?UTF-8?q?=20nur=20bei=20Wiederholungen=20melden)=20=E2=80=93=20erst=20RA?=
+ =?UTF-8?q?M-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0139-pci-gs101-link-aufbau-leise.patch    | 45 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 48 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0139-pci-gs101-link-aufbau-leise.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0139-pci-gs101-link-aufbau-leise.patch b/device/testing/linux-postmarketos-gs101/0139-pci-gs101-link-aufbau-leise.patch
+new file mode 100644
+index 0000000000..a5f038ebe5
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0139-pci-gs101-link-aufbau-leise.patch
+@@ -0,0 +1,45 @@
++From a03d8267e974b834c0b24d482fdb32e25d8133a4 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 24 Nov 2026 18:14:10 +0100
++Subject: [PATCH] PCI: gs101: Link-Aufbau nur bei Wiederholungen melden
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Mit DHD_PCIE_RUNTIMEPM (bcmdhd, wie Android) baut der Treiber den Link
++nach jedem Leerlauf neu auf; die Meldung je Aufbau füllte das Protokoll
++(rund 25 je Minute). Zähler und letzter Stand stehen in debugfs.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/pci/controller/dwc/pcie-gs101-drv.c | 13 +++++++++++--
++ 1 file changed, 11 insertions(+), 2 deletions(-)
++
++diff --git a/drivers/pci/controller/dwc/pcie-gs101-drv.c b/drivers/pci/controller/dwc/pcie-gs101-drv.c
++index a7e9a8575..c569f2329 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101-drv.c
+++++ b/drivers/pci/controller/dwc/pcie-gs101-drv.c
++@@ -372,8 +372,17 @@ static int gs101_pcie_start_link(struct dw_pcie *pci)
++ 		case GS101_PCIE_NEXT_UP:
++ 			p->tries_last = tries;
++ 			p->bringups++;
++-			dev_info(p->dev, "Link oben: Gen%u nach %u Versuch(en), PLL %d CDR %d OC %d\n",
++-				 speed, tries, p->pll, p->cdr, p->oc);
+++			/*
+++			 * Mit bcmdhd-Runtime-PM kommt der Link nach jedem
+++			 * Leerlauf neu hoch: nur Auffälliges melden, der Rest
+++			 * steht in debugfs (status).
+++			 */
+++			if (tries > 1)
+++				dev_info(p->dev, "Link oben: Gen%u nach %u Versuchen, PLL %d CDR %d OC %d\n",
+++					 speed, tries, p->pll, p->cdr, p->oc);
+++			else
+++				dev_dbg(p->dev, "Link oben: Gen%u, PLL %d CDR %d OC %d\n",
+++					speed, p->pll, p->cdr, p->oc);
++ 			return 0;
++ 		case GS101_PCIE_NEXT_GIVE_UP:
++ 			p->tries_last = tries;
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 46991501d5..ad597abde6 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=252
++pkgrel=253
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -174,6 +174,7 @@ source="
+ 	0136-pci-gs101-l1ss-wie-android.patch
+ 	0137-pci-gs101-xfer-pending-wie-android.patch
+ 	0138-pci-gs101-link-up-recovery-wie-android.patch
++	0139-pci-gs101-link-aufbau-leise.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -360,6 +361,7 @@ d90085eb1afbba7f04a1635f0ce8f285587edc6b86dbbfe445e49f07075a23b093d8536aa3941e17
+ 4b726ab9a493dd92f4c9f7414b0304264cf211e6810378dc2ccf52880dde834b0d5e0c556c814aea2192255097d545178fb61eef672434e27b33ae5e9039f927  0136-pci-gs101-l1ss-wie-android.patch
+ db8b85d070743da4ec89f09684184f4a56ceed9cfb71354bcbb53ca99d0a4d503bf0d7ebe07ab068aa4e9fb78c8305b8441711a5a23280fe4d1e7c2d91d5a94c  0137-pci-gs101-xfer-pending-wie-android.patch
+ 79e3a2633fc579f4604ee4b4aeaa7589414cd0a9ea09edc3ae628b4aabfd319c36cb645690504ba8689ab033c912824f287e8470b44de6c6c4691589fa859a78  0138-pci-gs101-link-up-recovery-wie-android.patch
++8c0393998370efedc64e29901ad109e1ce45c8d96e70616707486ec2c60ed0e27c80c46e24890c3c952852719204e9fdb4de9c3cfb1c419818dff7ca832e16be  0139-pci-gs101-link-aufbau-leise.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ a0ac95361f442898412f8a4a089fadc20c08bf885ac1e9f1f2ff224752f1b9f96b0690bbf199bf3ea8dba72503c171ecff3d03ee13445f3fc92f7f1930c39afe  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

@@ -1,0 +1,21 @@
+--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
+@@ -240,3 +240,18 @@
+ #include "gs101-oriole-audio.dtsi"
+ #include "gs101-oriole-camera.dtsi"
+ #include "gs101-oriole-modem.dtsi"
++
++/* Lab boot: leave internal storage and its enable GPIO to the bootloader.
++ * No Linux UFS probe, including the PHY. Do not toggle VCC in late cleanup.
++ */
++&ufs_0 {
++	status = "disabled";
++};
++
++&ufs_0_phy {
++	status = "disabled";
++};
++
++&ufs_0_fixed_vcc_reg {
++	status = "disabled";
++};

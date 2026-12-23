@@ -1,0 +1,12 @@
+#!/bin/sh
+# Set the clock from the network only at boot and twice a day, like Android's NetworkTimeUpdateService (every 18 h).
+# systemd-timesyncd otherwise queries after every wake-up: with mobile data, the consequence (tearing down the radio channel after 10 s)
+# woke the phone again right away, every 7 to 10 s (2026-12-17). So timesyncd only runs until the clock has been set once.
+S=/run/systemd/timesync/synchronized; M=/run/oriole-time
+touch $M; sleep 1
+systemctl start systemd-timesyncd
+i=0; while [ $i -lt 900 ]; do		# awake for 30 min at most, otherwise next time
+	[ $S -nt $M ] && { echo "Clock set"; break; }
+	sleep 2; i=$((i + 1))
+done
+systemctl stop systemd-timesyncd

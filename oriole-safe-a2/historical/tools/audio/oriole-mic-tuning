@@ -1,0 +1,104 @@
+#!/usr/bin/python3
+# oriole-mic-tuning [tuning-id] – Androids Aufnahme-Tuning an den AoC schicken (Mikrofon, E.2b)
+#
+# Nachbau von audio.platform.aoc.so (Stock-Vendor, Ghidra-REA 2026-12-15):
+#   AocTuning::generateTuningKey: Eingang -> 0x3000000000000000 | (tuning_id & 0x3fff) << 46
+#   Daten aus /vendor/etc/aoc/recording.gatf (hier: Kopie im Firmware-Paket), Aufbau
+#     tunc { vern, tung { etag, keys (u64…), data } … }
+#   data: Folge von Blöcken (u16 block, u16 anzahl; je Komponente u32 komponente, u32 –,
+#     u32 größe, daten); gesendet wird nur an die Blöcke des Aufnahmewegs
+#     (BE_HW_TX_INTF_0 = 134, 128, 137, audio_platform_configuration.xml).
+#   aoc_tuning_set_bulk_offline_modules / __aoc_tuning_set_bulk_data / aoc_set_get_tuning:
+#     je Komponente Daten (auf 0x1400 Byte aufgefüllt) nach /dev/acd-audio_input_bulk_tx,
+#     dann CMD_AUDIO_INPUT_SET_PARAMETER_BULK (0x00ea, 22 Byte, aoc-interface-gs101.h)
+#     nach /dev/acd-audio_input_tuning, Antwort mit derselben ID abwarten (Status bei Byte 6).
+# Tuning-IDs (audio_platform_configuration.xml): 62 Handy-Mikrofon, 63 zwei, 64 drei Mikrofone,
+# 70–75 Camcorder. Normale Aufnahme (mono, eingebautes Mikrofon): 62.
+import os
+import select
+import struct
+import sys
+import time
+
+GATF = next((p for p in ('/usr/lib/firmware/aoc/recording.gatf', '/vendor/etc/aoc/recording.gatf')
+	     if os.path.exists(p)), None)
+BLOECKE = (134, 128, 137)
+CMD_INPUT_SET_PARAMETER_BULK = 0xea
+MAX_DATEN = 0x1400
+
+
+def tuning_daten(pfad, tid):
+	d = open(pfad, 'rb').read()
+	if d[:4] != b'tunc':
+		raise SystemExit(f'{pfad}: kein tunc')
+	schluessel = 0x3000000000000000 | (tid & 0x3fff) << 46
+	o, ende = 8, 8 + struct.unpack('<I', d[4:8])[0]
+	while o < ende:
+		tag, ln = d[o:o + 4], struct.unpack('<I', d[o + 4:o + 8])[0]
+		if tag == b'tung':
+			keys, data, p = [], None, o + 8
+			while p < o + 8 + ln:
+				t, l = d[p:p + 4], struct.unpack('<I', d[p + 4:p + 8])[0]
+				if t == b'keys':
+					keys = struct.unpack('<%dQ' % (l // 8), d[p + 8:p + 8 + l])
+				elif t == b'data':
+					data = d[p + 8:p + 8 + l]
+				p += 8 + l
+			if schluessel in keys:
+				return data
+		o += 8 + ln
+	raise SystemExit(f'Tuning {tid} (Schlüssel {schluessel:#x}) nicht in {pfad}')
+
+
+def komponenten(data):
+	q = 0
+	while q + 4 <= len(data):
+		blk, anz = struct.unpack('<HH', data[q:q + 4])
+		q += 4
+		for _ in range(anz):
+			komp, _x, gr = struct.unpack('<III', data[q:q + 12])
+			yield blk, komp, data[q + 12:q + 12 + gr]
+			q += 12 + gr
+
+
+def senden(teile):
+	ctrl = os.open('/dev/acd-audio_input_tuning', os.O_RDWR | os.O_NONBLOCK)
+	tx = os.open('/dev/acd-audio_input_bulk_tx', os.O_WRONLY | os.O_NONBLOCK)
+	rx = os.open('/dev/acd-audio_input_bulk_rx', os.O_RDONLY | os.O_NONBLOCK)
+	try:
+		try:
+			os.read(ctrl, MAX_DATEN)	# alte Antworten verwerfen (wie der HAL)
+		except BlockingIOError:
+			pass
+		zaehler = 0
+		for blk, komp, daten in teile:
+			if len(daten) > MAX_DATEN:
+				print(f'Block {blk} Komponente {komp}: {len(daten)} B zu groß', file=sys.stderr)
+				continue
+			os.write(tx, daten + bytes(MAX_DATEN - len(daten)))
+			zaehler = (zaehler + 1) & 0xff
+			cmd = struct.pack('<BBHHhBBIII', 0, zaehler, 0x16, CMD_INPUT_SET_PARAMETER_BULK, 0,
+					  blk, komp, 0, 0, len(daten))
+			os.write(ctrl, cmd)
+			status = None
+			frist = time.monotonic() + 2
+			while time.monotonic() < frist:
+				r, _, _ = select.select([ctrl], [], [], 0.2)
+				if r:
+					antwort = os.read(ctrl, MAX_DATEN)
+					if len(antwort) >= 8 and struct.unpack('<H', antwort[4:6])[0] == CMD_INPUT_SET_PARAMETER_BULK:
+						status = struct.unpack('<h', antwort[6:8])[0]
+						if os.environ.get('ROH'):
+							print('  Antwort roh:', antwort[:32].hex(), flush=True)
+						break
+			print(f'Block {blk} Komponente {komp}: {len(daten)} B, Antwort {status}', flush=True)
+	finally:
+		for fd in (ctrl, tx, rx):
+			os.close(fd)
+
+
+if __name__ == '__main__':
+	tid = int(sys.argv[1]) if len(sys.argv) > 1 else 62
+	if not GATF:
+		raise SystemExit('recording.gatf nicht gefunden')
+	senden([t for t in komponenten(tuning_daten(GATF, tid)) if t[0] in BLOECKE])

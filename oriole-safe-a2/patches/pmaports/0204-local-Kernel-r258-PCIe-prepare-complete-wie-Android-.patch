@@ -1,0 +1,157 @@
+From bae776a8317346d57fc5c8b959182d107d50bc23 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 00:00:00 +0000
+Subject: [PATCH 204/262] =?UTF-8?q?local:=20Kernel=20r258=20(PCIe=20prepar?=
+ =?UTF-8?q?e/complete=20wie=20Android,=20SPI-Abbruch=20nach=20Fehler)=20?=
+ =?UTF-8?q?=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...pci-gs101-spi-befunde-der-durchsicht.patch | 101 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 104 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0144-pci-gs101-spi-befunde-der-durchsicht.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0144-pci-gs101-spi-befunde-der-durchsicht.patch b/device/testing/linux-postmarketos-gs101/0144-pci-gs101-spi-befunde-der-durchsicht.patch
+new file mode 100644
+index 0000000000..255ef9d4f9
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0144-pci-gs101-spi-befunde-der-durchsicht.patch
+@@ -0,0 +1,101 @@
++From 763fc8de52dad073c0edf9e1717e40c208630d07 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 24 Nov 2026 21:41:45 +0100
++Subject: [PATCH] =?UTF-8?q?PCI:=20gs101,=20spi:=20s3c64xx:=20Befunde=20der?=
++ =?UTF-8?q?=20Durchsicht=20=E2=80=93=20prepare/complete=20wie=20Android,?=
++ =?UTF-8?q?=20Abbruch=20nach=20SPI-Fehler?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++PCIe: Android (use-phy-isol-en an Kanal 1) setzt in .prepare den
++PHY-Bypass und isoliert in .complete wieder, wenn der Link aus ist.
++Ohne .complete blieb die PHY nach jedem Aufwachen ohne Link-Aufbau im
++Bypass.
++
++SPI: Zeitgrenze genau wie Android (t*10+30, mindestens 100 ms) und
++nach einem Fehler abbrechen, statt mit dem nächsten Teilstück
++fortzufahren und den Fehler zu überschreiben.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/pci/controller/dwc/pcie-gs101-drv.c | 31 +++++++++++++++++++--
++ drivers/spi/spi-s3c64xx.c                   |  3 +-
++ 2 files changed, 31 insertions(+), 3 deletions(-)
++
++diff --git a/drivers/pci/controller/dwc/pcie-gs101-drv.c b/drivers/pci/controller/dwc/pcie-gs101-drv.c
++index fcca7d0bc..a32ad8feb 100644
++--- a/drivers/pci/controller/dwc/pcie-gs101-drv.c
+++++ b/drivers/pci/controller/dwc/pcie-gs101-drv.c
++@@ -847,8 +847,8 @@ static int gs101_pcie_suspend_noirq(struct device *dev)
++  * Android exynos_pcie_rc_resumed_phydown (resume_noirq bei Link aus): nach dem
++  * Systemschlaf steht die PHY im Reset-Zustand des Blocks, nicht im
++  * abgeschalteten. Takte an, Interrupt-Freigaben 0, Bypass, OSCCLK-Gating aus,
++- * CAL phy_all_pwrdn, Takte aus. Bypass und Gating bleiben wie bei Android so
++- * stehen, bis der Link aufgebaut oder das System wieder schlafen gelegt wird.
+++ * CAL phy_all_pwrdn, Takte aus. Das Gating bleibt wie bei Android aus, bis der
+++ * Link aufgebaut wird; den Bypass nimmt .complete wieder zurück.
++  * TCXO_BUF_CTRL (PMU 0x3C10) prüft Android hier nur; der Wert stimmt
++  * (0xf0f, gelesen 2026-11-24).
++  */
++@@ -873,8 +873,35 @@ static int gs101_pcie_resume_noirq(struct device *dev)
++ 	return 0;
++ }
++ 
+++/*
+++ * Android exynos_pcie_suspend_prepare/exynos_pcie_resume_complete (Kanal 1:
+++ * use-phy-isol-en): vor dem Schlaf Bypass, nach dem Aufwachen bei Link aus
+++ * wieder isolieren. Ohne .complete bliebe die PHY nach jedem Aufwachen ohne
+++ * Link-Aufbau (WLAN aus) im Bypass.
+++ */
+++static int gs101_pcie_prepare(struct device *dev)
+++{
+++	struct gs101_pcie *p = dev_get_drvdata(dev);
+++
+++	guard(mutex)(&p->lock);
+++	if (READ_ONCE(p->state) != GS101_PCIE_AN && !p->powered)
+++		regmap_update_bits(p->pmu, p->pmu_off, PMU_PHY_BYPASS, PMU_PHY_BYPASS);
+++	return 0;
+++}
+++
+++static void gs101_pcie_complete(struct device *dev)
+++{
+++	struct gs101_pcie *p = dev_get_drvdata(dev);
+++
+++	guard(mutex)(&p->lock);
+++	if (READ_ONCE(p->state) != GS101_PCIE_AN && !p->powered)
+++		regmap_update_bits(p->pmu, p->pmu_off, PMU_PHY_BYPASS, 0);
+++}
+++
++ static const struct dev_pm_ops gs101_pcie_pm_ops = {
++ 	NOIRQ_SYSTEM_SLEEP_PM_OPS(gs101_pcie_suspend_noirq, gs101_pcie_resume_noirq)
+++	.prepare = pm_sleep_ptr(gs101_pcie_prepare),
+++	.complete = pm_sleep_ptr(gs101_pcie_complete),
++ };
++ 
++ static struct platform_driver gs101_pcie_driver = {
++diff --git a/drivers/spi/spi-s3c64xx.c b/drivers/spi/spi-s3c64xx.c
++index 30398ead8..4d597077e 100644
++--- a/drivers/spi/spi-s3c64xx.c
+++++ b/drivers/spi/spi-s3c64xx.c
++@@ -629,7 +629,6 @@ static int s3c64xx_wait_for_pio(struct s3c64xx_spi_driver_data *sdd,
++ 	/* microsecs to xfer 'len' bytes @ 'cur_speed' */
++ 	time_us = (xfer->len * 8 * 1000 * 1000) / sdd->cur_speed;
++ 	ms = (time_us / 1000);
++-	ms += 10; /* some tolerance */
++ 	/* wie Androids Treiber: Zehnfaches plus 30 ms, mindestens 100 ms */
++ 	ms = max(ms * 10 + 30, 100);
++ 
++@@ -955,6 +954,8 @@ static int s3c64xx_spi_transfer_one(struct spi_controller *host,
++ 				readl(sdd->regs + S3C64XX_SPI_STATUS),
++ 				readl(sdd->regs + S3C64XX_SPI_PACKET_CNT));
++ 			s3c64xx_flush_fifo(sdd);
+++			/* wie Android abbrechen: sonst überschreibt das nächste Teilstück den Fehler */
+++			break;
++ 		} else {
++ 			s3c64xx_flush_fifo(sdd);
++ 		}
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index efce4ac1c6..3da628712b 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=257
++pkgrel=258
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -179,6 +179,7 @@ source="
+ 	0141-spi-s3c64xx-fehlerzweig-wie-android.patch
+ 	0142-spi-s3c64xx-usi-runtime-resume-wie-android.patch
+ 	0143-exynos-pmu-gs101-sicd-nur-in-der-s2idle-schleife.patch
++	0144-pci-gs101-spi-befunde-der-durchsicht.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -370,6 +371,7 @@ bc9bce695249a263f1eef85993f9f85f8ada6941b505e5e97a32dd320e1d4a5196a2c384702a67e1
+ 57c4c52e8021f3caac5f51a2115355b66198cbd2b46c55e8222046d2625cbdae5e0ad8d18355817ea353044f51526083b818c0a36e779db3dc4facae59e53657  0141-spi-s3c64xx-fehlerzweig-wie-android.patch
+ 6b4be2aa6c9e005bdfabca186fc270a0d588bf5cf1f04179f10bd694c28c744c4cce236f72578043db073a44da5f0f5e05e3feb6c07d82de55919c84774c1f99  0142-spi-s3c64xx-usi-runtime-resume-wie-android.patch
+ 418f58536b159dc6571fc0eeec9c6c87a60db16bb44bbdcec8f639009f9ffa9cb9e849a10798797350598f86ab15df9d431173d7999beb4dd256373146ba7ee8  0143-exynos-pmu-gs101-sicd-nur-in-der-s2idle-schleife.patch
++2af6e483e3bab979e5d81ce4c82c6ca23297031cf42dea64facb38f918fa6af83f304f6074862337ae9317c7cc899c0eb65d61c7e5652a84fd3d418cf852dd04  0144-pci-gs101-spi-befunde-der-durchsicht.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ a0ac95361f442898412f8a4a089fadc20c08bf885ac1e9f1f2ff224752f1b9f96b0690bbf199bf3ea8dba72503c171ecff3d03ee13445f3fc92f7f1930c39afe  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

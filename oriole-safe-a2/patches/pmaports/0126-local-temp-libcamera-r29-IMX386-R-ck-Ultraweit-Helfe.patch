@@ -1,0 +1,134 @@
+From 73366b22173a460b2ebed67972880c0ce58b6b1f Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 00:00:00 +0000
+Subject: [PATCH 126/262] =?UTF-8?q?local:=20temp/libcamera=20r29,=20IMX386?=
+ =?UTF-8?q?=20(R=C3=BCck-Ultraweit)=20Helfer=20und=20Abstimmung=20(K.6a)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ ...ny-IMX386-sensor-properties-and-help.patch | 67 +++++++++++++++++++
+ temp/libcamera/APKBUILD                       |  6 +-
+ temp/libcamera/imx386.yaml                    | 42 ++++++++++++
+ 3 files changed, 114 insertions(+), 1 deletion(-)
+ create mode 100644 temp/libcamera/0031-libcamera-Add-Sony-IMX386-sensor-properties-and-help.patch
+ create mode 100644 temp/libcamera/imx386.yaml
+
+diff --git a/temp/libcamera/0031-libcamera-Add-Sony-IMX386-sensor-properties-and-help.patch b/temp/libcamera/0031-libcamera-Add-Sony-IMX386-sensor-properties-and-help.patch
+new file mode 100644
+index 0000000000..edd450594c
+--- /dev/null
++++ b/temp/libcamera/0031-libcamera-Add-Sony-IMX386-sensor-properties-and-help.patch
+@@ -0,0 +1,67 @@
++From 932fa9ba174ca9b8721b736eee87c37387060a3b Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 11:22:48 +0100
++Subject: [PATCH] libcamera: Add Sony IMX386 sensor properties and helper
++ (local)
++
++The Pixel 6 rear ultra wide camera: analogue gain 512 / (512 - code)
++and black level 64 at 10 bits as in Google's camera HAL, 1.25 um pixels.
++---
++ src/ipa/libipa/camera_sensor_helper.cpp          | 13 +++++++++++++
++ .../sensor/camera_sensor_properties.cpp          | 16 ++++++++++++++++
++ 2 files changed, 29 insertions(+)
++
++diff --git a/src/ipa/libipa/camera_sensor_helper.cpp b/src/ipa/libipa/camera_sensor_helper.cpp
++index bb95700..ff26908 100644
++--- a/src/ipa/libipa/camera_sensor_helper.cpp
+++++ b/src/ipa/libipa/camera_sensor_helper.cpp
++@@ -629,6 +629,19 @@ public:
++ };
++ REGISTER_CAMERA_SENSOR_HELPER("imx355", CameraSensorHelperImx355)
++ 
+++class CameraSensorHelperImx386 : public CameraSensorHelper
+++{
+++public:
+++	CameraSensorHelperImx386()
+++	{
+++		/* Pixel 6 ultra wide (Google's camera HAL): 64 at 10 bits. */
+++		blackLevel_ = 4096;
+++		/* Analogue gain = 512 / (512 - code), as in Google's HAL. */
+++		gain_ = AnalogueGainLinear{ 0, 512, -1, 512 };
+++	}
+++};
+++REGISTER_CAMERA_SENSOR_HELPER("imx386", CameraSensorHelperImx386)
+++
++ class CameraSensorHelperImx415 : public CameraSensorHelper
++ {
++ public:
++diff --git a/src/libcamera/sensor/camera_sensor_properties.cpp b/src/libcamera/sensor/camera_sensor_properties.cpp
++index cbe55bc..0a3516d 100644
++--- a/src/libcamera/sensor/camera_sensor_properties.cpp
+++++ b/src/libcamera/sensor/camera_sensor_properties.cpp
++@@ -277,6 +277,22 @@ const CameraSensorProperties *CameraSensorProperties::get(const std::string &sen
++ 				.hblankDelay = 2
++ 			},
++ 		} },
+++		{ "imx386", {
+++			.unitCellSize = { 1250, 1250 },
+++			.testPatternModes = {
+++				{ controls::draft::TestPatternModeOff, 0 },
+++				{ controls::draft::TestPatternModeColorBars, 1 },
+++				{ controls::draft::TestPatternModeSolidColor, 2 },
+++				{ controls::draft::TestPatternModeColorBarsFadeToGray, 3 },
+++				{ controls::draft::TestPatternModePn9, 4 },
+++			},
+++			.sensorDelays = {
+++				.exposureDelay = 2,
+++				.gainDelay = 2,
+++				.vblankDelay = 2,
+++				.hblankDelay = 2
+++			},
+++		} },
++ 		{ "imx415", {
++ 			.unitCellSize = { 1450, 1450 },
++ 			.testPatternModes = {},
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/APKBUILD b/temp/libcamera/APKBUILD
+index a9df3e238b..1210791d4a 100644
+--- a/temp/libcamera/APKBUILD
++++ b/temp/libcamera/APKBUILD
+@@ -3,7 +3,7 @@ maintainer="Robert Mader <robert.mader@collabora.com>"
+ pkgname=libcamera
+ _pkgver=0.7.2
+ pkgver=9999$_pkgver
+-pkgrel=28
++pkgrel=29
+ pkgdesc="Linux camera framework"
+ url="https://libcamera.org/"
+ arch="all"
+@@ -48,6 +48,7 @@ subpackages="
+ _tuning_files="
+ 	hi846.yaml
+ 	imx355.yaml
++	imx386.yaml
+ 	imx363.yaml
+ 	imx371.yaml
+ 	imx376.yaml
+@@ -88,6 +89,7 @@ source="https://gitlab.freedesktop.org/camera/libcamera/-/archive/v$_pkgver/libc
+ 	0028-software_isp-White-balance-the-samples-before-the-de.patch
+ 	0029-software_isp-Demosaic-with-part-of-the-cross-colour-.patch
+ 	0030-ipa-simple-lsc-Fade-out-only-the-luminance-part-at-h.patch
++	0031-libcamera-Add-Sony-IMX386-sensor-properties-and-help.patch
+ 	qcam.desktop
+ 	$_tuning_files
+ 	"
+@@ -232,9 +234,11 @@ e76696c97d7badc88a66c45a2314a1f32c02f1a0d4c4fb35099ac2f456ac5dfd38cc8c3fc2de6171
+ a6e27c411e4c326faef3efca4c67d2df5673503b1837a3367a0a9a07168d248f2f40ecfccd864af73c4f3f5320f6fef39fa77cf0eea08d06bf1f1c025808bbf1  0028-software_isp-White-balance-the-samples-before-the-de.patch
+ 90a03b0fe3a05c0ba5a480ac62a7cd69dfbcf17c099b79e00d230d755d729393b5981e1a79a35c8931b1526f78f0989569f93acabbe8226b9427c0b2197b4788  0029-software_isp-Demosaic-with-part-of-the-cross-colour-.patch
+ 63fd3a8b82e0ae26b434aec5cdf1604abce19d3ca982c2c7b71bca5af7d391ab67f9c64034170bb0d5f1fef527eca938dfd8b0582e6f3b16066e3d059af104ed  0030-ipa-simple-lsc-Fade-out-only-the-luminance-part-at-h.patch
++9625a259a1ebd30f37a9160cac70a530dd0eb9b67fa2edb06a62c502c6acb48e8915cba7009351f4fddf97262322e95c07ff16a2e0148e132bda9455ba625c41  0031-libcamera-Add-Sony-IMX386-sensor-properties-and-help.patch
+ 22167a4eceb6d1b40b0b7c45fdf116c71684f5340de7f767535cb8e160ad9d2ae0f00cb3d461f73a344520a48a4641cf46226841d78bee06bfbfd2a91337f754  qcam.desktop
+ 2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+ 183a61fca9b8fbc7c009c89536b5d6bf8c118ce5596d1ef7e433a699c62ed1fac327f4548d2d7f5248ff342f33d61f0c52c83128839bd68c2992be55c4e28944  imx355.yaml
++1f8572946564ea5383bc10f2904a463bb4a9a4fff1beec8c959c67cf256a644ac6654f537ea79293b83ef93d10d661cdf200fd44269c85894820cc067d34d0fe  imx386.yaml
+ 285c6d0d712df341c0117c3762ddc139f53f44e6be36c3388d1a62696429175e2916f392163131e21f410c3676f02f5d125f375171f45f8d82ad278aa5076c62  imx363.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx371.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx376.yaml
+-- 
+2.56.1
+

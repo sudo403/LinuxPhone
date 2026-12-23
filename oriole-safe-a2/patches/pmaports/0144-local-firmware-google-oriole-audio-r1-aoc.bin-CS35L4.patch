@@ -1,0 +1,227 @@
+From da648af7770f0196d1caed248af030fc1fabc04f Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 11 Nov 2026 00:00:00 +0000
+Subject: [PATCH 144/262] =?UTF-8?q?local:=20firmware-google-oriole-audio?=
+ =?UTF-8?q?=20r1=20(aoc.bin,=20CS35L41-CSPL)=20+=20Ger=C3=A4t=20r25=20(Die?=
+ =?UTF-8?q?nst=20oriole-audio)=20=E2=80=93=20Audio=20paketiert=20(E.2)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ device/testing/device-google-oriole/APKBUILD  |  14 ++++-
+ .../testing/device-google-oriole/oriole-audio |  51 ++++++++++++++++++
+ .../device-google-oriole/oriole-audio.service |  15 ++++++
+ .../firmware-google-oriole-audio/APKBUILD     |  48 +++++++++++++++++
+ .../R-cs35l41-dsp1-spk-cali.bin               | Bin 0 -> 1700 bytes
+ .../R-cs35l41-dsp1-spk-diag.bin               | Bin 0 -> 2516 bytes
+ .../R-cs35l41-dsp1-spk-prot.bin               | Bin 0 -> 3820 bytes
+ .../firmware-google-oriole-audio/aoc.bin      | Bin 0 -> 15158976 bytes
+ .../cs35l41-dsp1-spk-cali.bin                 | Bin 0 -> 1688 bytes
+ .../cs35l41-dsp1-spk-cali.wmfw                | Bin 0 -> 33988 bytes
+ .../cs35l41-dsp1-spk-diag.bin                 | Bin 0 -> 2508 bytes
+ .../cs35l41-dsp1-spk-diag.wmfw                | Bin 0 -> 32964 bytes
+ .../cs35l41-dsp1-spk-prot.bin                 | Bin 0 -> 3884 bytes
+ .../cs35l41-dsp1-spk-prot.wmfw                | Bin 0 -> 33988 bytes
+ 14 files changed, 127 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/device-google-oriole/oriole-audio
+ create mode 100644 device/testing/device-google-oriole/oriole-audio.service
+ create mode 100644 device/testing/firmware-google-oriole-audio/APKBUILD
+ create mode 100644 device/testing/firmware-google-oriole-audio/R-cs35l41-dsp1-spk-cali.bin
+ create mode 100644 device/testing/firmware-google-oriole-audio/R-cs35l41-dsp1-spk-diag.bin
+ create mode 100644 device/testing/firmware-google-oriole-audio/R-cs35l41-dsp1-spk-prot.bin
+ create mode 100644 device/testing/firmware-google-oriole-audio/aoc.bin
+ create mode 100644 device/testing/firmware-google-oriole-audio/cs35l41-dsp1-spk-cali.bin
+ create mode 100644 device/testing/firmware-google-oriole-audio/cs35l41-dsp1-spk-cali.wmfw
+ create mode 100644 device/testing/firmware-google-oriole-audio/cs35l41-dsp1-spk-diag.bin
+ create mode 100644 device/testing/firmware-google-oriole-audio/cs35l41-dsp1-spk-diag.wmfw
+ create mode 100644 device/testing/firmware-google-oriole-audio/cs35l41-dsp1-spk-prot.bin
+ create mode 100644 device/testing/firmware-google-oriole-audio/cs35l41-dsp1-spk-prot.wmfw
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index a3271e48a1..bdb89e90e8 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,13 +2,15 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=24
++pkgrel=25
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+ options="!check !archcheck"
+ depends="
++	alsa-utils
+ 	android-tools
++	firmware-google-oriole-audio
+ 	firmware-google-oriole-bt
+ 	firmware-google-oriole-wlan
+ 	gnss-google-oriole
+@@ -37,6 +39,8 @@ source="
+ 	oriole-mark-boot-successful
+ 	oriole-mark-boot-successful.service
+ 	90-oriole-wlan.conf
++	oriole-audio
++	oriole-audio.service
+ "
+ 
+ build() {
+@@ -80,6 +84,12 @@ package() {
+ 	# erscheint – kein modules-load.d (lief vor dem PCIe-Controller, Init scheiterte)
+ 	install -Dm644 "$srcdir"/90-oriole-wlan.conf \
+ 		"$pkgdir"/usr/lib/NetworkManager/conf.d/90-oriole-wlan.conf
++	# Audio (Phase E.2): AoC-Firmware laden, Lautsprecher-DSP und Mixer setzen
++	install -Dm755 "$srcdir"/oriole-audio "$pkgdir"/usr/libexec/oriole-audio
++	install -Dm644 "$srcdir"/oriole-audio.service \
++		"$pkgdir"/usr/lib/systemd/system/oriole-audio.service
++	ln -s ../oriole-audio.service \
++		"$pkgdir"/usr/lib/systemd/system/multi-user.target.wants/oriole-audio.service
+ }
+ 
+ sha512sums="
+@@ -99,4 +109,6 @@ cae279ffe5ffd675386c8ce8b40f4404bb2db475bbc95921b556d9b3d52d2abac995e9b4b37aee5e
+ e0dd4bb2afa043d6695e19cc14dac3b7288675872284aa444ecce87e81c63098f98bc3468b811172e0a86cae70fe9535ce07ef98b2299e93f9a4d9fc5e0f73d7  oriole-mark-boot-successful
+ b202857bc330e79f45e80ec06f4c3779369e2bcb58061c8e2452a457a6179afffab2f1ff3107603c803ec9f1e90332260f3db03f0ddee2b69ce01a4a1092d90d  oriole-mark-boot-successful.service
+ 6cd40a5ddb1c57f611fbd869e56bd6c245bbc29f136bf30c4b613fd2f4f56b1596c68acb98b9657b27e828eb776c366ba505104d0e27941fffeff3b8bd0a1b05  90-oriole-wlan.conf
++d69e4fe4c82b08abb816ede81cd15bf86a29f4857e6a699457b90d51f45ce79bbf4630d6d2baaafbfe385cc34a5ff99babdfed5f06c1c1e114d5a9cea3f706cb  oriole-audio
++028f5beb43d11f769179c5dbe4b2b7e10ab244b10a670bda834087f249db0dbc8ec4548b65304c9744bf3239c554b86ffad9e775ab3e2bc3e202fb81546f0eb8  oriole-audio.service
+ "
+diff --git a/device/testing/device-google-oriole/oriole-audio b/device/testing/device-google-oriole/oriole-audio
+new file mode 100644
+index 0000000000..3152d17ef8
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-audio
+@@ -0,0 +1,51 @@
++#!/bin/sh
++# Pixel 6 (E.2): AoC-Audio und den Lautsprecher-DSP der CS35L41 hochfahren.
++# Gestartet von oriole-audio.service. Idempotent: Ist die Soundkarte schon da,
++# wird nur der Mixer gesetzt (kein erneutes Laden der AoC-Firmware, also kein
++# Reset der laufenden Kette).
++#
++# Lautsprecher: lädt Googles CSPL-Schutz-/Abstimm-Firmware in den CS35L41-DSP
++# (L/R DSP1 Preload) und setzt die Analogverstärkung auf 10/20. Android nutzt 13;
++# ohne eingespielte CS35L41-Kalibrierung übersteuert das (ab 13 Kratzen).
++# Firmware: Paket firmware-google-oriole-audio.
++set -u
++AOC=/sys/devices/platform/19000000.aoc
++
++if [ ! -e /proc/asound/card0/id ]; then
++	# Module (nicht alle werden automatisch geladen; ohne mailbox_wc
++	# verschiebt sich der AoC-Probe mit -517)
++	for m in trusty-core trusty-log trusty-virtio trusty-ipc gsa_aoc mailbox_wc \
++	         aoc_core aoc_alsa_dev; do
++		modprobe "$m" 2>/dev/null || true
++	done
++	# AoC-Firmware laden -> „did become online with N services“
++	[ -e "$AOC/firmware" ] && echo aoc.bin > "$AOC/firmware" 2>/dev/null || true
++	# auf die Soundkarte warten (höchstens ~15 s)
++	i=0
++	while [ ! -e /proc/asound/card0/id ] && [ "$i" -lt 30 ]; do
++		sleep 0.5; i=$((i + 1))
++	done
++fi
++
++if [ ! -e /proc/asound/card0/id ]; then
++	echo "oriole-audio: AoC-Soundkarte nicht erschienen" >&2
++	exit 1
++fi
++
++set_c() { amixer -c0 cset name="$1" "$2" >/dev/null 2>&1; }
++
++# Datenpfad AoC -> CS35L41 (TDM_0) und DSP-Eingang auf ASPRX1
++set_c 'TDM_0_RX Mixer EP1'  1
++set_c 'L DSP RX1 Source'    1
++set_c 'R DSP RX1 Source'    1
++
++# Lautsprecher-DSP: Firmware-Variante „Protection“ (9) und Preload an -> CSPL lädt
++set_c 'L DSP1 Firmware'     9
++set_c 'R DSP1 Firmware'     9
++set_c 'L DSP1 Preload Switch' 1
++set_c 'R DSP1 Preload Switch' 1
++
++set_c 'L Analog PCM Volume' 10
++set_c 'R Analog PCM Volume' 10
++
++echo "oriole-audio: AoC-Audio und Lautsprecher-DSP aktiv (Verstärkung 10)."
+diff --git a/device/testing/device-google-oriole/oriole-audio.service b/device/testing/device-google-oriole/oriole-audio.service
+new file mode 100644
+index 0000000000..c0d13d3cb6
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-audio.service
+@@ -0,0 +1,15 @@
++[Unit]
++Description=Pixel 6: AoC-Audio und CS35L41-Lautsprecher-DSP hochfahren
++# Spät starten; das Skript wartet selbst auf die Soundkarte.
++After=multi-user.target
++
++[Service]
++Type=oneshot
++ExecStart=/usr/libexec/oriole-audio
++RemainAfterExit=yes
++# Start nie blockieren: ein Fehlschlag ist unkritisch (kein Ton).
++TimeoutStartSec=30
++SuccessExitStatus=0 1
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/device/testing/firmware-google-oriole-audio/APKBUILD b/device/testing/firmware-google-oriole-audio/APKBUILD
+new file mode 100644
+index 0000000000..00feefc646
+--- /dev/null
++++ b/device/testing/firmware-google-oriole-audio/APKBUILD
+@@ -0,0 +1,48 @@
++# Lokal und privat: Audio-Firmware aus dem Stock-Image des Pixel 6
++# (Android 17 CP3A.261005.002.A1, /vendor/firmware). Nicht veröffentlichen.
++#   aoc.bin            – Firmware des Audio-Coprozessors AoC (lädt aoc_core über
++#                        /sys/devices/platform/19000000.aoc/firmware)
++#   cs35l41-dsp1-spk-* – CSPL-Firmware und Abstimmung der Lautsprecherverstärker
++#                        CS35L41 (prot = Betrieb, cali = Kalibrierung, diag = Diagnose;
++#                        R-… = Abstimmung des rechten Verstärkers, vom Mainline-Treiber
++#                        derzeit nicht angefordert)
++pkgname=firmware-google-oriole-audio
++pkgver=20261005
++pkgrel=1
++pkgdesc="AoC- und CS35L41-Lautsprecher-Firmware des Pixel 6 (Stock, privat)"
++url="https://developers.google.com/android/images"
++arch="aarch64"
++license="proprietary"
++options="!check !strip !archcheck !tracedeps pmb:cross-native"
++source="
++	aoc.bin
++	cs35l41-dsp1-spk-cali.bin
++	cs35l41-dsp1-spk-cali.wmfw
++	cs35l41-dsp1-spk-diag.bin
++	cs35l41-dsp1-spk-diag.wmfw
++	cs35l41-dsp1-spk-prot.bin
++	cs35l41-dsp1-spk-prot.wmfw
++	R-cs35l41-dsp1-spk-cali.bin
++	R-cs35l41-dsp1-spk-diag.bin
++	R-cs35l41-dsp1-spk-prot.bin
++	"
++
++package() {
++	# aoc_core und cs35l41 laden die Dateien ohne Unterverzeichnis
++	local f
++	for f in $source; do
++		install -Dm644 "$srcdir/$f" "$pkgdir/usr/lib/firmware/$f"
++	done
++}
++sha512sums="
++5002f901a7a1b4a5f95ab680120e9db7e20b9d5376ed8f358bf5cebba6609450eebaad6a4ae14605b68cb57645f0e5704ad04f0cc5a499ecf238b81ec560673f  aoc.bin
++a6b12e348cf4243bb67a58c20a7b5542bad4a6da581f91963272f99d94a806bc600c17304ea7ae908180faaa4e58aac09bcb03147c3b168a433d5f6b23018e15  cs35l41-dsp1-spk-cali.bin
++dd68b9605e3b98674aed742dc0656ae9a17c791deb1ff3a3ed36b14cdfde03d8839a29b8542f00fd162bfc8b848b7ce978b8448c5e6606a1c742fa5c520e50cf  cs35l41-dsp1-spk-cali.wmfw
++e250f750862cbf455222b8d21d0753f2c4e7fbf3658ee82989c696aeee3cc8bef3525b43226a0dea7a1d6c33bb6d352a6a10c7c118eb201fe856847a272e6150  cs35l41-dsp1-spk-diag.bin
++2b23230fd3dfcce5d022d418170efc66a893e8bc2d3f09c1eea3e87024a5b7900db31c8079b7b78bc3af90406877bcbcc03f7ea55a35de35950dd4f9548fee03  cs35l41-dsp1-spk-diag.wmfw
++fd94e2782ef537dfb426fea8fb5948ee55517d12f581dfdcf2e834017c29ce8fa851ea9774e3768d288c6b2b17cef1621eb1be4947315625f9b4ce1a43093ae4  cs35l41-dsp1-spk-prot.bin
++dd68b9605e3b98674aed742dc0656ae9a17c791deb1ff3a3ed36b14cdfde03d8839a29b8542f00fd162bfc8b848b7ce978b8448c5e6606a1c742fa5c520e50cf  cs35l41-dsp1-spk-prot.wmfw
++1ae8b06aee46925405fe720c0f40367a4513a6a290b302169e9a0c1f97969618b7b690c6da13626da700f5a44121a7277ac2a73cc4fea396bf8530b11bb73089  R-cs35l41-dsp1-spk-cali.bin
++6a990f7972aefcee32eeb380c9e87847670e82b2cd51f6d26b2ee459359bf92620199bd71d4f55bbeacdd3d57a1ab01a5bcca33e42db5a4f04e7ccbf39ad2fb4  R-cs35l41-dsp1-spk-diag.bin
++0f30595493d1f6d797a99497bbd46b18f0ef4d93354e11e2eb6a3aafd44b574405ce8901fa2c9d570925c9f0e0634a7a36a9853b403ef3e1e3e5c638a4afc19e  R-cs35l41-dsp1-spk-prot.bin
++"
+-- 
+2.56.1
+

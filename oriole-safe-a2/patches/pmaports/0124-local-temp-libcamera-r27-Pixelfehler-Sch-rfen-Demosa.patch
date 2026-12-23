@@ -1,0 +1,731 @@
+From 662233f8029d126f1d49f8b4c060b5402de47198 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 25 Oct 2026 00:00:00 +0000
+Subject: [PATCH 124/262] =?UTF-8?q?local:=20temp/libcamera=20r27,=20Pixelf?=
+ =?UTF-8?q?ehler,=20Sch=C3=A4rfen,=20Demosaik=20wie=20Android=20(K.5d)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ ...rect-defect-pixels-and-sharpen-the-o.patch | 370 ++++++++++++++++++
+ ...te-balance-the-samples-before-the-de.patch |  73 ++++
+ ...osaic-with-part-of-the-cross-colour-.patch | 210 ++++++++++
+ temp/libcamera/APKBUILD                       |  10 +-
+ temp/libcamera/imx355.yaml                    |   8 +
+ 5 files changed, 669 insertions(+), 2 deletions(-)
+ create mode 100644 temp/libcamera/0027-software_isp-Correct-defect-pixels-and-sharpen-the-o.patch
+ create mode 100644 temp/libcamera/0028-software_isp-White-balance-the-samples-before-the-de.patch
+ create mode 100644 temp/libcamera/0029-software_isp-Demosaic-with-part-of-the-cross-colour-.patch
+
+diff --git a/temp/libcamera/0027-software_isp-Correct-defect-pixels-and-sharpen-the-o.patch b/temp/libcamera/0027-software_isp-Correct-defect-pixels-and-sharpen-the-o.patch
+new file mode 100644
+index 0000000000..b4bdc5717e
+--- /dev/null
++++ b/temp/libcamera/0027-software_isp-Correct-defect-pixels-and-sharpen-the-o.patch
+@@ -0,0 +1,370 @@
++From 2f6b47735e0ada15fb11d1695c753a81817c4ef3 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 10:26:09 +0100
++Subject: [PATCH] software_isp: Correct defect pixels and sharpen the output
++ (local)
++
++The raw noise reduction clamps pixels far outside the range of their
++same colour neighbours (hot and dead pixels). A last pass sharpens the
++luminance of the output with a cored unsharp mask, limited to the local
++range against halos; the debayer pass then renders into an
++intermediate texture.
++---
++ .../internal/software_isp/debayer_params.h    |  8 +++
++ src/ipa/simple/algorithms/denoise.cpp         | 32 ++++++++++-
++ src/ipa/simple/algorithms/denoise.h           |  5 ++
++ src/libcamera/shaders/denoise.frag            | 20 ++++++-
++ src/libcamera/shaders/meson.build             |  1 +
++ src/libcamera/shaders/sharpen.frag            | 55 +++++++++++++++++++
++ src/libcamera/software_isp/debayer_egl.cpp    | 45 +++++++++++++--
++ src/libcamera/software_isp/debayer_egl.h      | 12 ++++
++ 8 files changed, 167 insertions(+), 11 deletions(-)
++ create mode 100644 src/libcamera/shaders/sharpen.frag
++
++diff --git a/include/libcamera/internal/software_isp/debayer_params.h b/include/libcamera/internal/software_isp/debayer_params.h
++index a39c204..9176d5e 100644
++--- a/include/libcamera/internal/software_isp/debayer_params.h
+++++ b/include/libcamera/internal/software_isp/debayer_params.h
++@@ -113,6 +113,14 @@ struct DebayerParams {
++ 	float tnrScale = 0.25f;
++ 	float tnrMotionLow = 1.0f;
++ 	float tnrMotionHigh = 3.0f;
+++
+++	/*
+++	 * Luminance sharpening of the output: unsharp mask amount (0 = off),
+++	 * coring and halo limit in output levels (0..1).
+++	 */
+++	float sharpenAmount = 0.0f;
+++	float sharpenCoring = 0.0f;
+++	float sharpenHalo = 0.0f;
++ };
++ 
++ } /* namespace libcamera */
++diff --git a/src/ipa/simple/algorithms/denoise.cpp b/src/ipa/simple/algorithms/denoise.cpp
++index d80c5f0..492621a 100644
++--- a/src/ipa/simple/algorithms/denoise.cpp
+++++ b/src/ipa/simple/algorithms/denoise.cpp
++@@ -51,9 +51,17 @@ namespace ipa::soft::algorithms {
++  *         value: [ 0.4, 0.4 ]
++  *         scale: 0.25
++  *         motion: [ 1.0, 3.0 ]
+++ *       # Luminance sharpening of the output over the total gain: unsharp
+++ *       # mask amount, coring of the remaining noise and halo limit in
+++ *       # output levels (0..1)
+++ *       sharpen:
+++ *         gain: [ 1.0, 16.0, 64.0 ]
+++ *         value: [ 0.8, 0.5, 0.25 ]
+++ *         coring: [ 0.004, 0.008, 0.012 ]
+++ *         halo: 0.02
++  *
++- * A strength of 0 turns the noise reduction off, without 'chroma' or
++- * 'temporal' there is no chroma or temporal noise reduction.
+++ * A strength of 0 turns the noise reduction off, without 'chroma', 'temporal'
+++ * or 'sharpen' there is no chroma or temporal noise reduction or sharpening.
++  */
++ int Denoise::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningData)
++ {
++@@ -108,6 +116,17 @@ int Denoise::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningD
++ 		motionHigh_ = motion[1];
++ 	}
++ 
+++	if (tuningData.contains("sharpen")) {
+++		const ValueNode &sharpen = tuningData["sharpen"];
+++		sharpenCorings_ = sharpen["coring"].get<std::vector<double>>().value_or(utils::defopt);
+++		if (parseTable(sharpen, sharpenGains_, sharpenAmounts_) ||
+++		    sharpenCorings_.size() != sharpenGains_.size()) {
+++			LOG(IPASoftDenoise, Error) << "Invalid 'sharpen', expected as many 'coring' as 'gain'";
+++			return -EINVAL;
+++		}
+++		sharpenHalo_ = sharpen["halo"].get<double>(0.02);
+++	}
+++
++ 	return 0;
++ }
++ 
++@@ -172,10 +191,17 @@ void Denoise::prepare(IPAContext &context,
++ 		params->tnrMotionHigh = motionHigh_;
++ 	}
++ 
+++	if (!sharpenGains_.empty()) {
+++		params->sharpenAmount = interpolate(sharpenGains_, sharpenAmounts_, gain);
+++		params->sharpenCoring = interpolate(sharpenGains_, sharpenCorings_, gain);
+++		params->sharpenHalo = sharpenHalo_;
+++	}
+++
++ 	LOG(IPASoftDenoise, Debug)
++ 		<< "Gain " << gain << ", strength " << std::sqrt(k2)
++ 		<< ", chroma " << params->chromaStrength
++-		<< ", temporal " << params->tnrCurrent;
+++		<< ", temporal " << params->tnrCurrent
+++		<< ", sharpen " << params->sharpenAmount;
++ }
++ 
++ REGISTER_IPA_ALGORITHM(Denoise, "Denoise")
++diff --git a/src/ipa/simple/algorithms/denoise.h b/src/ipa/simple/algorithms/denoise.h
++index 9ba515b..92a2946 100644
++--- a/src/ipa/simple/algorithms/denoise.h
+++++ b/src/ipa/simple/algorithms/denoise.h
++@@ -50,6 +50,11 @@ private:
++ 	double temporalScale_;
++ 	double motionLow_;
++ 	double motionHigh_;
+++
+++	std::vector<double> sharpenGains_;
+++	std::vector<double> sharpenAmounts_;
+++	std::vector<double> sharpenCorings_;
+++	double sharpenHalo_;
++ };
++ 
++ } /* namespace ipa::soft::algorithms */
++diff --git a/src/libcamera/shaders/denoise.frag b/src/libcamera/shaders/denoise.frag
++index 8a3e368..7d4a101 100644
++--- a/src/libcamera/shaders/denoise.frag
+++++ b/src/libcamera/shaders/denoise.frag
++@@ -10,6 +10,9 @@
++  * sigma^2 = dn_model.x * v + dn_model.y, already scaled by the strength.
++  * dn_model.z scales the variance of red and blue.
++  *
+++ * Defect pixels (hot or dead), far outside the range of their same colour
+++ * neighbours, are first clamped into that range.
+++ *
++  * The result goes to an RGBA8 texture as a 16-bit value in red (high byte)
++  * and green (low byte), the debayer shader reads it from there.
++  */
++@@ -64,15 +67,26 @@ void main(void)
++ 		vec4 diag = vec4(neighbour(p, vec2(-2.0, -2.0)), neighbour(p, vec2(2.0, -2.0)),
++ 				 neighbour(p, vec2(-2.0, 2.0)), neighbour(p, vec2(2.0, 2.0)));
++ 
++-		/* Less noisy centre estimate for the range weights */
++-		float guide = 0.5 * c + 0.125 * dot(orth, vec4(1.0));
++ 		float scale = 1.0 - black_level;
++-		float v = max((guide - black_level) / scale, 0.0);
+++		float mean = 0.125 * (dot(orth, vec4(1.0)) + dot(diag, vec4(1.0)));
+++		float v = max((mean - black_level) / scale, 0.0);
++ 		float variance = (dn_model.x * v + dn_model.y) * scale * scale;
++ 		if (!green)
++ 			variance *= dn_model.z;
++ 		float inv = 0.5 / max(variance, 1e-12);
++ 
+++		/* Defect pixels: more than 3 sigma outside the neighbours' range */
+++		vec4 lo4 = min(orth, diag);
+++		vec4 hi4 = max(orth, diag);
+++		float lo = min(min(lo4.x, lo4.y), min(lo4.z, lo4.w));
+++		float hi = max(max(hi4.x, hi4.y), max(hi4.z, hi4.w));
+++		float margin = 3.0 * sqrt(variance);
+++		if (c > hi + margin || c < lo - margin)
+++			c = clamp(c, lo, hi);
+++
+++		/* Less noisy centre estimate for the range weights */
+++		float guide = 0.5 * c + 0.125 * dot(orth, vec4(1.0));
+++
++ 		/* Spatial weights exp(-d^2 / 8) for d^2 = 4, 8 and 2 */
++ 		vec4 d;
++ 		d = orth - guide;
++diff --git a/src/libcamera/shaders/meson.build b/src/libcamera/shaders/meson.build
++index 4b689e3..4b9469e 100644
++--- a/src/libcamera/shaders/meson.build
+++++ b/src/libcamera/shaders/meson.build
++@@ -9,6 +9,7 @@ shader_files = files([
++     'chroma.frag',
++     'denoise.frag',
++     'identity.vert',
+++    'sharpen.frag',
++     'tnr.frag',
++ ])
++ 
++diff --git a/src/libcamera/shaders/sharpen.frag b/src/libcamera/shaders/sharpen.frag
++new file mode 100644
++index 0000000..ecde49a
++--- /dev/null
+++++ b/src/libcamera/shaders/sharpen.frag
++@@ -0,0 +1,55 @@
+++/* SPDX-License-Identifier: LGPL-2.1-or-later */
+++/*
+++ * sharpen.frag - Luminance sharpening of the debayered output
+++ *
+++ * Unsharp mask on the luminance (R + 2G + B) / 4 of the tone mapped output
+++ * (independent of the red/blue order): the difference to a 3x3 Gaussian blur,
+++ * less sh_params.y (coring against the remaining noise), times sh_params.x is
+++ * added to all channels. The result stays within sh_params.z of the local
+++ * 3x3 luminance range, against halos.
+++ */
+++
+++#ifdef GL_ES
+++precision highp float;
+++#endif
+++
+++varying vec2 textureOut;
+++
+++uniform sampler2D tex_in;
+++uniform vec2 tex_step;
+++uniform vec3 sh_params;
+++
+++float luma(vec3 c)
+++{
+++	return dot(c, vec3(0.25, 0.5, 0.25));
+++}
+++
+++void main(void)
+++{
+++	vec3 c = texture2D(tex_in, textureOut).rgb;
+++	float y = luma(c);
+++
+++	float edge = 0.0;
+++	float corner = 0.0;
+++	float lo = y;
+++	float hi = y;
+++	for (int i = 0; i < 4; i++) {
+++		vec2 o = i == 0 ? vec2(1.0, 0.0) : i == 1 ? vec2(-1.0, 0.0) :
+++			 i == 2 ? vec2(0.0, 1.0) : vec2(0.0, -1.0);
+++		vec2 d = i == 0 ? vec2(1.0, 1.0) : i == 1 ? vec2(-1.0, 1.0) :
+++			 i == 2 ? vec2(1.0, -1.0) : vec2(-1.0, -1.0);
+++		float e = luma(texture2D(tex_in, textureOut + o * tex_step).rgb);
+++		float k = luma(texture2D(tex_in, textureOut + d * tex_step).rgb);
+++		edge += e;
+++		corner += k;
+++		lo = min(lo, min(e, k));
+++		hi = max(hi, max(e, k));
+++	}
+++
+++	float blur = (4.0 * y + 2.0 * edge + corner) / 16.0;
+++	float detail = y - blur;
+++	detail = sign(detail) * max(abs(detail) - sh_params.y, 0.0);
+++	float sharp = clamp(y + sh_params.x * detail, lo - sh_params.z, hi + sh_params.z);
+++
+++	gl_FragColor = vec4(clamp(c + (sharp - y), 0.0, 1.0), 1.0);
+++}
++diff --git a/src/libcamera/software_isp/debayer_egl.cpp b/src/libcamera/software_isp/debayer_egl.cpp
++index eddf0cf..c38be93 100644
++--- a/src/libcamera/software_isp/debayer_egl.cpp
+++++ b/src/libcamera/software_isp/debayer_egl.cpp
++@@ -305,7 +305,8 @@ int DebayerEGL::initBayerShaders(PixelFormat inputFormat, PixelFormat outputForm
++ 
++ 	std::vector<std::string> passEnv;
++ 	egl_.pushEnv(passEnv, "#version 100");
++-	if (denoise_ && (initDenoiseShader(passEnv) || initTnrShader(passEnv)))
+++	if (denoise_ && (initDenoiseShader(passEnv) || initTnrShader(passEnv) ||
+++			 initSharpenShader(passEnv)))
++ 		return -ENODEV;
++ 
++ 	chroma_ = denoise_ && chromaSupported_;
++@@ -393,6 +394,18 @@ int DebayerEGL::initTnrShader(const std::vector<std::string> &shaderEnv)
++ 	return 0;
++ }
++ 
+++int DebayerEGL::initSharpenShader(const std::vector<std::string> &shaderEnv)
+++{
+++	if (initPassProgram(shProgramId_, sharpen_frag, shaderEnv))
+++		return -ENODEV;
+++
+++	shTexIn_ = glGetUniformLocation(shProgramId_, "tex_in");
+++	shStep_ = glGetUniformLocation(shProgramId_, "tex_step");
+++	shParams_ = glGetUniformLocation(shProgramId_, "sh_params");
+++
+++	return 0;
+++}
+++
++ int DebayerEGL::configure(const StreamConfiguration &inputCfg,
++ 			  const std::vector<std::reference_wrapper<const StreamConfiguration>> &outputCfgs,
++ 			  [[maybe_unused]] bool ccmEnabled)
++@@ -1040,6 +1053,16 @@ int DebayerEGL::chromaGPU(const DebayerParams &params)
++  * result where nothing moved, into the other of two textures. Without a valid
++  * previous result (first frame, after a pause) the current frame passes.
++  */
+++int DebayerEGL::sharpenGPU(eGLImage &output, const DebayerParams &params)
+++{
+++	egl_.useProgram(shProgramId_);
+++	glUniform1i(shTexIn_, sharpImage_->texture_unit_uniform_id_);
+++	glUniform2f(shStep_, 1.0f / sharpImage_->width_, 1.0f / sharpImage_->height_);
+++	glUniform3f(shParams_, params.sharpenAmount, params.sharpenCoring, params.sharpenHalo);
+++
+++	return drawPass(shProgramId_, output);
+++}
+++
++ int DebayerEGL::tnrGPU(const DebayerParams &params)
++ {
++ 	for (unsigned int i = 0; i < 2; i++) {
++@@ -1102,8 +1125,15 @@ int DebayerEGL::debayerGPU(FrameBuffer *input, FrameBuffer *output, const Debaye
++ 	if (chroma_ && params.chromaStrength > 0.0f && chromaGPU(params))
++ 		return -ENODEV;
++ 
+++	const bool sharpen = denoise_ && params.sharpenAmount > 0.0f;
+++	if (sharpen && !sharpImage_) {
+++		sharpImage_ = std::make_unique<eGLImage>(GL_RGBA, outputSize_.width, outputSize_.height,
+++							 outputSize_.width * 4, GL_TEXTURE11, 11);
+++		egl_.createTexture2D(*sharpImage_, nullptr);
+++	}
+++
++ 	egl_.useProgram(programId_);
++-	egl_.attachTextureToFBO(*eglImageOut);
+++	egl_.attachTextureToFBO(sharpen ? *sharpImage_ : *eglImageOut);
++ 	setShaderVariableValues(*eglImageIn, params);
++ 
++ 	const Rectangle viewport = softwareIspViewport({ width_, height_ }, outputSize_,
++@@ -1116,10 +1146,13 @@ int DebayerEGL::debayerGPU(FrameBuffer *input, FrameBuffer *output, const Debaye
++ 	if (err != GL_NO_ERROR) {
++ 		LOG(eGL, Error) << "Drawing scene fail " << err;
++ 		return -ENODEV;
++-	} else {
++-		egl_.flushOutput();
++ 	}
++ 
+++	if (sharpen && sharpenGPU(*eglImageOut, params))
+++		return -ENODEV;
+++
+++	egl_.flushOutput();
+++
++ 	return 0;
++ }
++ 
++@@ -1216,10 +1249,12 @@ void DebayerEGL::stop()
++ 	chromaB_.reset();
++ 	tnrImage_[0].reset();
++ 	tnrImage_[1].reset();
+++	sharpImage_.reset();
++ 	tnrValid_ = false;
++ 	bayerImage_ = nullptr;
++ 
++-	for (GLuint *id : { &dnProgramId_, &cqProgramId_, &cbProgramId_, &tnrProgramId_ }) {
+++	for (GLuint *id : { &dnProgramId_, &cqProgramId_, &cbProgramId_, &tnrProgramId_,
+++			    &shProgramId_ }) {
++ 		if (*id)
++ 			glDeleteProgram(*id);
++ 		*id = 0;
++diff --git a/src/libcamera/software_isp/debayer_egl.h b/src/libcamera/software_isp/debayer_egl.h
++index 0799425..312afb4 100644
++--- a/src/libcamera/software_isp/debayer_egl.h
+++++ b/src/libcamera/software_isp/debayer_egl.h
++@@ -77,10 +77,12 @@ private:
++ 	int initDenoiseShader(const std::vector<std::string> &shaderEnv);
++ 	int initChromaShaders(const std::vector<std::string> &shaderEnv);
++ 	int initTnrShader(const std::vector<std::string> &shaderEnv);
+++	int initSharpenShader(const std::vector<std::string> &shaderEnv);
++ 	int drawPass(GLuint programId, eGLImage &target);
++ 	int denoiseGPU(eGLImage &eglImageIn, const DebayerParams &params);
++ 	int chromaGPU(const DebayerParams &params);
++ 	int tnrGPU(const DebayerParams &params);
+++	int sharpenGPU(eGLImage &output, const DebayerParams &params);
++ 	int debayerGPU(FrameBuffer *input, FrameBuffer *output, const DebayerParams &params, std::optional<MappedFrameBuffer> *mappedInputBuffer, std::optional<DmaSyncer> *inputBufferDmaSyncer);
++ 
++ 	eGLImage *getCachedInputFrameBuffer(FrameBuffer *input, std::optional<MappedFrameBuffer> *inMapped, std::optional<DmaSyncer> *inDmaSyncer);
++@@ -205,6 +207,16 @@ private:
++ 	bool tnrValid_ = false;
++ 	eGLImage *bayerImage_ = nullptr;
++ 
+++	/*
+++	 * Sharpening: the debayer pass renders into sharpImage_ (output size,
+++	 * texture unit 11), the sharpening pass from there to the output
+++	 */
+++	GLuint shProgramId_ = 0;
+++	GLint shTexIn_;
+++	GLint shStep_;
+++	GLint shParams_;
+++	std::unique_ptr<eGLImage> sharpImage_;
+++
++ 	Size nativeOutputSize_;
++ 	Rectangle window_;
++ 	std::unique_ptr<SwStatsCpu> stats_;
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/0028-software_isp-White-balance-the-samples-before-the-de.patch b/temp/libcamera/0028-software_isp-White-balance-the-samples-before-the-de.patch
+new file mode 100644
+index 0000000000..5fdfe4b8f6
+--- /dev/null
++++ b/temp/libcamera/0028-software_isp-White-balance-the-samples-before-the-de.patch
+@@ -0,0 +1,73 @@
++From 78b4e240d9a35e20ead44a265c6e2721d7ffd216 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 10:31:58 +0100
++Subject: [PATCH] software_isp: White balance the samples before the
++ demosaicing (local)
++
++The Malvar-He-Cutler kernels carry the detail of one colour into the
++others and need balanced colours. In strongly coloured light (blue LED
++light, red gain 3) they left a 2 pixel dot pattern. Apply the black
++level and the white balance gains to the samples first, as a hardware
++ISP does, and return to the normalised raw colour afterwards.
++---
++ src/libcamera/shaders/bayer_1x_packed.frag | 22 ++++++++++++++++++++++
++ 1 file changed, 22 insertions(+)
++
++diff --git a/src/libcamera/shaders/bayer_1x_packed.frag b/src/libcamera/shaders/bayer_1x_packed.frag
++index 66df1e6..66ac1d5 100644
++--- a/src/libcamera/shaders/bayer_1x_packed.frag
+++++ b/src/libcamera/shaders/bayer_1x_packed.frag
++@@ -319,6 +319,12 @@ void main(void)
++ 	 *   at G, colour of the vertical neighbours:   (5C + 4V1 - D - V2 + H2/2) / 8
++ 	 * H1/V1: sums of the horizontal/vertical neighbours at distance 1,
++ 	 * H2/V2 at distance 2, D: sum of the diagonal neighbours.
+++	 *
+++	 * The kernels carry the detail of one colour into the others and need
+++	 * balanced colours: the samples get the black level and the white
+++	 * balance gains first, as in a hardware ISP (in strongly coloured light
+++	 * a 2 pixel dot pattern appears otherwise). The result goes back to the
+++	 * normalised raw colour for the rest of the chain.
++ 	 */
++ 	vec2 px = vec2(1.0, 0.0) / tex_size;
++ 	vec2 py = vec2(0.0, 1.0) / tex_size;
++@@ -330,6 +336,19 @@ void main(void)
++ 	float v2 = mhc(-2.0 * py) + mhc(2.0 * py);
++ 	float dg = mhc(-px - py) + mhc(px - py) + mhc(-px + py) + mhc(px + py);
++ 
+++	/* Gains of the centre (also H2, V2), H1, V1 and D samples */
+++	vec4 f = even_col == even_row ?
+++		(even_col ? vec4(awb.r, awb.g, awb.g, awb.b) : vec4(awb.b, awb.g, awb.g, awb.r)) :
+++		(even_row ? vec4(awb.g, awb.r, awb.b, awb.g) : vec4(awb.g, awb.b, awb.r, awb.g));
+++	float bl = blacklevel.g;
+++	float bs = 1.0 / (1.0 - bl);
+++	C = (C - bl) * bs * f.x;
+++	h2 = (h2 - 2.0 * bl) * bs * f.x;
+++	v2 = (v2 - 2.0 * bl) * bs * f.x;
+++	h1 = (h1 - 2.0 * bl) * bs * f.y;
+++	v1 = (v1 - 2.0 * bl) * bs * f.z;
+++	dg = (dg - 4.0 * bl) * bs * f.w;
+++
++ 	float gAtRB = (4.0 * C + 2.0 * (h1 + v1) - (h2 + v2)) * 0.125;
++ 	float opposite = (6.0 * C + 2.0 * dg - 1.5 * (h2 + v2)) * 0.125;
++ 	float horizontal = (5.0 * C + 4.0 * h1 - dg - h2 + 0.5 * v2) * 0.125;
++@@ -342,6 +361,7 @@ void main(void)
++ 		(even_row ?
++ 			vec3(horizontal, C, vertical) :
++ 			vec3(opposite, gAtRB, C));
+++	rgb /= awb;
++ #else
++ 	/*
++ 	 * Fetch the values and precalculate the terms:
++@@ -399,7 +419,9 @@ void main(void)
++ 	 * \todo: Black level normalising, AWB and digital gain could be
++ 	 * reworked into a single multiplication.
++ 	 */
+++#if !defined (DENOISED)
++ 	rgb = (rgb - blacklevel) / (1.0 - blacklevel);
+++#endif
++ 
++ #if defined (DENOISED)
++ 	/*
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/0029-software_isp-Demosaic-with-part-of-the-cross-colour-.patch b/temp/libcamera/0029-software_isp-Demosaic-with-part-of-the-cross-colour-.patch
+new file mode 100644
+index 0000000000..133cd061d5
+--- /dev/null
++++ b/temp/libcamera/0029-software_isp-Demosaic-with-part-of-the-cross-colour-.patch
+@@ -0,0 +1,210 @@
++From 56b273e3fcee7e6f0f105826c4634350320ce52a Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Sun, 25 Oct 2026 10:37:16 +0100
++Subject: [PATCH] software_isp: Demosaic with part of the cross colour detail,
++ as Android (local)
++
++Android's demosaicing block adds only part of the high frequencies of
++the other colours (hpf_power 0.5 at low gain down to 0.08 at gain 128)
++and less in saturated colours. Do the same: blend the bilinear and the
++Malvar-He-Cutler values by demosaicHpf times one minus the saturation,
++and keep each interpolated value within the range of its neighbours.
++This removes the dot pattern in strongly coloured light.
++---
++ .../internal/software_isp/debayer_params.h    |  6 +++
++ src/ipa/simple/algorithms/denoise.cpp         | 17 +++++++-
++ src/ipa/simple/algorithms/denoise.h           |  3 ++
++ src/libcamera/shaders/bayer_1x_packed.frag    | 39 ++++++++++++++++---
++ src/libcamera/software_isp/debayer_egl.cpp    |  2 +
++ src/libcamera/software_isp/debayer_egl.h      |  1 +
++ 6 files changed, 61 insertions(+), 7 deletions(-)
++
++diff --git a/include/libcamera/internal/software_isp/debayer_params.h b/include/libcamera/internal/software_isp/debayer_params.h
++index 9176d5e..1aeb648 100644
++--- a/include/libcamera/internal/software_isp/debayer_params.h
+++++ b/include/libcamera/internal/software_isp/debayer_params.h
++@@ -121,6 +121,12 @@ struct DebayerParams {
++ 	float sharpenAmount = 0.0f;
++ 	float sharpenCoring = 0.0f;
++ 	float sharpenHalo = 0.0f;
+++
+++	/*
+++	 * Share of the cross colour detail (Malvar-He-Cutler) added to the
+++	 * bilinear demosaicing of the noise reduced data, 0..1.
+++	 */
+++	float demosaicHpf = 1.0f;
++ };
++ 
++ } /* namespace libcamera */
++diff --git a/src/ipa/simple/algorithms/denoise.cpp b/src/ipa/simple/algorithms/denoise.cpp
++index 492621a..b8f5d6a 100644
++--- a/src/ipa/simple/algorithms/denoise.cpp
+++++ b/src/ipa/simple/algorithms/denoise.cpp
++@@ -59,6 +59,11 @@ namespace ipa::soft::algorithms {
++  *         value: [ 0.8, 0.5, 0.25 ]
++  *         coring: [ 0.004, 0.008, 0.012 ]
++  *         halo: 0.02
+++ *       # Share of the cross colour detail in the demosaicing over the total
+++ *       # gain (Android's hpf_power)
+++ *       demosaic:
+++ *         gain: [ 1.0, 4.0, 32.0, 64.0, 128.0 ]
+++ *         value: [ 0.5, 0.4, 0.4, 0.2, 0.08 ]
++  *
++  * A strength of 0 turns the noise reduction off, without 'chroma', 'temporal'
++  * or 'sharpen' there is no chroma or temporal noise reduction or sharpening.
++@@ -127,6 +132,12 @@ int Denoise::init([[maybe_unused]] IPAContext &context, const ValueNode &tuningD
++ 		sharpenHalo_ = sharpen["halo"].get<double>(0.02);
++ 	}
++ 
+++	if (tuningData.contains("demosaic") &&
+++	    parseTable(tuningData["demosaic"], demosaicGains_, demosaicHpfs_)) {
+++		LOG(IPASoftDenoise, Error) << "Invalid 'demosaic'";
+++		return -EINVAL;
+++	}
+++
++ 	return 0;
++ }
++ 
++@@ -197,11 +208,15 @@ void Denoise::prepare(IPAContext &context,
++ 		params->sharpenHalo = sharpenHalo_;
++ 	}
++ 
+++	if (!demosaicGains_.empty())
+++		params->demosaicHpf = std::min(interpolate(demosaicGains_, demosaicHpfs_, gain), 1.0);
+++
++ 	LOG(IPASoftDenoise, Debug)
++ 		<< "Gain " << gain << ", strength " << std::sqrt(k2)
++ 		<< ", chroma " << params->chromaStrength
++ 		<< ", temporal " << params->tnrCurrent
++-		<< ", sharpen " << params->sharpenAmount;
+++		<< ", sharpen " << params->sharpenAmount
+++		<< ", demosaic " << params->demosaicHpf;
++ }
++ 
++ REGISTER_IPA_ALGORITHM(Denoise, "Denoise")
++diff --git a/src/ipa/simple/algorithms/denoise.h b/src/ipa/simple/algorithms/denoise.h
++index 92a2946..3d354e2 100644
++--- a/src/ipa/simple/algorithms/denoise.h
+++++ b/src/ipa/simple/algorithms/denoise.h
++@@ -55,6 +55,9 @@ private:
++ 	std::vector<double> sharpenAmounts_;
++ 	std::vector<double> sharpenCorings_;
++ 	double sharpenHalo_;
+++
+++	std::vector<double> demosaicGains_;
+++	std::vector<double> demosaicHpfs_;
++ };
++ 
++ } /* namespace ipa::soft::algorithms */
++diff --git a/src/libcamera/shaders/bayer_1x_packed.frag b/src/libcamera/shaders/bayer_1x_packed.frag
++index 66ac1d5..bd0b797 100644
++--- a/src/libcamera/shaders/bayer_1x_packed.frag
+++++ b/src/libcamera/shaders/bayer_1x_packed.frag
++@@ -83,6 +83,7 @@ uniform float ltm_enable;
++ #if defined (DENOISED)
++ uniform sampler2D tex_chroma;
++ uniform float chroma_strength;
+++uniform float dm_hpf;
++ #endif
++ 
++ #if defined (DENOISED)
++@@ -325,16 +326,22 @@ void main(void)
++ 	 * balance gains first, as in a hardware ISP (in strongly coloured light
++ 	 * a 2 pixel dot pattern appears otherwise). The result goes back to the
++ 	 * normalised raw colour for the rest of the chain.
+++	 *
+++	 * As Android's demosaicing block, only part of the cross colour detail
+++	 * is added to the bilinear interpolation: dm_hpf (from the tuning, lower
+++	 * at high gain), less in saturated colours where the colours do not
+++	 * correlate. Each interpolated value stays within the range of the
+++	 * neighbours it comes from.
++ 	 */
++ 	vec2 px = vec2(1.0, 0.0) / tex_size;
++ 	vec2 py = vec2(0.0, 1.0) / tex_size;
++ 	#define mhc(o) dn_value(texture2D(tex_y, center_bytes + (o)))
++ 	float C = mhc(vec2(0.0));
++-	float h1 = mhc(-px) + mhc(px);
++-	float v1 = mhc(-py) + mhc(py);
+++	vec2 hn = vec2(mhc(-px), mhc(px));
+++	vec2 vn = vec2(mhc(-py), mhc(py));
+++	vec4 dn = vec4(mhc(-px - py), mhc(px - py), mhc(-px + py), mhc(px + py));
++ 	float h2 = mhc(-2.0 * px) + mhc(2.0 * px);
++ 	float v2 = mhc(-2.0 * py) + mhc(2.0 * py);
++-	float dg = mhc(-px - py) + mhc(px - py) + mhc(-px + py) + mhc(px + py);
++ 
++ 	/* Gains of the centre (also H2, V2), H1, V1 and D samples */
++ 	vec4 f = even_col == even_row ?
++@@ -345,15 +352,35 @@ void main(void)
++ 	C = (C - bl) * bs * f.x;
++ 	h2 = (h2 - 2.0 * bl) * bs * f.x;
++ 	v2 = (v2 - 2.0 * bl) * bs * f.x;
++-	h1 = (h1 - 2.0 * bl) * bs * f.y;
++-	v1 = (v1 - 2.0 * bl) * bs * f.z;
++-	dg = (dg - 4.0 * bl) * bs * f.w;
+++	hn = (hn - bl) * bs * f.y;
+++	vn = (vn - bl) * bs * f.z;
+++	dn = (dn - bl) * bs * f.w;
+++	float h1 = hn.x + hn.y;
+++	float v1 = vn.x + vn.y;
+++	float dg = dot(dn, vec4(1.0));
+++
+++	/* Bilinear values and the saturation of the bilinear colour */
+++	float gBil = (h1 + v1) * 0.25;
+++	float oBil = dg * 0.25;
+++	float hBil = h1 * 0.5;
+++	float vBil = v1 * 0.5;
+++	vec3 bil = even_col == even_row ? vec3(C, gBil, oBil) : vec3(C, hBil, vBil);
+++	float top = max(max(bil.x, bil.y), bil.z);
+++	float sat = (top - min(min(bil.x, bil.y), bil.z)) / max(top, 1e-4);
+++	float hpf = dm_hpf * (1.0 - sat);
++ 
++ 	float gAtRB = (4.0 * C + 2.0 * (h1 + v1) - (h2 + v2)) * 0.125;
++ 	float opposite = (6.0 * C + 2.0 * dg - 1.5 * (h2 + v2)) * 0.125;
++ 	float horizontal = (5.0 * C + 4.0 * h1 - dg - h2 + 0.5 * v2) * 0.125;
++ 	float vertical = (5.0 * C + 4.0 * v1 - dg - v2 + 0.5 * h2) * 0.125;
++ 
+++	vec2 gRange = vec2(min(min(hn.x, hn.y), min(vn.x, vn.y)), max(max(hn.x, hn.y), max(vn.x, vn.y)));
+++	vec2 dRange = vec2(min(min(dn.x, dn.y), min(dn.z, dn.w)), max(max(dn.x, dn.y), max(dn.z, dn.w)));
+++	gAtRB = clamp(mix(gBil, gAtRB, hpf), gRange.x, gRange.y);
+++	opposite = clamp(mix(oBil, opposite, hpf), dRange.x, dRange.y);
+++	horizontal = clamp(mix(hBil, horizontal, hpf), min(hn.x, hn.y), max(hn.x, hn.y));
+++	vertical = clamp(mix(vBil, vertical, hpf), min(vn.x, vn.y), max(vn.x, vn.y));
+++
++ 	rgb = even_col ?
++ 		(even_row ?
++ 			vec3(C, gAtRB, opposite) :
++diff --git a/src/libcamera/software_isp/debayer_egl.cpp b/src/libcamera/software_isp/debayer_egl.cpp
++index c38be93..ee69533 100644
++--- a/src/libcamera/software_isp/debayer_egl.cpp
+++++ b/src/libcamera/software_isp/debayer_egl.cpp
++@@ -138,6 +138,7 @@ int DebayerEGL::getShaderVariableLocations(void)
++ 	ltmEnableUniform_ = glGetUniformLocation(programId_, "ltm_enable");
++ 	chromaUniformDataIn_ = glGetUniformLocation(programId_, "tex_chroma");
++ 	chromaStrengthUniform_ = glGetUniformLocation(programId_, "chroma_strength");
+++	demosaicHpfUniform_ = glGetUniformLocation(programId_, "dm_hpf");
++ 
++ 	textureUniformStep_ = glGetUniformLocation(programId_, "tex_step");
++ 	textureUniformSize_ = glGetUniformLocation(programId_, "tex_size");
++@@ -682,6 +683,7 @@ void DebayerEGL::setShaderVariableValues(eGLImage &eglImageIn, const DebayerPara
++ 	if (chroma_ && chromaA_)
++ 		glUniform1i(chromaUniformDataIn_, chromaA_->texture_unit_uniform_id_);
++ 	glUniform1f(chromaStrengthUniform_, chroma_ && chromaA_ ? params.chromaStrength : 0.0f);
+++	glUniform1f(demosaicHpfUniform_, params.demosaicHpf);
++ 
++ 	return;
++ }
++diff --git a/src/libcamera/software_isp/debayer_egl.h b/src/libcamera/software_isp/debayer_egl.h
++index 312afb4..59729cd 100644
++--- a/src/libcamera/software_isp/debayer_egl.h
+++++ b/src/libcamera/software_isp/debayer_egl.h
++@@ -189,6 +189,7 @@ private:
++ 	std::unique_ptr<eGLImage> chromaB_;
++ 	GLint chromaUniformDataIn_;
++ 	GLint chromaStrengthUniform_;
+++	GLint demosaicHpfUniform_;
++ 
++ 	/*
++ 	 * Temporal noise reduction of the raw data, recursive over two RGBA8
++-- 
++2.56.0
++
+diff --git a/temp/libcamera/APKBUILD b/temp/libcamera/APKBUILD
+index d25cd864b5..8c724866d4 100644
+--- a/temp/libcamera/APKBUILD
++++ b/temp/libcamera/APKBUILD
+@@ -3,7 +3,7 @@ maintainer="Robert Mader <robert.mader@collabora.com>"
+ pkgname=libcamera
+ _pkgver=0.7.2
+ pkgver=9999$_pkgver
+-pkgrel=24
++pkgrel=27
+ pkgdesc="Linux camera framework"
+ url="https://libcamera.org/"
+ arch="all"
+@@ -84,6 +84,9 @@ source="https://gitlab.freedesktop.org/camera/libcamera/-/archive/v$_pkgver/libc
+ 	0024-ipa-simple-gcam_ae-Prefer-longer-frames-over-gain-in.patch
+ 	0025-software_isp-Add-temporal-noise-reduction-of-the-raw.patch
+ 	0026-software_isp-Demosaic-the-noise-reduced-data-with-Ma.patch
++	0027-software_isp-Correct-defect-pixels-and-sharpen-the-o.patch
++	0028-software_isp-White-balance-the-samples-before-the-de.patch
++	0029-software_isp-Demosaic-with-part-of-the-cross-colour-.patch
+ 	qcam.desktop
+ 	$_tuning_files
+ 	"
+@@ -224,9 +227,12 @@ a60cec0e32f3d20ce4702180a731f3ef2bf71261d88f2c60077bb568779a8bd305cd98eeb29d0aee
+ 45ffbd2abebd6371b18be79fbf47558236722bda5542e6b83de923af10bca9ecdb240930533c3ec16a1fc45cb9e47bf4b073cfb04a99573fd2c04688d8efddc0  0024-ipa-simple-gcam_ae-Prefer-longer-frames-over-gain-in.patch
+ 031c2e49ec324f4fc664919f6450cf972626aea4176a891ced0dcf45f450559bb161112d93cff3e0817a272308bac88b025b111ef5866499ccca2690d8298e29  0025-software_isp-Add-temporal-noise-reduction-of-the-raw.patch
+ 1987b2cca137e481193c5a08cbcacabba9db93ed82dcbf4abcfbafa905dae51b67e06ec597016d9c639189e9054a16c07600ebf1d83dd83c4a8d7428916136a0  0026-software_isp-Demosaic-the-noise-reduced-data-with-Ma.patch
++e76696c97d7badc88a66c45a2314a1f32c02f1a0d4c4fb35099ac2f456ac5dfd38cc8c3fc2de61711872969c9ad9ca16e5c20717849085ae80a3767b191107d8  0027-software_isp-Correct-defect-pixels-and-sharpen-the-o.patch
++a6e27c411e4c326faef3efca4c67d2df5673503b1837a3367a0a9a07168d248f2f40ecfccd864af73c4f3f5320f6fef39fa77cf0eea08d06bf1f1c025808bbf1  0028-software_isp-White-balance-the-samples-before-the-de.patch
++90a03b0fe3a05c0ba5a480ac62a7cd69dfbcf17c099b79e00d230d755d729393b5981e1a79a35c8931b1526f78f0989569f93acabbe8226b9427c0b2197b4788  0029-software_isp-Demosaic-with-part-of-the-cross-colour-.patch
+ 22167a4eceb6d1b40b0b7c45fdf116c71684f5340de7f767535cb8e160ad9d2ae0f00cb3d461f73a344520a48a4641cf46226841d78bee06bfbfd2a91337f754  qcam.desktop
+ 2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+-14f9980a702c06b1dcc949ec4cf81a0a8343a75b84f7fe6b3c029a23236be32c710caa8f57d11f3ed3017ac81f5f53f43bd6fa70f97ff35ec4f8bfbc02a5c86c  imx355.yaml
++d9123b7365fa990dd6803c15f27494056ca585fe76ef74ab60afc5de26e6f140f024b1f9e5611ee68887194dd6778683573011a0c15a2be69b813ad7c94e08e5  imx355.yaml
+ 285c6d0d712df341c0117c3762ddc139f53f44e6be36c3388d1a62696429175e2916f392163131e21f410c3676f02f5d125f375171f45f8d82ad278aa5076c62  imx363.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx371.yaml
+ 1b1f6d36311bee38006eaa1e380571fc9fbd5625fd72f63309426d3651483cef52a176d56cdebd2ce46cbb264684ede186740df169027d2bf27d0f3057da2f86  imx376.yaml
+-- 
+2.56.1
+

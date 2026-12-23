@@ -1,0 +1,5 @@
+obj-m := mfc-sim.o gs101-mfc.o
+gs101-mfc-y := gs101-mfc-core.o gs101-mfc-dec.o gs101-mfc-enc.o
+CFLAGS_gs101-mfc-core.o := -include $(src)/sim-shim.h -DDEBUG
+CFLAGS_gs101-mfc-dec.o := -include $(src)/sim-shim.h -DDEBUG
+CFLAGS_gs101-mfc-enc.o := -include $(src)/sim-shim.h -DDEBUG

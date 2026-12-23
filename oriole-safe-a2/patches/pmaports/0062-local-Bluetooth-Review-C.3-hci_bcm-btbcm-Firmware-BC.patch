@@ -1,0 +1,372 @@
+From a1f6b14eeae3072401bbd37e397fe0ceef0cf25a Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 14 Oct 2026 00:00:00 +0000
+Subject: [PATCH 062/262] local: Bluetooth Review C.3 (hci_bcm/btbcm), Firmware
+ BCM4389C1.google,gs101-oriole.hcd; linux-postmarketos-gs101 pkgrel 54,
+ firmware-google-oriole-bt pkgrel 1
+
+---
+ .../firmware-google-oriole-bt/APKBUILD        |   7 +-
+ .../0008-dts-gs101-display.patch              |   8 +-
+ .../0012-bluetooth-bcm4389.patch              | 152 ++++++++++++------
+ .../testing/linux-postmarketos-gs101/APKBUILD |   6 +-
+ 4 files changed, 114 insertions(+), 59 deletions(-)
+
+diff --git a/device/testing/firmware-google-oriole-bt/APKBUILD b/device/testing/firmware-google-oriole-bt/APKBUILD
+index 807b6e1b18..d3a9f834b7 100644
+--- a/device/testing/firmware-google-oriole-bt/APKBUILD
++++ b/device/testing/firmware-google-oriole-bt/APKBUILD
+@@ -2,7 +2,7 @@
+ # (Android 17 CP3A.261005.002.A1, /vendor/firmware/brcm/BCM.hcd). Nicht veröffentlichen.
+ pkgname=firmware-google-oriole-bt
+ pkgver=0395
+-pkgrel=0
++pkgrel=1
+ pkgdesc="BCM4389C1-Bluetooth-Firmware des Pixel 6 (Stock, privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+@@ -11,9 +11,10 @@ options="!check !strip !archcheck !tracedeps pmb:cross-native"
+ source="BCM.hcd"
+ 
+ package() {
+-	# btbcm sucht zuerst brcm/BCM.<Board>.hcd (Board = Wurzel-Compatible)
++	# btbcm sucht zuerst brcm/<Chip>.<Board>.hcd (Chip = BCM4389C1 aus der Subversion,
++	# Board = Wurzel-Compatible) – Vorrang vor generischen Dateien anderer Pakete
+ 	install -Dm644 "$srcdir"/BCM.hcd \
+-		"$pkgdir"/usr/lib/firmware/brcm/BCM.google,gs101-oriole.hcd
++		"$pkgdir"/usr/lib/firmware/brcm/BCM4389C1.google,gs101-oriole.hcd
+ }
+ sha512sums="
+ 8bb72ee413b621ed041f505f8426968a9052d91853d76bc810cab804ff7c97c61ae3ae0af7e99a8449c003b6811f3fd99dd7ded1e57f622c0456ad7954e15905  BCM.hcd
+diff --git a/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch b/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
+index dd3cd28859..682c4a5e2a 100644
+--- a/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
++++ b/device/testing/linux-postmarketos-gs101/0008-dts-gs101-display.patch
+@@ -36,7 +36,7 @@ index 6df720304..07b820a39 100644
+ +	};
+ +};
+ diff --git a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+-index 92fb591b3..177b5c6b6 100644
++index 92fb591b3..b8d6a546e 100644
+ --- a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+ +++ b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+ @@ -18,6 +18,7 @@
+@@ -189,7 +189,7 @@ index 92fb591b3..177b5c6b6 100644
+ +		host-wakeup-gpios = <&gpa6 6 GPIO_ACTIVE_HIGH>;
+ +		pinctrl-names = "default";
+ +		pinctrl-0 = <&bt_reg_on &bt_dev_wake &bt_host_wake>;
+-+		/* 3 Mbaud wie Android (C.3); > 3 M schaltet hci_bcm den Chip-UART-Takt um */
+++		/* 3 Mbaud (C.3) – Höchstwert von samsung_tty */
+ +		max-speed = <3000000>;
+ +	};
+ +};
+@@ -211,7 +211,7 @@ index 92fb591b3..177b5c6b6 100644
+  	samsung,clkreq-on; /* needed for UART mode */
+  
+ diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+-index 1ea03e2a6..d394b310d 100644
++index 1ea03e2a6..ffd71a476 100644
+ --- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+ +++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+ @@ -574,7 +574,9 @@ soc: soc@0 {
+@@ -464,7 +464,7 @@ index 1ea03e2a6..d394b310d 100644
+ +				pinctrl-0 = <&uart16_bus>;
+ +				pinctrl-names = "default";
+ +				samsung,uart-fifosize = <256>;
+-+				/* 393,216 MHz / 2 (wie Bootloader) – 3 Mbaud +0,8 %, 4 Mbaud +0,3 % (C.3) */
+++				/* 393,216 MHz / 2 wie Bootloader – 3 Mbaud +0,8 % (samsung_tty: max. 3 M) (C.3) */
+ +				assigned-clocks = <&cmu_apm CLK_DOUT_APM_USI1_UART>;
+ +				assigned-clock-rates = <196608000>;
+ +
+diff --git a/device/testing/linux-postmarketos-gs101/0012-bluetooth-bcm4389.patch b/device/testing/linux-postmarketos-gs101/0012-bluetooth-bcm4389.patch
+index e364b8ebb3..0125e3d0ec 100644
+--- a/device/testing/linux-postmarketos-gs101/0012-bluetooth-bcm4389.patch
++++ b/device/testing/linux-postmarketos-gs101/0012-bluetooth-bcm4389.patch
+@@ -4,7 +4,7 @@ Subject: [PATCH] Bluetooth: hci_bcm/btbcm: BCM4389C1 (Pixel 6) – Fast Download
+ Lokal für das Pixel 6, nicht für upstream.
+ 
+ diff --git a/drivers/bluetooth/btbcm.c b/drivers/bluetooth/btbcm.c
+-index 463d59890..3717576fb 100644
++index 463d59890..32c80aa8f 100644
+ --- a/drivers/bluetooth/btbcm.c
+ +++ b/drivers/bluetooth/btbcm.c
+ @@ -208,7 +208,13 @@ int btbcm_write_pcm_int_params(struct hci_dev *hdev,
+@@ -27,7 +27,7 @@ index 463d59890..3717576fb 100644
+  		opcode = le16_to_cpu(cmd->opcode);
+  
+ +		/* Fast Download: ohne Command Complete senden; der Aufrufer
+-+		 * wartet, bis alles hinaus ist (hci_bcm, fast_download).
+++		 * wartet, bis alles hinaus ist (hci_bcm: bcm_wait_patch_sent).
+ +		 */
+ +		if (fast && (opcode == 0xfc4c || opcode == 0xfc4e)) {
+ +			err = __hci_cmd_send(hdev, opcode, cmd->plen, cmd_param);
+@@ -62,138 +62,192 @@ index 463d59890..3717576fb 100644
+  	{ 0x1111, "BCM4362A2"	},	/* 000.017.017 */
+  	{ 0x4103, "BCM4330B1"	},	/* 002.001.003 */
+  	{ 0x410d, "BCM4334B0"	},	/* 002.001.013 */
+-@@ -678,7 +703,8 @@ int btbcm_initialize(struct hci_dev *hdev, bool *fw_load_done, bool use_autobaud
++@@ -678,11 +703,21 @@ int btbcm_initialize(struct hci_dev *hdev, bool *fw_load_done, bool use_autobaud
+  	}
+  
+  	if (*fw_load_done) {
+ -		err = btbcm_patchram(hdev, fw);
+-+		err = btbcm_patchram_mode(hdev, fw, hdev->bus == HCI_UART &&
+-+					  subver == BCM4389C1_SUBVER);
+++		bool fast = hdev->bus == HCI_UART && subver == BCM4389C1_SUBVER;
+++
+++		err = btbcm_patchram_mode(hdev, fw, fast);
+  		if (err)
+  			bt_dev_info(hdev, "BCM: Patch failed (%d)", err);
+  
++ 		release_firmware(fw);
+++
+++		/* Abgebrochener Fast Download lässt den Chip im Minidriver
+++		 * zurück – anders als beim normalen Patch kein Weiter mit ROM.
+++		 */
+++		if (err && fast) {
+++			kfree(fw_name);
+++			return err;
+++		}
++ 	} else {
++ 		bt_dev_err(hdev, "BCM: firmware Patch file not found, tried:");
++ 		for (i = 0; i < fw_name_count; i++)
+ diff --git a/drivers/bluetooth/hci_bcm.c b/drivers/bluetooth/hci_bcm.c
+-index 9a103db7e..c70b13fd5 100644
++index 9a103db7e..bb94d1215 100644
+ --- a/drivers/bluetooth/hci_bcm.c
+ +++ b/drivers/bluetooth/hci_bcm.c
+-@@ -56,6 +56,9 @@
++@@ -56,6 +56,7 @@
+   * @no_uart_clock_set: UART clock set command for >3Mbps mode is unavailable
+   * @max_autobaud_speed: max baudrate supported by device in autobaud mode
+   * @max_speed: max baudrate supported
+-+ * @fast_download: patch is queued without Command Complete (BCM4389C1);
+-+ *	wait until it has been sent before continuing (local, Pixel 6)
+ + * @bdaddr_from_chosen: BD_ADDR from /chosen/config/bt_addr (Pixel bootloader)
+   */
+  struct bcm_device_data {
+  	bool	no_early_set_baudrate;
+-@@ -63,6 +66,8 @@ struct bcm_device_data {
++@@ -63,6 +64,7 @@ struct bcm_device_data {
+  	bool	no_uart_clock_set;
+  	u32	max_autobaud_speed;
+  	u32	max_speed;
+-+	bool	fast_download;
+ +	bool	bdaddr_from_chosen;
+  };
+  
+  /**
+-@@ -147,6 +152,8 @@ struct bcm_device {
++@@ -147,6 +149,7 @@ struct bcm_device {
+  	bool			drive_rts_on_open;
+  	bool			no_uart_clock_set;
+  	bool			use_autobaud_mode;
+-+	bool			fast_download;
+ +	bool			bdaddr_from_chosen;
+  	u8			pcm_int_params[5];
+  	u32			max_autobaud_speed;
+  };
+-@@ -578,6 +585,32 @@ static int bcm_flush(struct hci_uart *hu)
++@@ -578,6 +581,89 @@ static int bcm_flush(struct hci_uart *hu)
+  	return 0;
+  }
+  
+-+/* Pixel-Bootloader: /chosen/config/bt_addr = "00:11:22:33:44:55" (lokal) */
+-+static void bcm_set_chosen_bdaddr(struct hci_dev *hdev)
+++/* Pixel-Bootloader: /chosen/config/bt_addr = "00:11:22:33:44:55" (lokal).
+++ * Die Adresse setzt der Kern nach dem Setup (HCI_QUIRK_USE_BDADDR_PROPERTY);
+++ * ohne gültige Adresse bleibt der Controller unkonfiguriert statt mit der
+++ * Platzhalteradresse des Chips zu laufen.
+++ */
+++static void bcm_get_chosen_bdaddr(struct hci_dev *hdev)
+ +{
+ +	struct device_node *np;
+ +	const char *s;
+ +	bdaddr_t ba;
+ +	u8 a[6];
+-+	int i, err;
+++	int i;
+ +
+ +	np = of_find_node_by_path("/chosen/config");
+-+	if (!np)
+-+		return;
+-+
+-+	if (!of_property_read_string(np, "bt_addr", &s) &&
+++	if (np && !of_property_read_string(np, "bt_addr", &s) &&
+ +	    sscanf(s, "%2hhx:%2hhx:%2hhx:%2hhx:%2hhx:%2hhx", &a[0], &a[1],
+ +		   &a[2], &a[3], &a[4], &a[5]) == 6) {
+ +		for (i = 0; i < 6; i++)
+ +			ba.b[i] = a[5 - i];
+-+		err = btbcm_set_bdaddr(hdev, &ba);
+-+		bt_dev_info(hdev, "BCM: BD_ADDR %pMR from /chosen/config (%d)",
+-+			    &ba, err);
+++		if (bacmp(&ba, BDADDR_ANY) && bacmp(&ba, BDADDR_NONE)) {
+++			bacpy(&hdev->public_addr, &ba);
+++			hci_set_quirk(hdev, HCI_QUIRK_USE_BDADDR_PROPERTY);
+++			bt_dev_info(hdev, "BCM: BD_ADDR %pMR from /chosen/config",
+++				    &ba);
+++			of_node_put(np);
+++			return;
+++		}
+ +	}
+-+
+ +	of_node_put(np);
+++
+++	bt_dev_warn(hdev, "BCM: no valid /chosen/config/bt_addr");
+++	hci_set_quirk(hdev, HCI_QUIRK_INVALID_BDADDR);
+++}
+++
+++/* Fast Download (btbcm, BCM4389C1): Write/Launch RAM liegen evtl. noch in der
+++ * Sendewarteschlange. Warten, solange es vorangeht, dann die Startzeit des
+++ * Patches (Android wartet ebenso); erst danach die Baudrate zurücksetzen.
+++ * Ohne ausstehende Daten (normaler Patch) sofort zurück.
+++ */
+++static int bcm_wait_patch_sent(struct hci_uart *hu)
+++{
+++	struct bcm_data *bcm = hu->priv;
+++	unsigned long last = jiffies;
+++	u32 qlen, prev = U32_MAX;
+++	bool waited = false;
+++
+++	for (;;) {
+++		qlen = skb_queue_len_lockless(&bcm->txq);
+++		if (!qlen && !READ_ONCE(hu->tx_skb) &&
+++		    !test_bit(HCI_UART_SENDING, &hu->tx_state))
+++			break;
+++		waited = true;
+++		if (qlen != prev) {
+++			prev = qlen;
+++			last = jiffies;
+++		} else if (time_after(jiffies, last + 2 * HZ)) {
+++			bt_dev_err(hu->hdev, "BCM: patch transfer stalled (%u left)",
+++				   qlen);
+++			/* Sendepfad ruhigstellen, bevor der Kern flusht
+++			 * (hci_uart_flush gibt tx_skb ohne Abgleich frei).
+++			 */
+++			cancel_work_sync(&hu->write_work);
+++			kfree_skb(hu->tx_skb);
+++			hu->tx_skb = NULL;
+++			skb_queue_purge(&bcm->txq);
+++			if (hu->serdev)
+++				serdev_device_write_flush(hu->serdev);
+++			clear_bit(HCI_UART_TX_WAKEUP, &hu->tx_state);
+++			clear_bit(HCI_UART_SENDING, &hu->tx_state);
+++			return -ETIMEDOUT;
+++		}
+++		msleep(20);
+++	}
+++
+++	if (!waited)
+++		return 0;
+++
+++	if (hu->serdev)
+++		serdev_device_wait_until_sent(hu->serdev, msecs_to_jiffies(500));
+++	msleep(250);
+++	return 0;
+ +}
+ +
+  static int bcm_setup(struct hci_uart *hu)
+  {
+  	struct bcm_data *bcm = hu->priv;
+-@@ -598,6 +631,22 @@ static int bcm_setup(struct hci_uart *hu)
++@@ -598,6 +684,10 @@ static int bcm_setup(struct hci_uart *hu)
+  	if (!fw_load_done)
+  		return 0;
+  
+-+	if (bcm->dev && bcm->dev->fast_download && hu->serdev) {
+-+		unsigned long end = jiffies + 30 * HZ;
+-+
+-+		/* Write/Launch RAM liegen noch in der Sendewarteschlange:
+-+		 * erst ganz hinaus, dann die Startzeit des Patches (Android
+-+		 * wartet ebenso), erst danach die Baudrate zurücksetzen.
+-+		 * HCI_UART_SENDING taugt dafür nicht – es fällt auch bei
+-+		 * vollem TTY-Puffer zwischen zwei Wakeups ab.
+-+		 */
+-+		while ((!skb_queue_empty(&bcm->txq) || READ_ONCE(hu->tx_skb)) &&
+-+		       time_before(jiffies, end))
+-+			msleep(20);
+-+		serdev_device_wait_until_sent(hu->serdev, msecs_to_jiffies(500));
+-+		msleep(250);
+-+	}
+++	err = bcm_wait_patch_sent(hu);
+++	if (err)
+++		return err;
+ +
+  	/* Init speed if any */
+  	if (bcm->dev && bcm->dev->init_speed)
+  		speed = bcm->dev->init_speed;
+-@@ -639,6 +688,9 @@ static int bcm_setup(struct hci_uart *hu)
++@@ -639,6 +729,9 @@ static int bcm_setup(struct hci_uart *hu)
+  	if (err)
+  		return err;
+  
+ +	if (bcm->dev && bcm->dev->bdaddr_from_chosen)
+-+		bcm_set_chosen_bdaddr(hu->hdev);
+++		bcm_get_chosen_bdaddr(hu->hdev);
+ +
+  	/* Some devices ship with the controller default address.
+  	 * Allow the bootloader to set a valid address through the
+  	 * device tree.
+-@@ -1550,6 +1602,8 @@ static int bcm_serdev_probe(struct serdev_device *serdev)
++@@ -1550,6 +1643,7 @@ static int bcm_serdev_probe(struct serdev_device *serdev)
+  		bcmdev->no_early_set_baudrate = data->no_early_set_baudrate;
+  		bcmdev->drive_rts_on_open = data->drive_rts_on_open;
+  		bcmdev->no_uart_clock_set = data->no_uart_clock_set;
+-+		bcmdev->fast_download = data->fast_download;
+ +		bcmdev->bdaddr_from_chosen = data->bdaddr_from_chosen;
+  		if (data->max_speed && bcmdev->oper_speed > data->max_speed)
+  			bcmdev->oper_speed = data->max_speed;
+  	}
+-@@ -1577,6 +1631,13 @@ static struct bcm_device_data cyw4373a0_device_data = {
++@@ -1577,6 +1671,14 @@ static struct bcm_device_data cyw4373a0_device_data = {
+  	.no_uart_clock_set = true,
+  };
+  
+-+/* Pixel 6 (lokal): Normalmodus beim Einschalten, Fast Download, Adresse vom Bootloader */
+++/* Pixel 6 (lokal): Normalmodus beim Einschalten, Adresse vom Bootloader
+++ * (Fast Download entscheidet btbcm nach der Subversion, gewartet wird immer)
+++ */
+ +static struct bcm_device_data bcm4389_device_data = {
+ +	.drive_rts_on_open = true,
+-+	.fast_download = true,
+ +	.bdaddr_from_chosen = true,
+ +};
+ +
+  static struct bcm_device_data cyw55572_device_data = {
+  	.max_autobaud_speed = 921600,
+  };
+-@@ -1593,6 +1654,7 @@ static const struct of_device_id bcm_bluetooth_of_match[] = {
++@@ -1593,6 +1695,7 @@ static const struct of_device_id bcm_bluetooth_of_match[] = {
+  	{ .compatible = "brcm,bcm4349-bt", .data = &bcm43438_device_data },
+  	{ .compatible = "brcm,bcm43540-bt", .data = &bcm4354_device_data },
+  	{ .compatible = "brcm,bcm4335a0" },
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 152e790a6c..fc6de5d678 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=53
++pkgrel=54
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -107,11 +107,11 @@ sha512sums="
+ ae06db8a08157986870ec96dcbb72c4f60c96fd2dfbaf2b9ff8c9f4b0dcce2728773e0182b514a4ce95830afc282cdeed561192e71467ed567bebb1ed8ff46cc  0005-max17042-kapazitaet-oriole.patch
+ ec74b6352afa8eec05abd6c46a503fff72df44985df274a8fda7550556574e4387b1626ee7e2004fe375662ca7c79677a77d43238b111382c148862da8c37efa  0006-drm-gs101-display.patch
+ f1d851d8456b35fc8f69010669ac34a91f25154f4ff0bdb3ab692059fb3150d4489e284924a9a540f9f78837b862d48851d6341578a9872c369a6f404ab698ec  0007-drm-panel-samsung-s6e3fc3.patch
+-dbf50e806bc1707ebca0a4fe265435737f969005aefb8a373ee2268bb7a89484c2e489c659fecacbbb396f57ce9fb53afd48a423e4216a1ad0eeccb8590503dd  0008-dts-gs101-display.patch
++ebdde508633f28ea3ae70b8fceabbfcfc9f4f4f4d27c7c5ac1c90ac3b58cd737bcc41af644763ff3063d19070696d45e024b4f4654b727307d0b300013038a1e  0008-dts-gs101-display.patch
+ bbabaedb4eee22c389b1ea9e34d53960fffc5f42c12b3feeeaaa330d823250e44b3d2914afe888be92026afdc6919662cbf0b6db3ce66841d9e61aad255d5042  0009-pmdomain-gs101.patch
+ cd5a8e9e499310915bda99f1f139aab6df082eac838545bd99f3ad86d2ae87a0efbcd4e45e0684dac5cad8a88511535f49d97fd7e249df0feebdf0c3b61c3e65  0010-clk-gs101-cmu-dpu-pm.patch
+ d4a4d49e2af881e52a2efe762ab6736b665426fa4ea5a194110d0649987001cc523ad0f9394764952ca7c4914e64af9c514378fd06a031ebc0bd0d2ee65a5e5d  0011-pci-gs101.patch
+-5d40baaa41accb2cdc83d39402e6a402976f1af4b6dffe12b2d0810fcfc0aadec72a518a5133765856b37986933cce8d67d9ab04ccf32efac5cb2a75737453ef  0012-bluetooth-bcm4389.patch
++7df42935288b09fdee7f83569e568da89e1a1704df429a2501c6caa40e06908d25acffad92fcc89c1286727aac15b2657f61fc63392104bd0d350818c455605b  0012-bluetooth-bcm4389.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 5199c9ae7bba425c4e0a0c7de4d81a89eb768d365115ae41b0f746993c5f37806a058305ec184765f1370e12d37465bc07c1387266ef3b933ddcba8c5f9d8c03  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

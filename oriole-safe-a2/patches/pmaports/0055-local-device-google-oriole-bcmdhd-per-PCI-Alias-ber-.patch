@@ -1,0 +1,65 @@
+From c4d80b795bb102707cb2f030b43b7555a36afe9e Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 14 Oct 2026 00:00:00 +0000
+Subject: [PATCH 055/262] =?UTF-8?q?local:=20device-google-oriole:=20bcmdhd?=
+ =?UTF-8?q?=20per=20PCI-Alias=20=C3=BCber=20udev=20statt=20modules-load.d?=
+ =?UTF-8?q?=20(C.2),=20pkgrel=2010?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ device/testing/device-google-oriole/APKBUILD         | 8 +++-----
+ device/testing/device-google-oriole/oriole-wlan.conf | 1 -
+ 2 files changed, 3 insertions(+), 6 deletions(-)
+ delete mode 100644 device/testing/device-google-oriole/oriole-wlan.conf
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 1a08c0c7fc..94a7e5165e 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=9
++pkgrel=10
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -24,7 +24,6 @@ source="
+ 	90-google-oriole-kein-suspend.conf
+ 	oriole-mark-boot-successful
+ 	oriole-mark-boot-successful.service
+-	oriole-wlan.conf
+ 	90-oriole-wlan.conf
+ "
+ 
+@@ -47,8 +46,8 @@ package() {
+ 	mkdir -p "$pkgdir"/usr/lib/systemd/system/multi-user.target.wants
+ 	ln -s ../oriole-mark-boot-successful.service \
+ 		"$pkgdir"/usr/lib/systemd/system/multi-user.target.wants/oriole-mark-boot-successful.service
+-	# WLAN (Phase C.2): bcmdhd hat keine Gerätetabelle → per Name laden
+-	install -Dm644 "$srcdir"/oriole-wlan.conf "$pkgdir"/usr/lib/modules-load.d/oriole-wlan.conf
++	# WLAN (Phase C.2): udev lädt bcmdhd über den PCI-Alias, sobald das Endgerät
++	# erscheint – kein modules-load.d (lief vor dem PCIe-Controller, Init scheiterte)
+ 	install -Dm644 "$srcdir"/90-oriole-wlan.conf \
+ 		"$pkgdir"/usr/lib/NetworkManager/conf.d/90-oriole-wlan.conf
+ }
+@@ -62,6 +61,5 @@ cdfa963f52c21dc4defbce6186b1a5444a825b546226596450d25325e64d84586603b0ac800567cf
+ e2900aa61b399696e159758ba9aa7d2c483a9c7e282d2f4e4ad14324f75a8e2e8d1a29e4b2dfb9df9696dfdc096dcf6c6e83724db45238e0e09fc58646a53d17  90-google-oriole-kein-suspend.conf
+ e0dd4bb2afa043d6695e19cc14dac3b7288675872284aa444ecce87e81c63098f98bc3468b811172e0a86cae70fe9535ce07ef98b2299e93f9a4d9fc5e0f73d7  oriole-mark-boot-successful
+ b202857bc330e79f45e80ec06f4c3779369e2bcb58061c8e2452a457a6179afffab2f1ff3107603c803ec9f1e90332260f3db03f0ddee2b69ce01a4a1092d90d  oriole-mark-boot-successful.service
+-5ea4f01f57af31702150e195da62b66f6d1abb8ac82f567d7757ffad9059a3647fddac9ce9ebc877ed28258f49dd2f2e39d51071964dd5d87670fea2af67f9e3  oriole-wlan.conf
+ 0f8390e5e2ec9f21ff09dc2b78d6f0236f67d25757ef9f4a65db6fac5f78fa4e839ba156a0cc37096696e4a04fe5c58f00f8c8014683bf1fb57d11545c23eb2b  90-oriole-wlan.conf
+ "
+diff --git a/device/testing/device-google-oriole/oriole-wlan.conf b/device/testing/device-google-oriole/oriole-wlan.conf
+deleted file mode 100644
+index fad6b7317d..0000000000
+--- a/device/testing/device-google-oriole/oriole-wlan.conf
++++ /dev/null
+@@ -1 +0,0 @@
+-bcmdhd4389
+-- 
+2.56.1
+

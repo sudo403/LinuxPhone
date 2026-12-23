@@ -1,0 +1,71 @@
+From 24562fa584804e523c2ce4340eb661d73f6ab4c0 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20linux-postmarketos-gs101=20r330=20und?=
+ =?UTF-8?q?=20oriole-system=201.5.0=20(Netzschnittstellen=20unter=20ihrem?=
+ =?UTF-8?q?=20Ger=C3=A4t,=20Namen=20bleiben)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ device/testing/linux-postmarketos-gs101/APKBUILD | 10 +++++-----
+ device/testing/oriole-system/APKBUILD            |  4 ++--
+ 2 files changed, 7 insertions(+), 7 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 0a84ab34ea..3af80c6acd 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -3,7 +3,7 @@
+ maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3.9
+-pkgrel=329
++pkgrel=330
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -37,8 +37,8 @@ makedepends="
+ _config="config-$_flavor.$arch"
+ # tag of linux-gs101 the code comes from (pkgrel can be higher for packaging changes)
+ _tag="7.3.9-r329"
+-_bcmdhd_ver="1.0"
+-_cpif_ver="1.0"
++_bcmdhd_ver="1.1"
++_cpif_ver="1.1"
+ source="
+ 	linux-gs101-$_tag.tar.gz::https://github.com/Rocho-EL-Locho/linux-gs101/archive/refs/tags/v$_tag.tar.gz
+ 	bcmdhd-gs101-$_bcmdhd_ver.tar.gz::https://github.com/Rocho-EL-Locho/bcmdhd-gs101/archive/refs/tags/v$_bcmdhd_ver.tar.gz
+@@ -103,7 +103,7 @@ package() {
+ 
+ sha512sums="
+ 435750aaf3aedebe9218c69b34be60540cd88f0f8811bc0225c4635d33b844001691e403b53d97d5256cab8b6af939d531f75440aab621af2751830b3ff82a6b  linux-gs101-7.3.9-r329.tar.gz
+-06d4d49edbbc602a3be760b6e15891e8657bebce8d67253f89c1230b1ad45e2ba107887566cfee122c449d38d17e2838ab670bb20959616938ce929968cdcff6  bcmdhd-gs101-1.0.tar.gz
+-b1487743c25dfca6e37b9d1bdf1eb3a08cb4a467a0aaa9ecba68bf9373f1c4af1191e5665c3cd84329e8bf854e58e84c84b36088b7ea0090bdb7a941a88b5f87  cpif-gs101-1.0.tar.gz
++9153060231c4103b0f75c29a8caddece8d35c5eb46823d9edae75d4671c22f032313ff39c5f393645422332c5dc0fd51c77ebdb57a0cb95c373b3635d4add000  bcmdhd-gs101-1.1.tar.gz
++b99d072c4e6220c881246320274e0d3764fb9dc71bc22c569eef18e9027f1e355282d5e7884c8cd7eaf155ee71516e60727adbdc6723d2120372d005618b8d55  cpif-gs101-1.1.tar.gz
+ 42a2055945c4c2ce2deffdc5926f0e4056507297eecc6a076cbb3c0429492f5948909301c942aac449617f113d326705e1badc1643372dfe317ce0786f9cf1dc  config-postmarketos-gs101.aarch64
+ "
+diff --git a/device/testing/oriole-system/APKBUILD b/device/testing/oriole-system/APKBUILD
+index 32987e4fcf..dfb6335eb6 100644
+--- a/device/testing/oriole-system/APKBUILD
++++ b/device/testing/oriole-system/APKBUILD
+@@ -1,6 +1,6 @@
+ # System services of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-system
+ pkgname=oriole-system
+-pkgver=1.4.0
++pkgver=1.5.0
+ pkgrel=0
+ pkgdesc="Google Pixel 6: suspend like Android, Wi-Fi recovery, charging display, boot marker, haptics calibration"
+ url="https://github.com/Rocho-EL-Locho/oriole-system"
+@@ -18,5 +18,5 @@ package() {
+ }
+ 
+ sha512sums="
+-9171cc8e8b773c31447c3697556d2914f644415008a9c6d141557552fd68c86f9a300ddf13f6f64bbdab1604b383d194df23f75fd820f4af48b3ed025bc29567  oriole-system-1.4.0.tar.gz
++69556411ed10b59b609444f2100bb762201d012335ddaf30838330e5e2531b7f9b2b47fce0d0cfadea65558a31ccb9945acdaebc8d26f58caf853fbf51fd09e2  oriole-system-1.5.0.tar.gz
+ "
+-- 
+2.56.1
+

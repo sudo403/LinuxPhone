@@ -1,0 +1,2376 @@
+From 935e66be9e947de0cd26caf09e4559aae904d061 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20modem-google-oriole:=20r3=20=E2=80=93?=
+ =?UTF-8?q?=20Modem=20f=C3=BCr=20die=20Oberfl=C3=A4che=20(Telefonie=20M.4)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Androids cbd/rfsd in abgeschotteter Umgebung, eigener Dienst mit der
+Schnittstelle von ModemManager: Netz, mobiles Internet, SMS.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../testing/modem-google-oriole/02_rmnet.nft  |    8 +
+ device/testing/modem-google-oriole/APKBUILD   |   61 +
+ .../android-modem-root.tar.gz                 |  Bin 0 -> 6932999 bytes
+ device/testing/modem-google-oriole/at.py      |   53 +
+ device/testing/modem-google-oriole/cpctl.py   |   60 +
+ device/testing/modem-google-oriole/esim.py    |  188 +++
+ device/testing/modem-google-oriole/logdw.py   |   38 +
+ .../modem-google-oriole/modem-umgebung        |   94 ++
+ .../testing/modem-google-oriole/oriole-modem  | 1080 +++++++++++++++++
+ .../oriole-modem-firmware.service             |   23 +
+ .../modem-google-oriole/oriole-modem.service  |   36 +
+ .../testing/modem-google-oriole/props.vorgabe |  233 ++++
+ device/testing/modem-google-oriole/sit.py     |  413 +++++++
+ device/testing/modem-google-oriole/sms.py     |  203 ++++
+ 14 files changed, 2490 insertions(+)
+ create mode 100644 device/testing/modem-google-oriole/02_rmnet.nft
+ create mode 100644 device/testing/modem-google-oriole/APKBUILD
+ create mode 100644 device/testing/modem-google-oriole/android-modem-root.tar.gz
+ create mode 100644 device/testing/modem-google-oriole/at.py
+ create mode 100644 device/testing/modem-google-oriole/cpctl.py
+ create mode 100644 device/testing/modem-google-oriole/esim.py
+ create mode 100644 device/testing/modem-google-oriole/logdw.py
+ create mode 100755 device/testing/modem-google-oriole/modem-umgebung
+ create mode 100644 device/testing/modem-google-oriole/oriole-modem
+ create mode 100644 device/testing/modem-google-oriole/oriole-modem-firmware.service
+ create mode 100644 device/testing/modem-google-oriole/oriole-modem.service
+ create mode 100644 device/testing/modem-google-oriole/props.vorgabe
+ create mode 100644 device/testing/modem-google-oriole/sit.py
+ create mode 100644 device/testing/modem-google-oriole/sms.py
+
+diff --git a/device/testing/modem-google-oriole/02_rmnet.nft b/device/testing/modem-google-oriole/02_rmnet.nft
+new file mode 100644
+index 0000000000..da35aeb56c
+--- /dev/null
++++ b/device/testing/modem-google-oriole/02_rmnet.nft
+@@ -0,0 +1,8 @@
++#!/usr/sbin/nft -f
++# Pixel 6: Mobilfunk heißt hier rmnet*, nicht wwan*. Nichts von außen hereinlassen (Antworten sind schon erlaubt).
++
++table inet filter {
++	chain input {
++		iifname "rmnet*" drop comment "drop all connections on rmnet (Pixel 6 mobile data)"
++	}
++}
+diff --git a/device/testing/modem-google-oriole/APKBUILD b/device/testing/modem-google-oriole/APKBUILD
+new file mode 100644
+index 0000000000..ad1699b250
+--- /dev/null
++++ b/device/testing/modem-google-oriole/APKBUILD
+@@ -0,0 +1,61 @@
++# Lokal und privat: Modem des Pixel 6 (Exynos 5123). Androids cbd/rfsd aus dem Stock-Image 17 CP3A.261005.002.A1 in
++# einer abgeschotteten Umgebung, dazu ein eigener Dienst mit der Schnittstelle von ModemManager. Nicht veröffentlichen.
++# Quelle: tools/modem/ und scripts/export-modem.sh im Pixel6-Repo.
++pkgname=modem-google-oriole
++pkgver=1
++pkgrel=3
++pkgdesc="Modem des Pixel 6: Telefonnetz, mobiles Internet und SMS (privat)"
++url="https://developers.google.com/android/images"
++arch="aarch64"
++license="proprietary"
++# modemmanager bleibt installiert (D-Bus-Regeln, polkit, XML der Schnittstelle), sein Dienst ist maskiert
++depends="python3 py3-gobject3 modemmanager mobile-broadband-provider-info iproute2 nftables setpriv lpac"
++options="!check !strip !archcheck !tracedeps pmb:cross-native"
++source="
++	android-modem-root.tar.gz
++	props.vorgabe
++	oriole-modem
++	sit.py
++	sms.py
++	esim.py
++	cpctl.py
++	at.py
++	modem-umgebung
++	logdw.py
++	oriole-modem-firmware.service
++	oriole-modem.service
++	02_rmnet.nft
++"
++
++package() {
++	local l="$pkgdir"/usr/lib/oriole/modem s="$pkgdir"/usr/lib/systemd/system
++	mkdir -p "$l" "$s"/multi-user.target.wants "$pkgdir"/etc/systemd/system
++	tar -xzf "$srcdir"/android-modem-root.tar.gz -C "$l" --no-same-owner
++	install -Dm755 "$srcdir"/oriole-modem "$l"/oriole-modem
++	install -Dm755 "$srcdir"/modem-umgebung "$l"/modem-umgebung
++	for f in sit.py sms.py esim.py cpctl.py at.py logdw.py props.vorgabe; do
++		install -Dm644 "$srcdir"/$f "$l"/$f
++	done
++	for u in oriole-modem-firmware.service oriole-modem.service; do
++		install -Dm644 "$srcdir"/$u "$s"/$u
++		ln -s ../$u "$s"/multi-user.target.wants/$u
++	done
++	ln -s /dev/null "$pkgdir"/etc/systemd/system/ModemManager.service
++	install -Dm644 "$srcdir"/02_rmnet.nft "$pkgdir"/etc/nftables.d/02_rmnet.nft
++}
++
++sha512sums="
++124e2f5b73dc87d0b6e9d1476911217d8e6e1bb129b422c33bcfbf58277e8c1684ab242b07fdba8f605711a06fbf120c758057d38663cfb4e2166a44e5e12d98  android-modem-root.tar.gz
++eea7716f6c442e6313eeaa8ecb99f3d8755b95895c4e1b10ca6c4734962e27bed85ecd2a8d7832f9196c21624bd21ea0d302adf770fb6ab159a82ce9273ac029  props.vorgabe
++6fd02aee3d7e422cc1363fbac3545d44f813c2eefd9ef61d927ba2749d88d5a98e2b071a94e9e4493e687541c96e20f4bd2761654c639bff88cac710caa871fb  oriole-modem
++b8bd92dc86825e332c1bb871f89c06332c5f2338c64fa5384d36fae2d3eea3e4702c0c32655bd30c293b1a3f70cfad59585daec6e974417b1c9f7d5d17719d64  sit.py
++ee5abed173ec277a025ee09d6860ddf78c218f566dc6b74568aad4027557c85c0687c71a8badaaee0fe8d5397f938fecac2871a5248eca9b02ca3dafcd656ce4  sms.py
++602fdcd6c792f2d6d7001e6ec54c8e6466f5f41d30c0c3812e22c62aaaf5841c718995083f955b4d20cd79b9b3910fba211d95aa35cf9b4e95033afed4374966  esim.py
++0ef32460ee964163a2ad79009e1013ad6d1f064b81d4022888c8caf02f5170c00545babf4f2f8b9af6f002b2ebd1d667d8d757428e848460832fb228562efe8d  cpctl.py
++dd8b2f62de3026d45cda62e023b21ac214a518aa4cf9d52ed1abe74e4f1961b728a592a936429bcb593c7aaa6ec848e2eaa786402579ca0357a6569b21325a62  at.py
++020b3bad34898edecb2512bd6953a7d97c729dbae9335e26944f82ae570a50c8142b37a20ad466b996a2dc496881bffad47254239f49fe3284c15dab20ba9e64  modem-umgebung
++5d35afe4ebc06f7842220c375b4b5550009227853ef1e316bebdd92ff5cfcf3760fa183dc9cf3c5f2b3d88be9de2907edecb3a3f60383cc6fe77268116624ea8  logdw.py
++d2360545b88142af554655aed838b51ed2eadfb80dbbeffaf543ec8eee80aba824456376cf5b71896f25da8de7518913a2ff2ffab0c74fd8cc12526fa737e3cc  oriole-modem-firmware.service
++735949caa5bdadbcfcddbb4be149ea607993dbc1b4f52aee16ed16aac2fc59204e2aec9253a9096cbd6db8b8e723d9f39fb5a6724cf1b60f28168198f3e9291c  oriole-modem.service
++4b08710ce50b147ab60468405ccd7446c0af8a08c01d1db0419f1ed98f08a7e7cf7312c315d113f8ddd2a1cdc1dd10c2a808accca8710f7ce8e0d236c929a79a  02_rmnet.nft
++"
+diff --git a/device/testing/modem-google-oriole/at.py b/device/testing/modem-google-oriole/at.py
+new file mode 100644
+index 0000000000..11a0d08b7c
+--- /dev/null
++++ b/device/testing/modem-google-oriole/at.py
+@@ -0,0 +1,53 @@
++#!/usr/bin/env python3
++"""AT-Befehle an das Modem (Kanal umts_router): at.py [-t Sekunden] BEFEHL… (Telefonie M.2, als root)
++
++Ziffernfolgen in IMEI-/IMSI-/ICCID-Länge werden unkenntlich gemacht. Keine Befehle,
++die Kennungen schreiben (AT+EGMR, AT+GOOGSETNV …) – die lehnt das Skript ab.
++"""
++import os
++import re
++import select
++import sys
++import time
++
++VERBOTEN = re.compile(r"EGMR|SETNV|NVRESET|FACTORY|WIPE|ERASE|IMEI\s*=|CGSN\s*=|\+CLCK|\+CPWD|\+CPIN\s*=|\+CPUK", re.I)
++arg = sys.argv[1:]
++warte = 3.0
++if arg[:1] == ["-t"]:
++    warte = float(arg[1])
++    arg = arg[2:]
++fd = os.open("/dev/umts_router", os.O_RDWR | os.O_NONBLOCK)
++
++
++def lies(sek, bis_ende=True):
++    puf, ende = b"", time.monotonic() + sek
++    while time.monotonic() < ende:
++        if select.select([fd], [], [], max(0, ende - time.monotonic()))[0]:
++            try:
++                d = os.read(fd, 4096)
++            except BlockingIOError:
++                continue
++            if not d:
++                time.sleep(0.05)
++                continue
++            puf += d
++            if bis_ende and re.search(rb"(?:^|\r\n)(?:OK|ERROR|\+CM[ES] ERROR: [^\r]*)\r\n", puf):
++                break
++    return puf
++
++
++alt = lies(0.2, False)
++if alt:
++    print("vorher:", repr(alt))
++for b in arg:
++    if VERBOTEN.search(b):
++        print("abgelehnt:", b)
++        continue
++    t = time.monotonic()
++    os.write(fd, b.encode() + b"\r")
++    a = lies(warte).decode("utf-8", "replace")
++    a = re.sub(r"(?<!\d)\d{14,20}(?!\d)", "<Kennung>", a)
++    print("> %s   (%.0f ms)" % (b, (time.monotonic() - t) * 1000))
++    for z in a.replace("\r", "\n").split("\n"):
++        if z.strip() and z.strip() != b:
++            print("   ", z)
+diff --git a/device/testing/modem-google-oriole/cpctl.py b/device/testing/modem-google-oriole/cpctl.py
+new file mode 100644
+index 0000000000..2209315b2a
+--- /dev/null
++++ b/device/testing/modem-google-oriole/cpctl.py
+@@ -0,0 +1,60 @@
++#!/usr/bin/env python3
++"""Modem über cpif schalten und beobachten (Telefonie M.2, als root)
++
++  cpctl.py stand              Zustand
++  cpctl.py aus                Modem ausschalten
++  cpctl.py srinfo [Sekunden]  Info-Bereich (Absturzmeldung des Modems) zeigen bzw. Änderungen mitschreiben
++
++Ziffernfolgen in IMEI-/ICCID-Länge werden unkenntlich gemacht.
++"""
++import fcntl
++import os
++import re
++import sys
++import time
++
++NAMEN = ["OFFLINE", "CRASH_RESET", "CRASH_EXIT", "BOOTING", "ONLINE", "NV_REBUILDING",
++         "LOADER_DONE", "SIM_ATTACH", "SIM_DETACH", "CRASH_WATCHDOG"]
++
++
++def io(nr):
++    return (ord("o") << 8) | nr
++
++
++fd = os.open("/dev/umts_boot0", os.O_RDWR)
++
++
++def srinfo():
++    b = bytearray(4 + 0x400)
++    b[0:4] = (0x400).to_bytes(4, "little")
++    fcntl.ioctl(fd, io(0x45), b, True)
++    return bytes(b[4:4 + int.from_bytes(b[:4], "little")])
++
++
++def zeige(d):
++    d = re.sub(rb"(?<!\d)\d{14,20}(?!\d)", lambda m: b"#" * len(m[0]), d)
++    for o in range(0, len(d), 16):
++        z = d[o:o + 16]
++        if any(z):
++            print("%03x  %-47s  %s" % (o, " ".join("%02x" % x for x in z),
++                  "".join(chr(x) if 32 <= x < 127 else "." for x in z)), flush=True)
++
++
++was = sys.argv[1] if len(sys.argv) > 1 else "stand"
++if was == "aus":
++    print("POWER_OFF", fcntl.ioctl(fd, io(0x20)))
++if was == "srinfo":
++    ende = time.monotonic() + (float(sys.argv[2]) if len(sys.argv) > 2 else 0)
++    alt = None
++    while True:
++        neu = srinfo()
++        if neu != alt:
++            print("--- %.3f" % time.clock_gettime(time.CLOCK_MONOTONIC))
++            zeige(neu)
++            alt = neu
++        if time.monotonic() >= ende:
++            break
++        time.sleep(0.05)
++else:
++    s = fcntl.ioctl(fd, io(0x27))
++    print("Zustand", s, NAMEN[s] if s < len(NAMEN) else "?")
+diff --git a/device/testing/modem-google-oriole/esim.py b/device/testing/modem-google-oriole/esim.py
+new file mode 100644
+index 0000000000..9259ff4776
+--- /dev/null
++++ b/device/testing/modem-google-oriole/esim.py
+@@ -0,0 +1,188 @@
++#!/usr/bin/env python3
++"""eSIM-Verwaltung über das Modem: esim.py <lpac-Befehl…>, z. B. „chip info“, „profile list“ (als root, Modem ONLINE)
++
++Brücke zwischen lpac und dem AT-Kanal umts_router über ein Pseudo-Terminal: Das Modem lehnt
++lpacs Vorabfragen (AT+CCHO=? …) ab und nennt bei AT+CCHO nur die Kanalnummer. lpacs
++stdio-Schnittstelle geht in 2.3.0 nicht (json_request: Rückgabewert verdreht).
++  esim.py abholen <Anbieter>   für diese EID hinterlegtes Profil suchen (SM-DS) und laden, aber nur, wenn
++                               <Anbieter> in Name oder Anbieter des Profils steht und kein
++                               Bestätigungscode nötig ist (braucht ESIM_SCHREIBEN=ja, WLAN; Funk aus)
++
++lpac meldet dem Server bei jedem Fehler „Nutzer lehnt ab“; das kann das Profil endgültig verfallen
++lassen. Die Brücke gibt CancelSession (BF41) deshalb nie an den Chip weiter.
++Kennungen (EID, ICCID) werden unkenntlich gemacht (außer mit ESIM_KENNUNGEN=zeigen). Befehle, die den Chip
++verändern (profile download/enable/disable/delete, chip purge …), nur mit ESIM_SCHREIBEN=ja.
++"""
++import base64
++import json
++import os
++import re
++import select
++import subprocess
++import sys
++import tempfile
++import threading
++import time
++import tty
++
++LESEND = {("chip", "info"), ("profile", "list"), ("profile", "discovery"), ("notification", "list"), ("version",), ("driver", "list")}
++arg = sys.argv[1:]
++if not arg:
++    sys.exit(__doc__)
++if tuple(arg[:2]) not in LESEND and tuple(arg[:1]) not in LESEND and os.environ.get("ESIM_SCHREIBEN") != "ja":
++    sys.exit("abgelehnt: %s verändert den eSIM-Chip (ESIM_SCHREIBEN=ja)" % " ".join(arg[:2]))
++fd = os.open("/dev/umts_router", os.O_RDWR | os.O_NONBLOCK)
++kanal = None
++
++
++def at(befehl, sek=120):
++    while select.select([fd], [], [], 0.02)[0]:
++        os.read(fd, 4096)
++    os.write(fd, befehl.encode() + b"\r")
++    puf, ende = b"", time.monotonic() + sek
++    while time.monotonic() < ende:
++        if select.select([fd], [], [], 0.5)[0]:
++            puf += os.read(fd, 8192)
++            if re.search(rb"\r\n(OK|ERROR|\+CM[ES] ERROR:[^\r]*)\r\n", puf):
++                break
++    ok = re.search(rb"\r\nOK\r\n", puf) is not None
++    return ok, puf.decode("latin1")
++
++
++def vermitteln(befehl):
++    """Befehl von lpac → Antworttext, wie lpac ihn erwartet"""
++    global kanal
++    if befehl.endswith("=?"):
++        return "OK"
++    if befehl.startswith("AT+CGLA"):
++        # Über AT+CSIM statt AT+CGLA: CGLA kürzt die Antwort auf rund 2000 Zeichen (die Ausweisung
++        # des Chips ist länger), CSIM nicht. Der Kanal steht schon im ersten Byte des Befehls.
++        a = befehl.split('"')[1]
++        if a[10:14].upper() == "BF41":
++            print("CancelSession zurückgehalten", file=sys.stderr)
++            return "ERROR"
++        ok, t = at('AT+CSIM=%d,"%s"' % (len(a), a))
++        m = re.search(r'\+CSIM:\s*(\d+)\s*,\s*"?([0-9A-Fa-f]+)', t)
++        if os.environ.get("ESIM_SPUR"):
++            print("APDU", a[:10], len(a) // 2, "Byte →", len(m[2]) // 2 if m else None, "Byte, Status",
++                  m[2][-4:] if m else t.split()[-1:], file=sys.stderr)
++        if not ok or not m or len(m[2]) != int(m[1]):  # nie eine gekürzte Antwort weitergeben
++            return "ERROR"
++        return '+CGLA: %s,"%s"\r\nOK' % (m[1], m[2])
++    ok, t = at(befehl)
++    if os.environ.get("ESIM_SPUR"):
++        print("AT", befehl.split("=")[0], "→", "OK" if ok else "ERROR", len(t), "Zeichen", file=sys.stderr)
++    if not ok:
++        return "ERROR"
++    if befehl.startswith("AT+CCHO"):  # das Modem antwortet nur mit der Nummer
++        m = re.search(r"\r\n(?:\+CCHO:\s*)?(\d+)\r\n", t)
++        if not m:
++            return "ERROR"
++        kanal = int(m[1])
++        return "+CCHO: %d\r\nOK" % kanal
++    if befehl.startswith("AT+CCHC"):
++        kanal = None
++        return "OK"
++    return "ERROR"
++
++
++def maske(z):
++    if os.environ.get("ESIM_KENNUNGEN") == "zeigen":
++        return z
++    return re.sub(r"(?<![0-9A-Za-z])\d{14,}F?(?![0-9A-Za-z])", "<Kennung>", z)
++
++
++def lpac(arg, zeile_fn, antwort=False, **umgebung):
++    """lpac an einem Pseudo-Terminal betreiben; zeile_fn(dict|str, stdin) je Ausgabezeile"""
++    haupt, neben = os.openpty()
++    tty.setraw(neben)
++    p = subprocess.Popen(["lpac"] + arg, stdout=subprocess.PIPE, stdin=subprocess.PIPE if antwort else None, text=True,
++                         env=dict(os.environ, LPAC_APDU="at", LPAC_APDU_AT_DEVICE=os.ttyname(neben),
++                                  LPAC_HTTP="curl", **umgebung), stderr=umgebung and SPUR or None)
++
++    def bedienen():
++        rest = b""
++        while True:
++            try:
++                rest += os.read(haupt, 4096)
++            except OSError:
++                return
++            while b"\r\n" in rest:
++                z, rest = rest.split(b"\r\n", 1)
++                os.write(haupt, vermitteln(z.decode("latin1")).encode() + b"\r\n")
++
++    threading.Thread(target=bedienen, daemon=True).start()
++    try:
++        for zeile in p.stdout:
++            try:
++                zeile_fn(json.loads(zeile), p.stdin)
++            except ValueError:
++                zeile_fn(zeile.rstrip(), p.stdin)
++    finally:
++        p.wait()
++        if kanal is not None:
++            at("AT+CCHC=%d" % kanal)
++    return p.returncode
++
++
++def zeigen(j, _=None):
++    print(maske(j if isinstance(j, str) else json.dumps(j, ensure_ascii=False, indent=1)), flush=True)
++
++
++def http_antworten():
++    """JSON-Antworten aus lpacs HTTP-Protokoll (geheim, nur im Speicher)"""
++    SPUR.flush()
++    with open(SPUR.name) as f:
++        for z in f:
++            m = re.match(r"\[DEBUG\] \[HTTP\] \[RX\] rcode: \d+, data: (.*)", z)
++            if m:
++                try:
++                    yield json.loads(m[1])
++                except ValueError:
++                    pass
++
++
++def abholen(anbieter):
++    if lpac(["profile", "discovery"], lambda j, _: None, LIBEUICC_DEBUG_HTTP="1"):
++        sys.exit("Suche gescheitert")
++    ev = [e for j in http_antworten() for e in j.get("eventEntries", [])]
++    if len(ev) != 1:
++        sys.exit("%d Profile hinterlegt, erwartet genau eins" % len(ev))
++    print("hinterlegt auf", ev[0]["rspServerAddress"], flush=True)
++    stand = {"weiter": False}
++
++    def zeile(j, ein):
++        if not isinstance(j, dict):
++            return
++        n = j["payload"]
++        if n.get("message") == "es8p_meatadata_parse":
++            d = n["data"]
++            stand["name"] = "%s / %s" % (d.get("serviceProviderName"), d.get("profileName"))
++            print("Profil:", maske(stand["name"]), "Klasse", d.get("profileClass"), flush=True)
++        elif n.get("message") == "preview":
++            s2 = [x["smdpSigned2"] for x in http_antworten() if "smdpSigned2" in x]
++            # smdpSigned2 = SEQUENCE { [0] transactionId, ccRequiredFlag BOOLEAN, … }
++            b = base64.b64decode(s2[-1]) if s2 else b""
++            t = b.find(b"\x80", 2)
++            flag = b[t + 2 + b[t + 1]:][:3] if t > 0 else b""
++            print("Bestätigungscode nötig:", {b"\1\1\0": "nein", b"\1\1\xff": "ja"}.get(flag, "unklar"), flush=True)
++            stand["weiter"] = flag == b"\1\1\0" and anbieter.lower() in stand.get("name", "").lower()
++            print("→ laden" if stand["weiter"] else "→ nicht laden, Profil bleibt beim Anbieter bereit", flush=True)
++            ein.write("y\n" if stand["weiter"] else "n\n")
++            ein.flush()
++        else:
++            zeigen({"schritt": n.get("message"), "code": n.get("code"), "daten": n.get("data")} if j["type"] == "lpa"
++                   else n.get("message"))
++
++    return lpac(["profile", "download", "-p", "-s", ev[0]["rspServerAddress"], "-m", ev[0]["eventId"]], zeile,
++                antwort=True, LIBEUICC_DEBUG_HTTP="1")
++
++
++if not at("AT", 5)[0]:
++    sys.exit("Modem antwortet nicht")
++if arg[0] == "abholen":
++    if len(arg) != 2:
++        sys.exit(__doc__)
++    with tempfile.NamedTemporaryFile("w+", dir="/run", prefix="esim-") as SPUR:  # 0600, enthält Geheimnisse
++        sys.exit(abholen(arg[1]))
++sys.exit(lpac(arg, zeigen))
+diff --git a/device/testing/modem-google-oriole/logdw.py b/device/testing/modem-google-oriole/logdw.py
+new file mode 100644
+index 0000000000..e73f88470a
+--- /dev/null
++++ b/device/testing/modem-google-oriole/logdw.py
+@@ -0,0 +1,38 @@
++#!/usr/bin/env python3
++"""Androids liblog-Meldungen (Socket logdw) als Text ausgeben (Telefonie M.2).
++
++  logdw.py <Socketpfad>
++
++Ziffernfolgen in IMEI-/IMSI-/ICCID-Länge (14–20) werden unkenntlich gemacht:
++Kennungen des Geräts und der SIM gehören in kein Protokoll.
++"""
++import os
++import re
++import socket
++import struct
++import sys
++import time
++
++ZIFFERN = re.compile(r"(?<!\d)\d{14,20}(?!\d)")
++pfad = sys.argv[1]
++try:
++    os.unlink(pfad)
++except FileNotFoundError:
++    pass
++s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
++s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
++s.bind(pfad)
++os.chmod(pfad, 0o666)
++while True:
++    d = s.recv(65536)
++    if len(d) < 13:
++        continue
++    _, tid, sek, ns = struct.unpack_from("<BHII", d)
++    prio = "?" * 2 + "VDIWEF"
++    p = d[11]
++    teile = d[12:].split(b"\0")
++    tag = teile[0].decode("utf-8", "replace")
++    text = teile[1].decode("utf-8", "replace") if len(teile) > 1 else ""
++    for z in ZIFFERN.sub("<Kennung>", text).splitlines() or [""]:
++        print("%s.%03d %5d %s %s: %s" % (time.strftime("%H:%M:%S", time.localtime(sek)),
++              ns // 1000000, tid, prio[p] if p < len(prio) else "?", tag, z), flush=True)
+diff --git a/device/testing/modem-google-oriole/modem-umgebung b/device/testing/modem-google-oriole/modem-umgebung
+new file mode 100755
+index 0000000000..48df3a243c
+--- /dev/null
++++ b/device/testing/modem-google-oriole/modem-umgebung
+@@ -0,0 +1,94 @@
++#!/bin/sh
++# modem-umgebung – Androids Modemprogramme (cbd, rfsd) abgeschottet starten (Telefonie M.2, Versuchsfassung).
++#
++#   modem-umgebung kopieren          Kopien von efs, efs_backup, modem_userdata, modem_a, persist anlegen (nur lesend)
++#   modem-umgebung start <befehl…>   Befehl in der Umgebung ausführen, z. B. /vendor/bin/cbd -d -t s5100sit …
++#
++# Die Programme sehen NUR Kopien: /dev ist ein eigenes tmpfs ohne Blockgeräte, CAP_MKNOD, CAP_SYS_ADMIN
++# und CAP_SYS_RAWIO sind weg, kein Netz. Die echten Partitionen (IMEI, Funkabgleich) sind unerreichbar.
++D=/var/lib/modem
++P=$(dirname "$(readlink -f "$0")")	# Programme: aus dem Paket modem-google-oriole, sonst neben den Daten (Versuchsfassung)
++[ -d $P/root ] && R=$P/root || { R=$D/root; P=$D; }
++set -e
++umask 077
++
++kopieren() {
++	mkdir -p $D
++	for p in efs efs_backup modem_userdata modem_a persist; do
++		[ -e $D/$p.img ] && continue
++		grep -q "$(readlink -f /dev/disk/by-partlabel/$p) " /proc/mounts && { echo "$p ist eingehängt, Abbruch"; exit 1; }
++		dd if=/dev/disk/by-partlabel/$p of=$D/$p.img.neu bs=1M iflag=fullblock 2>/dev/null
++		a=$(sha256sum < /dev/disk/by-partlabel/$p); b=$(sha256sum < $D/$p.img.neu)
++		[ "$a" = "$b" ] || { echo "$p: Kopie weicht ab"; exit 1; }
++		mv $D/$p.img.neu $D/$p.img; echo "$p kopiert"
++	done
++}
++
++c() {
++	setpriv --bounding-set=-sys_admin,-sys_rawio,-mknod,-sys_module,-sys_boot,-sys_ptrace,-sys_time,-mac_admin,-mac_override \
++		--inh-caps=-all chroot $R /vendor/bin/env -i PATH=/vendor/bin:/system/bin \
++		LD_PRELOAD=/vendor/lib64/libprop.so "$@"
++}
++
++# Hardware-Kennung wie der Bootloader für Android (androidboot.cdt_hwid, Format aus cbd, scan_cdt_property_data):
++# platform product stage major minor variant modem_sku modem_hw rf_sub rfid. Ohne sie meldet cbd dem Modem Nullen.
++cdt_hwid() {
++	p() { xxd -p /proc/device-tree/chosen/plat/$1 | cut -c$((9 - $2))-8; }
++	echo "0x$(p platform 4)$(p product 2)$(p stage 2)$(p major 4)$(p minor 2)$(p variant 2)$(p modem_sku 2)$(p modem_hw 2)$(p rf_sub 4)$(p rfid 8)"
++}
++
++innen() {
++	mount --make-rprivate /
++	mount -t tmpfs -o mode=755 dev $R/dev
++	for g in null zero full random urandom; do cp -a /dev/$g $R/dev/; done
++	mkdir -p $R/dev/socket $R/dev/block/by-name
++	for g in /dev/umts_* /dev/oem_ipc*; do [ -c "$g" ] && cp -a "$g" $R/dev/; done
++	mount -t tmpfs -o mode=755 data $R/data	# Protokolle und Absturzberichte nur bis zum Modemende
++	mkdir -p $R/data/props; for p in ssrdump/coredump radio/image log/cbd/err log/rfsd slog gps; do mkdir -p $R/data/vendor/$p; done
++	mount -t proc proc $R/proc
++	mount --rbind /sys $R/sys; mount -o remount,ro,bind $R/sys
++	mount -o loop,noatime $D/efs.img $R/mnt/vendor/efs
++	mount -o loop,noatime $D/efs_backup.img $R/mnt/vendor/efs_backup
++	mount -o loop,noatime $D/modem_userdata.img $R/mnt/vendor/modem_userdata
++	mount -o loop,ro $D/modem_a.img $R/mnt/vendor/modem_img
++	mount -o loop,ro $D/persist.img $R/mnt/vendor/persist	# modem/cpsha: Signatur der IMEI
++	# rfsd löscht die EFS-Dateien, wenn es by-name/modem nicht öffnen kann („FDR case“)!
++	for n in modem modem_a modem_b; do
++		: > $R/dev/block/by-name/$n; mount --bind -o ro $D/modem_a.img $R/dev/block/by-name/$n
++	done
++	# Androids Properties: je eine Datei (libprop.so), Vorgaben aus vendor/build.prop
++	while IFS= read -r z; do printf %s "${z#*=}" > "$R/data/props/${z%%=*}"; done < $P/props.vorgabe
++	printf %s "$(cdt_hwid)" > $R/data/props/ro.boot.cdt_hwid
++	python3 -I $P/logdw.py $R/dev/socket/logdw &
++	i=0; while [ ! -S $R/dev/socket/logdw ] && [ $i -lt 40 ]; do sleep 0.1; i=$((i + 1)); done
++	# MIT="/vendor/bin/rfsd -d": weiteres Programm daneben
++	[ -z "$MIT" ] || c $MIT &
++	c "$@" && RC=0 || RC=$?
++	echo "Ende: $1 rc=$RC"; sleep 0.5; kill %1 2>/dev/null || true
++	return $RC
++}
++
++# Vor jedem Modemstart: Vorlage anlegen (einmalig, aus den echten Partitionen, nur lesend), daraus frische Kopien.
++# Was das Modem schreibt, überlebt den Neustart also nicht; die echten Daten bleiben unberührt.
++vorbereiten() {
++	mkdir -p $D/vorlage; chmod 700 $D
++	for p in efs efs_backup modem_userdata modem_a persist; do
++		[ -s $D/vorlage/$p.img ] && continue
++		grep -q "$(readlink -f /dev/disk/by-partlabel/$p) " /proc/mounts && { echo "$p ist eingehängt, Abbruch"; exit 1; }
++		dd if=/dev/disk/by-partlabel/$p of=$D/vorlage/$p.neu bs=1M iflag=fullblock 2>/dev/null
++		[ "$(sha256sum < /dev/disk/by-partlabel/$p)" = "$(sha256sum < $D/vorlage/$p.neu)" ] || { echo "$p: Kopie weicht ab"; exit 1; }
++		chmod 400 $D/vorlage/$p.neu; sync; mv $D/vorlage/$p.neu $D/vorlage/$p.img
++	done
++	for p in efs efs_backup modem_userdata persist; do cat $D/vorlage/$p.img > $D/$p.img; done
++	cmp -s $D/vorlage/modem_a.img $D/modem_a.img || cat $D/vorlage/modem_a.img > $D/modem_a.img
++	rm -f /run/oriole-modem/sim.json
++}
++
++case $1 in
++kopieren) kopieren ;;
++vorbereiten) vorbereiten ;;
++start) shift; exec unshare -m -n -i -p -f --kill-child "$0" innen "$@" ;;
++innen) shift; innen "$@" ;;
++cdt) cdt_hwid ;;
++*) sed -n 2,9p "$0"; exit 2 ;;
++esac
+diff --git a/device/testing/modem-google-oriole/oriole-modem b/device/testing/modem-google-oriole/oriole-modem
+new file mode 100644
+index 0000000000..5b8794c8ff
+--- /dev/null
++++ b/device/testing/modem-google-oriole/oriole-modem
+@@ -0,0 +1,1080 @@
++#!/usr/bin/env python3
++"""oriole-modem: Modem des Pixel 6 (Exynos 5123) für die Oberfläche.
++
++Bedient die D-Bus-Schnittstelle von ModemManager (org.freedesktop.ModemManager1) und ersetzt ihn: NetworkManager holt
++sich darüber mobiles Internet, Chatty die SMS, die Statusleiste Netz und Empfang. Mit dem Modem spricht der Dienst wie
++Androids libsitril über SIT auf /dev/umts_ipc0 (sit.py, docs/telefonie/2026-12-16-sit-protokoll.md).
++
++Voraussetzung: oriole-modem-firmware.service hat das Modem gestartet (cbd, rfsd in der abgeschotteten Umgebung).
++
++SMS liegen in /var/lib/modem/sms, bis eine App sie löscht; sie werden erst nach dem Sichern bestätigt. Gelöschte kommen
++für 30 Tage nach /var/lib/modem/sms/archiv. Nummern, Inhalte, IMEI, ICCID und IMSI stehen nie im Protokoll.
++
++Nicht enthalten: Anrufe (Voice), PIN-Eingabe, Netzwahl von Hand, 5G.
++"""
++import glob
++import ipaddress
++import json
++import os
++import re
++import signal
++import socket
++import struct
++import subprocess
++import sys
++import time
++import xml.etree.ElementTree as ET
++
++sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
++import sit  # noqa: E402
++import sms  # noqa: E402
++from gi.repository import Gio, GLib, GLibUnix  # noqa: E402
++
++KANAL = os.environ.get("MODEM_KANAL", "/dev/umts_ipc0")
++AT_KANAL = os.environ.get("MODEM_AT", "/dev/umts_router")
++STAND = os.environ.get("MODEM_STAND", "/sys/devices/platform/cpif/modem_state")
++ORDNER = os.environ.get("MODEM_SMS", "/var/lib/modem/sms")
++MERKER = os.environ.get("MODEM_MERKER", "/var/lib/modem/dienst.json")
++# SIM-Angaben dieses Modemstarts: Das Modem nennt sie nur einmal; so übersteht der Dienst einen eigenen Neustart.
++# oriole-modem-firmware löscht die Datei bei jedem Modemstart.
++SIMMERKER = os.environ.get("MODEM_SIMMERKER", "/run/oriole-modem/sim.json")
++XML = os.environ.get("MODEM_XML", "/usr/share/dbus-1/interfaces")
++ANBIETER = "/usr/share/mobile-broadband-provider-info/serviceproviders.xml"
++TESTBUS = os.environ.get("MODEM_TESTBUS")      # Sitzungsbus statt Systembus, keine Rechte, keine Netzbefehle
++
++MM = "org.freedesktop.ModemManager1"
++WURZEL = "/org/freedesktop/ModemManager1"
++MODEM, SIM = WURZEL + "/Modem/0", WURZEL + "/SIM/0"
++FEHLER = MM + ".Error."
++APPS = os.environ.get("MODEM_APPS", "chatty").split(",")        # Programme, die SMS abholen und selbst aufheben
++# MMModemState
++AUS, AN, SUCHT, NETZ, VERBINDET, VERBUNDEN = 3, 6, 7, 8, 10, 11
++ERLAUBT = {2: 0x206, 8: 0x80, 10: 0x286}         # MMModemMode (2G 2, 4G 8) → Maske des Modems
++# Funkart des Modems (Android RadioTechnology) → MMModemAccessTechnology
++TECHNIK = {1: 1 << 3, 2: 1 << 4, 3: 1 << 5, 9: 1 << 6, 10: 1 << 7, 11: 1 << 8, 14: 1 << 14, 15: 1 << 9, 16: 1 << 1,
++           19: 1 << 14, 20: 1 << 15}
++# 0x0928, Bits wie Androids IndicationFilter: Signalstärke, Netzzustand, Ruhe der Verbindung, Durchsatz, Kanal …
++FILTER_WACH, FILTER_SCHLAF = 0x7F, 0
++RECHTE = {  # Methode → polkit-Aktion; alles andere darf jeder, den die D-Bus-Regel durchlässt
++    "Messaging": ("List", "Create", "Delete", "SetDefaultStorage"), "Sms": ("Send", "Store"),
++    "Modem": ("Enable", "CreateBearer", "DeleteBearer", "SetPowerState", "SetCurrentModes", "SetPrimarySimSlot"),
++    "Simple": ("Connect", "Disconnect"), "Bearer": ("Connect", "Disconnect")}
++AKTION = {"Messaging": "Messaging", "Sms": "Messaging", "Modem": "Device.Control", "Simple": "Device.Control",
++          "Bearer": "Device.Control"}
++
++
++def meldung(*a):
++    print(*a, flush=True)
++
++
++def bereit():
++    ziel = os.environ.get("NOTIFY_SOCKET")
++    if ziel:
++        s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
++        s.sendto(b"READY=1", "\0" + ziel[1:] if ziel[0] == "@" else ziel)
++        s.close()
++
++
++class Fehler(Exception):
++    def __init__(self, art, text):
++        super().__init__(text)
++        self.art = art
++
++
++# ---- Abläufe: Generatoren, die auf Antworten warten (yield Frage(...), yield Warten(...)) ----
++
++def ablauf(gen, fertig=None):
++    """Generator bis zum Ende treiben. Ergebnis an fertig(wert, fehler)."""
++    def weiter(wert=None, fehler=None):
++        try:
++            auftrag = gen.throw(fehler) if fehler else gen.send(wert)
++        except StopIteration as e:
++            if fertig:
++                fertig(e.value, None)
++            return
++        except Exception as e:  # noqa: BLE001 – an den Aufrufer melden, Dienst läuft weiter
++            if not isinstance(e, Fehler):
++                meldung("Ablauf: %r" % e)
++            if fertig:
++                fertig(None, e)
++            return
++        auftrag(weiter)
++    weiter()
++
++
++def warten(sek):
++    def start(weiter):
++        GLib.timeout_add(int(sek * 1000), lambda: (weiter(), False)[1])
++    return start
++
++
++def kanal_oeffnen():
++    return os.open(KANAL, os.O_RDWR | os.O_NONBLOCK)
++
++
++class Kanal:
++    """SIT-Kanal: Anfragen mit Kennzahl, Meldungen an meldung_fn(nummer, bytes)"""
++
++    def __init__(self, meldung_fn, weg_fn):
++        self.fd = kanal_oeffnen()
++        self.nr, self.offen, self.meldung_fn, self.weg_fn = 0, {}, meldung_fn, weg_fn
++        self.wache = GLibUnix.fd_add_full(GLib.PRIORITY_DEFAULT, self.fd, GLib.IOCondition.IN | GLib.IOCondition.HUP |
++                                          GLib.IOCondition.ERR, self._lesen)
++
++    def _lesen(self, fd, bedingung):
++        try:
++            b = os.read(fd, 0x10020)
++        except BlockingIOError:
++            return True
++        except OSError:
++            b = b""
++        if not b:
++            self.wache = None
++            self.weg_fn()
++            return False
++        if len(b) >= 8:
++            art, _, mid, _ = struct.unpack_from("<BBHH", b)
++            if art == 2:
++                self.meldung_fn(mid, b)
++            elif art == 1 and len(b) >= 12:
++                f = self.offen.pop(struct.unpack_from("<I", b, 6)[0], None)
++                if f:
++                    GLib.source_remove(f[1])
++                    f[0]((b[10], b[12:]))
++        return True
++
++    def frage(self, mid, daten=b"", sek=30):
++        """yield kanal.frage(...) → (fehler, daten); fehler None = keine Antwort"""
++        def start(weiter):
++            self.nr = (self.nr + 1) & 0x7FFFFFFF or 1
++            n = self.nr
++
++            def zeit():
++                self.offen.pop(n, None)
++                meldung("Modem antwortet nicht auf 0x%04x" % mid)
++                weiter((None, b""))
++                return False
++            self.offen[n] = (weiter, GLib.timeout_add(int(sek * 1000), zeit))
++            try:
++                os.write(self.fd, struct.pack("<BBHHIBB", 0, 0, mid, 12 + len(daten), n, 0, 0) + daten)
++            except OSError as e:
++                GLib.source_remove(self.offen.pop(n)[1])
++                GLib.idle_add(lambda: (weiter(None, Fehler("Core.Failed", "Kanal: %s" % e)), False)[1])
++        return start
++
++    def zu(self):
++        if self.wache:
++            GLib.source_remove(self.wache)
++            self.wache = None
++        os.close(self.fd)
++        for weiter, uhr in list(self.offen.values()):
++            GLib.source_remove(uhr)
++            weiter((None, b""))
++        self.offen.clear()
++
++
++def at(befehl, sek=8):
++    """kurzer AT-Befehl (nur beim Start); → Antwort oder None"""
++    try:
++        fd = os.open(AT_KANAL, os.O_RDWR | os.O_NONBLOCK)
++    except OSError:
++        return None
++    import select
++    try:
++        while select.select([fd], [], [], 0.02)[0]:
++            os.read(fd, 4096)
++        os.write(fd, befehl.encode() + b"\r")
++        p, ende = b"", time.monotonic() + sek
++        while time.monotonic() < ende:
++            if select.select([fd], [], [], 0.2)[0]:
++                p += os.read(fd, 4096)
++                if re.search(rb"\r\n(OK|ERROR|\+CM[ES] ERROR[^\r]*)\r\n", p):
++                    return p.decode("latin1")
++    except OSError:
++        pass
++    finally:
++        os.close(fd)
++    return None
++
++
++# ---- D-Bus ----
++
++class Bus:
++    """Objekte mit den Schnittstellen aus ModemManagers XML, samt ObjectManager"""
++
++    def __init__(self, verbindung, dienst):
++        self.v, self.dienst, self.objekte = verbindung, dienst, {}
++        self.info = {}
++        for f in glob.glob(XML + "/" + MM + "*.xml"):
++            for i in Gio.DBusNodeInfo.new_for_xml(open(f).read()).interfaces:
++                self.info[i.name] = i
++        om = Gio.DBusNodeInfo.new_for_xml("""<node><interface name="org.freedesktop.DBus.ObjectManager">
++          <method name="GetManagedObjects"><arg type="a{oa{sa{sv}}}" direction="out"/></method>
++          <signal name="InterfacesAdded"><arg type="o"/><arg type="a{sa{sv}}"/></signal>
++          <signal name="InterfacesRemoved"><arg type="o"/><arg type="as"/></signal></interface></node>""").interfaces[0]
++        self.v.register_object(WURZEL, om, self._om, None, None)
++
++    def typ(self, iface, name):
++        return next(p.signature for p in self.info[iface].properties if p.name == name)
++
++    def _alles(self, pfad):
++        return {i: {n: GLib.Variant(self.typ(i, n), w) for n, w in e.items()} for i, e in self.objekte[pfad][0].items()}
++
++    def _om(self, v, sender, pfad, iface, methode, args, auftrag):
++        auftrag.return_value(GLib.Variant("(a{oa{sa{sv}}})", ({p: self._alles(p) for p in self.objekte if "/Modem/" in p},)))
++
++    def neu(self, pfad, schnittstellen):
++        """schnittstellen: Kurzname → Eigenschaften; fehlende Eigenschaften sind ein Programmfehler"""
++        e, ids = {}, []
++        for kurz, werte in schnittstellen.items():
++            name = MM + ("." + kurz if kurz else "")
++            soll = {p.name for p in self.info[name].properties}
++            if soll != set(werte):
++                raise ValueError("%s: %s" % (name, soll ^ set(werte)))
++            e[name] = dict(werte)
++        self.objekte[pfad] = (e, ids)
++        for name in e:
++            ids.append(self.v.register_object(pfad, self.info[name], self._aufruf, self._lesen, None))
++        if "/Modem/" in pfad:   # wie ModemManager: SIM, Bearer und SMS stehen nicht im Verzeichnis
++            self.v.emit_signal(None, WURZEL, "org.freedesktop.DBus.ObjectManager", "InterfacesAdded",
++                               GLib.Variant("(oa{sa{sv}})", (pfad, self._alles(pfad))))
++
++    def weg(self, pfad):
++        if pfad not in self.objekte:
++            return
++        e, ids = self.objekte.pop(pfad)
++        for i in ids:
++            self.v.unregister_object(i)
++        if "/Modem/" in pfad:
++            self.v.emit_signal(None, WURZEL, "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved",
++                               GLib.Variant("(oas)", (pfad, list(e))))
++
++    def _lesen(self, v, sender, pfad, iface, name):
++        return GLib.Variant(self.typ(iface, name), self.objekte[pfad][0][iface][name])
++
++    def get(self, pfad, kurz, name):
++        return self.objekte[pfad][0][MM + "." + kurz][name]
++
++    def setzen(self, pfad, kurz, **werte):
++        if pfad not in self.objekte:
++            return
++        iface = MM + "." + kurz
++        e = self.objekte[pfad][0][iface]
++        neu = {n: w for n, w in werte.items() if e[n] != w}
++        if neu:
++            e.update(neu)
++            self.v.emit_signal(None, pfad, "org.freedesktop.DBus.Properties", "PropertiesChanged", GLib.Variant(
++                "(sa{sv}as)", (iface, {n: GLib.Variant(self.typ(iface, n), w) for n, w in neu.items()}, [])))
++
++    def signal(self, pfad, kurz, name, typ, *werte):
++        self.v.emit_signal(None, pfad, MM + "." + kurz, name, GLib.Variant(typ, werte))
++
++    def _aufruf(self, v, sender, pfad, iface, methode, args, auftrag):
++        kurz = iface[len(MM) + 1:].rsplit(".", 1)[-1]
++        aus = "".join(a.signature for m in self.info[iface].methods if m.name == methode for a in m.out_args)
++
++        def fertig(wert, fehler):
++            if fehler:
++                auftrag.return_dbus_error(FEHLER + (fehler.art if isinstance(fehler, Fehler) else "Core.Failed"), str(fehler))
++            else:
++                auftrag.return_value(GLib.Variant("(%s)" % aus, (wert,)) if aus else None)
++
++        def los():
++            f = getattr(self.dienst, "m_%s_%s" % (kurz or "Wurzel", methode), None)
++            if not f:
++                fertig(None, Fehler("Core.Unsupported", "%s.%s gibt es hier nicht" % (kurz, methode)))
++                return
++            try:
++                r = f(pfad, *args.unpack())
++            except Exception as e:  # noqa: BLE001
++                fertig(None, e)
++                return
++            if hasattr(r, "send"):
++                ablauf(r, fertig)
++            else:
++                fertig(r, None)
++
++        if kurz == "Messaging" and methode == "Delete":
++            self.dienst.geloescht_von(v, sender, args.unpack()[0])
++
++        if TESTBUS or methode not in RECHTE.get(kurz, ()):
++            los()
++            return
++
++        def gefragt(q, erg):
++            try:
++                ja = q.call_finish(erg).unpack()[0][0]
++            except GLib.Error as e:
++                meldung("polkit:", e.message)
++                ja = False
++            if ja:
++                los()
++            else:
++                fertig(None, Fehler("Core.Unauthorized", "nicht erlaubt"))
++        self.v.call("org.freedesktop.PolicyKit1", "/org/freedesktop/PolicyKit1/Authority",
++                    "org.freedesktop.PolicyKit1.Authority", "CheckAuthorization",
++                    GLib.Variant("((sa{sv})sa{ss}us)", (("system-bus-name", {"name": GLib.Variant("s", sender)}),
++                                                       MM + "." + AKTION[kurz], {}, 0, "")),
++                    GLib.VariantType("((bba{ss}))"), Gio.DBusCallFlags.NONE, -1, None, gefragt)
++
++
++# ---- Netz ----
++
++def lauf(*a, ein=None):
++    if TESTBUS:
++        return
++    r = subprocess.run(a, input=ein, capture_output=True, text=True)
++    if r.returncode:
++        raise Fehler("Core.Failed", "%s: %s" % (" ".join(a[:4]), r.stderr.strip()[:120]))
++
++
++def apn_vorgabe(mccmnc):
++    """(apn, Benutzer, Kennwort) für die Anmeldung aus mobile-broadband-provider-info"""
++    try:
++        for gsm in ET.parse(ANBIETER).getroot().iter("gsm"):
++            if any(n.get("mcc") == mccmnc[:3] and n.get("mnc") == mccmnc[3:] for n in gsm.findall("network-id")):
++                a = [a for a in gsm.findall("apn") if any(u.get("type") == "internet" for u in a.findall("usage"))]
++                # Telekom: „Default dualstack“ steht nicht vorn; sonst der erste ohne Einschränkung im Namen
++                a.sort(key=lambda a: ("default" not in (a.findtext("name") or "").lower(),
++                                      "only" in (a.findtext("name") or "").lower()))
++                if a:
++                    return a[0].get("value"), a[0].findtext("username") or "", a[0].findtext("password") or ""
++    except (OSError, ET.ParseError):
++        pass
++    return "", "", ""
++
++
++def guete(rsrp=None, rssi=None):
++    """Empfang in Prozent; LTE so, dass Androids Balkengrenzen (−128, −118, −108, −98 dBm) bei 20, 40, 60, 80 % liegen"""
++    q = (rsrp + 138) * 2 if rsrp is not None else rssi * 100 // 31
++    return max(0, min(100, q))
++
++
++def verbindung_lesen(r):
++    """sit_pdp_data_call_item → dict (Versatz: SIT-Protokoll, „Antwort auf 0x0600“)"""
++    stand, cid, aktiv, art = struct.unpack_from("<HBBB", r)
++    d = {"stand": stand, "cid": cid, "v4": None, "v6": None, "dns4": [], "dns6": [], "mtu": struct.unpack_from("<I", r, 0x7F)[0]}
++    if stand == 0 and art & 1:
++        d["v4"] = str(ipaddress.ip_address(r[5:9]))
++    if stand == 0 and art & 2:
++        d["v6"] = str(ipaddress.ip_address(r[9:25]))
++    for feld, bit, n, orte in (("dns4", 1, 4, (0x1A, 0x2E)), ("dns6", 2, 16, (0x1E, 0x32))):
++        if r[0x19] & bit:
++            a = [ipaddress.ip_address(r[i:i + n]) for i in orte]
++            d[feld] = [str(x) for x in a if not x.is_unspecified]
++    return d
++
++
++class Dienst:
++    def __init__(self, v):
++        self.kanal = None
++        self.angaben = {}       # SIM: netz, name, imsi, iccid
++        self.paket_da = False
++        self.eps = None         # zuletzt gesetzter Anmelde-APN
++        self.stand = AUS
++        self.reg = (0, 0)       # (angemeldet wie MMModem3gppRegistrationState, Technik)
++        self.bearer = {}        # Pfad → dict(cid, eigenschaften)
++        self.sms = {}           # Pfad → dict(dateien, …)
++        self.teile = {}         # (Absender, Nummer, Anzahl) → {Teil: (Datei, Inhalt)}
++        self.zaehler = {"Bearer": 0, "SMS": 0}
++        self.netz_geplant = self.beschaeftigt = False
++        self.tpid = []
++        try:
++            with open(MERKER) as f:
++                self.merker = json.load(f)
++        except (OSError, ValueError):
++            self.merker = {}
++        self.merker.setdefault("an", True)
++        self.merker.setdefault("arten", 10)
++        os.makedirs(ORDNER + "/archiv", 0o700, exist_ok=True)
++        self.bus = Bus(v, self)
++        self.bus.neu(WURZEL, {"": {"Version": "1.24.0"}})
++        self.imei = ""
++        GLib.timeout_add_seconds(2, self.suchen)
++        GLib.timeout_add_seconds(30, self.takt)
++
++    # ---- Schlaf ----
++    def schlaf_anmelden(self, v):
++        """Vor dem Schlaf meldet das Modem nur noch Wichtiges (Anrufe, SMS, Verbindungsende), danach wieder alles"""
++        self.v, self.sperre = v, None
++        v.signal_subscribe("org.freedesktop.login1", "org.freedesktop.login1.Manager", "PrepareForSleep",
++                           "/org/freedesktop/login1", None, Gio.DBusSignalFlags.NONE,
++                           lambda c, s, p, i, n, a: self.schlaf(a.unpack()[0]))
++        self.sperren()
++
++    def sperren(self):
++        def da(q, erg):
++            try:
++                r, fds = q.call_with_unix_fd_list_finish(erg)
++                self.sperre = fds.get(r.unpack()[0])
++            except GLib.Error as e:
++                meldung("Schlafsperre:", e.message)
++        self.v.call_with_unix_fd_list("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager",
++                                      "Inhibit", GLib.Variant("(ssss)", ("sleep", "oriole-modem", "Meldungen des Modems", "delay")),
++                                      GLib.VariantType("(h)"), Gio.DBusCallFlags.NONE, -1, None, None, da)
++
++    def schlaf(self, geht):
++        def los():
++            if self.kanal and self.angaben:
++                yield self.kanal.frage(0x928, struct.pack("<I", FILTER_SCHLAF if geht else FILTER_WACH), 2)
++            if geht and self.sperre is not None:
++                os.close(self.sperre)
++                self.sperre = None
++            elif not geht:
++                self.sperren()
++                self.netz_planen()
++        ablauf(los())
++
++    def merken(self):
++        with open(MERKER + ".neu", "w") as f:
++            json.dump(self.merker, f)
++        os.rename(MERKER + ".neu", MERKER)
++
++    # ---- Modem kommt und geht ----
++    def suchen(self):
++        if self.kanal:
++            return True
++        try:
++            with open(STAND) as f:
++                online = f.read().strip() == "ONLINE"
++        except OSError:
++            online = False
++        if online:
++            try:
++                self.kanal = Kanal(self.gemeldet, self.weg)
++            except OSError as e:
++                meldung("Kanal:", e)
++                return True
++            meldung("Modem ist da")
++            ablauf(self.start(), lambda w, f: meldung("Start: %s" % f) if f else None)
++        return True
++
++    def weg(self):
++        if not self.kanal:
++            return
++        meldung("Modem ist weg")
++        k, self.kanal = self.kanal, None
++        k.zu()
++        for p in list(self.bearer):
++            self.netz_aus(self.bearer[p]["cid"])
++            self.bus.weg(p)
++        self.bearer.clear()
++        self.bus.weg(MODEM)
++        self.bus.weg(SIM)
++        for p in list(self.sms):
++            self.bus.weg(p)
++        self.sms.clear()
++        self.angaben, self.paket_da, self.eps, self.reg = {}, False, None, (0, 0)
++
++    def start(self):
++        k = self.kanal
++        t = time.localtime()
++        yield k.frage(0x949, bytes([t.tm_year - 1900, t.tm_mon - 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec]), 10)
++        a = at("AT+CGSN") or ""
++        m = re.search(r":\s*(\d{15})", a)
++        self.imei = m[1] if m else ""
++        version = (at("AT+CGMR") or "")
++        m = re.search(r"g5123b-[\w-]+", version) or re.search(r"g5123b-[\w-]+", at("ATI") or "")
++        version = m[0] if m else "unbekannt"
++        try:
++            with open(SIMMERKER) as f:
++                self.angaben = json.load(f)
++            self.paket_da = True
++            meldung("SIM schon gelesen")
++        except (OSError, ValueError):
++            pass
++        # Flugmodus: erst damit liest das Modem die SIM; im Anlauf kann es dafür noch zu früh sein
++        for _ in range(0 if self.angaben else 8):
++            at("AT+CFUN=4")
++            for _ in range(8):
++                if self.angaben:
++                    break
++                yield warten(1)
++            if self.angaben or self.kanal is not k:
++                break
++        if self.kanal is not k:
++            return
++        for _ in range(20):
++            if self.paket_da or not self.angaben:
++                break
++            yield warten(0.5)
++        meldung("SIM: %s, Betreiberpaket %s" % (self.angaben.get("netz", "keine"), "übernommen" if self.paket_da else "fehlt"))
++        self.veroeffentlichen(version)
++        if not self.angaben:
++            return
++        self.sim_merken()
++        # Verbindungen eines früheren Laufs dieses Dienstes abbauen
++        e, r = yield k.frage(0x602, b"", 10)
++        n = r[0] if r else 0
++        for i in range(n):
++            x = r[1 + i * ((len(r) - 1) // n):]
++            if len(x) >= 4 and x[3]:
++                yield k.frage(0x601, bytes([x[2], 0]), 30)
++        # zuletzt erfolgreich benutzter Zugangspunkt dieses Netzes, sonst der aus der Anbieterliste
++        apn, nutzer, kennwort = self.merker.get("apn", {}).get(self.angaben["netz"]) or apn_vorgabe(self.angaben["netz"])
++        self.eps = self.angaben.get("eps")
++        if apn and self.eps != apn:
++            if self.eps is not None:        # Dienst neu gestartet, Modem noch mit anderem Zugangspunkt im Netz
++                yield from self.funk(False)
++            yield from self.anmelde_apn(apn, "IPV4V6", nutzer, kennwort)
++        yield k.frage(0x710, b"\1")
++        yield k.frage(0x74F, struct.pack("<I", ERLAUBT[self.merker["arten"]]))
++        self.sms_laden()
++        if self.merker["an"]:
++            yield from self.funk(True)
++
++    def sim_merken(self):
++        if not self.paket_da:
++            return
++        try:
++            os.makedirs(os.path.dirname(SIMMERKER), 0o700, exist_ok=True)
++            with open(SIMMERKER, "w") as f:
++                json.dump(self.angaben, f)
++        except OSError as e:
++            meldung("Merker:", e)
++
++    def veroeffentlichen(self, version):
++        a = self.angaben
++        leer = {}
++        if a:
++            self.bus.neu(SIM, {"Sim": {
++                "Active": True, "SimIdentifier": a["iccid"], "Imsi": a["imsi"], "Eid": "", "OperatorIdentifier": a["netz"],
++                "OperatorName": a["name"], "EmergencyNumbers": ["112", "110"], "PreferredNetworks": [], "Gid1": b"",
++                "Gid2": b"", "SimType": 0, "EsimStatus": 0, "Removability": 0}})
++        sim = SIM if a else "/"
++        self.stand = AUS if a else -1
++        self.bus.neu(MODEM, {
++            "Modem": {
++                "Sim": sim, "SimSlots": [sim], "PrimarySimSlot": 1, "Bearers": [], "SupportedCapabilities": [12],
++                "CurrentCapabilities": 12, "MaxBearers": 4, "MaxActiveBearers": 4, "MaxActiveMultiplexedBearers": 0,
++                "Manufacturer": "Samsung", "Model": "Exynos 5123", "Revision": version, "CarrierConfiguration": "",
++                "CarrierConfigurationRevision": "", "HardwareRevision": "", "DeviceIdentifier": "oriole-cpif",
++                "Device": "/sys/devices/platform/cpif", "Physdev": "/sys/devices/platform/cpif", "Drivers": ["cpif"],
++                "Plugin": "oriole", "PrimaryPort": "umts_ipc0", "Ports": [("rmnet0", 2), ("umts_ipc0", 1)], "IgnoredPorts": [],
++                "EquipmentIdentifier": self.imei, "UnlockRequired": 1, "UnlockRetries": {}, "State": self.stand,
++                "StateFailedReason": 0 if a else 2, "AccessTechnologies": 0, "SignalQuality": (0, False), "OwnNumbers": [],
++                "PowerState": 3 if self.merker["an"] else 2, "SupportedModes": [(2, 0), (8, 0), (10, 8)],
++                "CurrentModes": (self.merker["arten"], 8 if self.merker["arten"] == 10 else 0), "SupportedBands": [],
++                "CurrentBands": [], "SupportedIpFamilies": 7},
++            "Modem.Modem3gpp": {
++                "Imei": self.imei, "RegistrationState": 0, "NetworkRejection": leer, "OperatorCode": "", "OperatorName": "",
++                "EnabledFacilityLocks": 0, "SubscriptionState": 0, "EpsUeModeOperation": 0, "Pco": [], "InitialEpsBearer": "/",
++                "InitialEpsBearerSettings": leer, "PacketServiceState": 0, "Nr5gRegistrationSettings": leer},
++            "Modem.Simple": {},
++            "Modem.Messaging": {"Messages": [], "SupportedStorages": [2], "DefaultStorage": 2},
++            "Modem.Signal": {"Rate": 0, "RssiThreshold": 0, "ErrorRateThreshold": False, "Cdma": leer, "Evdo": leer,
++                             "Gsm": leer, "Umts": leer, "Lte": leer, "Nr5g": leer}})
++
++    # ---- Meldungen des Modems ----
++    def gemeldet(self, mid, b):
++        if mid in (0x10C, 0x10D) and len(b) >= 10:
++            pfad = sit.sichern("sms", b)
++            meldung("SMS-Meldung gesichert, %d Byte" % len(b))
++            self.tpid.append(b[8])
++            ablauf(self.bestaetigen())
++            self.sms_datei(pfad)
++        elif mid >> 8 == 1:
++            sit.sichern("sms-%04x" % mid, b)
++        elif mid == 0x4602 and len(b) >= 0xB6:
++            self.sim_da(b)
++        elif mid == 0x4601 and len(b) >= 9:
++            self.paket_da = b[8] == 1
++        elif mid == 0x802 and len(b) >= 12:
++            an = b[8] == 2
++            self.bus.setzen(MODEM, "Modem", PowerState=3 if an else 2)
++            self.netz_planen()
++        elif mid in (0x70E, 0x906):
++            self.netz_planen()
++        elif mid == 0x604:
++            self.verbindungen(b)
++        if os.environ.get("MODEM_SPUR"):
++            meldung("%s Meldung 0x%04x, %d Byte" % (time.strftime("%H:%M:%S"), mid, len(b)))
++
++    def sim_da(self, b):
++        imsi = sit.text(b[0x21:0x31]) or sit.text(b[0x31:0x41])
++        self.angaben = {"iccid": sit.text(b[0x0C:0x21]), "imsi": imsi, "netz": imsi[:3 + b[0x41]], "name": sit.text(b[0x42:0x53])}
++        m = sit.manifest(self.angaben["netz"], self.angaben["name"], "", "", imsi) if imsi else None
++        if not m:
++            meldung("kein Betreiberpaket für", self.angaben["netz"])
++            return
++        h = bytes.fromhex(m[2])
++
++        def setzen():
++            e, _ = yield self.kanal.frage(0x4600, struct.pack("<I256sI256s", len(sit.PFAD), sit.PFAD, len(h), h))
++            meldung("Betreiberpaket %s: Fehler %s" % (m[2][:8], e))
++        ablauf(setzen())
++
++    # ---- Netz ----
++    def zustand(self, neu):
++        if neu != self.stand and MODEM in self.bus.objekte:
++            alt, self.stand = self.stand, neu
++            self.bus.setzen(MODEM, "Modem", State=neu)
++            self.bus.signal(MODEM, "Modem", "StateChanged", "(iiu)", alt, neu, 1)
++            meldung("Zustand %d → %d" % (alt, neu))
++
++    def zustand_rechnen(self):
++        if any(x["an"] for x in self.bearer.values()):
++            self.zustand(VERBUNDEN)
++        elif any(x["baut"] for x in self.bearer.values()):
++            self.zustand(VERBINDET)
++        elif self.bus.get(MODEM, "Modem", "PowerState") != 3:
++            self.zustand(AUS)
++        else:
++            self.zustand(NETZ if self.reg[0] in (1, 5) else SUCHT if self.reg[0] == 2 else AN)
++
++    def takt(self):
++        if self.kanal and MODEM in self.bus.objekte and self.angaben and self.stand > AUS:
++            self.netz_planen()
++        jetzt = time.time()
++        for f in glob.glob(ORDNER + "/archiv/*"):
++            if jetzt - os.path.getmtime(f) > 30 * 86400:
++                os.unlink(f)
++        return True
++
++    def netz_planen(self):
++        """nach Meldungen kurz sammeln, dann einmal alles abfragen"""
++        if self.netz_geplant or MODEM not in self.bus.objekte or not self.angaben:
++            return
++        self.netz_geplant = True
++
++        def los():
++            ablauf(self.netz_lesen(), lambda w, f: setattr(self, "netz_geplant", False))
++            return False
++        GLib.timeout_add(400, los)
++
++    def netz_lesen(self):
++        k = self.kanal
++        e, d = yield k.frage(0x701, b"", 10)
++        e2, s = yield k.frage(0x700, b"", 10)
++        if self.kanal is not k or not d or not s:
++            return
++        # 0 nicht angemeldet, 1 Heimnetz, 2 sucht, 3 abgelehnt, 4 unbekannt, 5 Roaming: wie MMModem3gppRegistrationState
++        best = d[0] % 10 if d[0] % 10 in (1, 5) else s[0] % 10
++        rat = d[3] if d[0] % 10 in (1, 5) else s[2]
++        neu = (best, TECHNIK.get(rat, 0) if best in (1, 5) else 0)
++        if neu != self.reg:
++            meldung("Netz: %s, Funkart %d, Ablehnung %d/%d" % (sit.REG.get(best, best), rat, s[1], d[1]))
++        self.reg = neu
++        plmn = name = ""
++        lte, gsm, q = {}, {}, (0, True)
++        if best in (1, 5):
++            e, o = yield k.frage(0x702, b"", 10)
++            if len(o) > 0x46:
++                plmn = o[:6].replace(b"#", b"\0").split(b"\0")[0].decode("latin1")
++                name = sit.text(o[0x26:0x66]) or sit.text(o[6:0x26])
++            e, g = yield k.frage(0x900, b"", 10)
++            if len(g) >= 198:
++                maske = struct.unpack_from("<H", g)[0]
++                w = struct.unpack_from("<49i", g, 2)
++                if maske & 4 and 30 <= abs(w[16]) <= 160:
++                    rsrp = -abs(w[16])
++                    q = (guete(rsrp=rsrp), True)
++                    lte = {"rsrp": GLib.Variant("d", rsrp)}
++                    if 0 < abs(w[17]) < 40:
++                        lte["rsrq"] = GLib.Variant("d", -abs(w[17]))
++                elif maske & 1 and 0 <= w[0] <= 31:
++                    q = (guete(rssi=w[0]), True)
++                    gsm = {"rssi": GLib.Variant("d", -113 + 2 * w[0])}
++        if self.kanal is not k:
++            return
++        self.bus.setzen(MODEM, "Modem.Modem3gpp", RegistrationState=best, OperatorCode=plmn, OperatorName=name,
++                        PacketServiceState=2 if d[0] % 10 in (1, 5) else 1)
++        self.bus.setzen(MODEM, "Modem", AccessTechnologies=self.reg[1], SignalQuality=q)
++        self.bus.setzen(MODEM, "Modem.Signal", Lte=lte, Gsm=gsm)
++        self.zustand_rechnen()
++
++    def funk(self, an):
++        e, _ = yield self.kanal.frage(0x800, struct.pack("<IBB", 2 if an else 1, 0, 0), 40)
++        if e == 2:      # schon so geschaltet. 0x0801 vorher zu fragen hilft nicht: im Flugmodus (AT+CFUN=4) steht dort „an“
++            meldung("Funk war schon %s" % ("an" if an else "aus"))
++        elif e != 0:
++            raise Fehler("Core.Failed", "Funk schalten: Fehler %s" % e)
++        self.bus.setzen(MODEM, "Modem", PowerState=3 if an else 2)
++        if not an:
++            self.reg = (0, 0)
++            for p in list(self.bearer):
++                self.getrennt(p)
++        self.zustand_rechnen()
++        self.netz_planen()
++
++    def anmelde_apn(self, apn, art, nutzer, kennwort):
++        e, _ = yield self.kanal.frage(0x603, sit.apn([apn, art, nutzer, kennwort]))
++        meldung("Anmelde-APN %s: Fehler %s" % (apn, e))
++        self.eps = self.angaben["eps"] = apn
++        self.sim_merken()
++
++    # ---- Datenverbindungen ----
++    def bearer_neu(self, e):
++        apn = e.get("apn", "")
++        art = {1: "IP", 2: "IPV6", 4: "IPV4V6", 3: "IPV4V6"}.get(e.get("ip-type", 4), "IPV4V6")
++        # cid 1 gehört zum Anmelde-APN; mit einem anderen APN lehnt das Modem dort ab (Grund 2253)
++        belegt = {x["cid"] for x in self.bearer.values()}
++        cid = 1 if apn == self.eps and 1 not in belegt else next(c for c in range(2, 6) if c not in belegt)
++        self.zaehler["Bearer"] += 1
++        p = "%s/Bearer/%d" % (WURZEL, self.zaehler["Bearer"] - 1)
++        self.bearer[p] = {"cid": cid, "apn": apn, "art": art, "nutzer": e.get("user", ""), "kennwort": e.get("password", ""),
++                          "an": False, "baut": False}
++        eig = {k: GLib.Variant("s", e[k]) for k in ("apn", "user", "password") if k in e}
++        eig["ip-type"] = GLib.Variant("u", e.get("ip-type", 4))
++        self.bus.neu(p, {"Bearer": {
++            "Interface": "", "Connected": False, "ConnectionError": ("", ""), "DisconnectRequest": False, "Suspended": False,
++            "Multiplexed": False, "Ip4Config": {}, "Ip6Config": {}, "Stats": {}, "ReloadStatsSupported": False, "IpTimeout": 20,
++            "BearerType": 1, "ProfileId": -1, "Properties": eig}})
++        self.bus.setzen(MODEM, "Modem", Bearers=list(self.bearer))
++        return p
++
++    def verbinden(self, p):
++        b = self.bearer[p]
++        if b["an"]:
++            return
++        b["baut"] = True
++        self.zustand_rechnen()
++        try:
++            d = bytearray(0xF6)
++            a = sit.apn([b["apn"], b["art"], b["nutzer"], b["kennwort"]])
++            d[12:220] = a[:208]
++            d[12] = b["cid"]
++            e, r = yield self.kanal.frage(0x600, bytes(d[12:]), 60)
++            if e != 0 or len(r) < 0x84:
++                raise Fehler("MobileEquipment.Unknown", "Verbindung abgelehnt (Fehler %s)" % e)
++            v = verbindung_lesen(r)
++            if v["stand"] or not (v["v4"] or v["v6"]):
++                self.bus.setzen(p, "Bearer", ConnectionError=(FEHLER + "MobileEquipment.Unknown", "Grund %d" % v["stand"]))
++                raise Fehler("MobileEquipment.Unknown", "Verbindung abgelehnt (Grund %d)" % v["stand"])
++            b["cid"] = v["cid"]
++            dev = "rmnet%d" % (v["cid"] - 1)
++            mtu = v["mtu"] if 1280 <= v["mtu"] <= 1500 else 1500
++            lauf("nft", "-f", "-", ein=sit.SCHUTZ)      # erst die Sperre gegen Zugriffe von außen, dann die Schnittstelle
++            lauf("ip", "link", "set", dev, "up", "mtu", str(mtu))
++            V = GLib.Variant
++            ip4, ip6 = {"method": V("u", 0)}, {"method": V("u", 0)}
++            if v["v4"]:
++                ip4 = {"method": V("u", 2), "address": V("s", v["v4"]), "prefix": V("u", 32), "mtu": V("u", mtu)}
++                ip4.update({"dns%d" % (i + 1): V("s", x) for i, x in enumerate(v["dns4"])})
++            if v["v6"]:
++                # NetworkManager besteht auf einem Gateway; rmnet ist Punkt-zu-Punkt ohne Nachbarsuche, jedes fe80:: geht
++                ip6 = {"method": V("u", 2), "address": V("s", v["v6"]), "prefix": V("u", 64), "gateway": V("s", "fe80::1"),
++                       "mtu": V("u", mtu)}
++                ip6.update({"dns%d" % (i + 1): V("s", x) for i, x in enumerate(v["dns6"])})
++            b["an"] = True
++            if len(self.bearer) == 1:
++                self.merker.setdefault("apn", {})[self.angaben["netz"]] = [b["apn"], b["nutzer"], b["kennwort"]]
++                self.merken()
++            self.bus.setzen(p, "Bearer", Interface=dev, Connected=True, ConnectionError=("", ""), Ip4Config=ip4, Ip6Config=ip6)
++            meldung("verbunden: %s, %s" % (dev, " und ".join(x for x in ("IPv4", "IPv6") if v["v" + x[-1]])))
++        finally:
++            b["baut"] = False
++            self.zustand_rechnen()
++
++    def netz_aus(self, cid):
++        if not TESTBUS:
++            dev = "rmnet%d" % (cid - 1)
++            subprocess.run(["ip", "addr", "flush", "dev", dev], capture_output=True)
++            subprocess.run(["ip", "link", "set", dev, "down"], capture_output=True)
++
++    def getrennt(self, p):
++        b = self.bearer.get(p)
++        if b and b["an"]:
++            b["an"] = False
++            self.netz_aus(b["cid"])
++            self.bus.setzen(p, "Bearer", Connected=False, Interface="", Ip4Config={}, Ip6Config={})
++            meldung("Verbindung %d getrennt" % b["cid"])
++
++    def trennen(self, p):
++        b = self.bearer.get(p)
++        if b and b["an"]:
++            yield self.kanal.frage(0x601, bytes([b["cid"], 0]), 30)
++            self.getrennt(p)
++            self.zustand_rechnen()
++
++    def verbindungen(self, b):
++        """0x0604: Liste der Datenverbindungen hat sich geändert (Anzahl, dann Einträge gleicher Länge)"""
++        n = b[8]
++        laenge = (len(b) - 9) // n if n else 0
++        aktiv = set()
++        for i in range(n):
++            e = b[9 + i * laenge:9 + (i + 1) * laenge]
++            if len(e) >= 4 and e[3] != 0:
++                aktiv.add(e[2])
++        for p, x in list(self.bearer.items()):
++            if x["an"] and x["cid"] not in aktiv:
++                self.getrennt(p)
++        self.zustand_rechnen()
++
++    # ---- SMS ----
++    def bestaetigen(self):
++        while self.tpid:
++            t = self.tpid.pop(0)
++            e, _ = yield self.kanal.frage(0x102, struct.pack("<IBI", 1, t, 0), 10)
++            meldung("SMS bestätigt: Fehler %s" % e)
++
++    def sms_laden(self):
++        for n in sorted(x for x in os.listdir(ORDNER) if re.fullmatch(r"sms-\d+\.bin", x)):
++            self.sms_datei(os.path.join(ORDNER, n), still=True)
++
++    def archiv(self, dateien):
++        for d in dateien:
++            try:
++                os.rename(d, os.path.join(ORDNER, "archiv", os.path.basename(d)))
++            except OSError as e:
++                meldung("Archiv:", e)
++
++    def sms_datei(self, pfad, still=False):
++        if MODEM not in self.bus.objekte:
++            return      # liegt gesichert, sms_laden() holt sie
++        try:
++            with open(pfad, "rb") as f:
++                b = f.read()
++            m = sms.lesen(b[10:10 + b[9]])
++        except (OSError, ValueError, IndexError) as e:
++            meldung("SMS nicht lesbar (%s), liegt in %s" % (e, os.path.basename(pfad)))
++            return
++        if m["art"] == "bericht":
++            for p, x in self.sms.items():
++                if x.get("ref") == m["ref"]:
++                    self.bus.setzen(p, "Sms", DeliveryState=m["stand"], DischargeTimestamp=m["zugestellt"] or "")
++            self.archiv([pfad])
++            return
++        if m["still"] or m["port"] not in (None, 2948):     # 2948 = Benachrichtigung über eine MMS, für mmsd
++            meldung("technische SMS (nicht für Menschen) ins Archiv")
++            self.archiv([pfad])
++            return
++        dateien, text, daten = [pfad], m["text"], m["daten"] or b""
++        if m["teil"]:
++            g = self.teile.setdefault((m["von"],) + m["teil"][:2], {})
++            g[m["teil"][2]] = (pfad, text, daten)
++            if len(g) < m["teil"][1]:
++                return
++            del self.teile[(m["von"],) + m["teil"][:2]]
++            g = [g[i] for i in sorted(g)]
++            dateien, text, daten = [x[0] for x in g], "".join(x[1] for x in g), b"".join(x[2] for x in g)
++        p = self.sms_neu({"State": 3, "PduType": 1, "Number": m["von"], "Text": text, "Data": daten, "Timestamp": m["zeit"] or ""},
++                         {"dateien": dateien})
++        self.bus.signal(MODEM, "Modem.Messaging", "Added", "(ob)", p, not still)
++
++    def geloescht_von(self, v, sender, p):
++        """Wer löscht eine SMS? Chatty löscht sie, sobald es sie übernommen hat. Wird es kurz danach beendet (Wechsel vom
++        Anmeldebildschirm in die Sitzung, 2026-12-16), ist sie dort verloren: dann bieten wir sie noch einmal an."""
++        dateien = list(self.sms.get(p, {}).get("dateien", ()))
++
++        def weg(c, s, pf, i, n, a):
++            v.signal_unsubscribe(abo[0])
++            if abo[1] and time.monotonic() - zeit < 60:
++                meldung("App gleich nach dem Abholen beendet, SMS wird erneut angeboten")
++                for d in dateien:
++                    try:
++                        os.rename(os.path.join(ORDNER, "archiv", os.path.basename(d)), d)
++                    except OSError as e:
++                        meldung("Zurückholen:", e)
++                        continue
++                    self.sms_datei(d)
++
++        def wer(q, erg):
++            name = "?"
++            try:
++                with open("/proc/%d/comm" % q.call_finish(erg).unpack()[0]) as f:
++                    name = f.read().strip()
++            except (GLib.Error, OSError):
++                pass
++            meldung("SMS gelöscht von", name)
++            if name in APPS and dateien:
++                abo[1] = True
++                GLib.timeout_add_seconds(61, lambda: (v.signal_unsubscribe(abo[0]), False)[1])
++            else:
++                v.signal_unsubscribe(abo[0])
++        zeit, abo = time.monotonic(), [0, False]
++        abo[0] = v.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged", "/org/freedesktop/DBus",
++                                    sender, Gio.DBusSignalFlags.NONE,
++                                    lambda *x: weg(*x) if not x[5].unpack()[2] else None)
++        v.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixProcessID",
++               GLib.Variant("(s)", (sender,)), GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, -1, None, wer)
++
++    def sms_neu(self, werte, intern):
++        self.zaehler["SMS"] += 1
++        p = "%s/SMS/%d" % (WURZEL, self.zaehler["SMS"] - 1)
++        e = {"State": 0, "PduType": 0, "Number": "", "Text": "", "Data": b"", "SMSC": "", "Validity": (0, GLib.Variant("u", 0)),
++             "Class": -1, "TeleserviceId": 0, "ServiceCategory": 0, "DeliveryReportRequest": False, "MessageReference": 0,
++             "Timestamp": "", "DischargeTimestamp": "", "DeliveryState": 0x100, "Storage": 2}
++        e.update(werte)
++        self.sms[p] = intern
++        self.bus.neu(p, {"Sms": e})
++        self.bus.setzen(MODEM, "Modem.Messaging", Messages=list(self.sms))
++        return p
++
++    # ---- Methoden ----
++    def m_Wurzel_ScanDevices(self, pfad):
++        return None
++
++    def m_Wurzel_SetLogging(self, pfad, stufe):
++        return None
++
++    def m_Wurzel_InhibitDevice(self, pfad, uid, an):
++        return None
++
++    def braucht_sim(self):
++        if not self.kanal or not self.angaben:
++            raise Fehler("Core.WrongState", "keine SIM")
++
++    def m_Modem_Enable(self, pfad, an):
++        self.braucht_sim()
++        self.merker["an"] = an
++        self.merken()
++        if an != (self.bus.get(MODEM, "Modem", "PowerState") == 3):
++            yield from self.funk(an)
++
++    def m_Modem_SetPowerState(self, pfad, stand):
++        yield from self.m_Modem_Enable(pfad, stand == 3)
++
++    def m_Modem_SetCurrentModes(self, pfad, arten):
++        self.braucht_sim()
++        if arten[0] not in ERLAUBT:
++            raise Fehler("Core.Unsupported", "Netzart")
++        e, _ = yield self.kanal.frage(0x74F, struct.pack("<I", ERLAUBT[arten[0]]))
++        if e:
++            raise Fehler("Core.Failed", "Fehler %s" % e)
++        self.merker["arten"] = arten[0]
++        self.merken()
++        self.bus.setzen(MODEM, "Modem", CurrentModes=(arten[0], 8 if arten[0] == 10 else 0))
++
++    def m_Modem_ListBearers(self, pfad):
++        return list(self.bearer)
++
++    def m_Modem_CreateBearer(self, pfad, e):
++        self.braucht_sim()
++        if len(self.bearer) >= 4:
++            raise Fehler("Core.TooMany", "höchstens 4 Verbindungen")
++        return self.bearer_neu(e)
++
++    def m_Modem_DeleteBearer(self, pfad, p):
++        if p not in self.bearer:
++            raise Fehler("Core.NotFound", "unbekannt")
++        yield from self.trennen(p)
++        self.bus.weg(p)
++        self.bearer.pop(p, None)
++        self.bus.setzen(MODEM, "Modem", Bearers=list(self.bearer))
++
++    def m_Bearer_Connect(self, pfad):
++        yield from self.verbinden(pfad)
++
++    def m_Bearer_Disconnect(self, pfad):
++        yield from self.trennen(pfad)
++
++    def m_Simple_Connect(self, pfad, e):
++        self.braucht_sim()
++        if self.bus.get(MODEM, "Modem", "PowerState") != 3:
++            yield from self.m_Modem_Enable(pfad, True)
++        for _ in range(60):
++            if self.reg[0] in (1, 5):
++                break
++            yield warten(1)
++        else:
++            raise Fehler("Core.Timeout", "nicht im Netz angemeldet")
++        if self.reg[0] == 5 and e.get("allow-roaming") is False:
++            raise Fehler("MobileEquipment.NetworkNotAllowed", "Roaming nicht erlaubt")
++        p = next((p for p, x in self.bearer.items() if x["apn"] == e.get("apn", "")), None)
++        if not p:
++            frei = next((p for p, x in self.bearer.items() if not x["an"] and not x["baut"]), None)
++            if frei:
++                yield from self.m_Modem_DeleteBearer(MODEM, frei)
++            p = self.m_Modem_CreateBearer(MODEM, e)
++        yield from self.verbinden(p)
++        return p
++
++    def m_Simple_Disconnect(self, pfad, p):
++        for x in list(self.bearer) if p == "/" else [p]:
++            yield from self.trennen(x)
++
++    def m_Simple_GetStatus(self, pfad):
++        g = lambda n: self.bus.get(MODEM, "Modem", n)  # noqa: E731
++        h = lambda n: self.bus.get(MODEM, "Modem.Modem3gpp", n)  # noqa: E731
++        return {"state": GLib.Variant("u", max(0, self.stand)), "signal-quality": GLib.Variant("(ub)", g("SignalQuality")),
++                "access-technologies": GLib.Variant("u", g("AccessTechnologies")), "current-bands": GLib.Variant("au", []),
++                "m3gpp-registration-state": GLib.Variant("u", h("RegistrationState")),
++                "m3gpp-operator-code": GLib.Variant("s", h("OperatorCode")),
++                "m3gpp-operator-name": GLib.Variant("s", h("OperatorName"))}
++
++    def m_Signal_Setup(self, pfad, rate):
++        self.bus.setzen(MODEM, "Modem.Signal", Rate=rate)
++        self.netz_planen()
++
++    def m_Signal_SetupThresholds(self, pfad, e):
++        return None
++
++    def m_Messaging_List(self, pfad):
++        return list(self.sms)
++
++    def m_Messaging_SetDefaultStorage(self, pfad, s):
++        return None
++
++    def m_Messaging_Create(self, pfad, e):
++        if not e.get("number") or not e.get("text"):
++            raise Fehler("Core.InvalidArgs", "Nummer und Text nötig")
++        try:
++            sms.schreiben(e["number"], e["text"])
++        except ValueError as f:
++            raise Fehler("Core.InvalidArgs", str(f))
++        return self.sms_neu({"PduType": 2, "Number": e["number"], "Text": e["text"],
++                             "DeliveryReportRequest": bool(e.get("delivery-report-request", False))}, {"dateien": []})
++
++    def m_Messaging_Delete(self, pfad, p):
++        if p not in self.sms:
++            raise Fehler("Core.NotFound", "unbekannt")
++        self.archiv(self.sms.pop(p)["dateien"])
++        self.bus.weg(p)
++        self.bus.setzen(MODEM, "Modem.Messaging", Messages=list(self.sms))
++        self.bus.signal(MODEM, "Modem.Messaging", "Deleted", "(o)", p)
++
++    def m_Sms_Store(self, pfad, s):
++        return None
++
++    def m_Sms_Send(self, pfad):
++        self.braucht_sim()
++        g = lambda n: self.bus.get(pfad, "Sms", n)  # noqa: E731
++        if g("PduType") != 2 or g("State") not in (0, 1):
++            raise Fehler("Core.WrongState", "schon gesendet oder empfangen")
++        self.bus.setzen(pfad, "Sms", State=4)
++        try:
++            # ohne SMS-Zentrale meldet das Modem „gesendet“, die SMS geht aber verloren
++            e, z = yield self.kanal.frage(0x108)
++            if e != 0 or len(z) < 3 or not 2 <= z[0] <= 12:
++                raise Fehler("Core.Failed", "keine SMS-Zentrale in der SIM")
++            for p in sms.schreiben(g("Number"), g("Text"), time.time_ns() // 1000000 & 255, g("DeliveryReportRequest")):
++                d = bytearray(0x10F)
++                d[13:14 + z[0]] = z[:1 + z[0]]
++                d[26] = len(p)
++                d[27:27 + len(p)] = p
++                e, r = yield self.kanal.frage(0x100, bytes(d[12:]), 60)
++                if e != 0:
++                    raise Fehler("MobileEquipment.Unknown", "SMS nicht gesendet (Fehler %s)" % e)
++                self.sms[pfad]["ref"] = r[0]
++                self.bus.setzen(pfad, "Sms", MessageReference=r[0])
++            self.bus.setzen(pfad, "Sms", State=5)
++            meldung("SMS gesendet")
++        except Exception:
++            self.bus.setzen(pfad, "Sms", State=0)
++            raise
++
++
++def haupt():
++    os.umask(0o077)
++    sit.ORDNER = ORDNER
++    v = Gio.bus_get_sync(Gio.BusType.SESSION if TESTBUS else Gio.BusType.SYSTEM)
++    schleife = GLib.MainLoop()
++    d = Dienst(v)
++    if not TESTBUS:
++        d.schlaf_anmelden(v)
++
++    def verloren(*_):
++        meldung("Busname %s nicht bekommen" % MM)
++        schleife.quit()
++    Gio.bus_own_name_on_connection(v, MM, Gio.BusNameOwnerFlags.NONE, lambda *_: bereit(), verloren)
++    for s in (signal.SIGTERM, signal.SIGINT):
++        GLibUnix.signal_add(GLib.PRIORITY_HIGH, s, schleife.quit)
++    schleife.run()
++    if d.kanal:
++        for p in list(d.bearer):
++            d.netz_aus(d.bearer[p]["cid"])
++
++
++if __name__ == "__main__":
++    haupt()
+diff --git a/device/testing/modem-google-oriole/oriole-modem-firmware.service b/device/testing/modem-google-oriole/oriole-modem-firmware.service
+new file mode 100644
+index 0000000000..12d36c0a42
+--- /dev/null
++++ b/device/testing/modem-google-oriole/oriole-modem-firmware.service
+@@ -0,0 +1,23 @@
++[Unit]
++Description=Pixel 6: Modem starten (Androids cbd und rfsd in abgeschotteter Umgebung)
++Documentation=file:///usr/lib/oriole/modem/modem-umgebung
++# multi-user.target wie beim Dienst dahinter, sonst Ordnungsschleife
++After=multi-user.target
++ConditionKernelCommandLine=!pcie_gs101.modem=0
++
++[Service]
++ExecStartPre=/usr/sbin/modprobe cpif
++ExecStartPre=/usr/lib/oriole/modem/modem-umgebung vorbereiten
++Environment="MIT=/vendor/bin/rfsd -d"
++ExecStart=/usr/lib/oriole/modem/modem-umgebung start /vendor/bin/cbd -d -t s5100sit -P by-name/modem_a -s 2
++ExecStopPost=-/usr/bin/python3 /usr/lib/oriole/modem/cpctl.py aus
++KillMode=mixed
++TimeoutStopSec=10
++Restart=on-failure
++RestartSec=20
++# Meldungen der Androidprogramme: Kennungen sind ausgeblendet (logdw.py), aber viele Zeilen
++LogRateLimitIntervalSec=30
++LogRateLimitBurst=400
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/device/testing/modem-google-oriole/oriole-modem.service b/device/testing/modem-google-oriole/oriole-modem.service
+new file mode 100644
+index 0000000000..510c5b9db8
+--- /dev/null
++++ b/device/testing/modem-google-oriole/oriole-modem.service
+@@ -0,0 +1,36 @@
++[Unit]
++Description=Pixel 6: Modem für die Oberfläche (Schnittstelle von ModemManager)
++# ModemManager ist durch das Paket maskiert (/etc/systemd/system/ModemManager.service)
++Wants=oriole-modem-firmware.service
++After=multi-user.target dbus.socket polkit.service
++Before=NetworkManager-wait-online.service
++
++[Service]
++Type=notify
++ExecStart=/usr/lib/oriole/modem/oriole-modem
++Restart=on-failure
++RestartSec=5
++UMask=0077
++RuntimeDirectory=oriole-modem
++RuntimeDirectoryMode=0700
++RuntimeDirectoryPreserve=yes
++
++ProtectSystem=strict
++ProtectHome=true
++PrivateTmp=true
++ReadWritePaths=/var/lib/modem
++ProtectKernelModules=true
++ProtectControlGroups=true
++ProtectClock=true
++ProtectHostname=true
++LockPersonality=true
++RestrictRealtime=true
++RestrictSUIDSGID=true
++RestrictNamespaces=true
++NoNewPrivileges=true
++SystemCallArchitectures=native
++RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
++CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_OVERRIDE
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/device/testing/modem-google-oriole/sit.py b/device/testing/modem-google-oriole/sit.py
+new file mode 100644
+index 0000000000..3a137b3ca4
+--- /dev/null
++++ b/device/testing/modem-google-oriole/sit.py
+@@ -0,0 +1,413 @@
++#!/usr/bin/env python3
++"""SIT-Protokoll des Modems (Kanal umts_ipc0), wie Androids libsitril (Telefonie M.3, als root)
++
++  sit.py                     Dienst: Betreiberpaket setzen, Meldungen protokollieren, Befehle annehmen
++  sit.py frage BEFEHL [ARG]  funk 0|1 · funkstand · sprache · daten · daten-erlauben 0|1 ·
++                             apn NAME [PROTOKOLL BENUTZER KENNWORT] · sim · smsc · netzarten [MASKE] · ussd CODE · sms-senden DATEI ·
++                             verbinden · trennen
++                             verbinden: Datenverbindung mit dem zuletzt gesetzten APN, Schnittstelle rmnet0 mit
++                             eigener Routentabelle 100 (nur für Programme, die an rmnet0 gebunden sind)
++
++Nachricht (little endian): u8 Art (0 Anfrage, 1 Antwort, 2 Meldung), u8 0, u16 Nummer, u16 Länge
++gesamt, bei Anfrage/Antwort u32 Kennzahl, u8 Fehler, u8 0; Daten ab 12 (Meldungen ab 8).
++Quelle: libsitril.so, vendor.radio.protocol.sit.stream.so (docs/telefonie/2026-12-16-sit-protokoll.md).
++
++Betreiberpaket: Nach dem Einlesen der SIM schickt das Modem 0x4602 (ICCID, IMSI, SPN …). Android
++sucht in /vendor/firmware/carrierconfig/cfg.db das Paket und antwortet mit 0x4600 (Ordner, SHA-1 des
++Manifests). Das Modem liest manifests/ und confseqs/ danach selbst über rfsd.
++ICCID, IMSI und SMS stehen nie im Protokoll.
++
++SMS: Neue Nachrichten und Berichte (0x010c/0x010d) werden nach /var/lib/modem/sms/ geschrieben (fsync) und
++erst dann bestätigt (0x0102). Ohne Bestätigung stellt das Netz sie erneut zu. Andere Meldungen 0x01xx werden
++nur gesichert. Lesen: sit.py sms-liste (als root, ohne Dienst); Senden: sit.py sms-senden DATEI
++(1. Zeile Nummer, Rest Text; nicht auf der Befehlszeile, damit nichts davon in der Prozessliste steht).
++"""
++import ipaddress
++import os
++import re
++import select
++import socket
++import sqlite3
++import struct
++import subprocess
++import sys
++import time
++
++sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
++import sms  # noqa: E402
++
++SOCKEL = "/run/modem-sit.sock"
++ORDNER = "/var/lib/modem/sms"
++PFAD = b"/vendor/firmware/carrierconfig"  # wie das Modem ihn sieht (rfsd in der Umgebung)
++_W = os.path.join(os.path.dirname(os.path.realpath(__file__)), "root")
++CFG = (_W if os.path.isdir(_W) else "/var/lib/modem/root") + PFAD.decode() + "/cfg.db"
++REG = {0: "nicht angemeldet", 1: "angemeldet (Heimnetz)", 2: "sucht", 3: "abgelehnt", 4: "unbekannt", 5: "Roaming"}
++
++
++def log(*a):
++    print(time.strftime("%H:%M:%S"), *a, flush=True)
++
++
++def text(b):
++    return b.split(b"\0")[0].decode("latin1")
++
++
++def sichern(art, b):
++    pfad = "%s/%s-%d.bin" % (ORDNER, art, time.time_ns())
++    with open(pfad + ".neu", "wb") as f:
++        f.write(b)
++        f.flush()
++        os.fsync(f.fileno())
++    os.rename(pfad + ".neu", pfad)
++    d = os.open(ORDNER, os.O_RDONLY)
++    os.fsync(d)
++    os.close(d)
++    return pfad
++
++
++def sms_liste():
++    """gesicherte SMS, mehrteilige zusammengesetzt"""
++    teile, aus = {}, []
++    for n in sorted(x for x in os.listdir(ORDNER) if x.startswith("sms-") and x.endswith(".bin") and x[4:-4].isdigit()):
++        with open(os.path.join(ORDNER, n), "rb") as f:
++            b = f.read()
++        try:
++            m = sms.lesen(b[10:10 + b[9]])
++        except (ValueError, IndexError) as e:
++            aus.append({"art": "unlesbar", "von": None, "zeit": None, "text": "%s: %s" % (n, e)})
++            continue
++        if m.get("teil"):
++            k = (m["von"],) + m["teil"][:2]
++            g = teile.setdefault(k, {})
++            g[m["teil"][2]] = m
++            if len(g) == m["teil"][1]:
++                del teile[k]
++                aus.append(dict(g[1], text="".join(g[i]["text"] for i in sorted(g)), teil=None))
++        else:
++            aus.append(m)
++    for g in teile.values():
++        aus.append(dict(next(iter(g.values())), text="(unvollständig) " + " … ".join(g[i]["text"] for i in sorted(g))))
++    return aus
++
++
++def manifest(mccmnc, spn, gid1, gid2, imsi):
++    """Paket wie CarrierConfigProvider: genaueste passende Zeile aus carrier_info"""
++    db = sqlite3.connect("file:%s?mode=ro&immutable=1" % CFG, uri=True)
++    best = None
++    for cid, muster, zspn, zg1, zg2 in db.execute(
++            "select carrier_id, imsi_prefix_xpattern, spn, gid1, gid2 from carrier_info where mccmnc=?", (mccmnc,)):
++        passt = punkte = 0
++        for wert, z, gewicht in ((imsi, muster, 8), (gid1, zg1, 4), (spn, zspn, 2), (gid2, zg2, 1)):
++            z = z or "%"
++            if z == "%":
++                passt += 1
++            elif wert and db.execute("select ? like ?", (wert[:len(z)] if gewicht in (1, 4) else wert, z)).fetchone()[0]:
++                passt += 1
++                punkte += gewicht
++        if passt == 4 and (best is None or punkte > best[0]):
++            h = db.execute("select confman from confmap where carrier_id=?", (str(cid),)).fetchone()
++            if h:
++                best = (punkte, cid, h[0])
++    return best
++
++
++class Sit:
++    def __init__(self):
++        self.fd = os.open("/dev/umts_ipc0", os.O_RDWR | os.O_NONBLOCK)
++        self.nr = 0
++        self.apn = self.cid = None
++        self.offen = []
++
++    def senden(self, mid, daten=b""):
++        self.nr = (self.nr + 1) & 0x7FFFFFFF or 1
++        os.write(self.fd, struct.pack("<BBHHIBB", 0, 0, mid, 12 + len(daten), self.nr, 0, 0) + daten)
++        return self.nr
++
++    def lesen(self, sek):
++        if not select.select([self.fd], [], [], sek)[0]:
++            return None
++        b = os.read(self.fd, 0x10020)
++        if len(b) < 8:
++            return None
++        art, _, mid, laenge = struct.unpack_from("<BBHH", b)
++        if art == 2:
++            self.meldung(mid, b)
++            return None
++        return (struct.unpack_from("<I", b, 6)[0], mid, b[10], b[12:]) if len(b) >= 12 else None
++
++    def anfrage(self, mid, daten=b"", sek=30):
++        n, ende = self.senden(mid, daten), time.monotonic() + sek
++        while time.monotonic() < ende:
++            r = self.lesen(0.5)
++            if r and r[0] == n:
++                return r[2], r[3]
++            if r:
++                log("Antwort 0x%04x ohne Frage, Fehler %d" % (r[1], r[2]))
++        return None, b""
++
++    def meldung(self, mid, b):
++        if mid >> 8 == 1:
++            pfad = sichern("sms" if mid in (0x10C, 0x10D) else "sms-%04x" % mid, b)
++            log("SMS-Meldung 0x%04x gesichert, %d Byte" % (mid, len(b)))
++            if mid in (0x10C, 0x10D) and len(b) >= 10:
++                self.offen.append((b[8], pfad))
++        elif mid == 0x4602 and len(b) >= 0xB6:
++            self.paket(b)
++        elif mid >> 8 == 5 and len(b) >= 11 + b[10] > 11:  # USSD: Stand, Kodierung, Länge, Text
++            art = sms.kodierung(b[9])
++            d = b[11:11 + b[10]]
++            t = sms.gsm_text(sms.entpacken(d, len(d) * 8 // 7)) if art == 7 else d.decode("utf-16-be" if art == 16 else "latin1", "replace")
++            log("USSD (0x%04x, Stand %d): %s" % (mid, b[8], re.sub(r"\+?\d{7,}", "<Nr>", t.rstrip("\r\0"))))
++        elif mid >> 8 in (2, 3, 6, 0x46):  # SIM, Telefonbuch, Verbindungen (Adressen), Betreiberpaket: nie Inhalte
++            log("Meldung 0x%04x, %d Byte%s" % (mid, len(b), ", Wert %d" % b[8] if mid >> 8 == 0x46 else ""))
++        else:
++            log("Meldung 0x%04x, %d Byte: %s" % (mid, len(b), b[8:32].hex() if mid >> 8 != 4 else "(Anruf)"))
++
++    def bestaetigen(self):
++        """erst nach dem Sichern; außerhalb von meldung(), weil hier auf die Antwort gewartet wird"""
++        while self.offen:
++            tpid, pfad = self.offen.pop(0)
++            e = self.anfrage(0x102, struct.pack("<IBI", 1, tpid, 0), 10)[0]
++            log("SMS bestätigt: Fehler %s" % e)
++
++    def paket(self, b):
++        iccid, imsi = text(b[0x0C:0x21]), text(b[0x21:0x31]) or text(b[0x31:0x41])
++        netz, spn = imsi[:3 + b[0x41]], text(b[0x42:0x53])
++        rest = b[0x53:]
++        log("SIM-Angaben: Netz %s, Anbieter %r, Länge %d, ICCID %d Stellen, weitere belegte Byte %d" %
++            (netz, spn, len(b), len(iccid), sum(1 for x in rest if x)))
++        m = manifest(netz, spn, "", "", imsi) if netz else None
++        if not m or not iccid:
++            log("kein Betreiberpaket")
++            return
++        h = bytes.fromhex(m[2])
++        n = self.senden(0x4600, struct.pack("<I256sI256s", len(PFAD), PFAD, len(h), h))
++        log("Betreiberpaket %s (Anbieter %s) gesetzt, Frage %d" % (m[2][:8], m[1], n))
++
++
++def apn(a):
++    name, prot = a[0], a[1] if len(a) > 1 else "IPV4V6"
++    nutzer, kennwort = (a + ["", "", "", ""])[2:4]
++    pdp = {"IP": 1, "IPV6": 2, "IPV4V6": 3}[prot]
++    d = bytearray(0xFB)  # Versatz wie in der ganzen Nachricht
++    d[12], d[13] = 1, 14  # cid, Funkart LTE
++    d[14], d[15] = 0, 0   # Datenprofil (0 = Vorgabe), APN-Art (0 = Vorgabe)
++    for v, w, n in ((16, name, 100), (117, nutzer, 49), (167, kennwort, 49)):
++        w = w.encode()
++        if len(w) > n:
++            raise ValueError("zu lang")
++        d[v:v + len(w)] = w
++    d[217] = 3 if nutzer else 0  # PAP oder CHAP
++    d[218] = d[248] = pdp
++    return bytes(d[12:])
++
++
++# Von außen darf über Mobilfunk nichts hereinkommen: Die Firewall von postmarketOS kennt nur wwan*,
++# nicht rmnet*, und lässt SSH zu.
++SCHUTZ = """table inet modem_schutz
++delete table inet modem_schutz
++table inet modem_schutz {
++	chain input {
++		type filter hook input priority filter - 10; policy accept;
++		iifname != "rmnet*" accept
++		ct state { established, related } accept
++		icmpv6 type { packet-too-big, time-exceeded, destination-unreachable, nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept
++		counter drop
++	}
++	chain forward {
++		type filter hook forward priority filter - 10; policy accept;
++		iifname "rmnet*" counter drop
++		oifname "rmnet*" counter drop
++	}
++}
++"""
++
++
++def lauf(*a, ein=None):
++    r = subprocess.run(a, input=ein, capture_output=True, text=True)
++    if r.returncode:
++        raise OSError("%s: %s" % (" ".join(a[:4]), r.stderr.strip()[:120]))
++
++
++def netz_aus(dev="rmnet0"):
++    for f in ("-4", "-6"):
++        while subprocess.run(["ip", f, "rule", "del", "table", "100"], capture_output=True).returncode == 0:
++            pass
++        subprocess.run(["ip", f, "route", "flush", "table", "100"], capture_output=True)
++    subprocess.run(["ip", "addr", "flush", "dev", dev], capture_output=True)
++    subprocess.run(["ip", "link", "set", dev, "down"], capture_output=True)
++
++
++def verbinden(s):
++    if not s.apn:
++        return "erst apn setzen"
++    d = bytearray(0xF6)  # sit_pdp_setup_data_call_req, erste Fassung; bis 219 wie der Anmelde-APN
++    d[12:220] = s.apn[:208]
++    e, r = s.anfrage(0x600, bytes(d[12:]), 60)
++    if e or len(r) < 0x84:
++        return "Fehler %s, %d Byte" % (e, len(r))
++    stand, cid, aktiv, art = struct.unpack_from("<HBBB", r)
++    mtu = struct.unpack_from("<I", r, 0x7F)[0]
++    if stand or not art:
++        return "abgelehnt, Grund %d" % stand
++    v4 = ipaddress.ip_address(r[5:9]) if art & 1 else None
++    v6 = ipaddress.ip_address(r[9:25]) if art & 2 else None
++    dns = []
++    if r[0x19] & 1:
++        dns += [ipaddress.ip_address(r[i:i + 4]) for i in (0x1A, 0x2E)]
++    if r[0x19] & 2:
++        dns += [ipaddress.ip_address(r[i:i + 16]) for i in (0x1E, 0x32)]
++    dns = [str(x) for x in dns if not x.is_unspecified]
++    dev = "rmnet%d" % (cid - 1)
++    lauf("nft", "-f", "-", ein=SCHUTZ)
++    netz_aus(dev)
++    for k, w in (("forwarding", "0"), ("accept_ra", "0"), ("addr_gen_mode", "1")):
++        try:
++            with open("/proc/sys/net/ipv6/conf/%s/%s" % (dev, k), "w") as f:
++                f.write(w)
++        except OSError:
++            pass
++    lauf("ip", "link", "set", dev, "up", "mtu", str(mtu if 1280 <= mtu <= 1500 else 1500))
++    for a, f, n in ((v4, "-4", 32), (v6, "-6", 64)):
++        if a:
++            lauf("ip", f, "addr", "add", "%s/%d" % (a, n), "dev", dev, "noprefixroute")
++            lauf("ip", f, "route", "replace", "default", "dev", dev, "table", "100")
++            lauf("ip", f, "rule", "add", "from", str(a), "table", "100", "priority", "100")
++            lauf("ip", f, "rule", "add", "oif", dev, "table", "100", "priority", "101")
++    s.cid = cid
++    with open("/run/modem-dns", "w") as f:
++        f.write("\n".join(dns) + "\n")
++    return "verbunden: %s, cid %d, %s, MTU %d, %d DNS-Server" % (
++        dev, cid, " und ".join(x for x, a in (("IPv4", v4), ("IPv6", v6)) if a), mtu, len(dns))
++
++
++def trennen(s):
++    e = s.anfrage(0x601, bytes([s.cid or 1, 0]))[0]
++    netz_aus("rmnet%d" % ((s.cid or 1) - 1))
++    s.cid = None
++    return "Fehler %s" % e
++
++
++def sms_senden(s, pfad):
++    with open(pfad, encoding="utf-8") as f:
++        nummer, _, text = f.read().partition("\n")
++    aus = []
++    zentrale = s.anfrage(0x108)[1]  # Länge, dann Adresse wie im PDU
++    for p in sms.schreiben(nummer.strip(), text.rstrip("\n"), time.time_ns() // 1000000 & 255, bericht=True):
++        d = bytearray(0x10F)  # Versatz wie in der ganzen Nachricht
++        d[12], d[13], d[14] = 0, 1, 0  # wie Android ohne Angabe: leere SMS-Zentrale
++        if len(zentrale) > 2 and zentrale[0] <= 12:
++            d[13:14 + zentrale[0]] = zentrale[:1 + zentrale[0]]
++        d[26] = len(p)
++        d[27:27 + len(p)] = p
++        e, r = s.anfrage(0x100, bytes(d[12:]), 60)
++        grund = struct.unpack_from("<I", r, 0x105 - 12)[0] if len(r) >= 0x109 - 12 else None
++        aus.append("Fehler %s, Nummer %s, Grund %s, %d Byte, Quittung %s" % (
++            e, r[0] if r else None, grund, len(r), r[5:5 + r[4]].hex() if len(r) > 5 else ""))
++        if e:
++            break
++    return "; ".join(aus)
++
++
++def befehl(s, a):
++    b, a = a[0], a[1:]
++    if b == "funk":
++        e, _ = s.anfrage(0x800, struct.pack("<IBB", 2 if a[0] == "1" else 1, 0, 0), 40)
++    elif b == "funkstand":
++        e, d = s.anfrage(0x801)
++        return "Fehler %s, Stand %s" % (e, d.hex())
++    elif b in ("sprache", "daten"):
++        e, d = s.anfrage(0x700 if b == "sprache" else 0x701)
++        if not d:
++            return "Fehler %s" % e
++        return "%s: %s, Ablehnung %d, Funkart %d (roh: Stand %d)" % (
++            b, REG.get(d[0] % 10, "?"), d[1], d[2] if b == "sprache" else d[3], d[0])
++    elif b == "daten-erlauben":
++        e, _ = s.anfrage(0x710, bytes([a[0] == "1"]))
++    elif b == "apn":
++        s.apn = apn(a)
++        e, _ = s.anfrage(0x603, s.apn)
++    elif b == "sms-senden":
++        return sms_senden(s, a[0])
++    elif b == "ussd":  # Antwort des Netzes kommt als Meldung ins Protokoll
++        w = sms.gsm_werte(a[0])
++        d = bytearray(0xC5 - 12)
++        p = sms.packen(w)
++        d[0], d[1], d[2] = 1, 0x0F, len(p)
++        d[3:3 + len(p)] = p
++        e, _ = s.anfrage(0x505, bytes(d), 60)
++    elif b == "netzarten":  # ohne Wert abfragen, sonst Bitmaske des Modems (0x206 = nur 2G) setzen
++        if a:
++            e, _ = s.anfrage(0x74F, struct.pack("<I", int(a[0], 16)))
++        else:
++            e, d = s.anfrage(0x750)
++            return "Fehler %s, Maske %s" % (e, "0x%x" % struct.unpack_from("<I", d)[0] if len(d) >= 4 else d.hex())
++    elif b == "smsc":
++        e, d = s.anfrage(0x108)
++        return "Fehler %s, SMS-Zentrale %s" % (e, "gesetzt" if len(d) > 1 and d[0] > 1 else "fehlt")
++    elif b == "verbinden":
++        return verbinden(s)
++    elif b == "trennen":
++        return trennen(s)
++    elif b == "sim":
++        e, d = s.anfrage(0x200)
++        return "Fehler %s, %d Byte" % (e, len(d))
++    elif b == "roh":  # nur bekannte lesende Abfragen ohne Daten
++        if int(a[0], 16) not in (0x108, 0x200, 0x602, 0x700, 0x701, 0x702, 0x703, 0x70B, 0x750, 0x801, 0x900):
++            return "nicht in der Liste lesender Abfragen"
++        e, d = s.anfrage(int(a[0], 16))
++        return "Fehler %s, %d Byte: %s" % (e, len(d), d[:64].hex())
++    else:
++        return "unbekannt"
++    return "Fehler %s" % e
++
++
++def dienst():
++    os.umask(0o077)
++    os.makedirs(ORDNER, exist_ok=True)
++    s = Sit()
++    t = time.localtime()
++    log("Uhrzeit setzen: Fehler", s.anfrage(0x949, bytes([t.tm_year - 1900, t.tm_mon - 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec]), 5)[0])
++    if os.path.exists(SOCKEL):
++        os.unlink(SOCKEL)
++    u = socket.socket(socket.AF_UNIX)
++    u.bind(SOCKEL)
++    u.listen(4)
++    log("bereit")
++    while True:
++        if s.offen:
++            s.bestaetigen()
++        r = select.select([s.fd, u], [], [])[0]
++        if s.fd in r:
++            a = s.lesen(0)
++            if a:
++                log("Antwort 0x%04x auf %d: Fehler %d" % (a[1], a[0], a[2]))
++        if u in r:
++            c, _ = u.accept()
++            try:
++                c.settimeout(5)
++                z = c.makefile("r").readline().rstrip("\n").split("\t")
++                c.settimeout(60)
++                c.sendall((befehl(s, z) + "\n").encode())
++            except (OSError, ValueError, IndexError, KeyError) as e:
++                log("Befehl:", repr(e))
++            c.close()
++
++
++def haupt():
++    if sys.argv[1:2] == ["frage"]:
++        c = socket.socket(socket.AF_UNIX)
++        c.connect(SOCKEL)
++        c.sendall("\t".join(sys.argv[2:]).encode() + b"\n")
++        print(c.makefile().read().strip())
++    elif sys.argv[1:2] == ["sms-liste"]:
++        for m in sms_liste():
++            print("%s  %s  %s\n    %s" % (m["zeit"], m["art"], m["von"], m["text"].replace("\n", "\n    ")))
++    elif not sys.argv[1:]:
++        dienst()
++    else:
++        sys.exit(__doc__)
++
++
++if __name__ == "__main__":
++    haupt()
+diff --git a/device/testing/modem-google-oriole/sms.py b/device/testing/modem-google-oriole/sms.py
+new file mode 100644
+index 0000000000..242109c47f
+--- /dev/null
++++ b/device/testing/modem-google-oriole/sms.py
+@@ -0,0 +1,203 @@
++#!/usr/bin/env python3
++"""SMS-PDUs lesen und schreiben (3GPP TS 23.040, 23.038), ohne Abhängigkeiten. Selbsttest: sms.py test
++
++  lesen(pdu, mit_smsc=True) → dict(art, von, zeit, text, teil, port, daten, still)   DELIVER und STATUS-REPORT
++  schreiben(nummer, text, ref, bericht=False) → [SUBMIT-PDU, …]     ohne SMSC, bei langen Texten mehrere
++"""
++import datetime
++import sys
++
++GSM = ("@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞ\x1bÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§"
++       "¿abcdefghijklmnopqrstuvwxyzäöñüà")
++ERW = {0x0A: "\f", 0x14: "^", 0x28: "{", 0x29: "}", 0x2F: "\\", 0x3C: "[", 0x3D: "~", 0x3E: "]", 0x40: "|", 0x65: "€"}
++ERW_R = {v: k for k, v in ERW.items()}
++
++
++def entpacken(b, n, start=0):
++    z = int.from_bytes(b, "little")
++    return [(z >> (7 * i)) & 0x7F for i in range(start, n)]
++
++
++def packen(werte, versatz=0):
++    z = 0
++    for i, w in enumerate(werte):
++        z |= w << (7 * i + versatz)
++    return z.to_bytes((7 * len(werte) + versatz + 7) // 8, "little")
++
++
++def gsm_text(werte):
++    aus, i = "", 0
++    while i < len(werte):
++        if werte[i] == 0x1B and i + 1 < len(werte):
++            i += 1
++            aus += ERW.get(werte[i], GSM[werte[i]])
++        elif werte[i] != 0x1B:
++            aus += GSM[werte[i]]
++        i += 1
++    return aus
++
++
++def gsm_werte(t):
++    """→ Septette oder None, wenn ein Zeichen nicht im GSM-Alphabet ist"""
++    r = []
++    for c in t:
++        if c in ERW_R:
++            r += [0x1B, ERW_R[c]]
++        elif c != "\x1b" and c in GSM:
++            r.append(GSM.index(c))
++        else:
++            return None
++    return r
++
++
++def halbbytes(b):
++    return "".join("%x%x" % (x & 15, x >> 4) for x in b)
++
++
++def adresse(b, i):
++    n, art = b[i], b[i + 1]
++    roh = b[i + 2:i + 2 + (n + 1) // 2]
++    if art >> 4 & 7 == 5:
++        a = gsm_text(entpacken(roh, n * 4 // 7))
++    else:
++        a = ("+" if art >> 4 & 7 == 1 else "") + halbbytes(roh)[:n].translate(str.maketrans("abcde", "*#abc"))
++    return a, i + 2 + (n + 1) // 2
++
++
++def zeit(b):
++    w = [(x & 15) * 10 + (x >> 4) for x in b[:6]]
++    z = (b[6] & 7) * 10 + (b[6] >> 4)
++    zone = datetime.timezone(datetime.timedelta(minutes=15 * z * (-1 if b[6] & 8 else 1)))
++    try:
++        return datetime.datetime(2000 + w[0], *w[1:6], tzinfo=zone).isoformat()
++    except ValueError:
++        return None
++
++
++def kodierung(dcs):
++    """→ 7, 8 oder 16 Bit"""
++    if dcs >> 6 in (0, 1):
++        if dcs & 0x20:
++            return 7
++        return {0: 7, 1: 8, 2: 16, 3: 7}[dcs >> 2 & 3]
++    if dcs >> 4 == 0xE:
++        return 16
++    if dcs >> 4 == 0xF:
++        return 8 if dcs & 4 else 7
++    return 7
++
++
++def nutzdaten(b, udl, dcs, udhi):
++    """→ Text, Teil (Nummer, Anzahl, laufend), Zielport, Rohdaten bei 8 Bit"""
++    teil, port, art = None, None, kodierung(dcs)
++    kopf = b[0] + 1 if udhi and b else 0
++    if kopf:
++        i = 1
++        while i + 1 < kopf:
++            t, n, d = b[i], b[i + 1], b[i + 2:i + 2 + b[i + 1]]
++            if t == 0 and n == 3:
++                teil = (d[0], d[1], d[2])
++            elif t == 8 and n == 4:
++                teil = (d[0] << 8 | d[1], d[2], d[3])
++            elif t == 4 and n == 2:
++                port = d[0]
++            elif t == 5 and n == 4:
++                port = d[0] << 8 | d[1]
++            i += 2 + n
++    if art == 7:
++        return gsm_text(entpacken(b, udl, (kopf * 8 + 6) // 7)), teil, port, None
++    if art == 16:
++        return bytes(b[kopf:udl]).decode("utf-16-be", "replace"), teil, port, None
++    return "", teil, port, bytes(b[kopf:udl])
++
++
++def lesen(b, mit_smsc=True):
++    b = bytes(b)
++    i = b[0] + 1 if mit_smsc else 0
++    kopf, mti = b[i], b[i] & 3
++    if mti == 0:
++        von, i = adresse(b, i + 1)
++        pid, dcs = b[i], b[i + 1]
++        z = zeit(b[i + 2:i + 9])
++        udl = b[i + 9]
++        text, teil, port, roh = nutzdaten(b[i + 10:], udl, dcs, kopf & 0x40)
++        # still: Art 0 (PID 0x40), nur bestätigen, nie anzeigen (TS 23.040 9.2.3.9)
++        return {"art": "sms", "von": von, "zeit": z, "text": text, "teil": teil, "port": port, "daten": roh, "still": pid == 0x40}
++    if mti == 2:
++        ref = b[i + 1]
++        an, i = adresse(b, i + 2)
++        return {"art": "bericht", "ref": ref, "von": an, "zeit": zeit(b[i:i + 7]), "zugestellt": zeit(b[i + 7:i + 14]),
++                "stand": b[i + 14], "text": "", "teil": None}
++    raise ValueError("unbekannte Art %d" % mti)
++
++
++def schreiben(nummer, text, ref=0, bericht=False):
++    international = nummer.startswith("+")
++    z = nummer.lstrip("+")
++    if not z or not all(c in "0123456789*#" for c in z) or len(z) > 20:
++        raise ValueError("Nummer")
++    h = z.translate(str.maketrans("*#", "ab")) + ("f" if len(z) % 2 else "")
++    ziel = bytes([len(z), 0x91 if international else 0x81]) + bytes(int(h[i + 1] + h[i], 16) for i in range(0, len(h), 2))
++    w = gsm_werte(text)
++    if w is not None:
++        dcs, einzel, mehr = 0, 160, 153
++    else:
++        w = [int.from_bytes(text.encode("utf-16-be")[i:i + 2], "big") for i in range(0, len(text.encode("utf-16-be")), 2)]
++        dcs, einzel, mehr = 8, 70, 67
++    if len(w) <= einzel:
++        teile = [w]
++    else:
++        teile, i = [], 0
++        while i < len(w):
++            n = min(mehr, len(w) - i)
++            # Umschaltzeichen und Ersatzpaare nicht trennen
++            if i + n < len(w) and (w[i + n - 1] == 0x1B if dcs == 0 else 0xD800 <= w[i + n - 1] < 0xDC00):
++                n -= 1
++            teile.append(w[i:i + n])
++            i += n
++        if len(teile) > 255:
++            raise ValueError("zu lang")
++    aus = []
++    for k, t in enumerate(teile):
++        udh = bytes([5, 0, 3, ref & 255, len(teile), k + 1]) if len(teile) > 1 else b""
++        if dcs == 0:
++            d = udh + packen(t, 1) if udh else packen(t)  # 6 Byte Kopf = 48 Bit, 1 Füllbit bis Septett 7
++            udl = len(t) + (7 if udh else 0)
++        else:
++            d = udh + b"".join(x.to_bytes(2, "big") for x in t)
++            udl = len(d)
++        aus.append(bytes([0x01 | (0x40 if udh else 0) | (0x20 if bericht else 0), 0]) + ziel + bytes([0, dcs, udl]) + d)
++    return aus
++
++
++def test():
++    # Bekannte Beispiele (TS-konforme PDUs aus der Literatur)
++    p = lesen(bytes.fromhex("07911326040000F0040B911346610089F60000208062917314080CC8F71D14969741F977FD07"))
++    assert p["von"] == "+31641600986" and p["text"] == "How are you?" and p["zeit"].startswith("2002-08-26T19:37:41"), p
++    assert zeit(bytes.fromhex("62211291730040")) == "2026-12-21T19:37:00+01:00"  # 0x40 = 4 Viertelstunden
++    assert zeit(bytes.fromhex("62211291730048"))[-6:] == "-01:00"
++    assert schreiben("+31641600986", "How are you?")[0].hex().upper() == "01000B911346610089F600000CC8F71D14969741F977FD07"
++    # Hin und zurück: SUBMIT-Nutzdaten in ein DELIVER umbauen
++    def rund(text):
++        teile = []
++        for s in schreiben("+491710000000", text, 77):
++            i = 2 + 2 + (s[2] + 1) // 2
++            d = bytes([0, s[0] & 0x40]) + s[2:i] + bytes([0, s[i + 1]]) + bytes.fromhex("62211291730040") + s[i + 2:]
++            teile.append(lesen(d))
++        assert len(teile) == 1 or [t["teil"] for t in teile] == [(77, len(teile), k + 1) for k in range(len(teile))]
++        assert all(t["von"] == "+491710000000" for t in teile)
++        return "".join(t["text"] for t in teile), len(teile)
++    for t in ("a", "abcdefg", "abcdefgh", "Grüße aus Österreich: 5 € [ok] {x}", "x" * 160, "x" * 161, "€" * 80, "€" * 81,
++              "äöüß" * 100, "Привет 👋", "👋" * 35, "👋" * 36, "ẞ" * 70, "ẞ" * 200, "a" * 152 + "€" + "b" * 50, ""):
++        r, n = rund(t)
++        assert r == t, (t, r)
++    # Absender als Text, Zustellbericht
++    p = lesen(bytes.fromhex("00" + "04" + "0DD0D4F29C0E6A96E7" + "0000" + "62211291730040" + "01" + "61"))
++    assert p["von"] == "Test Me", p
++    p = lesen(bytes.fromhex("00" + "06" + "2A" + "0C91947100000000" + "62211291730040" + "62211291830040" + "00"))
++    assert (p["art"], p["ref"], p["von"], p["stand"]) == ("bericht", 42, "+491700000000", 0), p
++    print("alles in Ordnung")
++
++
++if __name__ == "__main__" and sys.argv[1:] == ["test"]:
++    test()
+-- 
+2.56.1
+

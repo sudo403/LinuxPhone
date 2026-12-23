@@ -1,0 +1,98 @@
+From f101004b1d7a26eb9897e30e96052e0b1956cf55 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 00:00:00 +0000
+Subject: [PATCH 208/262] =?UTF-8?q?local:=20Kernel=20r261=20(SLG51000-Absc?=
+ =?UTF-8?q?haltung=20auf=20system=5Fdfl=5Fwq)=20=E2=80=93=20erst=20RAM-Tes?=
+ =?UTF-8?q?t?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0147-slg51000-dfl-wq.patch                | 42 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 45 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0147-slg51000-dfl-wq.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0147-slg51000-dfl-wq.patch b/device/testing/linux-postmarketos-gs101/0147-slg51000-dfl-wq.patch
+new file mode 100644
+index 0000000000..3afa58ec96
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0147-slg51000-dfl-wq.patch
+@@ -0,0 +1,42 @@
++From 13a5e176cb4d2fc36ae1139af2b0a67c877d9e3b Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Wed, 25 Nov 2026 04:07:57 +0100
++Subject: [PATCH] regulator: slg51000: Abschalt-Arbeit auf system_dfl_wq
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Der Kern meldet system_wq als veraltet („enqueued on deprecated
++workqueue“, r259 im RAM); die Arbeit braucht keine Bindung an einen Kern.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/regulator/slg51000-regulator.c | 4 ++--
++ 1 file changed, 2 insertions(+), 2 deletions(-)
++
++diff --git a/drivers/regulator/slg51000-regulator.c b/drivers/regulator/slg51000-regulator.c
++index 875394165..075a0750f 100644
++--- a/drivers/regulator/slg51000-regulator.c
+++++ b/drivers/regulator/slg51000-regulator.c
++@@ -365,7 +365,7 @@ static int slg51000_reg_read(void *context, unsigned int reg,
++ 	mutex_lock(&chip->pwr_lock);
++ 	slg51000_power_on_locked(chip);
++ 	ret = regmap_read(chip->i2c, reg, val);
++-	mod_delayed_work(system_wq, &chip->aus_work, SLG51000_AUS_FRIST);
+++	mod_delayed_work(system_dfl_wq, &chip->aus_work, SLG51000_AUS_FRIST);
++ 	mutex_unlock(&chip->pwr_lock);
++ 
++ 	return ret;
++@@ -382,7 +382,7 @@ static int slg51000_reg_write(void *context, unsigned int reg,
++ 	ret = regmap_write(chip->i2c, reg, val);
++ 	if (!ret)
++ 		slg51000_schatten_merken(chip, reg, val);
++-	mod_delayed_work(system_wq, &chip->aus_work, SLG51000_AUS_FRIST);
+++	mod_delayed_work(system_dfl_wq, &chip->aus_work, SLG51000_AUS_FRIST);
++ 	mutex_unlock(&chip->pwr_lock);
++ 
++ 	return ret;
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 5c801a51de..57cfc5b678 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=260
++pkgrel=261
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -182,6 +182,7 @@ source="
+ 	0144-pci-gs101-spi-befunde-der-durchsicht.patch
+ 	0145-slg51000-pci-gs101-tcxo.patch
+ 	0146-fts-spi-schlafablauf-spi-autosuspend.patch
++	0147-slg51000-dfl-wq.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -376,6 +377,7 @@ bc9bce695249a263f1eef85993f9f85f8ada6941b505e5e97a32dd320e1d4a5196a2c384702a67e1
+ 2af6e483e3bab979e5d81ce4c82c6ca23297031cf42dea64facb38f918fa6af83f304f6074862337ae9317c7cc899c0eb65d61c7e5652a84fd3d418cf852dd04  0144-pci-gs101-spi-befunde-der-durchsicht.patch
+ af237d8de3e4c52e466e5f35ce0a26afb6f860a5bbe68e034ee3c45d5973422a1ac8e2b20491b46936e86dc4c0a11e209388c5db0396d1c945222937a6df7e31  0145-slg51000-pci-gs101-tcxo.patch
+ a49a1a7a19af90225d68f57af261d36d24c80a4c5d881220e6e1c7fdea4748ca351340fc233ced3fcfcf6151491e4b505efcc3dee2f6282fd58e59cbb01aad74  0146-fts-spi-schlafablauf-spi-autosuspend.patch
++9559b9306e0c08771ef86e6b2c5568edf5cb37eea285e82e0e32f5c5acdb7c917ce957bf68ebc51a725a330e33cb9c220355b0eaf5245a5f8db0f6cf1c2eb30d  0147-slg51000-dfl-wq.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ e2dce1f43e7f81e80c618ac6bf5ec8efd269acdd87efaea4ed3d889e0f4e9243d80ebcb58603d72e47bb646d39fa15d0d2f642a460725d79c0d6302752fae8fa  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

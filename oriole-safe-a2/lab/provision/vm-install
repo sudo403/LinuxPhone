@@ -1,0 +1,35 @@
+#!/bin/busybox sh
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+exec </dev/console >/dev/console 2>&1
+finish() {
+    echo "VM_RESULT=$1"
+    sync
+    poweroff -f
+    sleep 10
+}
+trap 'finish FAILED' EXIT
+set -e
+while read mod; do insmod "/$mod"; done </modules
+sleep 1
+blkid
+mount -t ext4 -o ro,noload LABEL=APKREPO /repo
+mount -t ext4 LABEL=ORIOLE_A2 /target
+mkdir -p /target/dev /target/proc /target/sys /target/run /target/tmp
+mount -t proc proc /target/proc
+mount -t sysfs sysfs /target/sys
+mount --bind /dev /target/dev
+mount -t tmpfs tmpfs /target/run
+chmod 1777 /target/tmp
+if ! test -s /target/etc/apk/world; then
+    apk --root /target --keys-dir /etc/apk/keys --arch aarch64 --no-network --no-progress --initdb --repositories-file /dev/null -X /repo/nura -X /repo/systemd -X /repo/main -X /repo/community -X /repo/testing add $(cat /world)
+fi
+chroot /target /usr/bin/env PATH=/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -ec 'cat /etc/os-release; apk info |wc -l; apk info -e phosh phoc systemd postmarketos-ui-phosh; systemctl --version; ls -ld /sbin/init /lib /bin /sbin /usr/sbin; ls -l /etc/systemd/system; df -k /'
+umount /target/run /target/dev /target/proc /target/sys
+umount /target
+umount /repo
+trap - EXIT
+finish OK

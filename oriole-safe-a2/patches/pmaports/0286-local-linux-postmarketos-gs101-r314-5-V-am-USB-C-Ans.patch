@@ -1,0 +1,1118 @@
+From d95990a0da274d7b79d016ba30bc9a0d4fd9e609 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH 286/293] =?UTF-8?q?local:=20linux-postmarketos-gs101:=20r3?=
+ =?UTF-8?q?14=20=E2=80=93=205=20V=20am=20USB-C-Anschluss,=20Bluetooth=20au?=
+ =?UTF-8?q?s=20wie=20Android,=20Bootconfig?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../0204-usb-c-5v-ausgang.patch               | 597 ++++++++++++++++++
+ .../0205-dwc3-host-haelt-wach.patch           |  74 +++
+ .../0206-hci-bcm-4389-aus-wie-android.patch   | 273 ++++++++
+ .../0207-aoc-knoten-mmap-haerten.patch        |  47 ++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  12 +-
+ .../config-postmarketos-gs101.aarch64         |   7 +-
+ 6 files changed, 1006 insertions(+), 4 deletions(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0204-usb-c-5v-ausgang.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0205-dwc3-host-haelt-wach.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0206-hci-bcm-4389-aus-wie-android.patch
+ create mode 100644 device/testing/linux-postmarketos-gs101/0207-aoc-knoten-mmap-haerten.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0204-usb-c-5v-ausgang.patch b/device/testing/linux-postmarketos-gs101/0204-usb-c-5v-ausgang.patch
+new file mode 100644
+index 0000000000..e62d125ec5
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0204-usb-c-5v-ausgang.patch
+@@ -0,0 +1,597 @@
++From 5dced877206152277f82a1006f724f60f9abd54f Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 17 Dec 2026 11:22:48 +0100
++Subject: [PATCH] regulator, usb: gs101: 5 V am USB-C-Anschluss wie Android
++ (MAX20339, externer Wandler)
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ .../dts/exynos/google/gs101-pixel-common.dtsi |  29 +-
++ drivers/gpio/gpio-s2mpg11.c                   |  15 +-
++ drivers/power/supply/max77759_charger.c       |  49 +++-
++ drivers/regulator/Kconfig                     |   9 +
++ drivers/regulator/Makefile                    |   1 +
++ drivers/regulator/max20339-otg.c              | 271 ++++++++++++++++++
++ drivers/usb/typec/tcpm/tcpci_maxim.h          |   3 +
++ drivers/usb/typec/tcpm/tcpci_maxim_core.c     |  17 +-
++ include/linux/mfd/max77759.h                  |   1 +
++ 9 files changed, 381 insertions(+), 14 deletions(-)
++ create mode 100644 drivers/regulator/max20339-otg.c
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++index 04a5838c4..f327ba410 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++@@ -163,6 +163,12 @@ clocks {
++ 					     "peri32k2";
++ 		};
++ 
+++		s2mpg10_gpio: gpio {
+++			compatible = "samsung,s2mpg10-gpio";
+++			gpio-controller;
+++			#gpio-cells = <2>;
+++		};
+++
++ 		regulators {
++ 			buck1m {
++ 				regulator-name = "vdd_mif";
++@@ -826,6 +832,9 @@ usb-typec@25 {
++ 		pinctrl-0 = <&typec_int>;
++ 		pinctrl-names = "default";
++ 
+++		/* 5 V für angeschlossene Geräte (lokal) */
+++		vbus-supply = <&usb_otg_vbus>;
+++
++ 		connector {
++ 			compatible = "usb-c-connector";
++ 			label = "USB-C";
++@@ -901,6 +910,20 @@ usbc0_role_sw: endpoint {
++ 		};
++ 	};
++ 
+++	/*
+++	 * Schutzschalter am USB-C-Anschluss und externer 5-V-Wandler (lokal).
+++	 * GPIOs aus Androids gs101-raviole-usecases.dtsi.
+++	 */
+++	usb_otg_vbus: regulator@35 {
+++		compatible = "google,gs101-otg-max20339";
+++		reg = <0x35>;
+++		regulator-name = "usb-otg-vbus";
+++		lader-supply = <&chgin_otg_reg>;
+++		bst-on-gpios = <&max77759_gpio 0 GPIO_ACTIVE_HIGH>;
+++		bst-sel-gpios = <&s2mpg10_gpio 3 GPIO_ACTIVE_HIGH>;
+++		bst-mode-gpios = <&s2mpg10_gpio 4 GPIO_ACTIVE_HIGH>;
+++	};
+++
++ 	fuel-gauge@36 {
++ 		compatible = "maxim,max77759-fg";
++ 		reg = <0x36>;
++@@ -931,7 +954,11 @@ pmic@66 {
++ 		interrupt-controller;
++ 		#interrupt-cells = <2>;
++ 
++-		gpio {
+++		chgin_otg_reg: chgin-otg-regulator {
+++			regulator-name = "chgin-otg";
+++		};
+++
+++		max77759_gpio: gpio {
++ 			compatible = "maxim,max77759-gpio";
++ 
++ 			gpio-controller;
++diff --git a/drivers/gpio/gpio-s2mpg11.c b/drivers/gpio/gpio-s2mpg11.c
++index 84bb4796c..79b89a060 100644
++--- a/drivers/gpio/gpio-s2mpg11.c
+++++ b/drivers/gpio/gpio-s2mpg11.c
++@@ -9,14 +9,17 @@
++  *   GPIO_CTRL1  input data
++  *   GPIO_CTRL2  output data
++  *   GPIO_CTRL3  output enable (1 = Ausgang)
++- * S2MPG11 hat GPIO0..5 (6 Stueck).
+++ * S2MPG11 hat GPIO0..5 (6 Stueck), S2MPG10 ebenso mit gleicher Anordnung
+++ * (dort: GPIO3/4 = Spannungswahl und Betriebsart des externen USB-Wandlers).
++  */
++ #include <linux/gpio/regmap.h>
++ #include <linux/mfd/samsung/core.h>
+++#include <linux/mfd/samsung/s2mpg10.h>
++ #include <linux/mfd/samsung/s2mpg11.h>
++ #include <linux/mod_devicetable.h>
++ #include <linux/module.h>
++ #include <linux/platform_device.h>
+++#include <linux/property.h>
++ #include <linux/regmap.h>
++ 
++ #define S2MPG11_GPIO_NGPIO	6
++@@ -24,6 +27,7 @@
++ static int s2mpg11_gpio_probe(struct platform_device *pdev)
++ {
++ 	struct sec_pmic_dev *iodev = dev_get_drvdata(pdev->dev.parent);
+++	const unsigned int basis = (uintptr_t)device_get_match_data(&pdev->dev);
++ 	struct gpio_regmap_config config = { };
++ 
++ 	if (!iodev || !iodev->regmap_pmic)
++@@ -33,15 +37,16 @@ static int s2mpg11_gpio_probe(struct platform_device *pdev)
++ 	config.regmap = iodev->regmap_pmic;
++ 	config.ngpio = S2MPG11_GPIO_NGPIO;
++ 	config.ngpio_per_reg = 8;
++-	config.reg_dat_base = S2MPG11_PMIC_GPIO_CTRL1;		/* input data */
++-	config.reg_set_base = S2MPG11_PMIC_GPIO_CTRL2;		/* output data */
++-	config.reg_dir_out_base = S2MPG11_PMIC_GPIO_CTRL3;	/* 1 = output */
+++	config.reg_dat_base = basis;		/* input data */
+++	config.reg_set_base = basis + 1;		/* output data */
+++	config.reg_dir_out_base = basis + 2;	/* 1 = output */
++ 
++ 	return PTR_ERR_OR_ZERO(devm_gpio_regmap_register(&pdev->dev, &config));
++ }
++ 
++ static const struct of_device_id s2mpg11_gpio_of_match[] = {
++-	{ .compatible = "samsung,s2mpg11-gpio" },
+++	{ .compatible = "samsung,s2mpg10-gpio", .data = (void *)S2MPG10_PMIC_GPIO_CTRL1 },
+++	{ .compatible = "samsung,s2mpg11-gpio", .data = (void *)S2MPG11_PMIC_GPIO_CTRL1 },
++ 	{ }
++ };
++ MODULE_DEVICE_TABLE(of, s2mpg11_gpio_of_match);
++diff --git a/drivers/power/supply/max77759_charger.c b/drivers/power/supply/max77759_charger.c
++index 8861b31d1..69a8079fc 100644
++--- a/drivers/power/supply/max77759_charger.c
+++++ b/drivers/power/supply/max77759_charger.c
++@@ -470,12 +470,12 @@ static const struct power_supply_desc max77759_charger_desc = {
++ 	.get_property = max77759_charger_get_property,
++ };
++ 
++-static int charger_set_mode(struct max77759_charger *chg,
++-			    enum max77759_chgr_mode mode)
+++static int __charger_set_mode(struct max77759_charger *chg,
+++			      enum max77759_chgr_mode mode)
++ {
++ 	int ret;
++ 
++-	guard(mutex)(&chg->lock);
+++	lockdep_assert_held(&chg->lock);
++ 
++ 	if (chg->mode == mode)
++ 		return 0;
++@@ -500,18 +500,54 @@ static int charger_set_mode(struct max77759_charger *chg,
++ 	return 0;
++ }
++ 
+++/*
+++ * Betriebsart fürs Laden. Solange der Chip 5 V nach außen gibt, hat der Regler
+++ * "chgin-otg" das Sagen: Das Ende des Ladens (Rollentausch) kommt als eigene
+++ * Arbeit hinterher und darf die 5 V nicht wieder abschalten.
+++ */
+++static int charger_set_mode(struct max77759_charger *chg,
+++			    enum max77759_chgr_mode mode)
+++{
+++	guard(mutex)(&chg->lock);
+++
+++	if (chg->mode == MAX77759_CHGR_MODE_OTG_BOOST_ON)
+++		return mode == MAX77759_CHGR_MODE_OFF ? 0 : -EBUSY;
+++
+++	return __charger_set_mode(chg, mode);
+++}
+++
++ static int enable_chgin_otg(struct regulator_dev *rdev)
++ {
++ 	struct max77759_charger *chg = rdev_get_drvdata(rdev);
+++	int ret;
+++
+++	guard(mutex)(&chg->lock);
+++
+++	/* gs101_otg_bypass_enable(): 5,0 V */
+++	ret = regmap_write(chg->regmap, MAX77759_CHGR_REG_CHG_CNFG_11, 0);
+++	if (!ret)
+++		ret = regmap_set_bits(chg->regmap, MAX77759_CHGR_REG_CHG_CNFG_18,
+++				      MAX77759_CHGR_REG_CHG_CNFG_18_OTG_V_PGM);
+++	if (ret)
+++		return ret;
++ 
++-	return charger_set_mode(chg, MAX77759_CHGR_MODE_OTG_BOOST_ON);
+++	/* aus dem Laden heraus geht es nur über Modus 0 (gs101_to_standby()) */
+++	if (chg->mode != MAX77759_CHGR_MODE_OTG_BOOST_ON) {
+++		ret = __charger_set_mode(chg, MAX77759_CHGR_MODE_OFF);
+++		if (ret)
+++			return ret;
+++	}
+++
+++	return __charger_set_mode(chg, MAX77759_CHGR_MODE_OTG_BOOST_ON);
++ }
++ 
++ static int disable_chgin_otg(struct regulator_dev *rdev)
++ {
++ 	struct max77759_charger *chg = rdev_get_drvdata(rdev);
++ 
++-	return charger_set_mode(chg, MAX77759_CHGR_MODE_OFF);
+++	guard(mutex)(&chg->lock);
+++
+++	return __charger_set_mode(chg, MAX77759_CHGR_MODE_OFF);
++ }
++ 
++ static int chgin_otg_status(struct regulator_dev *rdev)
++@@ -618,7 +654,8 @@ static int max77759_charger_init(struct max77759_charger *chg)
++ 		return ret;
++ 
++ 	chg->mode = FIELD_GET(MAX77759_CHGR_REG_CHG_CNFG_00_MODE, regval);
++-	ret = charger_set_mode(chg, MAX77759_CHGR_MODE_OFF);
+++	scoped_guard(mutex, &chg->lock)
+++		ret = __charger_set_mode(chg, MAX77759_CHGR_MODE_OFF);
++ 	if (ret)
++ 		return ret;
++ 
++diff --git a/drivers/regulator/Kconfig b/drivers/regulator/Kconfig
++index 89789ac7a..322fd4fbc 100644
++--- a/drivers/regulator/Kconfig
+++++ b/drivers/regulator/Kconfig
++@@ -760,6 +760,15 @@ config REGULATOR_MAX20086
++ 	  protector via I2C bus. The regulator has 2 or 4 outputs depending on
++ 	  the device model. This driver is only capable to turn on/off them.
++ 
+++config REGULATOR_MAX20339_OTG
+++	tristate "Google Pixel 6 USB-C 5 V output (MAX20339)"
+++	depends on I2C && OF && GPIOLIB
+++	select REGMAP_I2C
+++	help
+++	  5 V output on the USB-C port of the Google Pixel 6 (OTG) via the
+++	  MAX20339 protection switch and the external boost converter. Local
+++	  (pixel6), not upstream.
+++
++ config REGULATOR_MAX20411
++ 	tristate "Maxim MAX20411 High-Efficiency Single Step-Down Converter"
++ 	depends on I2C
++diff --git a/drivers/regulator/Makefile b/drivers/regulator/Makefile
++index 5a764cec8..1fba67c6c 100644
++--- a/drivers/regulator/Makefile
+++++ b/drivers/regulator/Makefile
++@@ -90,6 +90,7 @@ obj-$(CONFIG_REGULATOR_MAX8973) += max8973-regulator.o
++ obj-$(CONFIG_REGULATOR_MAX8997) += max8997-regulator.o
++ obj-$(CONFIG_REGULATOR_MAX8998) += max8998.o
++ obj-$(CONFIG_REGULATOR_MAX20086) += max20086-regulator.o
+++obj-$(CONFIG_REGULATOR_MAX20339_OTG) += max20339-otg.o
++ obj-$(CONFIG_REGULATOR_MAX20411) += max20411-regulator.o
++ obj-$(CONFIG_REGULATOR_MAX77686) += max77686-regulator.o
++ obj-$(CONFIG_REGULATOR_MAX77693) += max77693-regulator.o
++diff --git a/drivers/regulator/max20339-otg.c b/drivers/regulator/max20339-otg.c
++new file mode 100644
++index 000000000..a1c69cd18
++--- /dev/null
+++++ b/drivers/regulator/max20339-otg.c
++@@ -0,0 +1,271 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * 5 V am USB-C-Anschluss des Pixel 6 (OTG), Ablauf wie Android: Googles
+++ * max77759_usecase.c (gs101_otg_enable, gs101_to_standby) und max20339.c.
+++ *
+++ * Beteiligt sind der Schutzschalter MAX20339 (dieser I2C-Baustein), ein externer
+++ * Spannungswandler hinter dessen Lastschalter 1 und der Wandler im Lader MAX77759
+++ * ("chgin-otg", Modus 0xa). Der Lader hebt VBUS zuerst an, danach übernimmt der
+++ * externe Wandler, der Lader geht wieder auf Modus 0. Den Lastschalter 1 schließt
+++ * der TCPC (EXT_BST_EN, tcpci_maxim_core.c), bevor er diesen Regler einschaltet.
+++ *
+++ * Abweichungen: Androids GPIO-Anbieter für den MAX20339 entfällt, der Interrupt
+++ * (dort nur eine Meldung) ebenfalls. Scheitert das Einschalten, wird alles
+++ * zurückgestellt und der Fehler gemeldet. Lokal (pixel6), nicht upstream.
+++ */
+++#include <linux/delay.h>
+++#include <linux/gpio/consumer.h>
+++#include <linux/i2c.h>
+++#include <linux/module.h>
+++#include <linux/regmap.h>
+++#include <linux/regulator/consumer.h>
+++#include <linux/regulator/driver.h>
+++#include <linux/regulator/of_regulator.h>
+++
+++#define MAX20339_STATUS1		0x01
+++#define   MAX20339_STATUS1_VINVALID	BIT(5)
+++#define MAX20339_STATUS2		0x02
+++#define   MAX20339_STATUS2_LSW1CLOSED	BIT(0)
+++#define MAX20339_SW_CNTL		0x0a
+++#define   MAX20339_SW_CNTL_LSW1EN	BIT(0)
+++#define MAX20339_IN_CTR			0x10
+++#define   MAX20339_IN_CTR_SWEN		GENMASK(1, 0)
+++#define   MAX20339_IN_CTR_SWEN_ON	0x3
+++#define MAX20339_OVLOSEL		0x11
+++#define   MAX20339_OVLOSEL_IN		GENMASK(1, 0)
+++#define   MAX20339_OVLOSEL_IN_5_85V	0x0
+++#define   MAX20339_OVLOSEL_IN_14_5V	0x2
+++
+++struct max20339_otg {
+++	struct device *dev;
+++	struct regmap *regmap;
+++	struct regulator *lader;	/* Wandler im MAX77759, Modus 0xa */
+++	struct gpio_desc *bst_on;	/* externer Wandler an */
+++	struct gpio_desc *bst_sel;	/* 0 = 5 V, 1 = 7,5 V */
+++	struct gpio_desc *bst_mode;	/* nur für OTG neben drahtlosem Laden */
+++	bool an;
+++};
+++
+++static int max20339_lsw1(struct max20339_otg *o, bool zu)
+++{
+++	u32 val;
+++
+++	return regmap_read_poll_timeout(o->regmap, MAX20339_STATUS2, val,
+++					!!(val & MAX20339_STATUS2_LSW1CLOSED) == zu,
+++					5000, 100000);
+++}
+++
+++static int max20339_ovlo(struct max20339_otg *o, u32 wert)
+++{
+++	return regmap_update_bits(o->regmap, MAX20339_OVLOSEL, MAX20339_OVLOSEL_IN, wert);
+++}
+++
+++/* Reihenfolge wie gs101_to_standby(); der TCPC hat EXT_BST_EN schon weggenommen */
+++static int max20339_otg_stopp(struct max20339_otg *o)
+++{
+++	int ret, i;
+++
+++	gpiod_set_value_cansleep(o->bst_mode, 0);
+++
+++	ret = max20339_lsw1(o, false);
+++	for (i = 0; ret == -ETIMEDOUT && i < 3; i++) {
+++		regmap_update_bits(o->regmap, MAX20339_SW_CNTL, MAX20339_SW_CNTL_LSW1EN, 0);
+++		ret = max20339_lsw1(o, false);
+++	}
+++	if (ret)
+++		dev_err(o->dev, "Lastschalter 1 öffnet nicht: %d\n", ret);
+++
+++	/* auch dann: ohne Wandler liegt keine Spannung mehr an */
+++	gpiod_set_value_cansleep(o->bst_on, 0);
+++	msleep(100);
+++	max20339_ovlo(o, MAX20339_OVLOSEL_IN_14_5V);
+++
+++	return ret;
+++}
+++
+++static int max20339_otg_enable(struct regulator_dev *rdev)
+++{
+++	struct max20339_otg *o = rdev_get_drvdata(rdev);
+++	bool lader_an = false;
+++	u32 val = 0, st2 = 0;
+++	int ret;
+++
+++	/* b/178458456: Überspannungsschwelle für 5 V */
+++	ret = max20339_ovlo(o, MAX20339_OVLOSEL_IN_5_85V);
+++	if (ret)
+++		return ret;
+++
+++	ret = max20339_lsw1(o, true);
+++	if (ret) {
+++		dev_err(o->dev, "Lastschalter 1 schließt nicht: %d\n", ret);
+++		goto fehler;
+++	}
+++
+++	ret = regulator_enable(o->lader);
+++	if (ret) {
+++		dev_err(o->dev, "Wandler im Lader startet nicht: %d\n", ret);
+++		goto fehler;
+++	}
+++	lader_an = true;
+++
+++	ret = regmap_read_poll_timeout(o->regmap, MAX20339_STATUS1, val,
+++				       val & MAX20339_STATUS1_VINVALID, 5000, 100000);
+++	if (ret) {
+++		dev_err(o->dev, "VBUS kommt nicht hoch: %d (Status %#x)\n", ret, val);
+++		goto fehler;
+++	}
+++
+++	gpiod_set_value_cansleep(o->bst_sel, 0);
+++	msleep(100);
+++	gpiod_set_value_cansleep(o->bst_on, 1);
+++	usleep_range(5000, 5100);
+++
+++	/* der externe Wandler übernimmt, der Lader geht auf Modus 0 */
+++	ret = regulator_disable(o->lader);
+++	if (ret)
+++		goto fehler;
+++	lader_an = false;
+++
+++	usleep_range(5000, 5100);
+++	regmap_read(o->regmap, MAX20339_STATUS1, &val);
+++	regmap_read(o->regmap, MAX20339_STATUS2, &st2);
+++	if (!(val & MAX20339_STATUS1_VINVALID)) {
+++		dev_err(o->dev, "VBUS bricht ohne den Lader ein (Status %#x/%#x)\n", val, st2);
+++		ret = -EIO;
+++		goto fehler;
+++	}
+++
+++	o->an = true;
+++	dev_info(o->dev, "5 V am USB-C-Anschluss an (Status %#x/%#x)\n", val, st2);
+++	return 0;
+++
+++fehler:
+++	gpiod_set_value_cansleep(o->bst_on, 0);
+++	if (lader_an)
+++		regulator_disable(o->lader);
+++	max20339_ovlo(o, MAX20339_OVLOSEL_IN_14_5V);
+++	return ret;
+++}
+++
+++static int max20339_otg_disable(struct regulator_dev *rdev)
+++{
+++	struct max20339_otg *o = rdev_get_drvdata(rdev);
+++
+++	max20339_otg_stopp(o);
+++	o->an = false;
+++	dev_info(o->dev, "5 V am USB-C-Anschluss aus\n");
+++	return 0;
+++}
+++
+++static int max20339_otg_is_enabled(struct regulator_dev *rdev)
+++{
+++	struct max20339_otg *o = rdev_get_drvdata(rdev);
+++
+++	return o->an;
+++}
+++
+++static const struct regulator_ops max20339_otg_ops = {
+++	.enable = max20339_otg_enable,
+++	.disable = max20339_otg_disable,
+++	.is_enabled = max20339_otg_is_enabled,
+++};
+++
+++static const struct regulator_desc max20339_otg_desc = {
+++	.name = "usb-otg-vbus",
+++	.owner = THIS_MODULE,
+++	.ops = &max20339_otg_ops,
+++	.type = REGULATOR_VOLTAGE,
+++	.fixed_uV = 5000000,
+++	.n_voltages = 1,
+++};
+++
+++static const struct regmap_config max20339_regmap_config = {
+++	.reg_bits = 8,
+++	.val_bits = 8,
+++	.max_register = 0x2f,
+++};
+++
+++static int max20339_otg_probe(struct i2c_client *client)
+++{
+++	struct device *dev = &client->dev;
+++	struct regulator_config cfg = { };
+++	struct regulator_dev *rdev;
+++	struct max20339_otg *o;
+++	u32 in_ctr, ovlo;
+++	int ret;
+++
+++	o = devm_kzalloc(dev, sizeof(*o), GFP_KERNEL);
+++	if (!o)
+++		return -ENOMEM;
+++	o->dev = dev;
+++
+++	o->regmap = devm_regmap_init_i2c(client, &max20339_regmap_config);
+++	if (IS_ERR(o->regmap))
+++		return PTR_ERR(o->regmap);
+++
+++	o->lader = devm_regulator_get(dev, "lader");
+++	if (IS_ERR(o->lader))
+++		return dev_err_probe(dev, PTR_ERR(o->lader), "Wandler im Lader fehlt\n");
+++
+++	/* Ruhezustand: externer Wandler aus, 5 V gewählt */
+++	o->bst_on = devm_gpiod_get(dev, "bst-on", GPIOD_OUT_LOW);
+++	if (IS_ERR(o->bst_on))
+++		return dev_err_probe(dev, PTR_ERR(o->bst_on), "bst-on fehlt\n");
+++	o->bst_sel = devm_gpiod_get(dev, "bst-sel", GPIOD_OUT_LOW);
+++	if (IS_ERR(o->bst_sel))
+++		return dev_err_probe(dev, PTR_ERR(o->bst_sel), "bst-sel fehlt\n");
+++	o->bst_mode = devm_gpiod_get(dev, "bst-mode", GPIOD_OUT_LOW);
+++	if (IS_ERR(o->bst_mode))
+++		return dev_err_probe(dev, PTR_ERR(o->bst_mode), "bst-mode fehlt\n");
+++
+++	ret = regmap_read(o->regmap, MAX20339_OVLOSEL, &ovlo);
+++	if (!ret)
+++		ret = regmap_read(o->regmap, MAX20339_IN_CTR, &in_ctr);
+++	if (ret)
+++		return dev_err_probe(dev, ret, "MAX20339 antwortet nicht\n");
+++
+++	/*
+++	 * Wie max20339_init_regs(): Schwelle 14,5 V (9-V-Laden), Schalter zum
+++	 * Übernehmen kurz öffnen. Steht die Schwelle schon so (Bootloader),
+++	 * bleibt VBUS ohne Unterbrechung.
+++	 */
+++	if ((ovlo & MAX20339_OVLOSEL_IN) != MAX20339_OVLOSEL_IN_14_5V) {
+++		ret = max20339_ovlo(o, MAX20339_OVLOSEL_IN_14_5V);
+++		if (!ret)
+++			ret = regmap_write(o->regmap, MAX20339_IN_CTR, 0);
+++		if (ret)
+++			return ret;
+++	}
+++	ret = regmap_write(o->regmap, MAX20339_IN_CTR, in_ctr | MAX20339_IN_CTR_SWEN_ON);
+++	if (ret)
+++		return ret;
+++
+++	cfg.dev = dev;
+++	cfg.driver_data = o;
+++	cfg.of_node = dev->of_node;
+++	cfg.init_data = of_get_regulator_init_data(dev, dev->of_node, &max20339_otg_desc);
+++	rdev = devm_regulator_register(dev, &max20339_otg_desc, &cfg);
+++	if (IS_ERR(rdev))
+++		return dev_err_probe(dev, PTR_ERR(rdev), "Regler anlegen gescheitert\n");
+++
+++	dev_info(dev, "bereit (OVLOSEL %#x, IN_CTR %#x)\n", ovlo, in_ctr);
+++	return 0;
+++}
+++
+++static const struct of_device_id max20339_otg_of_match[] = {
+++	{ .compatible = "google,gs101-otg-max20339" },
+++	{ }
+++};
+++MODULE_DEVICE_TABLE(of, max20339_otg_of_match);
+++
+++static struct i2c_driver max20339_otg_driver = {
+++	.driver = {
+++		.name = "max20339-otg",
+++		.of_match_table = max20339_otg_of_match,
+++	},
+++	.probe = max20339_otg_probe,
+++};
+++module_i2c_driver(max20339_otg_driver);
+++
+++MODULE_DESCRIPTION("5-V-Ausgang am USB-C-Anschluss des Pixel 6 (MAX20339, externer Wandler)");
+++MODULE_LICENSE("GPL");
++diff --git a/drivers/usb/typec/tcpm/tcpci_maxim.h b/drivers/usb/typec/tcpm/tcpci_maxim.h
++index e63e18690..b5ef32bc3 100644
++--- a/drivers/usb/typec/tcpm/tcpci_maxim.h
+++++ b/drivers/usb/typec/tcpm/tcpci_maxim.h
++@@ -44,6 +44,9 @@
++ #define ADCINSEL                                GENMASK(7, 5)
++ #define ADCEN                                   BIT(0)
++ 
+++#define TCPC_VENDOR_EXTBST_CTRL				0x92
+++#define EXT_BST_EN					BIT(0)
+++
++ #define TCPC_VENDOR_USBSW_CTRL				0x93
++ #define TCPC_VENDOR_USBSW_CTRL_ENABLE_USB_DATA		0x9
++ #define TCPC_VENDOR_USBSW_CTRL_DISABLE_USB_DATA		0
++diff --git a/drivers/usb/typec/tcpm/tcpci_maxim_core.c b/drivers/usb/typec/tcpm/tcpci_maxim_core.c
++index 825e3d22a..3af05000f 100644
++--- a/drivers/usb/typec/tcpm/tcpci_maxim_core.c
+++++ b/drivers/usb/typec/tcpm/tcpci_maxim_core.c
++@@ -5,6 +5,7 @@
++  * MAXIM TCPCI based TCPC driver
++  */
++ 
+++#include <linux/delay.h>
++ #include <linux/interrupt.h>
++ #include <linux/i2c.h>
++ #include <linux/kernel.h>
++@@ -238,12 +239,24 @@ static int max_tcpci_set_vbus(struct tcpci *tcpci, struct tcpci_data *tdata, boo
++ 		return source ? ret : 1;
++ 	}
++ 
+++	/*
+++	 * EXT_BST_EN schließt den Lastschalter zwischen externem Wandler und
+++	 * VBUS (gs101_ls_mode(), 11 ms), der Regler macht den Rest. Beim
+++	 * Abschalten öffnet er zuerst.
+++	 */
++ 	if (source) {
++-		if (!regulator_is_enabled(chip->vbus_reg))
+++		if (!regulator_is_enabled(chip->vbus_reg)) {
+++			max_tcpci_write8(chip, TCPC_VENDOR_EXTBST_CTRL, EXT_BST_EN);
+++			usleep_range(11000, 11100);
++ 			ret = regulator_enable(chip->vbus_reg);
+++			if (ret)
+++				max_tcpci_write8(chip, TCPC_VENDOR_EXTBST_CTRL, 0);
+++		}
++ 	} else {
++-		if (regulator_is_enabled(chip->vbus_reg))
+++		if (regulator_is_enabled(chip->vbus_reg)) {
+++			max_tcpci_write8(chip, TCPC_VENDOR_EXTBST_CTRL, 0);
++ 			ret = regulator_disable(chip->vbus_reg);
+++		}
++ 	}
++ 
++ 	return ret < 0 ? ret : 1;
++diff --git a/include/linux/mfd/max77759.h b/include/linux/mfd/max77759.h
++index 03746dabb..3e0cc7ff9 100644
++--- a/include/linux/mfd/max77759.h
+++++ b/include/linux/mfd/max77759.h
++@@ -119,6 +119,7 @@
++ #define MAX77759_CHGR_REG_CHG_CNFG_16                  0xc9
++ #define MAX77759_CHGR_REG_CHG_CNFG_17                  0xca
++ #define MAX77759_CHGR_REG_CHG_CNFG_18                  0xcb
+++#define   MAX77759_CHGR_REG_CHG_CNFG_18_OTG_V_PGM      BIT(3)
++ #define   MAX77759_CHGR_REG_CHG_CNFG_18_WDTEN          BIT(0)
++ #define MAX77759_CHGR_REG_CHG_CNFG_19                  0xcc
++ 
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/0205-dwc3-host-haelt-wach.patch b/device/testing/linux-postmarketos-gs101/0205-dwc3-host-haelt-wach.patch
+new file mode 100644
+index 0000000000..efb017d46c
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0205-dwc3-host-haelt-wach.patch
+@@ -0,0 +1,74 @@
++From 50ab38507f428f096c25dca027de9d5cb4850083 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 17 Dec 2026 11:22:48 +0100
++Subject: [PATCH] =?UTF-8?q?usb:=20dwc3:=20gs101:=20Rolle=20Host=20h=C3=A4l?=
++ =?UTF-8?q?t=20das=20Handy=20wach?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ drivers/usb/dwc3/core.h |  1 +
++ drivers/usb/dwc3/drd.c  | 12 ++++++++++++
++ 2 files changed, 13 insertions(+)
++
++diff --git a/drivers/usb/dwc3/core.h b/drivers/usb/dwc3/core.h
++index a2a1f1e16..b38722ec9 100644
++--- a/drivers/usb/dwc3/core.h
+++++ b/drivers/usb/dwc3/core.h
++@@ -1273,6 +1273,7 @@ struct dwc3 {
++ 	 */
++ 	bool			rolle_haelt_wach;
++ 	bool			rolle_gehalten;
+++	struct wakeup_source	*host_wach;
++ 
++ 	struct power_supply	*usb_psy;
++ 	const char		*usb_psy_name;
++diff --git a/drivers/usb/dwc3/drd.c b/drivers/usb/dwc3/drd.c
++index 13148caeb..47b4a6987 100644
++--- a/drivers/usb/dwc3/drd.c
+++++ b/drivers/usb/dwc3/drd.c
++@@ -12,6 +12,7 @@
++ #include <linux/of_platform.h>
++ #include <linux/platform_device.h>
++ #include <linux/pm_runtime.h>
+++#include <linux/pm_wakeup.h>
++ #include <linux/property.h>
++ 
++ #include "debug.h"
++@@ -484,6 +485,14 @@ static int dwc3_usb_role_switch_set(struct usb_role_switch *sw,
++ 			dwc->rolle_gehalten = false;
++ 			pm_runtime_put_autosuspend(dwc->dev);
++ 		}
+++		/*
+++		 * Wie dwc3-otg bei Android: Angeschlossene Geräte (Rolle Host)
+++		 * halten das Handy wach, im Schlaf wären sie stromlos.
+++		 */
+++		if (role == USB_ROLE_HOST)
+++			__pm_stay_awake(dwc->host_wach);
+++		else
+++			__pm_relax(dwc->host_wach);
++ 	}
++ 
++ 	dwc3_pre_set_role(dwc, role);
++@@ -534,6 +543,8 @@ static int dwc3_setup_role_switch(struct dwc3 *dwc)
++ 	dwc3_set_mode(dwc, mode);
++ 
++ 	dwc->rolle_haelt_wach = of_machine_is_compatible("google,gs101");
+++	if (dwc->rolle_haelt_wach)
+++		dwc->host_wach = wakeup_source_register(dwc->dev, "dwc3-host");
++ 
++ 	dwc3_role_switch.fwnode = dev_fwnode(dwc->dev);
++ 	dwc3_role_switch.set = dwc3_usb_role_switch_set;
++@@ -619,6 +630,7 @@ void dwc3_drd_exit(struct dwc3 *dwc)
++ 
++ 	if (dwc->role_sw)
++ 		usb_role_switch_unregister(dwc->role_sw);
+++	wakeup_source_unregister(dwc->host_wach);
++ 
++ 	if (dwc->edev)
++ 		extcon_unregister_notifier(dwc->edev, EXTCON_USB_HOST,
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/0206-hci-bcm-4389-aus-wie-android.patch b/device/testing/linux-postmarketos-gs101/0206-hci-bcm-4389-aus-wie-android.patch
+new file mode 100644
+index 0000000000..0e2808de3f
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0206-hci-bcm-4389-aus-wie-android.patch
+@@ -0,0 +1,273 @@
++From 2c0c6605ba1b3eb4e92a581840f49d1c2bfba4ad Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 17 Dec 2026 11:22:49 +0100
++Subject: [PATCH] Bluetooth: hci_bcm: BCM4389 bei Bluetooth aus abschalten,
++ Schlafparameter wie Android
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ drivers/bluetooth/hci_bcm.c | 139 +++++++++++++++++++++++++++++++++---
++ 1 file changed, 130 insertions(+), 9 deletions(-)
++
++diff --git a/drivers/bluetooth/hci_bcm.c b/drivers/bluetooth/hci_bcm.c
++index bb94d1215..4c2cec667 100644
++--- a/drivers/bluetooth/hci_bcm.c
+++++ b/drivers/bluetooth/hci_bcm.c
++@@ -46,6 +46,11 @@
++ #define BCM_TYPE52_SIZE 0
++ 
++ #define BCM_AUTOSUSPEND_DELAY	5000 /* default autosleep delay */
+++/*
+++ * Android hat zwei Stufen: der HAL gibt 0,8 bis 1,6 s nach dem letzten Senden
+++ * frei, nitrous wartet weitere 100 ms. Hier gibt es nur eine.
+++ */
+++#define BCM4389_AUTOSUSPEND_DELAY	1000
++ 
++ #define BCM_NUM_SUPPLIES 2
++ 
++@@ -57,6 +62,8 @@
++  * @max_autobaud_speed: max baudrate supported by device in autobaud mode
++  * @max_speed: max baudrate supported
++  * @bdaddr_from_chosen: BD_ADDR from /chosen/config/bt_addr (Pixel bootloader)
+++ * @wie_android: "Bluetooth aus" schaltet den Chip ab, Schlafparameter und
+++ *	Zeitgrenze wie Androids nitrous und Bluetooth-HAL (lokal)
++  */
++ struct bcm_device_data {
++ 	bool	no_early_set_baudrate;
++@@ -65,6 +72,7 @@ struct bcm_device_data {
++ 	u32	max_autobaud_speed;
++ 	u32	max_speed;
++ 	bool	bdaddr_from_chosen;
+++	bool	wie_android;
++ };
++ 
++ /**
++@@ -110,6 +118,9 @@ struct bcm_device_data {
++  * @pcm_int_params: keep the initial PCM configuration
++  * @use_autobaud_mode: start Bluetooth device in autobaud mode
++  * @max_autobaud_speed: max baudrate supported by device in autobaud mode
+++ * @bdaddr_from_chosen: BD_ADDR from /chosen/config/bt_addr (Pixel bootloader)
+++ * @wie_android: siehe struct bcm_device_data
+++ * @eingeschaltet: Chip läuft seit bcm_open(), der erste Setup steht noch aus
++  */
++ struct bcm_device {
++ 	/* Must be the first member, hci_serdev.c expects this. */
++@@ -150,6 +161,8 @@ struct bcm_device {
++ 	bool			no_uart_clock_set;
++ 	bool			use_autobaud_mode;
++ 	bool			bdaddr_from_chosen;
+++	bool			wie_android;
+++	bool			eingeschaltet;	/* von bcm_open, erster Setup steht aus */
++ 	u8			pcm_int_params[5];
++ 	u32			max_autobaud_speed;
++ };
++@@ -363,7 +376,8 @@ static int bcm_request_irq(struct bcm_data *bcm)
++ 
++ 	device_init_wakeup(bdev->dev, true);
++ 
++-	pm_runtime_set_autosuspend_delay(bdev->dev,
+++	pm_runtime_set_autosuspend_delay(bdev->dev, bdev->wie_android ?
+++					 BCM4389_AUTOSUSPEND_DELAY :
++ 					 BCM_AUTOSUSPEND_DELAY);
++ 	pm_runtime_use_autosuspend(bdev->dev);
++ 	pm_runtime_set_active(bdev->dev);
++@@ -398,6 +412,12 @@ static int bcm_setup_sleep(struct hci_uart *hu)
++ 	struct bcm_set_sleep_mode sleep_params = default_sleep_params;
++ 
++ 	sleep_params.host_wake_active = !bcm->dev->irq_active_low;
+++	if (bcm->dev->wie_android) {
+++		/* Satz des Bluetooth-HAL für die UART am AP (lpm_setup) */
+++		sleep_params.idle_host = 0x18;
+++		sleep_params.idle_dev = 0x18;
+++		sleep_params.pulsed_host_wake = 0;
+++	}
++ 
++ 	skb = __hci_cmd_sync(hu->hdev, 0xfc27, sizeof(sleep_params),
++ 			     &sleep_params, HCI_INIT_TIMEOUT);
++@@ -500,7 +520,8 @@ static int bcm_open(struct hci_uart *hu)
++ 		/* If oper_speed is set, ldisc/serdev will set the baudrate
++ 		 * before calling setup()
++ 		 */
++-		if (!bcm->dev->no_early_set_baudrate && !bcm->dev->use_autobaud_mode)
+++		if (!bcm->dev->no_early_set_baudrate && !bcm->dev->use_autobaud_mode &&
+++		    !bcm->dev->wie_android)
++ 			hu->oper_speed = bcm->dev->oper_speed;
++ 
++ 		err = bcm_gpio_set_power(bcm->dev, true);
++@@ -510,6 +531,7 @@ static int bcm_open(struct hci_uart *hu)
++ 
++ 		if (err)
++ 			goto err_unset_hu;
+++		bcm->dev->eingeschaltet = true;
++ 	}
++ 
++ 	mutex_unlock(&bcm_device_lock);
++@@ -526,6 +548,72 @@ static int bcm_open(struct hci_uart *hu)
++ 	return err;
++ }
++ 
+++static void bcm_irq_freigeben(struct bcm_device *bdev)
+++{
+++	if (IS_ENABLED(CONFIG_PM) && bdev->irq_acquired) {
+++		devm_free_irq(bdev->dev, bdev->irq, bdev);
+++		bdev->irq_acquired = false;
+++		device_init_wakeup(bdev->dev, false);
+++		pm_runtime_dont_use_autosuspend(bdev->dev);
+++		pm_runtime_disable(bdev->dev);
+++	}
+++}
+++
+++/*
+++ * "Bluetooth aus" wie nitrous_rfkill_set_power(): Weckleitung und Laufzeit-PM
+++ * abgeben, Dev-Wake und danach BT_REG_ON wegnehmen. Die Schnittstelle schließt
+++ * hci_uart_close() (HCI_QUIRK_NON_PERSISTENT_SETUP), damit ruhen auch ihre Takte.
+++ */
+++static int bcm_aus(struct hci_dev *hdev)
+++{
+++	struct hci_uart *hu = hci_get_drvdata(hdev);
+++	struct bcm_device *bdev = serdev_device_get_drvdata(hu->serdev);
+++	int err;
+++
+++	mutex_lock(&bcm_device_lock);
+++	bcm_irq_freigeben(bdev);
+++	bdev->set_device_wakeup(bdev, false);
+++	err = bcm_gpio_set_power(bdev, false);
+++	if (err)
+++		bt_dev_err(hdev, "Failed to power down");
+++	else
+++		pm_runtime_set_suspended(bdev->dev);
+++	bdev->eingeschaltet = false;
+++#ifdef CONFIG_PM
+++	bdev->is_suspended = false;
+++#endif
+++	mutex_unlock(&bcm_device_lock);
+++
+++	return err;
+++}
+++
+++/* Wiedereinschalten: Chip neu starten (Normalmodus wie in bcm_open) */
+++static int bcm_ein(struct hci_uart *hu)
+++{
+++	struct bcm_data *bcm = hu->priv;
+++	struct bcm_device *bdev = bcm->dev;
+++	int err = 0;
+++
+++	mutex_lock(&bcm_device_lock);
+++	if (!bdev->eingeschaltet) {
+++		bcm_irq_freigeben(bdev);
+++		kfree_skb(bcm->rx_skb);
+++		bcm->rx_skb = NULL;
+++
+++		hci_uart_set_flow_control(hu, true);
+++		/* noch an, wenn der Kern das Ausschalten ausgelassen hat */
+++		if (bdev->res_enabled)
+++			err = bcm_gpio_set_power(bdev, false);
+++		if (!err)
+++			err = bcm_gpio_set_power(bdev, true);
+++		hci_uart_set_flow_control(hu, false);
+++	}
+++	bdev->eingeschaltet = false;
+++	mutex_unlock(&bcm_device_lock);
+++
+++	return err;
+++}
+++
++ static int bcm_close(struct hci_uart *hu)
++ {
++ 	struct bcm_data *bcm = hu->priv;
++@@ -547,12 +635,7 @@ static int bcm_close(struct hci_uart *hu)
++ 	}
++ 
++ 	if (bdev) {
++-		if (IS_ENABLED(CONFIG_PM) && bdev->irq_acquired) {
++-			devm_free_irq(bdev->dev, bdev->irq, bdev);
++-			device_init_wakeup(bdev->dev, false);
++-			pm_runtime_dont_use_autosuspend(bdev->dev);
++-			pm_runtime_disable(bdev->dev);
++-		}
+++		bcm_irq_freigeben(bdev);
++ 
++ 		err = bcm_gpio_set_power(bdev, false);
++ 		if (err)
++@@ -677,6 +760,22 @@ static int bcm_setup(struct hci_uart *hu)
++ 	hu->hdev->set_diag = bcm_set_diag;
++ 	hu->hdev->set_bdaddr = btbcm_set_bdaddr;
++ 
+++	if (bcm->dev && bcm->dev->wie_android) {
+++		err = bcm_ein(hu);
+++		if (err)
+++			return err;
+++
+++		/*
+++		 * Die Umschaltung vor dem Firmware-Download macht sonst
+++		 * hci_uart_setup(), dort ist der Chip aber noch aus.
+++		 */
+++		if (bcm->dev->oper_speed) {
+++			err = bcm_set_baudrate(hu, bcm->dev->oper_speed);
+++			if (!err)
+++				host_set_baudrate(hu, bcm->dev->oper_speed);
+++		}
+++	}
+++
++ 	err = btbcm_initialize(hu->hdev, &fw_load_done, use_autobaud_mode);
++ 	if (err)
++ 		return err;
++@@ -926,6 +1025,10 @@ static int bcm_suspend(struct device *dev)
++ 	if (!bdev->hu)
++ 		goto unlock;
++ 
+++	/* Chip aus, Schnittstelle geschlossen: nichts zu tun */
+++	if (bdev->wie_android && !bdev->res_enabled)
+++		goto unlock;
+++
++ 	if (pm_runtime_active(dev))
++ 		bcm_suspend_device(dev);
++ 
++@@ -960,6 +1063,11 @@ static int bcm_resume(struct device *dev)
++ 	if (!bdev->hu)
++ 		goto unlock;
++ 
+++	if (bdev->wie_android && !bdev->res_enabled) {
+++		mutex_unlock(&bcm_device_lock);
+++		return 0;
+++	}
+++
++ 	if (device_may_wakeup(dev) && bdev->irq > 0) {
++ 		disable_irq_wake(bdev->irq);
++ 		bt_dev_dbg(bdev, "BCM irq: disabled");
++@@ -1644,11 +1752,23 @@ static int bcm_serdev_probe(struct serdev_device *serdev)
++ 		bcmdev->drive_rts_on_open = data->drive_rts_on_open;
++ 		bcmdev->no_uart_clock_set = data->no_uart_clock_set;
++ 		bcmdev->bdaddr_from_chosen = data->bdaddr_from_chosen;
+++		bcmdev->wie_android = data->wie_android;
++ 		if (data->max_speed && bcmdev->oper_speed > data->max_speed)
++ 			bcmdev->oper_speed = data->max_speed;
++ 	}
++ 
++-	return hci_uart_register_device(&bcmdev->serdev_hu, &bcm_proto);
+++	err = hci_uart_register_device(&bcmdev->serdev_hu, &bcm_proto);
+++	if (err)
+++		return err;
+++
+++	if (bcmdev->wie_android) {
+++		struct hci_dev *hdev = bcmdev->serdev_hu.hdev;
+++
+++		hci_set_quirk(hdev, HCI_QUIRK_NON_PERSISTENT_SETUP);
+++		hdev->shutdown = bcm_aus;
+++	}
+++
+++	return 0;
++ }
++ 
++ static void bcm_serdev_remove(struct serdev_device *serdev)
++@@ -1677,6 +1797,7 @@ static struct bcm_device_data cyw4373a0_device_data = {
++ static struct bcm_device_data bcm4389_device_data = {
++ 	.drive_rts_on_open = true,
++ 	.bdaddr_from_chosen = true,
+++	.wie_android = true,
++ };
++ 
++ static struct bcm_device_data cyw55572_device_data = {
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/0207-aoc-knoten-mmap-haerten.patch b/device/testing/linux-postmarketos-gs101/0207-aoc-knoten-mmap-haerten.patch
+new file mode 100644
+index 0000000000..01949c7f61
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0207-aoc-knoten-mmap-haerten.patch
+@@ -0,0 +1,47 @@
++From e9a292bc3c688e5ca69835e236ebc1b1dd21b2c5 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 17 Dec 2026 11:22:49 +0100
++Subject: [PATCH] =?UTF-8?q?soc:=20google:=20aoc:=20/dev/aoc=20nur=20f?=
++ =?UTF-8?q?=C3=BCr=20root,=20mmap=20nur=20innerhalb=20des=20Rings?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++---
++ drivers/soc/google/aoc-alsa/aoc_alsa_pcm.c | 5 +++++
++ drivers/soc/google/aoc/aoc.c               | 2 +-
++ 2 files changed, 6 insertions(+), 1 deletion(-)
++
++diff --git a/drivers/soc/google/aoc-alsa/aoc_alsa_pcm.c b/drivers/soc/google/aoc-alsa/aoc_alsa_pcm.c
++index 313bd818a..d73bd12c0 100644
++--- a/drivers/soc/google/aoc-alsa/aoc_alsa_pcm.c
+++++ b/drivers/soc/google/aoc-alsa/aoc_alsa_pcm.c
++@@ -784,6 +784,11 @@ static int snd_aoc_pcm_mmap(struct snd_soc_component *component,
++ 			aoc_service_ring_base_phys_addr(alsa_stream->dev, dir, &ring_size);
++ 	}
++ 
+++	/* lokal: nur den Ring abbilden, nie Speicher des AoC dahinter */
+++	if (!aoc_ring_base || vma->vm_pgoff ||
+++	    vma->vm_end - vma->vm_start > PAGE_ALIGN(ring_size))
+++		return -EINVAL;
+++
++ 	alsa_stream->vma = vma;
++ 
++ 	err = remap_pfn_range(vma, vma->vm_start, aoc_ring_base >> PAGE_SHIFT,
++diff --git a/drivers/soc/google/aoc/aoc.c b/drivers/soc/google/aoc/aoc.c
++index 47461ec25..4938cbdb1 100644
++--- a/drivers/soc/google/aoc/aoc.c
+++++ b/drivers/soc/google/aoc/aoc.c
++@@ -2096,7 +2096,7 @@ static char *aoc_devnode(const struct device *dev, umode_t *mode)
++ 		return NULL;
++ 
++ 	if (MAJOR(dev->devt) == aoc_major)
++-		*mode = 0666;
+++		*mode = 0600;	/* lokal: nur root (Google: 0666, ueventd stellt 0660 system) */
++ 
++ 	return kasprintf(GFP_KERNEL, "%s", dev_name(dev));
++ }
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index b36b11c33c..a6cec3c272 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=313
++pkgrel=314
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -239,6 +239,10 @@ source="
+ 	0201-pcie-gs101-modem-schienen.patch
+ 	0202-regulator-s2mpg10-suspend-an.patch
+ 	0203-pcie-gs101-modem-aufwachen.patch
++	0204-usb-c-5v-ausgang.patch
++	0205-dwc3-host-haelt-wach.patch
++	0206-hci-bcm-4389-aus-wie-android.patch
++	0207-aoc-knoten-mmap-haerten.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ 	cpif-oriole.tar.gz
+@@ -299,7 +303,7 @@ package() {
+ 
+ sha512sums="
+ 10dde8872a1d917254bd713ac3aba7fd288cb4d6ae0c2475b7eb33a055826e67dbe9939e0c38822118d6a62a1761e2b40fcf13a83afd25bde1a58ffd3c772320  linux-postmarketos-gs101-e8f42849a581ea8e915ad0f10c25951e696dc6b5.tar.gz
+-f51732f27bae2911631ec34ca2e3d1c74f0ae682b1936543383cd7a317338e48e56950be7607f957e5b63c40bcd5a56c7be6aa64b903556aa0ed1c8d86832ca9  config-postmarketos-gs101.aarch64
++d1b943239f092283c5981a268c2fcf23aff7de873f3e4625741d40ff810dd74f618cc52736ac21a8562bf2946736fa779503cbd3190c8fdc2f0053c03756ba7e  config-postmarketos-gs101.aarch64
+ 638480308b5bd515a216218b6d034ad4fc834a645e8ca0c834cde6364315a0c0dd594092e71b13b799d4cfd754d9ff4ae80fce548d7d48e1a9108140f4b6298d  0001-drm-panfrost-add-Mali-G78.patch
+ 6b5aad02af7f041d992708f2d87f1b77f0bd36302f9f2bafc3ab9140ab8905fc1454f932d521a25decf3c15ef3912712a25a4af8f6ca56b967fb46e85668a9d8  0002-drm-sysfb-cache-sync.patch
+ 1918161c0667ef505fe9521c296168f930e2040379df1eead0395b6461b05408b3b3ef50fdef5db319cabbae21463b3ee2f7cfc3b1fe840c01da1dcdc88a4102  0003-dts-gs101-gpu-acpm-takt.patch
+@@ -501,6 +505,10 @@ bdf6bc5ae7f65db638172df67b7724aa0158f71f8e01bd532b6930fb18dcb87ed44531fa70716056
+ 5c819c1f73b576db7fae0cee37852cf2b2650432a122a421cdc58d3f2d56ab96175974e6bd20576c657daf2197dd8f6284b8cadb2211216108239302d87fbd8b  0201-pcie-gs101-modem-schienen.patch
+ a3a3521a29554f3a0937b338079d8be1e0df1180c962a8237e84a7d3bba2eb81385d6895bbabcb5c81959d8f529cbf4323ee814ec5a96b8077b98339c232fe85  0202-regulator-s2mpg10-suspend-an.patch
+ b0f2e7171d2d8b14efcfebe3a70d74a493bc99c4ef38f77362042e59f03eacaf4461471bdc570c7f6d6784264cd7b460d28af9c31001311642dae707f352cf8a  0203-pcie-gs101-modem-aufwachen.patch
++b2530853c63ef618562210b61091d7340c17dc4053e310811f16951a01e15690013aafd4b74bbf1a26ca98483b2865c3cccfd3461fab90432414193e2a54c4e4  0204-usb-c-5v-ausgang.patch
++410a5bf1cce1ab875c4da3bd2d78b400216daf45b86a62603dc2da177719b2081c867d4aff1de0b8bdced7fbaf0ce8f4a41bbe2f838e0662edeec2e31deff0ac  0205-dwc3-host-haelt-wach.patch
++827b889e81f864baa6caa6923adc6584ab23c79f29129563f1ad0d52ddf6f47ecadfc6cd947955cfc02a562b92370d79b46dd6566661a32e7168efbd3dd76c8c  0206-hci-bcm-4389-aus-wie-android.patch
++5192e79ec1c2be617f7db390cf3634358345525f2e36d49a0cfde94c2a8a2fc9683d70367825eb21413c72773cc3a2899fcf166b47729b7aa26da846c6e06cb3  0207-aoc-knoten-mmap-haerten.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ 65c227ca79a5fe224211ee36dc6203cd78d2121d7ab478762edf8b35193331c220394ba84d3ce971ecccf28a290270356d57a2504ae9c2a9591ec7a9fdea2f5f  cpif-oriole.tar.gz
+diff --git a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64 b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+index 7816b9565c..48e7186e5f 100644
+--- a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
++++ b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+@@ -231,7 +231,9 @@ CONFIG_RD_XZ=y
+ CONFIG_RD_LZO=y
+ CONFIG_RD_LZ4=y
+ CONFIG_RD_ZSTD=y
+-# CONFIG_BOOT_CONFIG is not set
++CONFIG_BOOT_CONFIG=y
++# CONFIG_BOOT_CONFIG_FORCE is not set
++# CONFIG_BOOT_CONFIG_EMBED is not set
+ CONFIG_CMDLINE_LOG_WRAP_IDEAL_LEN=1021
+ CONFIG_INITRAMFS_PRESERVE_MTIME=y
+ CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y
+@@ -1872,7 +1874,7 @@ CONFIG_GENERIC_CPU_AUTOPROBE=y
+ CONFIG_GENERIC_CPU_VULNERABILITIES=y
+ CONFIG_SOC_BUS=y
+ CONFIG_REGMAP=y
+-CONFIG_GPIO_S2MPG11=m
++CONFIG_GPIO_S2MPG11=y
+ CONFIG_GPIO_REGMAP=y
+ CONFIG_REGMAP_I2C=y
+ CONFIG_REGMAP_SLIMBUS=m
+@@ -3658,6 +3660,7 @@ CONFIG_REGULATOR_GPIO=y
+ # CONFIG_REGULATOR_MAX8952 is not set
+ CONFIG_REGULATOR_MAX8973=y
+ # CONFIG_REGULATOR_MAX20086 is not set
++CONFIG_REGULATOR_MAX20339_OTG=y
+ # CONFIG_REGULATOR_MAX20411 is not set
+ # CONFIG_REGULATOR_MAX77826 is not set
+ # CONFIG_REGULATOR_MAX77838 is not set
+-- 
+2.56.1
+

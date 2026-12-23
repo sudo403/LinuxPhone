@@ -1,0 +1,101 @@
+#!/bin/sh
+# Pixel 6: make s2idle/deep safe - runs via systemd-sleep
+# (systemctl suspend, Phosh idle), not with a direct rtcwake/echo.
+# 1. CPU idle state C2 in s2idle: random hang on wake-up -> for the
+#    duration of the sleep only WFI; afterwards the previous values come back.
+#    C2_IN_SLEEP=on in /etc/oriole-suspend.conf keeps C2 on (default).
+#    DEEP_IN_SLEEP (0/1/2, default 2) sets exynos_pmu.gs101_tief: 1 = clusters 1/2
+#    off (CPD), 2 = additionally SICD (system idle clock down); only works with C2.
+# 2. WiFi (WIFI_IN_SLEEP=on, default): stays connected, the chip wakes the phone
+#    via wl_host_wake. Before sleep the bcmdhd suspend mode (packet filter: only unicast
+#    wakes; ARP offload; DTIM saving). NetworkManager leaves the connection alone
+#    across sleep (keep-on-suspend in 90-oriole-wifi.conf); WoWLAN stays on, otherwise
+#    cfg80211 disconnects on suspend.
+#    oriole-suspend sets the suspend mode after waking, following the display
+#    (like Android: on while the display is off); only without
+#    the service does the hook switch it off again here.
+#    WIFI_IN_SLEEP=off in /etc/oriole-suspend.conf = old behaviour: bring wlan0 down
+#    beforehand, back up afterwards.
+# 3. Markers for oriole-suspend: /run/oriole-suspending from pre to post,
+#    /run/oriole-woke newly written at post (the service recognises waking by it).
+# 4. Sleep balance: /run/oriole-sleep-balance gets, at pre and post, the
+#    time since boot including sleep (/proc/uptime = CLOCK_BOOTTIME), the
+#    gauge's coulomb counter (charge_counter, uAh, 1 mAh resolution) and 0/1 for
+#    "cable plugged in"; oriole-suspend reports duration, mAh and mean current from it.
+# $1 = pre|post, $2 = suspend|hibernate|...
+WIFI_IN_SLEEP=on
+C2_IN_SLEEP=on
+DEEP_IN_SLEEP=2
+[ -r /etc/oriole-suspend.conf ] && . /etc/oriole-suspend.conf
+marker=/run/oriole-sleep-wifi
+c2marker=/run/oriole-sleep-c2
+wowlan=/run/oriole-sleep-wowlan
+sleepmode=/usr/lib/oriole-system/wifi-sleep-mode
+
+wifi_up() {
+	ip link show wlan0 2>/dev/null | grep -qE "<([^>]*,)?UP[,>]"
+}
+
+balancefile=/run/oriole-sleep-balance
+balance() {
+	# "time counter cable"; cable as in oriole-suspend (on_cable): any USB/mains source online
+	k=0
+	for q in /sys/class/power_supply/*; do
+		case "$(cat "$q/type" 2>/dev/null)" in
+		USB|Mains) [ "$(cat "$q/online" 2>/dev/null)" = 1 ] && k=1 ;;
+		esac
+	done
+	printf '%s %s %s' "$(cut -d' ' -f1 /proc/uptime)" \
+		"$(cat /sys/class/power_supply/max170xx_battery/charge_counter 2>/dev/null || echo -)" "$k"
+}
+
+[ "$2" = suspend ] || exit 0
+case "$1" in
+pre)
+	: > /run/oriole-suspending
+	t=/sys/module/exynos_pmu/parameters/gs101_tief
+	[ -w "$t" ] && echo "$DEEP_IN_SLEEP" > "$t"
+	: > "$c2marker"
+	for d in /sys/devices/system/cpu/cpu*/cpuidle/state1/disable; do
+		echo "$d $(cat "$d")" >> "$c2marker"
+		[ "$C2_IN_SLEEP" = on ] || echo 1 > "$d"
+	done
+	if [ "$WIFI_IN_SLEEP" = off ]; then
+		wifi_up && ip link set wlan0 down && touch "$marker"
+	elif wifi_up; then
+		python3 "$sleepmode" 1 >/dev/null 2>&1
+	fi
+	# Like Android's libsuspend: only go to sleep once no wakeup source is
+	# active any more. Reading wakeup_count blocks until then. Otherwise bcmdhd refuses
+	# to sleep while wlan_rx_wake is still held after a packet
+	# (dhdpcie_pci_suspend returns -1).
+	# Then write the same value back like libsuspend: the kernel then aborts
+	# the suspend if another wake event arrives before entry
+	# (a key press while going to sleep is not lost). If the write fails,
+	# one came in between; a hook cannot abort, the kernel does not check
+	# then - as before.
+	if n=$(timeout 4 cat /sys/power/wakeup_count 2>/dev/null); then
+		echo "$n" > /sys/power/wakeup_count 2>/dev/null
+	fi
+	balance > "$balancefile"
+	;;
+post)
+	if [ -s "$c2marker" ]; then
+		while read -r d v; do
+			echo "$v" > "$d"
+		done < "$c2marker"
+		rm -f "$c2marker"
+	fi
+	if [ -e "$marker" ]; then
+		rm -f "$marker"
+		ip link set wlan0 up
+	elif [ "$WIFI_IN_SLEEP" != off ] && wifi_up; then
+		systemctl is-active --quiet oriole-suspend.service ||
+			python3 "$sleepmode" 0 >/dev/null 2>&1
+	fi
+	[ -s "$balancefile" ] && printf ' %s\n' "$(balance)" >> "$balancefile"
+	touch /run/oriole-woke
+	rm -f /run/oriole-suspending
+	;;
+esac
+exit 0

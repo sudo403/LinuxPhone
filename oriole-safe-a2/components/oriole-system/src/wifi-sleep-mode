@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+# Pixel 6: bcmdhd sleep mode via the Android private command SETSUSPENDMODE -
+# like Android with the display off: ARP offload, DTIM saving, multicast/packet filter in the
+# firmware. Call as root: wifi-sleep-mode 1|0 [interface]
+import ctypes
+import fcntl
+import socket
+import struct
+import sys
+
+SIOCDEVPRIVATE_1 = 0x89F1	# bcmdhd: SIOCDEVPRIVATE + 1 = wl_android_priv_cmd
+
+
+def main():
+	value = sys.argv[1] if len(sys.argv) > 1 else '1'
+	interface = sys.argv[2] if len(sys.argv) > 2 else 'wlan0'
+	command = f'SETSUSPENDMODE {value}'.encode()
+	total = 512
+	buffer = ctypes.create_string_buffer(command, total)
+	# struct android_wifi_priv_cmd { char *buf; int used_len; int total_len; }
+	priv = ctypes.create_string_buffer(
+		struct.pack('=Qii', ctypes.addressof(buffer), len(command) + 1, total), 16)
+	ifreq = struct.pack('16sQ16x', interface.encode(), ctypes.addressof(priv))
+	with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+		fcntl.ioctl(s.fileno(), SIOCDEVPRIVATE_1, ifreq)
+	print(buffer.value.decode(errors='replace'))
+
+
+if __name__ == '__main__':
+	main()

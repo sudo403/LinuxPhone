@@ -1,0 +1,107 @@
+From 74efec228aea61bef775483a76c8dfe672ee2a46 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 16 Oct 2026 00:00:00 +0000
+Subject: [PATCH 071/262] local: gnss-google-oriole: SUPL (scd, MS_BASED,
+ hosts, CA-Liste), pkgrel 4
+
+---
+ device/testing/gnss-google-oriole/APKBUILD    |   8 ++++----
+ .../android-gnss-root.tar.gz                  | Bin 10862677 -> 11140215 bytes
+ .../gnss-google-oriole/gnss-oriole-kette      |  17 ++++++++++++++++-
+ .../gnss-google-oriole/gnss-oriole-start      |  12 ++++++++++++
+ 4 files changed, 32 insertions(+), 5 deletions(-)
+
+diff --git a/device/testing/gnss-google-oriole/APKBUILD b/device/testing/gnss-google-oriole/APKBUILD
+index d988a27b9e..cb3959415b 100644
+--- a/device/testing/gnss-google-oriole/APKBUILD
++++ b/device/testing/gnss-google-oriole/APKBUILD
+@@ -4,7 +4,7 @@
+ # Quelle der Dateien: tools/gnss-oriole/ und scripts/export-gnss.sh im Pixel6-Repo.
+ pkgname=gnss-google-oriole
+ pkgver=1
+-pkgrel=2
++pkgrel=4
+ pkgdesc="GPS des Pixel 6 (Broadcom-Kette, bei Bedarf, privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+@@ -45,11 +45,11 @@ package() {
+ 	install -Dm644 "$srcdir"/gnss-oriole.tmpfiles "$pkgdir"/usr/lib/tmpfiles.d/gnss-oriole.conf
+ }
+ sha512sums="
+-7ed209c07c62c72de56dfd92be31da072c4b243dd0ebca8a16136636de1e6e0b30d297dfaf5ae40c1128db577f662f01ddb709396c436b450e67a8d343e42514  android-gnss-root.tar.gz
++d9f3b0582faeeecba482b26a3cc4d332a17d412a8d293c33d02af4c4d38f3f5c7648eac97ba02444de7359cd65a2cc7f6bb818d6e1701a4f872045e7b977ee43  android-gnss-root.tar.gz
+ 345b3b245337cd610d5113ca79038d68a87f5d1a04115f968cca675313b1ff2021748918218c178159b16e523328a2b40abbe3d03cf8fd28c264e4ec7dbd0edb  dummy.pol
+ beab64f8acd36679cf6207452715ad20dc486bdb9de217f74d870461b8b40dfc4e9f86926650d8afb4ed9cda70c710ec737d1095f092b274d0668c2206e4c925  logdw_empfaenger.py
+-870119769effbb4dbac8bc96ec111422f5fa80c03f0a3e783fee5d051be539fd559cb0803e2d59e0bf9bbadb04e522495c5e355a397f6cf9d67fe96d4e8dee76  gnss-oriole-start
+-43f719c7e98c1d28c46bf0fe9d2162cd2a0967f75d9411ab66fe8bd538c5170dfe91d05326565220d54aec06c0e07633bfc116312220fdd380fda380531f683e  gnss-oriole-kette
++69e75fb50986660e1791b648b239d6f5b24df43e50ccf3e7c926e7d52b75821a1b99bfa50192420896c2de38c61a8967a8fc01a6aebe234f353cec7a54e53dff  gnss-oriole-start
++5489741cceab682e33545a635f1de618ba27131a8a14943fe1eb492b0902a8ae58f53d89d36c343274057c4459c00a99e06e1d5dbedae06b0a24da0e81843cde  gnss-oriole-kette
+ f79e3d2cd9a0567c62c1a95c6e128f441e712bfed6a3071f9d9f3f73b38e68f8bc6ed29c1b5a9b80f163e0d956d278bdb43eafb895cd2a62d2a55f92c2ca3c3e  gnss-oriole-lto
+ 7d8ecaabbc03fdb9c097d8d3801e72ba8571ff9df3356b0af8180d5da197f5075320fb8832831933afd6005b69e1961a7a92f60abbad4747c784f6673c3749e0  gnss-oriole.socket
+ 3fd73f5579f1721aff7fdf224e53c3abfc3dad3902de40049a80b900713b4f1b51d1c191fdda8c9c314866690baf958965071505bacb8037f0469b3df2e0226d  gnss-oriole.service
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole-kette b/device/testing/gnss-google-oriole/gnss-oriole-kette
+index 8688404b57..11ef8f6db3 100755
+--- a/device/testing/gnss-google-oriole/gnss-oriole-kette
++++ b/device/testing/gnss-google-oriole/gnss-oriole-kette
+@@ -2,12 +2,20 @@
+ # gnss-oriole-kette – läuft per unshare -m im eigenen Mount-Namespace:
+ # Aufruf: gnss-oriole-kette <chroot> <datenverz> <bereit-datei> <gps.xml in der chroot> "<breite länge genauigkeit>"
+ # Bindet /dev, /proc, /sys, selinuxfs und das Datenverzeichnis ein, startet
+-# vndservicemanager, fake-sensorservice, lhd (wartet ≤ 20 s auf „bereit“), gpsd und
++# vndservicemanager, fake-sensorservice, lhd (wartet ≤ 20 s auf „bereit“), scd (SUPL), gpsd und
+ # gnss-bridge. SIGTERM → Bridge per SIGINT (stop/cleanup), dann Rest, Code 0.
+ # Stirbt ein Teil → Rest stoppen, Code 1; lhd nicht bereit → Code 2.
+ R=$1 D=$2 B=$3 XML=$4 POS=$5
+ mount --bind /dev "$R/dev" && mount -t proc proc "$R/proc" && mount --bind /sys "$R/sys" &&
+ 	mount -t selinuxfs selinuxfs "$R/sys/fs/selinux" && mount --bind "$D" "$R/data/vendor/gps" || exit 9
++# SUPL: Namensauflösung für scd (hosts vom Startskript, bionic ohne netd) und
++# CA-Liste = Broadcom-gps.cer + System-CAs (supl.google.com endet bei GlobalSign)
++if [ "${GNSS_SUPL:-}" != aus ]; then
++	cat "$R/vendor/etc/gnss/gps.cer" /etc/ssl/certs/ca-certificates.crt > /run/gnss-oriole/supl-ca.pem &&
++		mount --bind /run/gnss-oriole/supl-ca.pem "$R/vendor/etc/gnss/supl-ca.pem" &&
++		mount --bind /run/gnss-oriole/hosts "$R/system/etc/hosts" ||
++		echo "gnss-oriole: SUPL-Dateien nicht eingebunden" >&2
++fi
+ 
+ # exec: mit & wird c zur Subshell, die SIGINT ignoriert – erst exec macht $! zur PID
+ # des Programms selbst (sonst erreicht SIGINT gnss-bridge nie, kein stop/cleanup)
+@@ -49,6 +57,13 @@ while [ ! -e "$B" ]; do
+ 	fi
+ 	sleep 0.25
+ done
++if [ "${GNSS_SUPL:-}" != aus ]; then
++	# scd baut im Auftrag von gpsd die TLS-Verbindung zum SUPL-Server auf
++	ANDROID_DNS_MODE=local
++	export ANDROID_DNS_MODE
++	c /vendor/bin/hw/scd /vendor/etc/gnss/scd.conf &
++	PIDS="$PIDS $!"
++fi
+ c /vendor/bin/preload-exec /vendor/lib64/libgnss-shim.so /vendor/bin/hw/gpsd -c "$XML" &
+ PIDS="$PIDS $!"
+ sleep 3
+diff --git a/device/testing/gnss-google-oriole/gnss-oriole-start b/device/testing/gnss-google-oriole/gnss-oriole-start
+index 7ed70ac174..7f5d61433d 100755
+--- a/device/testing/gnss-google-oriole/gnss-oriole-start
++++ b/device/testing/gnss-google-oriole/gnss-oriole-start
+@@ -24,6 +24,18 @@ elif [ -n "$ERSATZ_POSITION" ]; then
+ fi
+ 
+ rm -f $B
++# SUPL: supl.google.com hier auflösen (bionic in der Chroot hat kein netd);
++# ohne Netz bleibt nur localhost → gpsd fällt von selbst auf STANDALONE zurück
++H=/run/gnss-oriole/hosts
++echo "127.0.0.1 localhost" > $H
++if [ "${GNSS_SUPL:-}" != aus ]; then
++	IP=$(timeout 3 getent ahostsv4 supl.google.com 2>/dev/null | awk 'NR == 1 { print $1 }')
++	if [ -n "$IP" ]; then
++		echo "$IP supl.google.com" >> $H
++	else
++		echo "gnss-oriole: supl.google.com nicht auflösbar, ohne SUPL-Server"
++	fi
++fi
+ if [ "${GNSS_LOG:-}" = voll ]; then
+ 	XML=/vendor/etc/gnss/gps-diagnose.xml
+ 	mkdir -p $D/log
+-- 
+2.56.1
+

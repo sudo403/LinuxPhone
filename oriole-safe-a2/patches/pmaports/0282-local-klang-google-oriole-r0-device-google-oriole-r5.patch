@@ -1,0 +1,384 @@
+From 852898d1c6bd46c17ffdbe2b131d12c820121b1d Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: klang-google-oriole r0, device-google-oriole r58:
+ Lautsprecher mit Waves-Abstimmung, rechtem Kanal und Androids TDM-Format
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/device-google-oriole/APKBUILD  |   5 +-
+ .../testing/device-google-oriole/oriole-audio |  17 +-
+ device/testing/klang-google-oriole/APKBUILD   |  31 +++
+ .../android-klang-root.tar.gz                 | Bin 0 -> 3064400 bytes
+ .../testing/klang-google-oriole/oriole-klang  | 227 ++++++++++++++++++
+ .../klang-google-oriole/oriole-klang.service  |  20 ++
+ 6 files changed, 294 insertions(+), 6 deletions(-)
+ create mode 100644 device/testing/klang-google-oriole/APKBUILD
+ create mode 100644 device/testing/klang-google-oriole/android-klang-root.tar.gz
+ create mode 100755 device/testing/klang-google-oriole/oriole-klang
+ create mode 100644 device/testing/klang-google-oriole/oriole-klang.service
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 225cd5ab1d..15af40b797 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=57
++pkgrel=58
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -17,6 +17,7 @@ depends="
+ 	gnss-google-oriole
+ 	iio-sensor-proxy
+ 	iw
++	klang-google-oriole
+ 	linux-postmarketos-gs101
+ 	pipewire-spa-bluez
+ 	python3
+@@ -197,7 +198,7 @@ dccd9facec5d583388f27585abd2aad37c480357a3f9bb76e09c6148591dbe0f9e15b6245b7f7c5b
+ e0dd4bb2afa043d6695e19cc14dac3b7288675872284aa444ecce87e81c63098f98bc3468b811172e0a86cae70fe9535ce07ef98b2299e93f9a4d9fc5e0f73d7  oriole-mark-boot-successful
+ b202857bc330e79f45e80ec06f4c3779369e2bcb58061c8e2452a457a6179afffab2f1ff3107603c803ec9f1e90332260f3db03f0ddee2b69ce01a4a1092d90d  oriole-mark-boot-successful.service
+ 6cd40a5ddb1c57f611fbd869e56bd6c245bbc29f136bf30c4b613fd2f4f56b1596c68acb98b9657b27e828eb776c366ba505104d0e27941fffeff3b8bd0a1b05  90-oriole-wlan.conf
+-8480d8ea4c43366c5855ed3329560e34ebfb4f1b7ce15bed0dc011d0316315560c55ba3c4ad8f65583b3f7419dbcae761e686e4c4054e2b20dffa9e39ecccb79  oriole-audio
++745069661d8f2743db4ae5ff2c91de6f7e9d4966b47ea124abeca3be7c0e88662e455c7594f56d1c2da9e36fa2be00551c99f02165d509728288b2337ffdb43c  oriole-audio
+ 028f5beb43d11f769179c5dbe4b2b7e10ab244b10a670bda834087f249db0dbc8ec4548b65304c9744bf3239c554b86ffad9e775ab3e2bc3e202fb81546f0eb8  oriole-audio.service
+ a0a0b77d59366c47c032b362ec95ce928483c796ed1874cc63ee48a83a7b2ab4b5071f07748e2a709efb8c191969841e7fe9f1b11ff8487aed0a00a33372f71a  oriole-sensoren
+ ea152f0c01102c1ed7a8520e5fc20de209f96d72d7e8c21ea142c1826129e17cb1126e5ca58f4c49d4373f235ef62d33a1a7fb911238265d27d246bf5855b2d4  oriole-sensoren.service
+diff --git a/device/testing/device-google-oriole/oriole-audio b/device/testing/device-google-oriole/oriole-audio
+index b5f7e53c59..39bcffc4ea 100644
+--- a/device/testing/device-google-oriole/oriole-audio
++++ b/device/testing/device-google-oriole/oriole-audio
+@@ -49,17 +49,26 @@ trap 'exit 1' TERM
+ 
+ set_c() { amixer -c0 cset name="$1" "$2" >/dev/null 2>&1; }
+ 
+-# Datenpfad AoC -> CS35L41 (TDM_0) und DSP-Eingang auf ASPRX1
++# Datenpfad AoC -> CS35L41 (TDM_0), DSP-Eingang oben auf ASPRX1
+ set_c 'TDM_0_RX Mixer EP1'  1
+ set_c 'L DSP RX1 Source'    1
+-set_c 'R DSP RX1 Source'    1
+ # Wie Androids mixer_paths.xml: Ton über den Schutz-/Klang-DSP der Verstärker (CSPL) statt an
+-# ihm vorbei (Treibervorgabe ASP), beide DSP-Eingänge von ASPRX1. Gemessen 2026-12-15:
++# ihm vorbei (Treibervorgabe ASP), beide DSP-Eingänge vom selben Kanal. Gemessen 2026-12-15:
+ # Klirr bei 1 kHz 1,5 statt 4,9 %, bei 440 Hz ~16 statt ~19 %, etwa 3 dB leiser
+ set_c 'L PCM Source' DSP
+ set_c 'R PCM Source' DSP
+ set_c 'L DSP RX2 Source' ASPRX1
+-set_c 'R DSP RX2 Source' ASPRX1
++# TDM wie Android: vier Plätze zu 32 Bit. Mit der Treibervorgabe S16_LE stand die Platzbreite der Verstärker auf 16 Bit,
++# der Platz des rechten Kanals lag damit daneben.
++set_c 'TDM_0_RX Format' S32_LE
++set_c 'TDM_0_RX Chan' Four
++# Oben linker, unten rechter Kanal. Android dreht dafür unten die Plätze (R ASPRX1 Slot Position 1); der Mainline-Treiber
++# kennt das nicht, ASPRX2 ist dort derselbe Platz. Bis Gerät r57 spielten beide nur den linken Kanal (2026-12-17).
++set_c 'R DSP RX1 Source' ASPRX2
++set_c 'R DSP RX2 Source' ASPRX2
++# Androids „DRE DRE Switch“: weniger Ruherauschen, Pegel unverändert
++set_c 'L DRE Switch' 1
++set_c 'R DRE Switch' 1
+ 
+ # Lautsprecher-DSP: Firmware-Variante „Protection“ (9) und Preload an -> CSPL lädt. Oben (L) und
+ # unten (R) haben eigene Abstimmungen (Android-DT: cirrus,tuning-has-prefix); ab Kernel r303 fragt
+diff --git a/device/testing/klang-google-oriole/APKBUILD b/device/testing/klang-google-oriole/APKBUILD
+new file mode 100644
+index 0000000000..01b42b16b3
+--- /dev/null
++++ b/device/testing/klang-google-oriole/APKBUILD
+@@ -0,0 +1,31 @@
++# Lokal und privat: Androids Klangabstimmung „Waves MaxxAudio“ für den Lautsprecher des Pixel 6. Enthält Bibliotheken und
++# Abstimmung aus dem Stock-Image 17 CP3A.261005.002.A1 (/vendor). Nicht veröffentlichen.
++# Quelle: tools/audio/waves/ und scripts/export-klang.sh im Pixel6-Repo.
++pkgname=klang-google-oriole
++pkgver=1
++pkgrel=0
++pkgdesc="Klangabstimmung des Lautsprechers wie unter Android, Pixel 6 (privat)"
++url="https://developers.google.com/android/images"
++arch="aarch64"
++license="proprietary"
++depends="python3 setpriv pulseaudio-utils"
++options="!check !strip !archcheck !tracedeps pmb:cross-native"
++source="
++	android-klang-root.tar.gz
++	oriole-klang
++	oriole-klang.service
++"
++
++package() {
++	local l="$pkgdir"/usr/lib/oriole/klang s="$pkgdir"/usr/lib/systemd/system
++	mkdir -p "$l" "$s"/multi-user.target.wants
++	tar -xzf "$srcdir"/android-klang-root.tar.gz -C "$l" --no-same-owner
++	install -Dm755 "$srcdir"/oriole-klang "$l"/oriole-klang
++	install -Dm644 "$srcdir"/oriole-klang.service "$s"/oriole-klang.service
++	ln -s ../oriole-klang.service "$s"/multi-user.target.wants/oriole-klang.service
++}
++sha512sums="
++7412ceaf5f418493606a084a1d96d6bc1159dfbc1727db71f3631d01b109e866e1979d55cf721ba4123480ad264f317bdff931c76f5a3bdab962eaa6f6067645  android-klang-root.tar.gz
++1f549e6813a83ba7606b79b95fee9eff08ff7c74484b18dab63745f31760c0f4c480002bb74b469d9ccdf60275e9f0f61c6e9e0ad6400a973b607b7a2757e154  oriole-klang
++d7341e0d1f760479b5ff87fd7139b308481c13851211736b02ce2695d49f9084e92b756c70d8011600358cf8bae014bdd1a4ca0438549c35dc83750256833cfc  oriole-klang.service
++"
+diff --git a/device/testing/klang-google-oriole/oriole-klang b/device/testing/klang-google-oriole/oriole-klang
+new file mode 100755
+index 0000000000..8153f836ce
+--- /dev/null
++++ b/device/testing/klang-google-oriole/oriole-klang
+@@ -0,0 +1,227 @@
++#!/usr/bin/python3
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""oriole-klang: Androids Klangabstimmung „Waves MaxxAudio“ für den Lautsprecher (Pixel 6, als root).
++
++  oriole-klang dienst          bei jedem Öffnen eines Wiedergabekanals senden (oriole-klang.service)
++  oriole-klang einmal [LAUTSTÄRKE [DREHUNG [GERÄT [MODUS [bypass]]]]]
++
++Das Waves-Modul läuft in der Firmware des AoC (Block 16 = Lautsprecher, Komponente 2), tut aber ohne Koeffizienten
++nichts und vergisst sie, sobald der Kanal schließt. Unter Android rechnet audio_waves_aoc.so sie aus waves_preset.mps
++und sendet bei jedem Einschalten des Lautsprechers und jeder Lautstärkeänderung. Hier rechnet dieselbe Bibliothek in einer
++kleinen bionic-Umgebung (waves.c), gesendet wird von dieser Datei. Protokoll: aoc_tuning_set_get_bulk_data (Android-HAL)
++und aoc-interface-gs101.h. Beschreibung: docs/e/2026-12-17-lautsprecher-waves.md
++"""
++import ctypes
++import glob
++import os
++import select
++import struct
++import subprocess
++import sys
++import threading
++import time
++
++WURZEL = os.environ.get("KLANG_WURZEL", "/usr/lib/oriole/klang/root")
++SENKE = "alsa_output.platform-sound-aoc.lautsprecher"
++MUSIK, GESPRAECH = "pcmC0D0p", "pcmC0D4p"	# PulseAudio; Sprachkanal EP5 (gespraech.py)
++HOERER, LAUTSPRECHER = 1, 2			# Ausgabegerät wie Android (AUDIO_DEVICE_OUT_*)
++RING = 0x4000
++IN_CLOSE, IN_OPEN = 0x18, 0x20
++NIEMAND = 65534
++
++
++def rechnen(lautstaerke, drehung, geraet, modus, *rest):
++	def einsperren():
++		os.chroot(WURZEL)
++		os.chdir("/")
++		os.setgroups([])
++		os.setresgid(NIEMAND, NIEMAND, NIEMAND)
++		os.setresuid(NIEMAND, NIEMAND, NIEMAND)
++	r = subprocess.run(["/waves", "%.4f" % lautstaerke, str(drehung), str(geraet), str(modus), *rest],
++			   stdin=subprocess.DEVNULL, capture_output=True, timeout=10, preexec_fn=einsperren, env={})
++	if r.returncode or not 0 < len(r.stdout) <= RING:
++		raise OSError("waves: rc=%d, %d Byte: %s" % (r.returncode, len(r.stdout), r.stderr.decode(errors="replace")[-200:]))
++	return r.stdout
++
++
++def senden(daten, zaehler=[0]):
++	"""CMD_AUDIO_OUTPUT_SET_GET_PARAM_BULK: Daten in den Ring, Befehl an den Steuerkanal, Status abwarten"""
++	kanal = {}
++	try:
++		for n, m in (("output_tuning", os.O_RDWR), ("bulk_tx", os.O_WRONLY), ("bulk_rx", os.O_RDONLY)):
++			kanal[n] = os.open("/dev/acd-audio_" + n, m | os.O_NONBLOCK | os.O_CLOEXEC)
++		steuer = kanal["output_tuning"]
++		for fd in (steuer, kanal["bulk_rx"]):		# alte Antworten verwerfen wie der HAL
++			try:
++				while os.read(fd, RING):
++					pass
++			except BlockingIOError:
++				pass
++		if os.write(kanal["bulk_tx"], daten.ljust(RING, b"\0")) != RING:
++			raise OSError("Ring nimmt die Daten nicht an")
++		zaehler[0] = (zaehler[0] + 1) & 0xff
++		os.write(steuer, struct.pack("<BBHHhBBHHIIHH", 0, zaehler[0], 26, 0xd5, 0, 16, 2, 0, 0, 0, 0, len(daten), 0))
++		ende = time.monotonic() + 2
++		while (rest := ende - time.monotonic()) > 0:
++			if select.select([steuer], [], [], rest)[0]:
++				a = os.read(steuer, RING)
++				if len(a) >= 8 and struct.unpack_from("<H", a, 4)[0] == 0xd5:
++					status = struct.unpack_from("<h", a, 6)[0]
++					if status:
++						raise OSError("AoC lehnt ab: Status %d" % status)
++					return
++		raise OSError("AoC antwortet nicht")
++	finally:
++		for fd in kanal.values():
++			os.close(fd)
++
++
++class Lautstaerke(threading.Thread):
++	"""Reglerstand von PulseAudio als Verstärkung 0..1 (Android gibt Waves die Lautstärke des lautesten Streams)"""
++
++	def __init__(self, geaendert):
++		super().__init__(daemon=True)
++		self.geaendert, self.wert, self.uid, self.abo = geaendert, 1.0, None, None
++		self.neu = threading.Event()
++
++	def pactl(self, *a, **kw):
++		return subprocess.Popen(["setpriv", "--reuid=%d" % self.uid, "--regid=%d" % self.uid, "--clear-groups", "pactl",
++					 "--server=unix:/run/user/%d/pulse/native" % self.uid, *a], stdin=subprocess.DEVNULL,
++					stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
++					env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"}, **kw)
++
++	@staticmethod
++	def aktiver_nutzer():
++		def lc(*a):
++			return subprocess.run(["loginctl", *a, "--value"], capture_output=True, text=True).stdout.strip()
++		s = lc("show-seat", "seat0", "-p", "ActiveSession")
++		u = lc("show-session", s, "-p", "User") if s else ""
++		return int(u) if u.isdigit() and glob.glob("/run/user/%s/pulse/native" % u) else None
++
++	def pruefen(self):
++		"""nach einem Kanal-Öffnen: Gehört PulseAudio inzwischen jemand anderem (Anmeldebildschirm → Sitzung)?"""
++		self.neu.set()
++
++	def lesen(self):
++		for z in self.pactl("get-sink-volume", SENKE).communicate()[0].splitlines():
++			if " / " in z and z.lstrip().startswith("Volume:"):
++				# „front-left: 65536 / 100% / 0.00 dB, …“: lautester Kanal; über 100 % wie 100 %
++				db = [t.rsplit("/", 1)[-1].replace("dB", "").strip() for t in z.split(",")]
++				return min(1.0, max(10 ** (float(d) / 20) if d != "-inf" else 0.0 for d in db))
++		return None
++
++	def aktualisieren(self):
++		w = self.lesen()
++		if w is not None and abs(w - self.wert) > 0.0005:
++			self.wert = w
++			self.geaendert()
++
++	def waechter(self):
++		while True:
++			self.neu.wait()
++			self.neu.clear()
++			u = self.aktiver_nutzer()
++			if u != self.uid or self.abo is None:
++				self.uid = u
++				if self.abo:
++					self.abo.terminate()
++				else:
++					self.los.set()
++
++	def run(self):
++		self.los = threading.Event()
++		threading.Thread(target=self.waechter, daemon=True).start()
++		self.neu.set()
++		while True:
++			self.los.clear()
++			if self.uid is None:
++				self.los.wait()		# der nächste geöffnete Kanal stößt die Suche wieder an
++				continue
++			self.abo = self.pactl("subscribe", bufsize=1)
++			self.aktualisieren()
++			for z in self.abo.stdout:
++				if " on sink #" in z:
++					self.aktualisieren()
++			self.abo.wait()
++			self.abo = None
++			time.sleep(1)
++			self.uid = self.aktiver_nutzer()
++
++
++class Dienst:
++	def __init__(self):
++		self.offen, self.speicher, self.zuletzt = set(), {}, None
++		self.r, self.w = os.pipe2(os.O_CLOEXEC | os.O_NONBLOCK)
++		self.laut = Lautstaerke(lambda: os.write(self.w, b"l"))
++
++	def stellen(self, anlass):
++		# Androids waves_config.ini: Lautsprecher mit Modus 0/1 = Musik, Gespräch und Hörer = „Speaker Safe“
++		modus = 2 if GESPRAECH in self.offen else 0
++		# Lautstärke im Gespräch regelt der AoC nicht über PulseAudio
++		k = (1.0 if modus else round(self.laut.wert, 3), 0, LAUTSPRECHER, modus)
++		try:
++			if k not in self.speicher:
++				if len(self.speicher) > 200:
++					self.speicher.clear()
++				self.speicher[k] = rechnen(*k)
++			senden(self.speicher[k])
++		except (OSError, subprocess.SubprocessError) as e:
++			print("%s: %s" % (anlass, e), flush=True)
++			return
++		if k != self.zuletzt:
++			self.zuletzt = k
++			print("%s: Abstimmung %s, Lautstärke %.3f" % (anlass, "Gespräch" if modus else "Musik", k[0]), flush=True)
++
++	def lauf(self):
++		libc = ctypes.CDLL(None, use_errno=True)
++		i = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
++		if i < 0 or libc.inotify_add_watch(i, b"/dev/snd", IN_OPEN | IN_CLOSE) < 0:
++			raise OSError(ctypes.get_errno(), "inotify /dev/snd")
++		for k in (MUSIK, GESPRAECH):	# schon offen, bevor der Dienst lief?
++			try:
++				with open("/proc/asound/card0/pcm%sp/sub0/status" % k[6:-1]) as f:
++					if f.read().strip() != "closed":
++						self.offen.add(k)
++			except OSError:
++				pass
++		self.laut.start()
++		rechnen(1.0, 0, LAUTSPRECHER, 0)	# meldet fehlende Dateien gleich beim Start
++		if self.offen:
++			self.stellen("Start")
++		while True:
++			bereit = select.select([i, self.r], [], [])[0]
++			if i in bereit:
++				d, o, senden_ = os.read(i, 65536), 0, False
++				while o < len(d):
++					_, maske, _, n = struct.unpack_from("<iIII", d, o)
++					name = d[o + 16:o + 16 + n].rstrip(b"\0").decode()
++					o += 16 + n
++					if name not in (MUSIK, GESPRAECH):
++						continue
++					if maske & IN_OPEN:
++						self.offen.add(name)
++						senden_ = True
++					else:
++						self.offen.discard(name)
++						senden_ |= name == GESPRAECH and bool(self.offen)
++				if senden_:
++					self.stellen("Kanal offen")
++					self.laut.pruefen()
++			if self.r in bereit:
++				time.sleep(0.05)	# Ziehen am Regler zusammenfassen
++				os.read(self.r, 4096)
++				if self.offen:
++					self.stellen("Regler")
++
++
++if __name__ == "__main__":
++	a = sys.argv[1:]
++	if a[:1] == ["dienst"]:
++		Dienst().lauf()
++	elif a[:1] == ["einmal"]:
++		v = a[1:] + ["1.0", "0", "2", "0"][len(a) - 1:]
++		d = rechnen(float(v[0]), *v[1:])
++		senden(d)
++		print("%d Byte gesendet" % len(d))
++	else:
++		sys.exit(__doc__)
+diff --git a/device/testing/klang-google-oriole/oriole-klang.service b/device/testing/klang-google-oriole/oriole-klang.service
+new file mode 100644
+index 0000000000..20f95c7ae2
+--- /dev/null
++++ b/device/testing/klang-google-oriole/oriole-klang.service
+@@ -0,0 +1,20 @@
++[Unit]
++Description=Pixel 6: Klangabstimmung des Lautsprechers (Waves MaxxAudio im AoC)
++# After=multi-user.target muss hier selbst stehen, weil oriole-audio.service es auch hat (sonst Ordnungsschleife)
++After=multi-user.target oriole-audio.service
++
++[Service]
++ExecStart=/usr/bin/python3 /usr/lib/oriole/klang/oriole-klang dienst
++Restart=on-failure
++RestartSec=10
++ProtectSystem=strict
++# /run/user muss erreichbar bleiben (Reglerstand von PulseAudio)
++ProtectHome=read-only
++PrivateTmp=true
++PrivateNetwork=true
++NoNewPrivileges=true
++CapabilityBoundingSet=CAP_SYS_CHROOT CAP_SETUID CAP_SETGID CAP_DAC_OVERRIDE
++RestrictAddressFamilies=AF_UNIX
++
++[Install]
++WantedBy=multi-user.target
+-- 
+2.56.1
+

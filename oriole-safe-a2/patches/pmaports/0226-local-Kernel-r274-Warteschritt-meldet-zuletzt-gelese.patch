@@ -1,0 +1,108 @@
+From 94905f53b69d6a904dbec82f4aaf2384e4a9923c Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 00:00:00 +0000
+Subject: [PATCH 226/262] =?UTF-8?q?local:=20Kernel=20r274=20(Warteschritt?=
+ =?UTF-8?q?=20meldet=20zuletzt=20gelesenen=20Wert,=20nur=20Diagnose)=20?=
+ =?UTF-8?q?=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0159-gs101-seq-zuletzt-gelesen.patch      | 52 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 55 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0159-gs101-seq-zuletzt-gelesen.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0159-gs101-seq-zuletzt-gelesen.patch b/device/testing/linux-postmarketos-gs101/0159-gs101-seq-zuletzt-gelesen.patch
+new file mode 100644
+index 0000000000..dc8a992761
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0159-gs101-seq-zuletzt-gelesen.patch
+@@ -0,0 +1,52 @@
++From 79a6767077245560d21f04cd77790af46f91b4bf Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Fri, 27 Nov 2026 09:13:33 +0100
++Subject: [PATCH] drm/gs101: bei gescheitertem Warteschritt den zuletzt
++ gelesenen Wert melden
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Für die ULPS-Austritte (2 % scheitern an „alle Lanes in ULPS“): Der Wert zeigt,
++welche D-PHY-Lane fehlt. Nur Diagnose, kein geändertes Verhalten.
++
++Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/gpu/drm/gs101/gs101_seq.c | 20 ++++++++++++++++----
++ 1 file changed, 16 insertions(+), 4 deletions(-)
++
++diff --git a/drivers/gpu/drm/gs101/gs101_seq.c b/drivers/gpu/drm/gs101/gs101_seq.c
++index 3eaa79157..1f91b05d1 100644
++--- a/drivers/gpu/drm/gs101/gs101_seq.c
+++++ b/drivers/gpu/drm/gs101/gs101_seq.c
++@@ -70,10 +70,22 @@ int gs101_seq_run(struct gs101_seq_ctx *ctx, const struct gs101_seq_op *ops,
++ 		}
++ 		if (!err)
++ 			continue;
++-		if (__ratelimit(&ctx->rs))
++-			dev_err(ctx->dev,
++-				"%s: Schritt %d (Bereich %u +0x%04x Maske 0x%08x Wert 0x%08x) fehlgeschlagen: %d\n",
++-				what, i, op->region, op->off, op->mask, op->val, err);
+++		/*
+++		 * Bei einem Warteschritt den zuletzt gelesenen Wert mitmelden: Er
+++		 * zeigt, welche Bits fehlen (z. B. welche D-PHY-Lane nicht in ULPS
+++		 * ging, Hibernation-Plan Schritt 2).
+++		 */
+++		if (__ratelimit(&ctx->rs)) {
+++			if (err == -ETIMEDOUT && (op->kind == GS101_OP_POLL ||
+++						  op->kind == GS101_OP_POLL_FRAME))
+++				dev_err(ctx->dev,
+++					"%s: Schritt %d (Bereich %u +0x%04x Maske 0x%08x Wert 0x%08x) fehlgeschlagen: %d, zuletzt gelesen 0x%08x\n",
+++					what, i, op->region, op->off, op->mask, op->val, err, v);
+++			else
+++				dev_err(ctx->dev,
+++					"%s: Schritt %d (Bereich %u +0x%04x Maske 0x%08x Wert 0x%08x) fehlgeschlagen: %d\n",
+++					what, i, op->region, op->off, op->mask, op->val, err);
+++		}
++ 		if (!ret)
++ 			ret = err;
++ 		if (!best_effort || err == -EINVAL)
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 96677cd04e..0e6c3a197b 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=273
++pkgrel=274
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -194,6 +194,7 @@ source="
+ 	0156-gs101-sicd-betrieb.patch
+ 	0157-gs101-nscode-decon-rettung.patch
+ 	0158-gs101-pctrlsel-protokoll.patch
++	0159-gs101-seq-zuletzt-gelesen.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -400,6 +401,7 @@ f3b2328b4cf9f8aa4de5e12a147b4b49eba001e9d9a97bda25af82d69b500aec6c079da9832b1926
+ b66552481771fa44670f08ae9e7aa4341ded56a3dac475e6c3c0312ffb3c70751a83c15ce3bfd6aee21ebb94f1e58ac1d8a18a621546f845ae45861ecc607f90  0156-gs101-sicd-betrieb.patch
+ 109fcbbd82892f4e9f94fb7a3700c3080dcca202d86021b4922189675f407ddb7ce91c39082f88888bff3569432aeb40de808d5ad692c9644a10fba3c0bc4770  0157-gs101-nscode-decon-rettung.patch
+ 68270bab352895bd80eaedb58491d7e81c5daedfa84ae119d27dcf5d5e9551fe36eae2d8cfb2f04d166d98eef0162f3c54201584d38e81fbaac09ae8d9f101ac  0158-gs101-pctrlsel-protokoll.patch
++6f63fa828111de99b0d2d965a304fd654f90e039688ccbb61e4c576bcf4805eb7a9cbc4b67aead0adfd9eabe8f288f470a2fbf824a0a9f035e7a55aa402e360e  0159-gs101-seq-zuletzt-gelesen.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ bc025cfafb41f86b96cad2a8da2056369ee6ca5ea7c583cf3a755fb5564c5aa7b221cdb23d541013d9010eeff2b5fd0226ac1ab9e7677c8bd7062410bef5f294  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

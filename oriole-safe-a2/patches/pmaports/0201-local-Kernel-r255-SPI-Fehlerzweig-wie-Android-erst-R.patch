@@ -1,0 +1,112 @@
+From b27666b4a9c14d91d52d5174cbbd5bc29f3d8947 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 00:00:00 +0000
+Subject: [PATCH 201/262] =?UTF-8?q?local:=20Kernel=20r255=20(SPI-Fehlerzwe?=
+ =?UTF-8?q?ig=20wie=20Android)=20=E2=80=93=20erst=20RAM-Test?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ ...-spi-s3c64xx-fehlerzweig-wie-android.patch | 57 +++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |  4 +-
+ 2 files changed, 60 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0141-spi-s3c64xx-fehlerzweig-wie-android.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0141-spi-s3c64xx-fehlerzweig-wie-android.patch b/device/testing/linux-postmarketos-gs101/0141-spi-s3c64xx-fehlerzweig-wie-android.patch
+new file mode 100644
+index 0000000000..9032455147
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0141-spi-s3c64xx-fehlerzweig-wie-android.patch
+@@ -0,0 +1,57 @@
++From e66abf369b6419578f08181194d17d4084014b96 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Tue, 24 Nov 2026 19:37:11 +0100
++Subject: [PATCH] spi: s3c64xx: Fehlerzweig wie Androids Treiber (Register
++ melden, FIFO leeren, Zeitgrenze)
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Nach einem gescheiterten PIO-Transfer blieb das Byte im TX-FIFO liegen;
++bei wiederholten Fehlern lief er über (TX overrun, Touch-Störung vom
++2026-11-23). Androids Treiber meldet die Register und leert den FIFO
++auch im Fehlerfall und wartet mindestens 100 ms.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ drivers/spi/spi-s3c64xx.c | 16 ++++++++++++++++
++ 1 file changed, 16 insertions(+)
++
++diff --git a/drivers/spi/spi-s3c64xx.c b/drivers/spi/spi-s3c64xx.c
++index beffba221..457c407c7 100644
++--- a/drivers/spi/spi-s3c64xx.c
+++++ b/drivers/spi/spi-s3c64xx.c
++@@ -629,6 +629,8 @@ static int s3c64xx_wait_for_pio(struct s3c64xx_spi_driver_data *sdd,
++ 	time_us = (xfer->len * 8 * 1000 * 1000) / sdd->cur_speed;
++ 	ms = (time_us / 1000);
++ 	ms += 10; /* some tolerance */
+++	/* wie Androids Treiber: Zehnfaches plus 30 ms, mindestens 100 ms */
+++	ms = max(ms * 10 + 30, 100);
++ 
++ 	/* sleep during signal transfer time */
++ 	status = readl(regs + S3C64XX_SPI_STATUS);
++@@ -938,6 +940,20 @@ static int s3c64xx_spi_transfer_one(struct spi_controller *host,
++ 					dev_err(&spi->dev, "RX residue: %d\n", s.residue);
++ 				}
++ 			}
+++			/*
+++			 * Wie Androids Treiber: Register melden und den FIFO auch
+++			 * im Fehlerfall leeren. Sonst bleibt je Fehlversuch ein
+++			 * Byte im TX-FIFO liegen, bis er überläuft („TX overrun“,
+++			 * Touch-Störung vom 2026-11-23).
+++			 */
+++			dev_err(&spi->dev,
+++				"CH_CFG %08x MODE_CFG %08x CS_REG %08x STATUS %08x PACKET_CNT %08x\n",
+++				readl(sdd->regs + S3C64XX_SPI_CH_CFG),
+++				readl(sdd->regs + S3C64XX_SPI_MODE_CFG),
+++				readl(sdd->regs + S3C64XX_SPI_CS_REG),
+++				readl(sdd->regs + S3C64XX_SPI_STATUS),
+++				readl(sdd->regs + S3C64XX_SPI_PACKET_CNT));
+++			s3c64xx_flush_fifo(sdd);
++ 		} else {
++ 			s3c64xx_flush_fifo(sdd);
++ 		}
++-- 
++2.56.1
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index f82df39d9c..524ab5f02f 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=254
++pkgrel=255
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -176,6 +176,7 @@ source="
+ 	0138-pci-gs101-link-up-recovery-wie-android.patch
+ 	0139-pci-gs101-link-aufbau-leise.patch
+ 	0140-pci-gs101-resumed-phydown-wie-android.patch
++	0141-spi-s3c64xx-fehlerzweig-wie-android.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -364,6 +365,7 @@ db8b85d070743da4ec89f09684184f4a56ceed9cfb71354bcbb53ca99d0a4d503bf0d7ebe07ab068
+ 79e3a2633fc579f4604ee4b4aeaa7589414cd0a9ea09edc3ae628b4aabfd319c36cb645690504ba8689ab033c912824f287e8470b44de6c6c4691589fa859a78  0138-pci-gs101-link-up-recovery-wie-android.patch
+ 8c0393998370efedc64e29901ad109e1ce45c8d96e70616707486ec2c60ed0e27c80c46e24890c3c952852719204e9fdb4de9c3cfb1c419818dff7ca832e16be  0139-pci-gs101-link-aufbau-leise.patch
+ bc9bce695249a263f1eef85993f9f85f8ada6941b505e5e97a32dd320e1d4a5196a2c384702a67e16a8494c7a91912a53a65171e1b70e793ad40eac23d93c013  0140-pci-gs101-resumed-phydown-wie-android.patch
++57c4c52e8021f3caac5f51a2115355b66198cbd2b46c55e8222046d2625cbdae5e0ad8d18355817ea353044f51526083b818c0a36e779db3dc4facae59e53657  0141-spi-s3c64xx-fehlerzweig-wie-android.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ a0ac95361f442898412f8a4a089fadc20c08bf885ac1e9f1f2ff224752f1b9f96b0690bbf199bf3ea8dba72503c171ecff3d03ee13445f3fc92f7f1930c39afe  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

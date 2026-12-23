@@ -1,0 +1,43 @@
+From b046a9a1f68216601cdfa8aa5f54b5c8eee02c30 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: linux 7.3.10-r335 (Bluetooth mit 4 Mbaud wie Android)
+
+---
+ device/testing/linux-postmarketos-gs101/APKBUILD | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 30ec6bcdca..7f1a774fa9 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -3,7 +3,7 @@
+ maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3.10
+-pkgrel=334
++pkgrel=335
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -36,7 +36,7 @@ makedepends="
+ # bcmdhd-gs101 and Google's cpif (modem) from cpif-gs101, each with our changes.
+ _config="config-$_flavor.$arch"
+ # tag of linux-gs101 the code comes from (pkgrel can be higher for packaging changes)
+-_tag="7.3.10-r334"
++_tag="7.3.10-r335"
+ _bcmdhd_ver="1.2"
+ _cpif_ver="1.1"
+ source="
+@@ -102,7 +102,7 @@ package() {
+ }
+ 
+ sha512sums="
+-45ec149ae23c4c5cf619547f29e2e3f6645805b8f7bb4dfb96d59887ec188e1a7e4e2785bdb75a7f45664759c5dcbb2bd627928b38ef6414a734b646ef0d441c  linux-gs101-7.3.10-r334.tar.gz
++4583c6e7258ee9203591b00d22bc4443c70751f63ee47605878c37dfeddfbbcc24f50e8a1436bfc72fe56a91dfee7997d96b47a9a07a0e9a51fa4bb848ed2a8d  linux-gs101-7.3.10-r335.tar.gz
+ fb2fd21b21fdc6886e58cdfd3b3139cb7155a0f17f7090ff5f5179d43fe381cc204465c91a172c825325dcb0301df0925cdfe7f0174931d5247a7cb9124ab311  bcmdhd-gs101-1.2.tar.gz
+ b99d072c4e6220c881246320274e0d3764fb9dc71bc22c569eef18e9027f1e355282d5e7884c8cd7eaf155ee71516e60727adbdc6723d2120372d005618b8d55  cpif-gs101-1.1.tar.gz
+ fc31eeabe8c4f902e430acf9d8253026fd645fbd8856234f5b0d6b11617eabcdeb28208bc46de12f195abd476325f85ef9bcab178dafc90bcbc7f4b1e105f02a  config-postmarketos-gs101.aarch64
+-- 
+2.56.1
+

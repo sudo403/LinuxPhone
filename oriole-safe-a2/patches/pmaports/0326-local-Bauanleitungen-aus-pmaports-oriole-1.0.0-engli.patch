@@ -1,0 +1,1331 @@
+From a4913e70caa5f96c2770331b40f77c285bff6dcc Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: Bauanleitungen aus pmaports-oriole 1.0.0 (englisch,
+ Patchnamen englisch, gleiche Pakete)
+
+---
+ device/testing/device-google-oriole/APKBUILD  | 13 +--
+ .../device-google-oriole/kernel-cmdline.conf  | 50 +++++------
+ .../testing/linux-postmarketos-gs101/APKBUILD |  7 +-
+ .../config-postmarketos-gs101.aarch64         |  4 +-
+ extra-repos/systemd/networkmanager/APKBUILD   |  5 +-
+ .../networkmanager/keep-on-suspend.patch      |  2 +-
+ extra-repos/systemd/phosh/APKBUILD            | 17 ++--
+ ...e.patch => oriole-suspend-inhibitor.patch} | 35 ++++----
+ temp/gnome-settings-daemon/APKBUILD           | 23 ++---
+ ...eoclue.patch => night-light-geoclue.patch} | 14 ++--
+ ...me-dunkel.patch => resume-keep-dark.patch} | 30 +++----
+ ...e-EGLDisplay-of-a-foreign-wl_display.patch |  2 +-
+ temp/gst-plugins-base/APKBUILD                | 11 +--
+ .../0007-pipeline-simple-Add-gs101-csis.patch |  3 +-
+ ..._isp-Keep-stats-valid-until-consumed.patch |  3 +-
+ ...ave-saturated-blocks-out-of-AWB-sums.patch |  2 +-
+ ...the-configured-sensor-info-at-config.patch |  2 +-
+ ...upport-the-Bayesian-AWB-of-libipa-lo.patch |  2 +-
+ ...sp-Add-lens-shading-correction-local.patch |  2 +-
+ ...-a-tone-curve-and-a-colour-lookup-ta.patch |  2 +-
+ ...ol-the-vertical-blanking-of-the-sens.patch |  2 +-
+ ...rotect-highlights-and-use-longer-fra.patch |  2 +-
+ ...her-an-exposure-grid-and-a-downscale.patch |  2 +-
+ ...xposure-control-by-the-Pixel-6-gcam-.patch | 48 +++++------
+ ...the-digital-gain-of-the-sensor-local.patch |  2 +-
+ ...ae-Fall-back-to-the-Agc-algorithm-wi.patch |  2 +-
+ ...-local-tone-mapping-with-an-HDRnet-g.patch |  2 +-
+ ...d_controls-Do-not-read-unqueued-slot.patch |  2 +-
+ ...uce-the-noise-of-the-raw-Bayer-data-.patch |  2 +-
+ ...uce-the-chroma-noise-at-half-resolut.patch |  2 +-
+ ...ae-Prefer-longer-frames-over-gain-in.patch |  2 +-
+ ...-temporal-noise-reduction-of-the-raw.patch |  2 +-
+ ...osaic-the-noise-reduced-data-with-Ma.patch |  2 +-
+ ...rect-defect-pixels-and-sharpen-the-o.patch |  2 +-
+ ...te-balance-the-samples-before-the-de.patch |  2 +-
+ ...osaic-with-part-of-the-cross-colour-.patch |  2 +-
+ ...ade-out-only-the-luminance-part-at-h.patch |  2 +-
+ ...ny-IMX386-sensor-properties-and-help.patch |  2 +-
+ ...msung-S5KGN1-sensor-properties-and-h.patch |  2 +-
+ ...Pass-a-focus-lens-to-the-soft-IPA-an.patch |  2 +-
+ ...her-contrast-statistics-for-autofocu.patch |  2 +-
+ ...a-contrast-autofocus-algorithm-local.patch |  2 +-
+ ...e-every-statistics-frame-calmer-resc.patch |  2 +-
+ ...vel-of-the-AF-window-from-the-downsc.patch |  2 +-
+ ...arch-and-focus-value-like-Google-s-g.patch |  2 +-
+ ...at-curve-check-and-fail-position-lik.patch |  2 +-
+ ...start-on-exposure-changes-two-fine-s.patch |  2 +-
+ ...her-statistics-every-second-frame-lo.patch |  2 +-
+ ...ter-only-the-focus-window-for-the-AF.patch |  2 +-
+ ...ple-every-fourth-line-pair-of-large-.patch |  2 +-
+ ...fer-the-high-capacity-CPUs-for-the-w.patch |  2 +-
+ ...se-Take-the-noise-from-Android-s-HQD.patch |  2 +-
+ ...ase-detection-of-the-GN1-through-the.patch | 42 +++++-----
+ temp/libcamera/APKBUILD                       | 83 ++++++++++---------
+ temp/mesa/9001-panfrost-mali-g78-gs101.patch  |  4 +-
+ temp/mesa/APKBUILD                            | 12 +--
+ 56 files changed, 242 insertions(+), 238 deletions(-)
+ rename extra-repos/systemd/phosh/{oriole-suspend-sperre.patch => oriole-suspend-inhibitor.patch} (74%)
+ rename temp/gnome-settings-daemon/{nachtlicht-geoclue.patch => night-light-geoclue.patch} (73%)
+ rename temp/gnome-settings-daemon/{resume-dunkel.patch => resume-keep-dark.patch} (55%)
+
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index b3e56e3647..fbd68a9458 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -1,4 +1,5 @@
+-maintainer="Ingo Reitz <9l@9lo.re>"
++# Contributor: Ingo Reitz <9l@9lo.re>
++maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+@@ -45,17 +46,17 @@ build() {
+ 
+ package() {
+ 	devicepkg_package $startdir $pkgname
+-	# Schlaf, WLAN-Neustart, Lademodus, Uhrzeit, Testboot, Boot-Merker, Haptik-Kalibrierung, tuned: eigenes Paket
++	# Suspend, Wi-Fi recovery, charging mode, clock, test boot, boot marker, haptics calibration, tuned: separate package
+ 	# oriole-system (https://github.com/Rocho-EL-Locho/oriole-system)
+ 	mkdir -p "$pkgdir"/usr/lib/systemd/system/multi-user.target.wants
+-	# Audio: eigene Pakete oriole-audio (https://github.com/Rocho-EL-Locho/oriole-audio) und oriole-audio-android (privat)
+-	# Oberfläche: eigene Pakete oriole-plasma, oriole-phosh und plasma-mobile-back-gesture
+-	# Sensoren (E.4): eigenes Paket oriole-sensors (https://github.com/Rocho-EL-Locho/oriole-sensors)
++	# Audio: separate packages oriole-audio (https://github.com/Rocho-EL-Locho/oriole-audio) and oriole-audio-android (private)
++	# User interface: separate packages oriole-plasma, oriole-phosh and plasma-mobile-back-gesture
++	# Sensors (E.4): separate package oriole-sensors (https://github.com/Rocho-EL-Locho/oriole-sensors)
+ }
+ 
+ 
+ sha512sums="
+ 7f52c3a5d477d648dca32d4aad61e62fb625598f15a1fb254975ac5f15fe94a99783517952ddf416427e494c012e466c7033245f958656ee5e27b7117f5dc8d7  deviceinfo
+-3c09df1d91c1bbdccbb3ea9b85dc49a638a9d34fe487f41d272d26c317a8ec5e2a4d142b3c7152573d3f7c6446708314a6b933b7682675a82c0f2f109409ec9c  kernel-cmdline.conf
++3751d8ecdf1a59c4cac2c9552de83bc3e51305255927f6d67e8e88b111fb3e3d531b9321becb5418de5ff0dd695cfff06d2269d42125b5b1f5dc9b3d2437fb8a  kernel-cmdline.conf
+ a5171dc7a4221a5a63c02820bac1e372c557cee72db9f777099f67eb272595fad6019f876cb47dd1bf455eeb3a45a74f215f2e8c44a6e1bf7cf3d7d9f49d98ad  modules-initfs
+ "
+diff --git a/device/testing/device-google-oriole/kernel-cmdline.conf b/device/testing/device-google-oriole/kernel-cmdline.conf
+index 5f127c7800..af55390e07 100644
+--- a/device/testing/device-google-oriole/kernel-cmdline.conf
++++ b/device/testing/device-google-oriole/kernel-cmdline.conf
+@@ -1,35 +1,35 @@
+-# clk_ignore_unused und regulator_ignore_unused entfernt (2026-10-13):
+-# kosteten Akku, Display bleibt dank simple-framebuffer-Versorgungen an.
+-# Bildpuffer der gs101-Anzeige kommen aus dem CMA-Bereich (Phase 5a)
++# clk_ignore_unused and regulator_ignore_unused removed (2026-10-13):
++# they cost battery; the display stays on thanks to the simple-framebuffer supplies.
++# Frame buffers of the gs101 display come from the CMA area (phase 5a)
+ cma=128M
+-# S.2.3 (r34): Suspend-to-RAM „deep“ als Vorgabe; der Kernel führt deep nur mit
+-# exynos_pmu.gs101_deep=1 aus (sonst -EPERM). Notschalter: beide Zeilen auf s2idle bzw. 0.
++# S.2.3 (r34): suspend-to-RAM "deep" as the default; the kernel only runs deep with
++# exynos_pmu.gs101_deep=1 (otherwise -EPERM). Emergency switch: set both lines to s2idle and 0.
+ mem_sleep_default=deep
+ exynos_pmu.gs101_deep=1
+-# C.2 (r31): ASPM am WLAN-PCIe-Link schaltet wie bei Android allein der RC-Treiber
+-# (pcie_gs101.l1ss, exynos_pcie_rc_l1ss_ctrl); der ASPM-Kern des Kernels bleibt still,
+-# sonst schaltet er L0s/L1 schon vor dem Firmware-Download ein.
++# C.2 (r31): as on Android, only the RC driver switches ASPM on the Wi-Fi PCIe link
++# (pcie_gs101.l1ss, exynos_pcie_rc_l1ss_ctrl); the kernel's ASPM core stays silent,
++# otherwise it enables L0s/L1 before the firmware download.
+ pcie_aspm=off
+-# C.2 (r32): ASPM L1/L1-Substates am WLAN-Link wie Android (ab Kernel r251; spart wach ~78 mA).
+-# Notschalter: diese Zeile entfernen bzw. zur Laufzeit 0 in /sys/module/pcie_gs101/parameters/l1ss
+-# und bcmdhd4389 neu laden.
++# C.2 (r32): ASPM L1/L1 substates on the Wi-Fi link as on Android (since kernel r251; saves ~78 mA awake).
++# Emergency switch: remove this line, or write 0 to /sys/module/pcie_gs101/parameters/l1ss at runtime
++# and reload bcmdhd4389.
+ pcie_gs101.l1ss=1
+-# S.2.3 (r36): CPU-Leerlauf wie Androids exynos-cpupm im Betrieb – Cluster-Abschaltung (CPD)
+-# beider großen Cluster und System-Leerlauf SICD (ab Kernel r271; wach mit Display aus −21 mW an
+-# den Bucks). Reihenfolge nötig: gs101_sicd_betrieb verlangt gs101_cpd_betrieb=6.
+-# Notschalter: beide Zeilen entfernen bzw. zur Laufzeit erst gs101_sicd_betrieb, dann
+-# gs101_cpd_betrieb auf 0 in /sys/module/exynos_pmu/parameters/.
++# S.2.3 (r36): CPU idle in normal operation like Android's exynos-cpupm - cluster power-down (CPD)
++# of both big clusters and system idle SICD (since kernel r271; awake with display off -21 mW on
++# the bucks). Order matters: gs101_sicd_betrieb requires gs101_cpd_betrieb=6.
++# Emergency switch: remove both lines, or at runtime write 0 first to gs101_sicd_betrieb, then to
++# gs101_cpd_betrieb in /sys/module/exynos_pmu/parameters/.
+ exynos_pmu.gs101_cpd_betrieb=6
+ exynos_pmu.gs101_sicd_betrieb=1
+-# 5 (r43): Anzeige-Hibernation wie Android als Vorgabe (Modulparameter, Vorgabe im Treiber 0;
+-# RAM-Abnahme ab Kernel r281; spart bei Display an ~20–60 mA). Notschalter: diese Zeile entfernen
+-# bzw. zur Laufzeit 0 in /sys/module/gs101_drm/parameters/hibernation.
++# 5 (r43): display hibernation as on Android, enabled by default (module parameter, driver default 0;
++# RAM-tested since kernel r281; saves ~20-60 mA with the display on). Emergency switch: remove this
++# line, or write 0 to /sys/module/gs101_drm/parameters/hibernation at runtime.
+ gs101_drm.hibernation=1
+-# 5e.3 (r44): SysMMU der Anzeige mit Übersetzung wie Android (ab Kernel r293; Direktausgabe
+-# fremder Puffer statt swiotlb). Notschalter: Zeile entfernen (Kernel-Vorgabe Durchlass) –
+-# Parameter nur auf der Kernel-Zeile wirksam.
++# 5e.3 (r44): display SysMMU with translation as on Android (since kernel r293; direct scan-out
++# of foreign buffers instead of swiotlb). Emergency switch: remove the line (kernel default is
++# passthrough) - the parameter only takes effect on the kernel command line.
+ samsung_iommu.durchlass=0
+-# Akkumodell (Kernel ab r299): Lernwerte und Zyklen selbsttätig ins Pack-EEPROM sichern wie Android
+-# (GMSR alle 0,64 Zyklen, CNHS je 1 %; nur Offsets 0x42/23 und 0x5A/2). Notschalter: 1 = nur von Hand
+-# über debugfs max77759-fg/speichern, 0 = nie; zur Laufzeit /sys/module/max17042_battery/parameters/gs101_speichern.
++# Battery model (kernel since r299): save learned values and cycles to the pack EEPROM on its own, like Android
++# (GMSR every 0.64 cycles, CNHS every 1 %; only offsets 0x42/23 and 0x5A/2). Emergency switch: 1 = manual only
++# via debugfs max77759-fg/speichern, 0 = never; at runtime /sys/module/max17042_battery/parameters/gs101_speichern.
+ max17042_battery.gs101_speichern=2
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 7959d0b796..db97c69372 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -1,5 +1,6 @@
+-# Co-Maintainer: Lukas Timmermann <foss@timmermann.space>
+-maintainer="Ingo Reitz <9l@9lo.re>"
++# Contributor: Lukas Timmermann <foss@timmermann.space>
++# Contributor: Ingo Reitz <9l@9lo.re>
++maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3.9
+ pkgrel=324
+@@ -99,5 +100,5 @@ sha512sums="
+ 2046dd4c0245f77177432519fa815625c491bdb269cd49ac4a2035fce0981ba4d99420e227b6cabbabb6527405d6dd4034975c250be5dced37da09ebae94e889  linux-gs101-7.3.9-r324.tar.gz
+ 06d4d49edbbc602a3be760b6e15891e8657bebce8d67253f89c1230b1ad45e2ba107887566cfee122c449d38d17e2838ab670bb20959616938ce929968cdcff6  bcmdhd-gs101-1.0.tar.gz
+ b1487743c25dfca6e37b9d1bdf1eb3a08cb4a467a0aaa9ecba68bf9373f1c4af1191e5665c3cd84329e8bf854e58e84c84b36088b7ea0090bdb7a941a88b5f87  cpif-gs101-1.0.tar.gz
+-d0cd467246deb33d6b2d025e22849df41ad3f2b3460790d3f843278a26db53a743d42eff2d357a9632caed3f60bfc2f0fef862a8e9ddcf46b92acbb40eedaa80  config-postmarketos-gs101.aarch64
++df59b5cba653f1485b38f5ffa68cc68c936f8a33515c9aa50c418907962f16ea3c0d8e574682707362e455840ccb2f3df8fa58b1a8404bffb820b1fabede476c  config-postmarketos-gs101.aarch64
+ "
+diff --git a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64 b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+index 9c86f252b7..7cfeb34c4b 100644
+--- a/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
++++ b/device/testing/linux-postmarketos-gs101/config-postmarketos-gs101.aarch64
+@@ -7246,7 +7246,7 @@ CONFIG_SECURITYFS=y
+ CONFIG_SECURITY_NETWORK=y
+ # CONFIG_SECURITY_NETWORK_XFRM is not set
+ CONFIG_LSM_MMAP_MIN_ADDR=32768
+-# SELinux ohne Richtlinie (erlaubt alles) – für Androids servicemanager (GPS, lokal)
++# SELinux without a policy (allows everything) - for Android's servicemanager (GPS), local change for the Pixel 6
+ CONFIG_SECURITY_SELINUX=y
+ # CONFIG_SECURITY_SELINUX_BOOTPARAM is not set
+ CONFIG_SECURITY_SELINUX_DEVELOP=y
+@@ -8043,7 +8043,7 @@ CONFIG_DRM_GS101=m
+ CONFIG_DRM_PANEL_SAMSUNG_S6E3FC3=m
+ 
+ #
+-# Trusty TEE (E.2: AoC-Start über hwmgr-IPC)
++# Trusty TEE (E.2: AoC start via hwmgr IPC)
+ #
+ CONFIG_TRUSTY=m
+ CONFIG_TRUSTY_IRQ=y
+diff --git a/extra-repos/systemd/networkmanager/APKBUILD b/extra-repos/systemd/networkmanager/APKBUILD
+index 8e9dc99291..4cb3d7c601 100644
+--- a/extra-repos/systemd/networkmanager/APKBUILD
++++ b/extra-repos/systemd/networkmanager/APKBUILD
+@@ -1,6 +1,7 @@
+ # Forked from Alpine to build with systemd support.
+ # integrates with logind for sleepmonitor and sessionmonitor.
+-maintainer="Achill Gilgenast <achill@achill.org>"
++# Contributor: Achill Gilgenast <achill@achill.org>
++maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=networkmanager
+ _pkgver=1.58.0
+ pkgver=9999$_pkgver
+@@ -249,5 +250,5 @@ sha512sums="
+ 0f79016bf717dea43830962f524deae8d1cedc274376e40bd912ebe63208c5b1c3b7a5aa14379da19020c587dbd5588df2f0066ca1540070a226983a43e4159b  networkmanager.conf
+ 9820ed2ead0af689644842de57657bb10330a1eaff0e85b21ae9913f55e399e47d8b41b0a12956f30de80272b4424c6e55f33acbc88e156879003a260bf576f6  networkmanager.rules
+ cea8057ffec270eb25a37f00c142c76f69da062a8ab5fb40691ed14f85056c0d0b4a45adf900ddac25b518cb7e2a60c5c990c5860d9a8743d02713eee6facf28  2469.patch
+-79be0922e594283cabcb30798fd8991d66cfb8823a92178ad9758a112a805144e66a0cd0d7e12ddca36d04065e4237ef72a8d45ceeba9825809cd3aeaf79616f  keep-on-suspend.patch
++2ef63fee076f9e9f796b028125839da23e8fce987094eb0724e93a1051ea23a6f3bdc08a3c7b2fb527a7bb86b695c90097c868da37b9e94b533312c03f503cef  keep-on-suspend.patch
+ "
+diff --git a/extra-repos/systemd/networkmanager/keep-on-suspend.patch b/extra-repos/systemd/networkmanager/keep-on-suspend.patch
+index 91f91ee270..9d782de542 100644
+--- a/extra-repos/systemd/networkmanager/keep-on-suspend.patch
++++ b/extra-repos/systemd/networkmanager/keep-on-suspend.patch
+@@ -1,4 +1,4 @@
+-Modem bleibt über den Systemschlaf verbunden wie unter Android: [device] keep-on-suspend=yes (Pixel 6, 2026-12-17)
++The modem stays connected across system suspend as on Android: [device] keep-on-suspend=yes (Pixel 6, 2026-12-17)
+ 
+ diff --git a/src/core/nm-config.c b/src/core/nm-config.c
+ index 85e36ac..8b1943d 100644
+diff --git a/extra-repos/systemd/phosh/APKBUILD b/extra-repos/systemd/phosh/APKBUILD
+index fd927aba8c..c4993fe9dd 100644
+--- a/extra-repos/systemd/phosh/APKBUILD
++++ b/extra-repos/systemd/phosh/APKBUILD
+@@ -1,11 +1,12 @@
+-# Pixel 6 (lokal, r100): oriole-suspend-sperre.patch – Suspend-Sperre nur bei Display an,
+-# höchstens eine (sonst wartet logind nach jedem Hintergrund-Wecken 5 s)
++# Local change for the Pixel 6 (r100): oriole-suspend-inhibitor.patch - suspend inhibitor only while the display is on,
++# at most one (otherwise logind waits 5 s after every background wake-up)
+ # Forked from Alpine to build against polkit with systemd session tracking
+ # Otherwise polkit auth agent will be broken to some mismatch for elogind/systemd session tracking
+ # See https://gitlab.postmarketos.org/postmarketOS/pmaports/-/work_items/4344
+-# Co-Maintainer: Pablo Correa Gomez <pabloyoyoista@postmarketos.org>
+-# Co-Maintainer: Achill Gilgenast <achill@achill.org>
+-maintainer="Stefan Hansson <newbyte@postmarketos.org>"
++# Contributor: Pablo Correa Gomez <pabloyoyoista@postmarketos.org>
++# Contributor: Achill Gilgenast <achill@achill.org>
++# Contributor: Stefan Hansson <newbyte@postmarketos.org>
++maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=phosh
+ _pkgver=0.57.0
+ pkgver=9999$_pkgver
+@@ -81,12 +82,12 @@ subpackages="
+ 	"
+ source="https://sources.phosh.mobi/releases/phosh/phosh-${_pkgver/_/.}.tar.xz
+ 	splash-timeout-flatpak-dbus.patch
+-	oriole-suspend-sperre.patch
++	oriole-suspend-inhibitor.patch
+ 	"
+ builddir="$srcdir/$pkgname-${_pkgver/_/.}"
+ somask="libphoshsearch.so"
+ # crossdirect disabled because the ARMv7 cross compiler crashes internally with LTO
+-# Pixel 6 (lokal, r100): nur für aarch64 gebaut, crossdirect wieder an (schneller)
++# Local change for the Pixel 6 (r100): built for aarch64 only, crossdirect enabled again (faster)
+ options="!check" # weird test environment, idk and dont care, tests work in Alpine
+ 
+ prepare() {
+@@ -134,5 +135,5 @@ schemas() {
+ sha512sums="
+ 51219a3295b061047765368a0f65a02b131c4b229ec03713f547595b73a98c51b99086769bf0584dd7d44b8426b21d50162e76e955fb7a37a5136cefa253fea8  phosh-0.57.0.tar.xz
+ cb4bad612e5d2dff156c6b97b460c16ab7fd48067935b616fe0b65d11c3d255f1ecd06b800c654ac9ea93bc53e823eb47134836dfdf61bb338588dab78d3b9e9  splash-timeout-flatpak-dbus.patch
+-3e11c69dbb68c3dd9f746502a732409dec14946816d2e12b5a16bdaf8214719473161831fdad40498175c4704a7609c54a002544ecd44efdfb57d69e6e8c5257  oriole-suspend-sperre.patch
++dcbc5a4adc4ac8f96f0d7f9020330aeb49832dea2aa93a64dd63751fad02b12703ab8ecfb3e8aa98c1a9d41fa21ca36aff1f5cda841c62bd61c230cb8e507461  oriole-suspend-inhibitor.patch
+ "
+diff --git a/extra-repos/systemd/phosh/oriole-suspend-sperre.patch b/extra-repos/systemd/phosh/oriole-suspend-inhibitor.patch
+similarity index 74%
+rename from extra-repos/systemd/phosh/oriole-suspend-sperre.patch
+rename to extra-repos/systemd/phosh/oriole-suspend-inhibitor.patch
+index ccf3bb9077..1a2c514520 100644
+--- a/extra-repos/systemd/phosh/oriole-suspend-sperre.patch
++++ b/extra-repos/systemd/phosh/oriole-suspend-inhibitor.patch
+@@ -1,18 +1,17 @@
+ From f402eed6ceb7f08f0163185414cc6cd3985c8ceb Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Mon, 30 Nov 2026 08:26:45 +0100
+-Subject: [PATCH] =?UTF-8?q?screen-saver-manager:=20Suspend-Sperre=20nur=20?=
+- =?UTF-8?q?bei=20Display=20an,=20h=C3=B6chstens=20eine=20(Pixel=206,=20lok?=
+- =?UTF-8?q?al)?=
++Subject: [PATCH] screen-saver-manager: Suspend inhibitor only while the display
++ is on, at most one (Pixel 6, local)
+ MIME-Version: 1.0
+ Content-Type: text/plain; charset=UTF-8
+ Content-Transfer-Encoding: 8bit
+ 
+-Jedes Aufwachen nahm eine neue logind-Verzögerungssperre und überschrieb
+-die alte (fd blieb offen). Bleibt das Display nach einem Hintergrund-
+-Wecken aus, gab Phosh sie nie frei: logind wartete vor jedem Schlaf
+-InhibitDelayMaxSec (5 s) ab. Jetzt gilt die Sperre, solange das Display
+-an ist, und es gibt höchstens eine.
++Every wake-up took a new logind delay inhibitor and overwrote the old one
++(the fd stayed open). If the display stays off after a background wake-up,
++Phosh never released it: before every sleep logind waited out
++InhibitDelayMaxSec (5 s). Now the inhibitor is held while the display is
++on, and there is at most one.
+ ---
+  src/screen-saver-manager.c | 42 ++++++++++++++++++++++++++++++++------
+  1 file changed, 36 insertions(+), 6 deletions(-)
+@@ -25,7 +24,7 @@ index 16031e1..b39381a 100644
+    guint    lock_delay_timer_id;
+    int      inhibit_pwr_btn_fd;
+    int      inhibit_suspend_fd;
+-+  gboolean inhibit_suspend_pending; /* Pixel 6 (lokal): Inhibit-Aufruf unterwegs */
+++  gboolean inhibit_suspend_pending; /* local change for the Pixel 6: Inhibit call in flight */
+    PhoshMonitor *primary_monitor;
+  
+    PhoshDBusLoginSession *logind_session_proxy;
+@@ -43,8 +42,8 @@ index 16031e1..b39381a 100644
+      g_debug ("Uninhibited logind suspend handling");
+      phosh_clear_fd (&self->inhibit_suspend_fd, NULL);
+ +  } else {
+-+    /* Pixel 6 (lokal): die Sperre gilt, solange das Display an ist (Bildschirm vor dem
+-+       Schlaf sperren); sie entsteht, sobald es angeht, statt bei jedem Aufwachen */
+++    /* local change for the Pixel 6: the inhibitor is held while the display is on (lock the
+++       screen before sleep); it is taken as soon as the display turns on, not on every wake-up */
+ +    phosh_screen_saver_manager_inhibit_suspend (self);
+    }
+  }
+@@ -86,7 +85,7 @@ index 16031e1..b39381a 100644
+      return;
+    }
+  
+-+  /* Pixel 6 (lokal): Display inzwischen aus – vor dem Schlaf ist nichts mehr zu tun */
+++  /* local change for the Pixel 6: display is off by now - nothing left to do before sleep */
+ +  if (self->active) {
+ +    g_debug ("Screen saver active, not inhibiting logind suspend handling");
+ +    phosh_clear_fd (&fd, NULL);
+@@ -101,9 +100,9 @@ index 16031e1..b39381a 100644
+  {
+    g_return_if_fail (PHOSH_IS_SCREEN_SAVER_MANAGER (self));
+  
+-+  /* Pixel 6 (lokal): höchstens eine Sperre. Bisher nahm jedes Aufwachen eine neue und
+-+     überschrieb die alte (fd blieb offen); blieb das Display nach einem Hintergrund-Wecken
+-+     aus, gab Phosh sie nie frei, und logind wartete vor jedem Schlaf InhibitDelayMaxSec ab. */
+++  /* local change for the Pixel 6: at most one inhibitor. Before, every wake-up took a new one and
+++     overwrote the old one (fd stayed open); if the display stayed off after a background wake-up,
+++     Phosh never released it, and logind waited out InhibitDelayMaxSec before every sleep. */
+ +  if (self->inhibit_suspend_fd >= 0 || self->inhibit_suspend_pending ||
+ +      !self->logind_manager_proxy)
+ +    return;
+@@ -117,8 +116,8 @@ index 16031e1..b39381a 100644
+      idle_manager = phosh_idle_manager_get_default ();
+      phosh_idle_manager_reset_timers (idle_manager);
+ -    phosh_screen_saver_manager_inhibit_suspend (self);
+-+    /* Pixel 6 (lokal): bleibt das Display nach dem Aufwachen aus (Hintergrund-Wecken), keine
+-+       Sperre; geht es an, nimmt notify_active_changed () sie */
+++    /* local change for the Pixel 6: if the display stays off after wake-up (background wake-up), no
+++       inhibitor; when it turns on, notify_active_changed () takes it */
+ +    if (!self->active)
+ +      phosh_screen_saver_manager_inhibit_suspend (self);
+    }
+diff --git a/temp/gnome-settings-daemon/APKBUILD b/temp/gnome-settings-daemon/APKBUILD
+index 320b87960b..d1ac8b0615 100644
+--- a/temp/gnome-settings-daemon/APKBUILD
++++ b/temp/gnome-settings-daemon/APKBUILD
+@@ -1,11 +1,12 @@
+-# Forked from Alpine (community/gnome-settings-daemon 51.0-r0) – Pixel 6 lokal:
+-# gsd-power schaltet das Display nach dem Aufwachen nicht ein (auch nicht auf
+-# Phoshs WakeUpScreen direkt danach); das Nachtlicht
+-# nutzt GeoClue nur, wenn es mit automatischem Zeitplan an ist (S.1c).
+-# pkgrel ≥ 100, damit Alpine-Neubauten von 51.0 es nicht ersetzen; bei einer neuen
+-# Alpine-Version (51.x) diesen Fork nachziehen, sonst ist der Patch weg.
++# Forked from Alpine (community/gnome-settings-daemon 51.0-r0) - local change for the Pixel 6:
++# gsd-power does not turn the display on after resume (not even on Phosh's WakeUpScreen
++# right after it); the night light
++# only uses GeoClue when it is on with an automatic schedule (S.1c).
++# pkgrel >= 100 so that Alpine rebuilds of 51.0 do not replace it; on a new
++# Alpine version (51.x) rebase this fork, otherwise the patch is lost.
+ # Contributor: Rasmus Thomsen <oss@cogitri.dev>
+-maintainer="team/gnome <achill@achill.org>"
++# Contributor: team/gnome <achill@achill.org>
++maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=gnome-settings-daemon
+ pkgver=51.0
+ pkgrel=102
+@@ -59,8 +60,8 @@ subpackages="
+ 	"
+ source="https://download.gnome.org/sources/gnome-settings-daemon/${pkgver%.*}/gnome-settings-daemon-$pkgver.tar.xz
+ 	desktop-files.patch
+-	resume-dunkel.patch
+-	nachtlicht-geoclue.patch
++	resume-keep-dark.patch
++	night-light-geoclue.patch
+ 	"
+ 
+ build() {
+@@ -84,6 +85,6 @@ package() {
+ sha512sums="
+ 4af72476435cb53298afcf051f56b29ea5a5044577c7607926b840d15a4605eb4ea76b75dd61d32000ab04b32bcbc3473269ac47c4e60b005822446f34096ec3  gnome-settings-daemon-51.0.tar.xz
+ d39388615fa253d2b062289a40fb87dd707d1401e39463274b62db44bb99d20d06a8d53879e25e00b173986f647ad33bad06c22bba34e361af7bc00c233731f1  desktop-files.patch
+-b5677558cda3c29e089887630cb39bc8d175a92826b03aa83217841ae81cb6a5d88db236b43e2ec45c2086dac806c50557e3dd6a059b0d43fdb89e6c368f0b74  resume-dunkel.patch
+-2ab6912844b91ac80793ba0c5bb9498ae35159dbada7139b934767fd6411e426095aa4a3f2f1ce4d346365db3390f12d6a2b1d1bd22ca4ea27c616b7d2bf5a98  nachtlicht-geoclue.patch
++b0019561a8b6eeee2dd0719d6b3ea7e73d4fb1c3e96d52ef9632f5183c99c9af2868760ab306a61398f059f732a261c60263048e18cd34c98406aade4f3b7497  resume-keep-dark.patch
++9ce856482959a2563dc5b8738cc8787c5458e699bedf9a7ba256578ff393de5769e34fa6c252dfe686e3e0e57410f0a201a0872a5a3bc3f5e36aedf99077e4ab  night-light-geoclue.patch
+ "
+diff --git a/temp/gnome-settings-daemon/nachtlicht-geoclue.patch b/temp/gnome-settings-daemon/night-light-geoclue.patch
+similarity index 73%
+rename from temp/gnome-settings-daemon/nachtlicht-geoclue.patch
+rename to temp/gnome-settings-daemon/night-light-geoclue.patch
+index 26389a174d..99ece190f6 100644
+--- a/temp/gnome-settings-daemon/nachtlicht-geoclue.patch
++++ b/temp/gnome-settings-daemon/night-light-geoclue.patch
+@@ -1,6 +1,6 @@
+-Pixel 6 (lokal, nicht upstream): Das Nachtlicht hält einen GeoClue-Client nur,
+-wenn es eingeschaltet ist und den automatischen Zeitplan nutzt (sonst weckt der
+-WLAN-Ortungsdienst das Handy nach jedem Aufwachen erneut).
++Pixel 6 (local change, not for upstream): the night light only holds a GeoClue client
++when it is enabled and uses the automatic schedule (otherwise the Wi-Fi
++location service wakes the phone again after every wake-up).
+ 
+ --- a/plugins/color/gsd-night-light.c	2026-10-17 21:17:44.336471948 +0200
+ +++ b/plugins/color/gsd-night-light.c	2026-10-17 21:17:44.371981514 +0200
+@@ -29,10 +29,10 @@ WLAN-Ortungsdienst das Handy nach jedem Aufwachen erneut).
+ -        if (g_settings_get_boolean (self->location_settings, "enabled") && self->geoclue_enabled)
+ -                start_geoclue (self);
+ -        else
+-+        /* Pixel 6 (lokal): GeoClue nur, wenn das Nachtlicht mit automatischem
+-+         * Zeitplan an ist. Sonst fragt GeoClue nach jedem Aufwachen den
+-+         * WLAN-Ortungsdienst ab, und dessen Verbindungsabbau weckt das Handy
+-+         * aus dem Schlaf. Ohne GeoClue gelten night-light-last-coordinates. */
+++        /* local change for the Pixel 6: GeoClue only when the night light is on with an
+++         * automatic schedule. Otherwise GeoClue queries the Wi-Fi location
+++         * service after every wake-up, and its connection teardown wakes the phone
+++         * from sleep. Without GeoClue, night-light-last-coordinates apply. */
+ +        if (g_settings_get_boolean (self->location_settings, "enabled") && self->geoclue_enabled &&
+ +            g_settings_get_boolean (self->settings, "night-light-enabled") &&
+ +            g_settings_get_boolean (self->settings, "night-light-schedule-automatic")) {
+diff --git a/temp/gnome-settings-daemon/resume-dunkel.patch b/temp/gnome-settings-daemon/resume-keep-dark.patch
+similarity index 55%
+rename from temp/gnome-settings-daemon/resume-dunkel.patch
+rename to temp/gnome-settings-daemon/resume-keep-dark.patch
+index 0cb12ee2fb..cb0a73fc09 100644
+--- a/temp/gnome-settings-daemon/resume-dunkel.patch
++++ b/temp/gnome-settings-daemon/resume-keep-dark.patch
+@@ -1,7 +1,7 @@
+-Pixel 6 (lokal, nicht upstream): Hintergrund-Wecken bleibt dunkel – gsd-power
+-schaltet das Display nach dem Aufwachen nicht ein und ignoriert das WakeUpScreen,
+-das Phosh direkt danach sendet (2 s). Eingaben schalten es weiter ein.
+-Ursprüngliches Verhalten: GSD_POWER_RESUME_UNBLANK=1 in der Umgebung von gsd-power.
++Pixel 6 (local change, not for upstream): background wake-ups stay dark - gsd-power
++does not turn the display on after resume and ignores the WakeUpScreen
++that Phosh sends right afterwards (2 s). Input still turns it on.
++Original behaviour: GSD_POWER_RESUME_UNBLANK=1 in the environment of gsd-power.
+ 
+ --- a/plugins/power/gsd-power-manager.c	2026-10-17 21:31:49.671581348 +0200
+ +++ b/plugins/power/gsd-power-manager.c	2026-10-17 21:31:49.729744314 +0200
+@@ -17,8 +17,8 @@ Ursprüngliches Verhalten: GSD_POWER_RESUME_UNBLANK=1 in der Umgebung von gsd-po
+          }
+  }
+  
+-+/* Pixel 6 (lokal): wie in handle_resume_actions() – das ursprüngliche Verhalten
+-+ * (Display nach jedem Aufwachen an) nur mit GSD_POWER_RESUME_UNBLANK=1 */
+++/* local change for the Pixel 6: as in handle_resume_actions() - the original behaviour
+++ * (display on after every wake-up) only with GSD_POWER_RESUME_UNBLANK=1 */
+ +static gboolean
+ +resume_unblank (void)
+ +{
+@@ -28,10 +28,10 @@ Ursprüngliches Verhalten: GSD_POWER_RESUME_UNBLANK=1 in der Umgebung von gsd-po
+  static void
+  handle_wake_up_screen (GsdPowerManager *manager)
+  {
+-+        /* Pixel 6 (lokal): Phosh sendet nach jedem Aufwachen WakeUpScreen.
+-+         * Direkt danach ignorieren, damit ein Hintergrund-Wecken dunkel bleibt;
+-+         * Eingaben (Power-Taste) schalten das Display über den Leerlauf-Monitor
+-+         * ein, spätere WakeUpScreen (Benachrichtigungen) wirken wie bisher. */
+++        /* local change for the Pixel 6: Phosh sends WakeUpScreen after every wake-up.
+++         * Ignore it right afterwards so a background wake-up stays dark;
+++         * input (power button) turns the display on via the idle monitor,
+++         * later WakeUpScreen calls (notifications) work as before. */
+ +        if (!resume_unblank () &&
+ +            g_get_monotonic_time () - manager->resume_time < 2 * G_USEC_PER_SEC) {
+ +                g_debug ("ignoring WakeUpScreen right after resume");
+@@ -46,11 +46,11 @@ Ursprüngliches Verhalten: GSD_POWER_RESUME_UNBLANK=1 in der Umgebung von gsd-po
+  {
+ -        /* ensure we turn the panel back on after resume */
+ -        enable_monitors (manager);
+-+        /* Pixel 6 (lokal): Display nach dem Aufwachen nicht einschalten – ein
+-+         * Hintergrund-Wecken (WLAN, Wecker) soll dunkel bleiben; nach einem
+-+         * Druck auf die Power-Taste schaltet die Eingabe (Leerlauf-Monitor) das
+-+         * Display ein. GSD_POWER_RESUME_UNBLANK=1 stellt das ursprüngliche
+-+         * Verhalten her. */
+++        /* local change for the Pixel 6: do not turn the display on after resume - a
+++         * background wake-up (Wi-Fi, alarm) should stay dark; after a press
+++         * of the power button the input (idle monitor) turns the display on.
+++         * GSD_POWER_RESUME_UNBLANK=1 restores the original
+++         * behaviour. */
+ +        manager->resume_time = g_get_monotonic_time ();
+ +        if (resume_unblank ())
+ +                enable_monitors (manager);
+diff --git a/temp/gst-plugins-base/0001-gl-egl-keep-the-EGLDisplay-of-a-foreign-wl_display.patch b/temp/gst-plugins-base/0001-gl-egl-keep-the-EGLDisplay-of-a-foreign-wl_display.patch
+index 2a18cd5800..0b23dceda3 100644
+--- a/temp/gst-plugins-base/0001-gl-egl-keep-the-EGLDisplay-of-a-foreign-wl_display.patch
++++ b/temp/gst-plugins-base/0001-gl-egl-keep-the-EGLDisplay-of-a-foreign-wl_display.patch
+@@ -1,4 +1,4 @@
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Subject: [PATCH] gl/egl: keep the EGLDisplay of a foreign wl_display alive
+ 
+ gst_gl_display_egl_from_gl_display() returned a non-foreign
+diff --git a/temp/gst-plugins-base/APKBUILD b/temp/gst-plugins-base/APKBUILD
+index d2ef1491ba..4ef62501e6 100644
+--- a/temp/gst-plugins-base/APKBUILD
++++ b/temp/gst-plugins-base/APKBUILD
+@@ -1,6 +1,7 @@
+-# Lokale Kopie von Alpine main/gst-plugins-base 1.28.7-r0 (Pixel 6, nicht für upstream):
+-# Patch 0001 behebt den Snapshot-Absturz beim zweiten Foto (eglTerminate auf GTKs EGLDisplay).
+-maintainer="team/alpine-desktop <achill@achill.org>"
++# Local copy of Alpine main/gst-plugins-base 1.28.7-r0 (local change for the Pixel 6, not for upstream):
++# patch 0001 fixes the Snapshot crash on the second photo (eglTerminate on GTK's EGLDisplay).
++# Contributor: team/alpine-desktop <achill@achill.org>
++maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=gst-plugins-base
+ pkgver=1.28.7
+ pkgrel=100
+@@ -41,7 +42,7 @@ source="https://gstreamer.freedesktop.org/src/gst-plugins-base/gst-plugins-base-
+ 	0001-gl-egl-keep-the-EGLDisplay-of-a-foreign-wl_display.patch
+ 	"
+ ldpath="/usr/lib/gstreamer-1.0"
+-# Pixel 6 (lokal): Tests brauchen eine GL-Umgebung, die der Baucontainer nicht hat
++# Local change for the Pixel 6: the tests need a GL environment that the build container lacks
+ options="!check"
+ 
+ case "$CARCH" in
+@@ -101,5 +102,5 @@ doc() {
+ 
+ sha512sums="
+ f9ac8868970ff839d04bb6ea97b6e0eef98856637bc36c1afaa8785bfca371d9b7428db254a0007101b76791f872340f995d48077b8d35f446d3a81f0f046ed3  gst-plugins-base-1.28.7.tar.xz
+-4e65572f5de070eb66d4df97a49610bcb827c188d81b3414d82529eca1b0af521ffd836ae15b7ae80a7f34aa8f1808f80a070c3cd8c6215a588e5d1e50a03f61  0001-gl-egl-keep-the-EGLDisplay-of-a-foreign-wl_display.patch
++4fabd8e46ada93f72a0e3bf858096736d2cc702b4f952c7f89a293d05ea6704acb0c6ee189f40daa26f405e2ca0a75ed6a3da9055d6bc3d836821c401918e741  0001-gl-egl-keep-the-EGLDisplay-of-a-foreign-wl_display.patch
+ "
+diff --git a/temp/libcamera/0007-pipeline-simple-Add-gs101-csis.patch b/temp/libcamera/0007-pipeline-simple-Add-gs101-csis.patch
+index 538a40e91e..8be0b0adc9 100644
+--- a/temp/libcamera/0007-pipeline-simple-Add-gs101-csis.patch
++++ b/temp/libcamera/0007-pipeline-simple-Add-gs101-csis.patch
+@@ -1,11 +1,10 @@
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Subject: [PATCH] pipeline: simple: Add gs101-csis (Pixel 6, local)
+ 
+ Local postmarketOS-device patch for the Google Pixel 6 (gs101) CSIS
+ receiver driver; not for upstream. Uses the software ISP.
+ 
+ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+-Claude-Session: (entfernt)
+ ---
+ --- a/src/libcamera/pipeline/simple/simple.cpp
+ +++ b/src/libcamera/pipeline/simple/simple.cpp
+diff --git a/temp/libcamera/0008-software_isp-Keep-stats-valid-until-consumed.patch b/temp/libcamera/0008-software_isp-Keep-stats-valid-until-consumed.patch
+index 44385a268d..261b0b2a1e 100644
+--- a/temp/libcamera/0008-software_isp-Keep-stats-valid-until-consumed.patch
++++ b/temp/libcamera/0008-software_isp-Keep-stats-valid-until-consumed.patch
+@@ -1,4 +1,4 @@
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Subject: [PATCH] software_isp: Keep statistics valid until the IPA consumed them (local)
+ 
+ With the GPU debayer the next frame (without statistics) cleared the
+@@ -9,7 +9,6 @@ in SwStatsCpu and let the IPA decide validity by frame number.
+ Local postmarketOS-device patch for the Google Pixel 6; not for upstream.
+ 
+ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+-Claude-Session: (entfernt)
+ ---
+ --- a/src/libcamera/software_isp/swstats_cpu.cpp
+ +++ b/src/libcamera/software_isp/swstats_cpu.cpp
+diff --git a/temp/libcamera/0009-software_isp-Leave-saturated-blocks-out-of-AWB-sums.patch b/temp/libcamera/0009-software_isp-Leave-saturated-blocks-out-of-AWB-sums.patch
+index 2dba430756..0c5db0beb0 100644
+--- a/temp/libcamera/0009-software_isp-Leave-saturated-blocks-out-of-AWB-sums.patch
++++ b/temp/libcamera/0009-software_isp-Leave-saturated-blocks-out-of-AWB-sums.patch
+@@ -1,4 +1,4 @@
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Subject: [PATCH] software_isp: Leave saturated blocks out of the AWB sums
+ 
+ Clipped pixels read as grey, so a light source in view pulled the
+diff --git a/temp/libcamera/0010-ipa-simple-Pass-the-configured-sensor-info-at-config.patch b/temp/libcamera/0010-ipa-simple-Pass-the-configured-sensor-info-at-config.patch
+index ea50f04695..3784bb4e65 100644
+--- a/temp/libcamera/0010-ipa-simple-Pass-the-configured-sensor-info-at-config.patch
++++ b/temp/libcamera/0010-ipa-simple-Pass-the-configured-sensor-info-at-config.patch
+@@ -1,5 +1,5 @@
+ From ff1ad012eddf3b9e260a8b26ed78c8f37efdb8db Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sat, 24 Oct 2026 19:45:13 +0200
+ Subject: [PATCH 10/12] ipa: simple: Pass the configured sensor info at
+  configure time (local)
+diff --git a/temp/libcamera/0011-ipa-simple-awb-Support-the-Bayesian-AWB-of-libipa-lo.patch b/temp/libcamera/0011-ipa-simple-awb-Support-the-Bayesian-AWB-of-libipa-lo.patch
+index fce09286df..44995393a5 100644
+--- a/temp/libcamera/0011-ipa-simple-awb-Support-the-Bayesian-AWB-of-libipa-lo.patch
++++ b/temp/libcamera/0011-ipa-simple-awb-Support-the-Bayesian-AWB-of-libipa-lo.patch
+@@ -1,5 +1,5 @@
+ From fa587e489f178b0354e939c858db34b1a5a27a73 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sat, 24 Oct 2026 19:46:23 +0200
+ Subject: [PATCH 11/12] ipa: simple: awb: Support the Bayesian AWB of libipa
+  (local)
+diff --git a/temp/libcamera/0012-software_isp-Add-lens-shading-correction-local.patch b/temp/libcamera/0012-software_isp-Add-lens-shading-correction-local.patch
+index c43086a13b..e3bf8e0316 100644
+--- a/temp/libcamera/0012-software_isp-Add-lens-shading-correction-local.patch
++++ b/temp/libcamera/0012-software_isp-Add-lens-shading-correction-local.patch
+@@ -1,5 +1,5 @@
+ From 7c6d4bc5dc427fa8bcd7aea960d59d706726efdb Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sat, 24 Oct 2026 19:53:06 +0200
+ Subject: [PATCH 12/12] software_isp: Add lens shading correction (local)
+ 
+diff --git a/temp/libcamera/0013-software_isp-Add-a-tone-curve-and-a-colour-lookup-ta.patch b/temp/libcamera/0013-software_isp-Add-a-tone-curve-and-a-colour-lookup-ta.patch
+index 17055f9872..8256750b35 100644
+--- a/temp/libcamera/0013-software_isp-Add-a-tone-curve-and-a-colour-lookup-ta.patch
++++ b/temp/libcamera/0013-software_isp-Add-a-tone-curve-and-a-colour-lookup-ta.patch
+@@ -1,5 +1,5 @@
+ From 4c6cf19c434da7795b69d1a1aac4a2844df4ebf1 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sat, 24 Oct 2026 20:37:28 +0200
+ Subject: [PATCH 13/13] software_isp: Add a tone curve and a colour lookup
+  table (local)
+diff --git a/temp/libcamera/0014-ipa-simple-Control-the-vertical-blanking-of-the-sens.patch b/temp/libcamera/0014-ipa-simple-Control-the-vertical-blanking-of-the-sens.patch
+index 9589096160..c6192aec14 100644
+--- a/temp/libcamera/0014-ipa-simple-Control-the-vertical-blanking-of-the-sens.patch
++++ b/temp/libcamera/0014-ipa-simple-Control-the-vertical-blanking-of-the-sens.patch
+@@ -1,5 +1,5 @@
+ From 3daa14b842a094b3d2201fce5b5b0c31c198fe10 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sat, 24 Oct 2026 21:10:56 +0200
+ Subject: [PATCH 14/15] ipa: simple: Control the vertical blanking of the
+  sensor (local)
+diff --git a/temp/libcamera/0015-ipa-simple-agc-Protect-highlights-and-use-longer-fra.patch b/temp/libcamera/0015-ipa-simple-agc-Protect-highlights-and-use-longer-fra.patch
+index 046df25773..1b58137765 100644
+--- a/temp/libcamera/0015-ipa-simple-agc-Protect-highlights-and-use-longer-fra.patch
++++ b/temp/libcamera/0015-ipa-simple-agc-Protect-highlights-and-use-longer-fra.patch
+@@ -1,5 +1,5 @@
+ From 4edd173d283c45a26b2c03f0d3c2956060d4da37 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sat, 24 Oct 2026 21:10:56 +0200
+ Subject: [PATCH 15/15] ipa: simple: agc: Protect highlights and use longer
+  frames in the dark (local)
+diff --git a/temp/libcamera/0016-software_isp-Gather-an-exposure-grid-and-a-downscale.patch b/temp/libcamera/0016-software_isp-Gather-an-exposure-grid-and-a-downscale.patch
+index e9b4cd6ae7..2e072f0b22 100644
+--- a/temp/libcamera/0016-software_isp-Gather-an-exposure-grid-and-a-downscale.patch
++++ b/temp/libcamera/0016-software_isp-Gather-an-exposure-grid-and-a-downscale.patch
+@@ -1,5 +1,5 @@
+ From 9c8b74b2bf424029fd9eedc8d6bd67a82d7a3285 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sat, 24 Oct 2026 22:52:55 +0200
+ Subject: [PATCH 16/17] software_isp: Gather an exposure grid and a downscaled
+  image (local)
+diff --git a/temp/libcamera/0017-ipa-simple-Add-exposure-control-by-the-Pixel-6-gcam-.patch b/temp/libcamera/0017-ipa-simple-Add-exposure-control-by-the-Pixel-6-gcam-.patch
+index ff0b4b88ab..06b1006619 100644
+--- a/temp/libcamera/0017-ipa-simple-Add-exposure-control-by-the-Pixel-6-gcam-.patch
++++ b/temp/libcamera/0017-ipa-simple-Add-exposure-control-by-the-Pixel-6-gcam-.patch
+@@ -1,5 +1,5 @@
+ From b2f90f11ee66d917370f072969c31d6014b0a977 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sat, 24 Oct 2026 22:56:21 +0200
+ Subject: [PATCH 17/17] ipa: simple: Add exposure control by the Pixel 6 gcam
+  AE (local)
+@@ -508,17 +508,17 @@ index 0000000..058df06
+ @@ -0,0 +1,87 @@
+ +/* SPDX-License-Identifier: LGPL-2.1-or-later */
+ +/*
+-+ * Protokoll zwischen libcamera (Simple-IPA, Algorithmus GcamAe) und dem
+-+ * gcam-AE-Dienst, der Googles libgcam_ae.so (Pixel-6-Kamera-HAL) ausführt.
+-+ * Lokal für das Pixel 6 (Kamera K.5c), nicht für upstream.
+++ * Protocol between libcamera (simple IPA, GcamAe algorithm) and the
+++ * gcam AE service that runs Google's libgcam_ae.so (Pixel 6 camera HAL).
+++ * Local change for the Pixel 6 (camera K.5c), not for upstream.
+ + *
+-+ * Unix-Stream-Socket, je Anfrage eine Antwort, alles in der Bytefolge des
+-+ * Handys (little endian). Auf eine Anfrage folgen direkt die Rasterdaten:
+-+ * h_num · v_num Zonen, je Kanal R, Gr, Gb, B zuerst die nicht gesättigten
+-+ * Summen (uint32), dann deren Pixelzahlen (uint16), dann die gesättigten
+-+ * Summen (uint32) und Pixelzahlen (uint16), jeweils kanalweise als ganze
+-+ * Ebenen: sum[4][zonen], cnt[4][zonen], sat_sum[4][zonen], sat_cnt[4][zonen].
+-+ * Die Werte sind schwarzwertbereinigt und nach LSC, ohne Weißabgleich.
+++ * Unix stream socket, one reply per request, everything in the byte order of the
+++ * phone (little endian). A request is directly followed by the grid data:
+++ * h_num · v_num zones, per channel R, Gr, Gb, B first the unsaturated
+++ * sums (uint32), then their pixel counts (uint16), then the saturated
+++ * sums (uint32) and pixel counts (uint16), each channel by channel as whole
+++ * planes: sum[4][zonen], cnt[4][zonen], sat_sum[4][zonen], sat_cnt[4][zonen].
+++ * The values are black-level corrected and after LSC, without white balance.
+ + */
+ +
+ +#ifndef GCAM_AE_PROTOKOLL_H
+@@ -529,22 +529,22 @@ index 0000000..058df06
+ +#define GCAM_AE_MAGIE 0x31454147u	/* "GAE1" */
+ +#define GCAM_AE_MAX_ZONEN (64 * 48)
+ +
+-+/* Art der Anfrage */
+-+#define GCAM_AE_VOLL 0		/* ProcessAeStats + Zerlegung der kurzen TET, mit Rasterdaten */
+-+#define GCAM_AE_ZERLEGEN 1	/* nur RunFactorizeTet für zerlege_tet, ohne Rasterdaten */
+++/* Kind of request */
+++#define GCAM_AE_VOLL 0		/* ProcessAeStats + factorisation of the short TET, with grid data */
+++#define GCAM_AE_ZERLEGEN 1	/* RunFactorizeTet only, for zerlege_tet, without grid data */
+ +
+-+struct gcam_ae_anfrage {			/* 144 Byte, ohne Füllbytes */
+++struct gcam_ae_anfrage {			/* 144 bytes, without padding */
+ +	uint32_t magie;
+-+	uint32_t art;			/* GCAM_AE_VOLL oder GCAM_AE_ZERLEGEN */
+++	uint32_t art;			/* GCAM_AE_VOLL or GCAM_AE_ZERLEGEN */
+ +	uint32_t zonen_h;		/* bg_region_h_num */
+ +	uint32_t zonen_v;		/* bg_region_v_num */
+-+	int32_t white_level;		/* Sättigung der Statistik (ohne Schwarzwert) */
+++	int32_t white_level;		/* saturation of the statistics (without black level) */
+ +	uint32_t reserviert;
+ +	int64_t timestamp_ns;
+ +
+ +	/* SensorInfo */
+ +	int32_t sensor_id;
+-+	int32_t ux_mode;		/* HalUxMode, 5 = Dritt-App */
+++	int32_t ux_mode;		/* HalUxMode, 5 = third-party app */
+ +	float max_analog_gain;
+ +	float frame_readout_time_ms;
+ +	float min_iso;
+@@ -554,19 +554,19 @@ index 0000000..058df06
+ +	float viewfinder_display_tet;
+ +	float max_underexposure;
+ +	float night_factor;
+-+	float exposure_time_ms;		/* des Statistik-Bildes */
+-+	float gain_applied_so_far;	/* Gesamtverstärkung des Statistik-Bildes, ≥ 1 */
+++	float exposure_time_ms;		/* of the statistics frame */
+++	float gain_applied_so_far;	/* total gain of the statistics frame, >= 1 */
+ +	float wb_rggb[4];
+ +	float rgb2rgb[9];
+ +
+ +	/* RunFactorizeTet */
+ +	float min_exposure_time_ms;
+ +	float max_exposure_time_ms;
+-+	float zerlege_tet;		/* nur bei GCAM_AE_ZERLEGEN: zu zerlegende TET */
+++	float zerlege_tet;		/* only with GCAM_AE_ZERLEGEN: TET to factorise */
+ +	uint32_t reserviert2;
+ +};
+ +
+-+struct gcam_ae_antwort {			/* 60 Byte */
+++struct gcam_ae_antwort {			/* 60 bytes */
+ +	uint32_t magie;
+ +	int32_t rc_process;		/* 0 = ok */
+ +	float final_short_tet;
+@@ -579,9 +579,9 @@ index 0000000..058df06
+ +	float log_scene_brightness;
+ +	float safe_underexposure;
+ +	int32_t rc_factorize;		/* 0 = ok */
+-+	float exposure_time_ms;		/* Zerlegung der kurzen TET */
+++	float exposure_time_ms;		/* factorisation of the short TET */
+ +	float overall_gain;
+-+	float dauer_ms;			/* Rechenzeit im Dienst */
+++	float dauer_ms;			/* computation time in the service */
+ +};
+ +
+ +#ifdef __cplusplus
+diff --git a/temp/libcamera/0018-ipa-simple-Use-the-digital-gain-of-the-sensor-local.patch b/temp/libcamera/0018-ipa-simple-Use-the-digital-gain-of-the-sensor-local.patch
+index 541c2adf35..1d3b9f4b55 100644
+--- a/temp/libcamera/0018-ipa-simple-Use-the-digital-gain-of-the-sensor-local.patch
++++ b/temp/libcamera/0018-ipa-simple-Use-the-digital-gain-of-the-sensor-local.patch
+@@ -1,5 +1,5 @@
+ From bd9de99adb14e1221cd65f1eedb8b6bd4e7285ad Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sat, 24 Oct 2026 22:59:35 +0200
+ Subject: [PATCH 18/18] ipa: simple: Use the digital gain of the sensor (local)
+ 
+diff --git a/temp/libcamera/0019-ipa-simple-gcam_ae-Fall-back-to-the-Agc-algorithm-wi.patch b/temp/libcamera/0019-ipa-simple-gcam_ae-Fall-back-to-the-Agc-algorithm-wi.patch
+index ebb394ed6c..a76aa5f45e 100644
+--- a/temp/libcamera/0019-ipa-simple-gcam_ae-Fall-back-to-the-Agc-algorithm-wi.patch
++++ b/temp/libcamera/0019-ipa-simple-gcam_ae-Fall-back-to-the-Agc-algorithm-wi.patch
+@@ -1,5 +1,5 @@
+ From e10ebed31db2584a333dc179b7c41aea2d957e56 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sat, 24 Oct 2026 23:05:11 +0200
+ Subject: [PATCH 19/19] ipa: simple: gcam_ae: Fall back to the Agc algorithm
+  without the service (local)
+diff --git a/temp/libcamera/0020-software_isp-Add-local-tone-mapping-with-an-HDRnet-g.patch b/temp/libcamera/0020-software_isp-Add-local-tone-mapping-with-an-HDRnet-g.patch
+index 07132641a3..e48e6c7751 100644
+--- a/temp/libcamera/0020-software_isp-Add-local-tone-mapping-with-an-HDRnet-g.patch
++++ b/temp/libcamera/0020-software_isp-Add-local-tone-mapping-with-an-HDRnet-g.patch
+@@ -1,5 +1,5 @@
+ From 8e8a476fc354b8f0ab0ff12c93849642e8023634 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 07:17:53 +0100
+ Subject: [PATCH 20/21] software_isp: Add local tone mapping with an HDRnet
+  grid (local)
+diff --git a/temp/libcamera/0021-libcamera-delayed_controls-Do-not-read-unqueued-slot.patch b/temp/libcamera/0021-libcamera-delayed_controls-Do-not-read-unqueued-slot.patch
+index 113e8d0a7e..01e9f4e417 100644
+--- a/temp/libcamera/0021-libcamera-delayed_controls-Do-not-read-unqueued-slot.patch
++++ b/temp/libcamera/0021-libcamera-delayed_controls-Do-not-read-unqueued-slot.patch
+@@ -1,5 +1,5 @@
+ From 58f4ea9a2aedd528af97d92b742e0ec4ee63a1a6 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 07:27:38 +0100
+ Subject: [PATCH 21/21] libcamera: delayed_controls: Do not read unqueued slots
+  (local)
+diff --git a/temp/libcamera/0022-software_isp-Reduce-the-noise-of-the-raw-Bayer-data-.patch b/temp/libcamera/0022-software_isp-Reduce-the-noise-of-the-raw-Bayer-data-.patch
+index 2c9eee5ac7..9b1f222787 100644
+--- a/temp/libcamera/0022-software_isp-Reduce-the-noise-of-the-raw-Bayer-data-.patch
++++ b/temp/libcamera/0022-software_isp-Reduce-the-noise-of-the-raw-Bayer-data-.patch
+@@ -1,5 +1,5 @@
+ From 780c35087e66b70f6622decf1ee51aa53251f350 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 09:44:23 +0100
+ Subject: [PATCH] software_isp: Reduce the noise of the raw Bayer data before
+  the debayering (local)
+diff --git a/temp/libcamera/0023-software_isp-Reduce-the-chroma-noise-at-half-resolut.patch b/temp/libcamera/0023-software_isp-Reduce-the-chroma-noise-at-half-resolut.patch
+index 77ba297210..a976485d6b 100644
+--- a/temp/libcamera/0023-software_isp-Reduce-the-chroma-noise-at-half-resolut.patch
++++ b/temp/libcamera/0023-software_isp-Reduce-the-chroma-noise-at-half-resolut.patch
+@@ -1,5 +1,5 @@
+ From b987b7786c3fc61c68aa838175d8aa4ef99bed93 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 10:03:10 +0100
+ Subject: [PATCH] software_isp: Reduce the chroma noise at half resolution
+  (local)
+diff --git a/temp/libcamera/0024-ipa-simple-gcam_ae-Prefer-longer-frames-over-gain-in.patch b/temp/libcamera/0024-ipa-simple-gcam_ae-Prefer-longer-frames-over-gain-in.patch
+index 6869220033..7563f914d9 100644
+--- a/temp/libcamera/0024-ipa-simple-gcam_ae-Prefer-longer-frames-over-gain-in.patch
++++ b/temp/libcamera/0024-ipa-simple-gcam_ae-Prefer-longer-frames-over-gain-in.patch
+@@ -1,5 +1,5 @@
+ From ca75eaa66d3f4dfa309db7d29fae3669f018834d Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 10:15:53 +0100
+ Subject: [PATCH 24/25] ipa: simple: gcam_ae: Prefer longer frames over gain in
+  the dark (local)
+diff --git a/temp/libcamera/0025-software_isp-Add-temporal-noise-reduction-of-the-raw.patch b/temp/libcamera/0025-software_isp-Add-temporal-noise-reduction-of-the-raw.patch
+index ad3b332050..bf838559b1 100644
+--- a/temp/libcamera/0025-software_isp-Add-temporal-noise-reduction-of-the-raw.patch
++++ b/temp/libcamera/0025-software_isp-Add-temporal-noise-reduction-of-the-raw.patch
+@@ -1,5 +1,5 @@
+ From d52e1e32e0d7f1533137846e4fdec83eac56c05c Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 10:15:53 +0100
+ Subject: [PATCH 25/25] software_isp: Add temporal noise reduction of the raw
+  data (local)
+diff --git a/temp/libcamera/0026-software_isp-Demosaic-the-noise-reduced-data-with-Ma.patch b/temp/libcamera/0026-software_isp-Demosaic-the-noise-reduced-data-with-Ma.patch
+index 170f175fbc..6eedab40c7 100644
+--- a/temp/libcamera/0026-software_isp-Demosaic-the-noise-reduced-data-with-Ma.patch
++++ b/temp/libcamera/0026-software_isp-Demosaic-the-noise-reduced-data-with-Ma.patch
+@@ -1,5 +1,5 @@
+ From c40910c9f637e6025ed59de01db1df9de78d729f Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 10:20:22 +0100
+ Subject: [PATCH] software_isp: Demosaic the noise reduced data with
+  Malvar-He-Cutler (local)
+diff --git a/temp/libcamera/0027-software_isp-Correct-defect-pixels-and-sharpen-the-o.patch b/temp/libcamera/0027-software_isp-Correct-defect-pixels-and-sharpen-the-o.patch
+index b4bdc5717e..5797b1aa19 100644
+--- a/temp/libcamera/0027-software_isp-Correct-defect-pixels-and-sharpen-the-o.patch
++++ b/temp/libcamera/0027-software_isp-Correct-defect-pixels-and-sharpen-the-o.patch
+@@ -1,5 +1,5 @@
+ From 2f6b47735e0ada15fb11d1695c753a81817c4ef3 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 10:26:09 +0100
+ Subject: [PATCH] software_isp: Correct defect pixels and sharpen the output
+  (local)
+diff --git a/temp/libcamera/0028-software_isp-White-balance-the-samples-before-the-de.patch b/temp/libcamera/0028-software_isp-White-balance-the-samples-before-the-de.patch
+index 5fdfe4b8f6..b9b004e95d 100644
+--- a/temp/libcamera/0028-software_isp-White-balance-the-samples-before-the-de.patch
++++ b/temp/libcamera/0028-software_isp-White-balance-the-samples-before-the-de.patch
+@@ -1,5 +1,5 @@
+ From 78b4e240d9a35e20ead44a265c6e2721d7ffd216 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 10:31:58 +0100
+ Subject: [PATCH] software_isp: White balance the samples before the
+  demosaicing (local)
+diff --git a/temp/libcamera/0029-software_isp-Demosaic-with-part-of-the-cross-colour-.patch b/temp/libcamera/0029-software_isp-Demosaic-with-part-of-the-cross-colour-.patch
+index 133cd061d5..1820764ab9 100644
+--- a/temp/libcamera/0029-software_isp-Demosaic-with-part-of-the-cross-colour-.patch
++++ b/temp/libcamera/0029-software_isp-Demosaic-with-part-of-the-cross-colour-.patch
+@@ -1,5 +1,5 @@
+ From 56b273e3fcee7e6f0f105826c4634350320ce52a Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 10:37:16 +0100
+ Subject: [PATCH] software_isp: Demosaic with part of the cross colour detail,
+  as Android (local)
+diff --git a/temp/libcamera/0030-ipa-simple-lsc-Fade-out-only-the-luminance-part-at-h.patch b/temp/libcamera/0030-ipa-simple-lsc-Fade-out-only-the-luminance-part-at-h.patch
+index 1f41a4f224..dadd141450 100644
+--- a/temp/libcamera/0030-ipa-simple-lsc-Fade-out-only-the-luminance-part-at-h.patch
++++ b/temp/libcamera/0030-ipa-simple-lsc-Fade-out-only-the-luminance-part-at-h.patch
+@@ -1,5 +1,5 @@
+ From 2a318e94e4573bcf32501b7af0791b0dd8c2a09c Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 10:46:44 +0100
+ Subject: [PATCH] ipa: simple: lsc: Fade out only the luminance part at high
+  gain (local)
+diff --git a/temp/libcamera/0031-libcamera-Add-Sony-IMX386-sensor-properties-and-help.patch b/temp/libcamera/0031-libcamera-Add-Sony-IMX386-sensor-properties-and-help.patch
+index edd450594c..113acda46a 100644
+--- a/temp/libcamera/0031-libcamera-Add-Sony-IMX386-sensor-properties-and-help.patch
++++ b/temp/libcamera/0031-libcamera-Add-Sony-IMX386-sensor-properties-and-help.patch
+@@ -1,5 +1,5 @@
+ From 932fa9ba174ca9b8721b736eee87c37387060a3b Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 11:22:48 +0100
+ Subject: [PATCH] libcamera: Add Sony IMX386 sensor properties and helper
+  (local)
+diff --git a/temp/libcamera/0032-libcamera-Add-Samsung-S5KGN1-sensor-properties-and-h.patch b/temp/libcamera/0032-libcamera-Add-Samsung-S5KGN1-sensor-properties-and-h.patch
+index 4a15ffa3aa..40fd052cf3 100644
+--- a/temp/libcamera/0032-libcamera-Add-Samsung-S5KGN1-sensor-properties-and-h.patch
++++ b/temp/libcamera/0032-libcamera-Add-Samsung-S5KGN1-sensor-properties-and-h.patch
+@@ -1,5 +1,5 @@
+ From f812345013e6bc5c36d42167c4bd2318d1202bd1 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 12:00:40 +0100
+ Subject: [PATCH] libcamera: Add Samsung S5KGN1 sensor properties and helper
+  (local)
+diff --git a/temp/libcamera/0033-pipeline-simple-Pass-a-focus-lens-to-the-soft-IPA-an.patch b/temp/libcamera/0033-pipeline-simple-Pass-a-focus-lens-to-the-soft-IPA-an.patch
+index 544923f495..fdeecee744 100644
+--- a/temp/libcamera/0033-pipeline-simple-Pass-a-focus-lens-to-the-soft-IPA-an.patch
++++ b/temp/libcamera/0033-pipeline-simple-Pass-a-focus-lens-to-the-soft-IPA-an.patch
+@@ -1,5 +1,5 @@
+ From 4022401a8b3385cd58753f4a7820cd8f26963d68 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 15:53:46 +0100
+ Subject: [PATCH 1/3] pipeline: simple: Pass a focus lens to the soft IPA and
+  apply its position (local)
+diff --git a/temp/libcamera/0034-software_isp-Gather-contrast-statistics-for-autofocu.patch b/temp/libcamera/0034-software_isp-Gather-contrast-statistics-for-autofocu.patch
+index b487767e70..4d2b0f4412 100644
+--- a/temp/libcamera/0034-software_isp-Gather-contrast-statistics-for-autofocu.patch
++++ b/temp/libcamera/0034-software_isp-Gather-contrast-statistics-for-autofocu.patch
+@@ -1,5 +1,5 @@
+ From f4351aacb1762f488201ce296429e5593bb1734b Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 15:53:46 +0100
+ Subject: [PATCH 2/3] software_isp: Gather contrast statistics for autofocus
+  (local)
+diff --git a/temp/libcamera/0035-ipa-simple-Add-a-contrast-autofocus-algorithm-local.patch b/temp/libcamera/0035-ipa-simple-Add-a-contrast-autofocus-algorithm-local.patch
+index ca14426536..5869685fa6 100644
+--- a/temp/libcamera/0035-ipa-simple-Add-a-contrast-autofocus-algorithm-local.patch
++++ b/temp/libcamera/0035-ipa-simple-Add-a-contrast-autofocus-algorithm-local.patch
+@@ -1,5 +1,5 @@
+ From 9d0ee397f2ccea08e8031bb927dd2cd814562b96 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 15:53:46 +0100
+ Subject: [PATCH 3/3] ipa: simple: Add a contrast autofocus algorithm (local)
+ 
+diff --git a/temp/libcamera/0036-ipa-simple-af-Use-every-statistics-frame-calmer-resc.patch b/temp/libcamera/0036-ipa-simple-af-Use-every-statistics-frame-calmer-resc.patch
+index 8242c340c8..87c708e798 100644
+--- a/temp/libcamera/0036-ipa-simple-af-Use-every-statistics-frame-calmer-resc.patch
++++ b/temp/libcamera/0036-ipa-simple-af-Use-every-statistics-frame-calmer-resc.patch
+@@ -1,5 +1,5 @@
+ From d88954f34ecd29395ff1bf70da068973080f70e8 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 15:59:40 +0100
+ Subject: [PATCH] ipa: simple: af: Use every statistics frame, calmer rescans
+  (local)
+diff --git a/temp/libcamera/0037-ipa-simple-af-Level-of-the-AF-window-from-the-downsc.patch b/temp/libcamera/0037-ipa-simple-af-Level-of-the-AF-window-from-the-downsc.patch
+index 407937ba1a..da813f14cb 100644
+--- a/temp/libcamera/0037-ipa-simple-af-Level-of-the-AF-window-from-the-downsc.patch
++++ b/temp/libcamera/0037-ipa-simple-af-Level-of-the-AF-window-from-the-downsc.patch
+@@ -1,5 +1,5 @@
+ From 8449d2b39ce20530b89a3aa9de575ba616643444 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 16:01:56 +0100
+ Subject: [PATCH] ipa: simple: af: Level of the AF window from the downscaled
+  image, log rescans (local)
+diff --git a/temp/libcamera/0038-ipa-simple-af-Search-and-focus-value-like-Google-s-g.patch b/temp/libcamera/0038-ipa-simple-af-Search-and-focus-value-like-Google-s-g.patch
+index 9e89820348..2ab2b34bab 100644
+--- a/temp/libcamera/0038-ipa-simple-af-Search-and-focus-value-like-Google-s-g.patch
++++ b/temp/libcamera/0038-ipa-simple-af-Search-and-focus-value-like-Google-s-g.patch
+@@ -1,5 +1,5 @@
+ From 4eb9a938d3816acf5c1d8c53fbc74134ecbae662 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 16:27:28 +0100
+ Subject: [PATCH] ipa: simple: af: Search and focus value like Google's gAF
+  (local)
+diff --git a/temp/libcamera/0039-ipa-simple-af-Flat-curve-check-and-fail-position-lik.patch b/temp/libcamera/0039-ipa-simple-af-Flat-curve-check-and-fail-position-lik.patch
+index 867a7b8677..b13e11db02 100644
+--- a/temp/libcamera/0039-ipa-simple-af-Flat-curve-check-and-fail-position-lik.patch
++++ b/temp/libcamera/0039-ipa-simple-af-Flat-curve-check-and-fail-position-lik.patch
+@@ -1,5 +1,5 @@
+ From 0a3b037d0c13fe8d96a9c41dfca980d48d167f7c Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 17:54:29 +0100
+ Subject: [PATCH] ipa: simple: af: Flat curve check and fail position like
+  Google's gAF (local)
+diff --git a/temp/libcamera/0040-ipa-simple-af-Restart-on-exposure-changes-two-fine-s.patch b/temp/libcamera/0040-ipa-simple-af-Restart-on-exposure-changes-two-fine-s.patch
+index 13f46f45a5..d36df2fc92 100644
+--- a/temp/libcamera/0040-ipa-simple-af-Restart-on-exposure-changes-two-fine-s.patch
++++ b/temp/libcamera/0040-ipa-simple-af-Restart-on-exposure-changes-two-fine-s.patch
+@@ -1,5 +1,5 @@
+ From a854c110d0c33cbea6017b3705d0f94df7ef1d51 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 18:47:28 +0100
+ Subject: [PATCH] ipa: simple: af: Restart on exposure changes, two fine
+  samples, wait for a stable scene (local)
+diff --git a/temp/libcamera/0041-software_isp-Gather-statistics-every-second-frame-lo.patch b/temp/libcamera/0041-software_isp-Gather-statistics-every-second-frame-lo.patch
+index ea0f4ed76d..2215b57f0b 100644
+--- a/temp/libcamera/0041-software_isp-Gather-statistics-every-second-frame-lo.patch
++++ b/temp/libcamera/0041-software_isp-Gather-statistics-every-second-frame-lo.patch
+@@ -1,5 +1,5 @@
+ From 28b6333bee8cc7a2c2e04963aac386e404b34030 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 19:04:59 +0100
+ Subject: [PATCH] software_isp: Gather statistics every second frame (local)
+ 
+diff --git a/temp/libcamera/0042-software_isp-Filter-only-the-focus-window-for-the-AF.patch b/temp/libcamera/0042-software_isp-Filter-only-the-focus-window-for-the-AF.patch
+index fbd959b817..02a0db9d67 100644
+--- a/temp/libcamera/0042-software_isp-Filter-only-the-focus-window-for-the-AF.patch
++++ b/temp/libcamera/0042-software_isp-Filter-only-the-focus-window-for-the-AF.patch
+@@ -1,5 +1,5 @@
+ From f22d68ebcb15d28e7f148c73fb0395f54786f736 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 19:08:05 +0100
+ Subject: [PATCH] software_isp: Filter only the focus window for the AF
+  statistics (local)
+diff --git a/temp/libcamera/0043-software_isp-Sample-every-fourth-line-pair-of-large-.patch b/temp/libcamera/0043-software_isp-Sample-every-fourth-line-pair-of-large-.patch
+index ad7707361c..2cda9d76dc 100644
+--- a/temp/libcamera/0043-software_isp-Sample-every-fourth-line-pair-of-large-.patch
++++ b/temp/libcamera/0043-software_isp-Sample-every-fourth-line-pair-of-large-.patch
+@@ -1,5 +1,5 @@
+ From c8a1f22fbba8086bd7a89aa550050425807a527d Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 19:10:39 +0100
+ Subject: [PATCH] software_isp: Sample every fourth line pair of large sensors
+  (local)
+diff --git a/temp/libcamera/0044-software_isp-Prefer-the-high-capacity-CPUs-for-the-w.patch b/temp/libcamera/0044-software_isp-Prefer-the-high-capacity-CPUs-for-the-w.patch
+index 35d2d1abf3..fc339cd17c 100644
+--- a/temp/libcamera/0044-software_isp-Prefer-the-high-capacity-CPUs-for-the-w.patch
++++ b/temp/libcamera/0044-software_isp-Prefer-the-high-capacity-CPUs-for-the-w.patch
+@@ -1,5 +1,5 @@
+ From 60ac9103d1c16539f158684a57da75d90640d323 Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 19:20:32 +0100
+ Subject: [PATCH] software_isp: Prefer the high capacity CPUs for the worker
+  thread (local)
+diff --git a/temp/libcamera/0045-ipa-simple-denoise-Take-the-noise-from-Android-s-HQD.patch b/temp/libcamera/0045-ipa-simple-denoise-Take-the-noise-from-Android-s-HQD.patch
+index 3709b19663..10a5806a68 100644
+--- a/temp/libcamera/0045-ipa-simple-denoise-Take-the-noise-from-Android-s-HQD.patch
++++ b/temp/libcamera/0045-ipa-simple-denoise-Take-the-noise-from-Android-s-HQD.patch
+@@ -1,5 +1,5 @@
+ From ee5be9684e9d5bd68eb9ff4f14befe543379753a Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 19:30:27 +0100
+ Subject: [PATCH] ipa: simple: denoise: Take the noise from Android's HQDNS
+  table (local)
+diff --git a/temp/libcamera/0046-ipa-simple-af-Phase-detection-of-the-GN1-through-the.patch b/temp/libcamera/0046-ipa-simple-af-Phase-detection-of-the-GN1-through-the.patch
+index a3f771fe36..a400584663 100644
+--- a/temp/libcamera/0046-ipa-simple-af-Phase-detection-of-the-GN1-through-the.patch
++++ b/temp/libcamera/0046-ipa-simple-af-Phase-detection-of-the-GN1-through-the.patch
+@@ -1,5 +1,5 @@
+ From d8c965f878f3a9c307552cf2675c546968aa443e Mon Sep 17 00:00:00 2001
+-From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+ Date: Sun, 25 Oct 2026 20:32:27 +0100
+ Subject: [PATCH] ipa: simple: af: Phase detection of the GN1 through the PDAF
+  library of the HAL (local)
+@@ -831,19 +831,19 @@ index 0000000..317c52f
+ @@ -0,0 +1,71 @@
+ +/* SPDX-License-Identifier: LGPL-2.1-or-later */
+ +/*
+-+ * Protokoll zwischen libcamera (Simple-IPA, Algorithmus Af) und dem
+-+ * PDAF-Dienst, der Googles libgoog_pdaf2_core.so (Pixel-6-Kamera-HAL) für die
+-+ * Hauptkamera GN1 ausführt. Lokal für das Pixel 6 (Kamera K.6e), nicht für
+++ * Protocol between libcamera (simple IPA, Af algorithm) and the
+++ * PDAF service that runs Google's libgoog_pdaf2_core.so (Pixel 6 camera HAL) for the
+++ * main camera GN1. Local change for the Pixel 6 (camera K.6e), not for
+ + * upstream.
+ + *
+-+ * Unix-Stream-Socket, je Anfrage eine Antwort, Bytefolge des Handys.
+-+ *  - PDAF_START: Anfrage, danach dcc_breite · dcc_hoehe float Steigung und
+-+ *    ebenso viele float Versatz (Versatz entfällt bei dcc_versatz = 0). Der
+-+ *    Dienst legt für die Verbindung eine Instanz an (PdafInitialize).
+-+ *  - PDAF_BILD: Anfrage, danach die PD-Zeilen dicht gepackt (RAW10, links und
+-+ *    rechts pixelweise abwechselnd): pd_hoehe · 2 · pd_breite · 5 / 4 Byte.
+-+ * Antwort: Kopf, bei PDAF_BILD danach kacheln · {Disparität, Konfidenz,
+-+ * Defokus} float (Defokus in Aktor-DAC-Schritten, Ziel = aktuell − Defokus).
+++ * Unix stream socket, one reply per request, byte order of the phone.
+++ *  - PDAF_START: request, then dcc_breite · dcc_hoehe float slopes and
+++ *    as many float offsets (no offsets if dcc_versatz = 0). The
+++ *    service creates one instance per connection (PdafInitialize).
+++ *  - PDAF_BILD: request, then the PD rows densely packed (RAW10, left and
+++ *    right alternating pixel by pixel): pd_hoehe · 2 · pd_breite · 5 / 4 bytes.
+++ * Reply: header, with PDAF_BILD followed by kacheln · {disparity, confidence,
+++ * defocus} float (defocus in actuator DAC steps, target = current - defocus).
+ + */
+ +
+ +#ifndef PDAF_PROTOKOLL_H
+@@ -854,29 +854,29 @@ index 0000000..317c52f
+ +#define PDAF_MAGIE 0x31464450u		/* "PDF1" */
+ +#define PDAF_START 0
+ +#define PDAF_BILD 1
+-+#define PDAF_MAX_DCC 256		/* Felder je Karte */
+++#define PDAF_MAX_DCC 256		/* fields per map */
+ +#define PDAF_MAX_KACHELN 64		/* n · n */
+ +#define PDAF_MAX_PD (4064 * 768 * 5 / 4)
+ +
+-+struct pdaf_anfrage {				/* 88 Byte */
+++struct pdaf_anfrage {				/* 88 bytes */
+ +	uint32_t magie;
+ +	uint32_t art;
+ +
+ +	/* PDAF_START */
+-+	uint32_t pd_breite;		/* Paare je Zeile (pd_frame_width) */
+++	uint32_t pd_breite;		/* pairs per row (pd_frame_width) */
+ +	uint32_t pd_hoehe;
+-+	uint32_t pd_sensor_breite;	/* Voll-PD in Paaren, pd_sensor_width */
+++	uint32_t pd_sensor_breite;	/* full PD in pairs, pd_sensor_width */
+ +	uint32_t pd_sensor_hoehe;
+ +	uint32_t downsample;		/* sensor_downsample_factor */
+ +	int32_t unendlich_dac;		/* infinity/macro_lens_position_physical */
+ +	int32_t makro_dac;
+ +	uint32_t dcc_breite;
+ +	uint32_t dcc_hoehe;
+-+	uint32_t dcc_versatz;		/* 1: Versatzkarte folgt */
+++	uint32_t dcc_versatz;		/* 1: offset map follows */
+ +
+ +	/* PDAF_BILD */
+-+	uint32_t kacheln;		/* n, Gitter n x n */
+-+	float links, oben, rechts, unten;	/* ROI, normiert */
+++	uint32_t kacheln;		/* n, grid n x n */
+++	float links, oben, rechts, unten;	/* ROI, normalised */
+ +	int32_t fps;
+ +	int32_t linse_logisch;
+ +	float verstaerkung;
+@@ -884,10 +884,10 @@ index 0000000..317c52f
+ +	float helligkeit_bv;
+ +};
+ +
+-+struct pdaf_antwort {				/* 16 Byte */
+++struct pdaf_antwort {				/* 16 bytes */
+ +	uint32_t magie;
+ +	int32_t rc;			/* 0 = ok */
+-+	uint32_t kacheln;		/* Anzahl Werte-Tripel, die folgen */
+++	uint32_t kacheln;		/* number of value triples that follow */
+ +	float dauer_ms;
+ +};
+ +
+diff --git a/temp/libcamera/APKBUILD b/temp/libcamera/APKBUILD
+index 3e8ffedb2c..690d332e76 100644
+--- a/temp/libcamera/APKBUILD
++++ b/temp/libcamera/APKBUILD
+@@ -1,5 +1,6 @@
+ # Forked from Alpine for temporary downstream patches
+-maintainer="Robert Mader <robert.mader@collabora.com>"
++# Contributor: Robert Mader <robert.mader@collabora.com>
++maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=libcamera
+ _pkgver=0.7.2
+ pkgver=9999$_pkgver
+@@ -226,46 +227,46 @@ b317cdc96f61682ee0bf26dfb7c4d6441db9a9c5b93ab53528121a8cd44862b3d59cbaa3881bb083
+ 915dcc65861cb27485636647586155f3dc9ace914b4df51e1889c05e15a82a87a35ef06c44a3f09153d29fc834bc10aa60394c594233fe72a52b6fa0a8605c9a  0004-debayer-Further-demote-Unsupported-input-format-log.patch
+ 50fd6a28353534e143418207ee07d462f017078091c2909ca2d495840facf7849dfebb061a7ed29a62f57dbf4e506aa9ec085b0c05ccd054d19c31a987b7e37d  0005-ipa-simple-Derive-AGC-minimum-gain-step-from-sensor-.patch
+ 47277fedc943ad45391ba150f1c4ae70b7bd041fb162239996fe5430429c50fe27a1c5915c9de90cb714ec578c68c4ba5e4c25a3431e35e721fdd232368b703f  0006-libcamera-Add-quad-Bayer-CFA-layout-support.patch
+-3e843951506fa46f718a264733711546d9a8ad4a1c6b5ad490b46b87bf8b2d92d4586230fd1db02cf56248df9e22d62c5fa0574d7d18e59118c701f2da6046dc  0007-pipeline-simple-Add-gs101-csis.patch
+-aec3d24ea9be2701d7ad325ea506268c5e9a24411d3919cb78d88f7a04a702853b24e7f329854dc37ae782e1014adb498f0155bffad3e2856aa899611705a383  0008-software_isp-Keep-stats-valid-until-consumed.patch
+-430a7f4d94ecefd51f9490b7e4080232af7ebde6a916586decf37bdaa40e540936c2d67c0ae0e8861a71a2af9f13e3701a6c153c7ab36e40893d6623ffdf5071  0009-software_isp-Leave-saturated-blocks-out-of-AWB-sums.patch
+-56055cb8660d33157989918a34edfbf36d49d2460b74efb40edbec08ecf9f362eaf65c53008b392358952ae588f9e7a0647b0e190b9157a8d495493b96432035  0010-ipa-simple-Pass-the-configured-sensor-info-at-config.patch
+-6ac521ef65e8f94932f64c8ad3a7a4301746771b88639b05a9eee7cbeb3699c39a7e36f3e106952a23fb49faad77aa66ccdc652f464b64dddd71bd058c2f2a7b  0011-ipa-simple-awb-Support-the-Bayesian-AWB-of-libipa-lo.patch
+-1ee9f8b84713981389c1a9d9df29a08259673fd03c223c7bf2c77b7f3eed6267a213b928da7cf610d3c6e2c71088e108c4495178f1164582755d57aeb8b4a737  0012-software_isp-Add-lens-shading-correction-local.patch
+-273c325aa8dcb5c547991975c8070d755eed6b2b2ecbcc4df6fe74ccf57978eb11fb25098ec198fc274c031e6557cc7e1ebc787b9050244d7da8436d1bea9008  0013-software_isp-Add-a-tone-curve-and-a-colour-lookup-ta.patch
+-8a5d0fdd319e4c26f5103e7e503ea869f3d0340765b4ec571b4b03fe3147586ce31fc311cb9967e49ad16ded159763ed530f2dc747a10b62f54d1a7faf164528  0014-ipa-simple-Control-the-vertical-blanking-of-the-sens.patch
+-5f9576f61ae29b417e54d06cf053ae4a72e788e40033689b982104608d8a7452922b83e1bf403a56c32c45d9384254fae1d6383e445dcec5433980d146b7c63a  0015-ipa-simple-agc-Protect-highlights-and-use-longer-fra.patch
+-6934891934e72477225302181fa77df9d4ae15ff70056437e220465eed518fd7e16d038d8cda4441273b98861d983e5072d8ba73d721f59e3400fbc2f36880b3  0016-software_isp-Gather-an-exposure-grid-and-a-downscale.patch
+-799298888ccd22913cae8692c07019859a93c890013f54844a75e3f752791b7355ebcd06fc01c9558aa3d1a24960f28448f17b79555a1817daa58975a412567f  0017-ipa-simple-Add-exposure-control-by-the-Pixel-6-gcam-.patch
+-ff2db063f6fe9eb7ed9c291dd55bc8c9840c1f6567c9af23bab611603b4056fcf0dd97f53b7eaf4669e5e459ff8d624bba581f5c4e07574424acda2ab7875efb  0018-ipa-simple-Use-the-digital-gain-of-the-sensor-local.patch
+-1614e543e21de354609deae764a2e5387bb38d196e5030ab61df40c8d34e77011b6bf8bb2a19aefd7318c57ece4ee56ef94edb0922c0218d69dd6a806865123f  0019-ipa-simple-gcam_ae-Fall-back-to-the-Agc-algorithm-wi.patch
+-886c0d2b24446fe14eec8b7af6ca2a31d6e2fadbc24febe9e9a931ec7fdcf9fddbf5a47e6da36187b96b71fff132a706cef371636b47fdbdedb72e5bed8a5319  0020-software_isp-Add-local-tone-mapping-with-an-HDRnet-g.patch
+-7dc345a2311ee2220041ba0f72c384abb50e17041fe3df86713030faae7ae636335e4c5aaa015b5377c36a8c65082207aedf948aae9386935d59f2c175cfda28  0021-libcamera-delayed_controls-Do-not-read-unqueued-slot.patch
+-842d68425775d74aac28279de28522a0bdc110bcf560eec9935c620966dc4794b73dbd29c6e67b458d08577c53172e1d43467bfdccee4d87d41d22d92407e3d7  0022-software_isp-Reduce-the-noise-of-the-raw-Bayer-data-.patch
+-a60cec0e32f3d20ce4702180a731f3ef2bf71261d88f2c60077bb568779a8bd305cd98eeb29d0aeed731a731e6e87096d544f6a0d7aad065a789ecd819728e3b  0023-software_isp-Reduce-the-chroma-noise-at-half-resolut.patch
+-45ffbd2abebd6371b18be79fbf47558236722bda5542e6b83de923af10bca9ecdb240930533c3ec16a1fc45cb9e47bf4b073cfb04a99573fd2c04688d8efddc0  0024-ipa-simple-gcam_ae-Prefer-longer-frames-over-gain-in.patch
+-031c2e49ec324f4fc664919f6450cf972626aea4176a891ced0dcf45f450559bb161112d93cff3e0817a272308bac88b025b111ef5866499ccca2690d8298e29  0025-software_isp-Add-temporal-noise-reduction-of-the-raw.patch
+-1987b2cca137e481193c5a08cbcacabba9db93ed82dcbf4abcfbafa905dae51b67e06ec597016d9c639189e9054a16c07600ebf1d83dd83c4a8d7428916136a0  0026-software_isp-Demosaic-the-noise-reduced-data-with-Ma.patch
+-e76696c97d7badc88a66c45a2314a1f32c02f1a0d4c4fb35099ac2f456ac5dfd38cc8c3fc2de61711872969c9ad9ca16e5c20717849085ae80a3767b191107d8  0027-software_isp-Correct-defect-pixels-and-sharpen-the-o.patch
+-a6e27c411e4c326faef3efca4c67d2df5673503b1837a3367a0a9a07168d248f2f40ecfccd864af73c4f3f5320f6fef39fa77cf0eea08d06bf1f1c025808bbf1  0028-software_isp-White-balance-the-samples-before-the-de.patch
+-90a03b0fe3a05c0ba5a480ac62a7cd69dfbcf17c099b79e00d230d755d729393b5981e1a79a35c8931b1526f78f0989569f93acabbe8226b9427c0b2197b4788  0029-software_isp-Demosaic-with-part-of-the-cross-colour-.patch
+-63fd3a8b82e0ae26b434aec5cdf1604abce19d3ca982c2c7b71bca5af7d391ab67f9c64034170bb0d5f1fef527eca938dfd8b0582e6f3b16066e3d059af104ed  0030-ipa-simple-lsc-Fade-out-only-the-luminance-part-at-h.patch
+-9625a259a1ebd30f37a9160cac70a530dd0eb9b67fa2edb06a62c502c6acb48e8915cba7009351f4fddf97262322e95c07ff16a2e0148e132bda9455ba625c41  0031-libcamera-Add-Sony-IMX386-sensor-properties-and-help.patch
+-0a1b3a8af7eae3583c00b9bb113e522713d431aa88dd0443c065a3d12344d9a45a3b9d90bd93e0f891d143b1e0ccaff6c4eac3c1d858a111f10e3bc616c913c8  0032-libcamera-Add-Samsung-S5KGN1-sensor-properties-and-h.patch
+-0cfd9bf5fc2d7f461b2b1a4326e0a46e708eae2aeef9d3ce04e21af9e88e9300184deaf8f418e4d5fa9546bd9e105bf24761134a2eda812e635d43de3f24a710  0033-pipeline-simple-Pass-a-focus-lens-to-the-soft-IPA-an.patch
+-6282b919e3f3f5f80c74d7642cb9b8de91e3851f81095ad4ab408c147935511069cfa98aa7140f121d8f0963f1c3de2277fa69b5173b16d2fbc4038f7c35322b  0034-software_isp-Gather-contrast-statistics-for-autofocu.patch
+-c0cddfa313f6f5fee3bf6f0fef61b9a09f1efb2c17cd9e73cfb7de0329db720f77bcbdbdd364fda2aa93ad0b815ff963ced5ed1e30e01dc51b4f71196c6f7ca8  0035-ipa-simple-Add-a-contrast-autofocus-algorithm-local.patch
+-869988e937ab9ee24b0d4e0df0c89fa2f2e37eb05ffc4aeb62721d8ed166de911668da1a292f1cc31217e0a40dadfd8541b4ed0d55e0018654aeafb6b00183aa  0036-ipa-simple-af-Use-every-statistics-frame-calmer-resc.patch
+-a34f70ea03ad4fb885fde0e50bc989f48424ec64153043834db2c361a5e9488e53758cc25edf01dbdfec1d3f8946218791042c390844496d23e9a636329644ed  0037-ipa-simple-af-Level-of-the-AF-window-from-the-downsc.patch
+-a7c19838e49e63012ba435df2b919b8166f281e178b624b63e764993fd2fd6d1fe4ea83cd91d5eae85bba92518c13238a0800f4e2fb848f65df7982ae679103b  0038-ipa-simple-af-Search-and-focus-value-like-Google-s-g.patch
+-b4773fe52cbe92913df8d5e15b15d39975e2f883da9720f2b519703537fa39ee7ce1df094e4800bafa87be27edabc3948f2e0c2ac29685e5488c3ce7a6352906  0039-ipa-simple-af-Flat-curve-check-and-fail-position-lik.patch
+-aced7b34490ff810cc5bbd567de0213f2f7cb39cdefde82a4ce1e9ee7262d5f1884b4bac642eb2756078884f06a7a8fcaba35dc4df0139ae8a8332c46763fb7c  0040-ipa-simple-af-Restart-on-exposure-changes-two-fine-s.patch
+-655799291214834afabd793122e0eb62a4fe1e16b620d6c9bf29d29da74e1483a66c1d69096a43a523b8e55f50d39baedeb5ba78628f0452f6eb46bf5e5c73de  0041-software_isp-Gather-statistics-every-second-frame-lo.patch
+-9c27c6d318878145c23c68c83dd02eaf4e23647d04c3777a1d2567a1463dcb7a8ec538b35b17626fd1cd83b45a2724a36ab1bb049c161961df2b0ed52dac1fdc  0042-software_isp-Filter-only-the-focus-window-for-the-AF.patch
+-0c8a3500b663a7299798172f9afbb89d3971ce3d9d656b98565aa6415e06b058c486af5c1d17ae704d7d34810c39a6e70996d2c114352f12d5760535ead2ee3f  0043-software_isp-Sample-every-fourth-line-pair-of-large-.patch
+-ad4e18225e2bc2378d06dfc10398674e4a97a5084c97a622f80fe5497075ad244fc2e1ead0523484a8776b4ccf9e0e5e36c6e7c790799a6c7882a39a9946f460  0044-software_isp-Prefer-the-high-capacity-CPUs-for-the-w.patch
+-db0c99500f467ba20b1a29513e273dc8025bd267bc036cdf1dd1924598250563fbbd132dfe674c14ae86f263c0b92a2f74f23daeca89784b8a985ac117e3d997  0045-ipa-simple-denoise-Take-the-noise-from-Android-s-HQD.patch
+-c91061f8d88feb7cb0f59160ac73f1aaa72e3b6c0df725ae803a08a1bdbf9032cda472fbe3db97d32533e14c1026c419274b2fe40764bb340eec9af02c0542c6  0046-ipa-simple-af-Phase-detection-of-the-GN1-through-the.patch
++b1c5060ef768ed287ec077642b71aa661d570075eddfe16ef95410d9c3201cebcacb77ae5a6981cdb09fe0970b5845179e8dd043a0295d46521b9428cbda3498  0007-pipeline-simple-Add-gs101-csis.patch
++30ec43e999863d38dd87fd6ba3ec16067e93ec41a00f350bec3dd34cfd3b91d030907c0432e52590da2ddc50c8768e93f95022e19c7400e696f81809c3ff24dc  0008-software_isp-Keep-stats-valid-until-consumed.patch
++3443839b6cec0d295eb283b02b046c9615903972366fa1c58f86cbb80178f223287205ab5ffc022236760305125a8abe08c7709d5516ddeeb1edbbea607c3838  0009-software_isp-Leave-saturated-blocks-out-of-AWB-sums.patch
++db3ca4e9e3766dca363baf4d3e9076ba7836cb9bc119e30084a9fa01d9b2470d4894d998d6960e546eb4130473ae483fae4baf2fbb792fb555ed9af42ff28a42  0010-ipa-simple-Pass-the-configured-sensor-info-at-config.patch
++6d7131f0d793a4163ae428f43929a3d236a0fd20cc205104bcda187506bd71aad5e148a5eb97530ca70d1f53415383ece54e5a190f118b22956cb6fad3219254  0011-ipa-simple-awb-Support-the-Bayesian-AWB-of-libipa-lo.patch
++441a63e85b70b5429651b62068db066aeef6c0de44bdb4ea7e3d107911419bc2f7413ab5afa7f00ea78f9f8d8376ddfdc4b1ed4e5619e5dd7b1bf7b4898d5ae9  0012-software_isp-Add-lens-shading-correction-local.patch
++f210df01a1691b07783c51d0028361ec066c284f653824bf2d5316a3d193e2f6a25b3c47b080c18802746e86cd51c0b9b7c55a9e3127d3255c39691f09fb8211  0013-software_isp-Add-a-tone-curve-and-a-colour-lookup-ta.patch
++95647a5fcdf604367eff6c2c3441d8700a8af560aecc98a0550866869231e89eff50bb7d846fb0672f1299999f4d3157624fca85606fc7898256905e3e20d706  0014-ipa-simple-Control-the-vertical-blanking-of-the-sens.patch
++9b2d5fa51e663c4096a9b077c6ca61237229a9ab7f05d3ff67f33b0803b33ea15338f27df1519a672ab7fe95744eeaa493c8083b97c15aa2dacd38b9bd3101ef  0015-ipa-simple-agc-Protect-highlights-and-use-longer-fra.patch
++14a9ee7598601cf9d107810d55ce1e0a60e08253fc826822fb30bcaac27c3e1683c53742d889a6feb96a27ebc797e76bf441716141cdd8bbabb4da8882367540  0016-software_isp-Gather-an-exposure-grid-and-a-downscale.patch
++1687881e313d5d8f370ed5ccf347a7e625f43c079fdb195100b9a878be34abf4e413cd05c27ecc190105b3a979dd36974f451b91709bd2efd390efd39138795c  0017-ipa-simple-Add-exposure-control-by-the-Pixel-6-gcam-.patch
++9541d2043ba1d549020ad8d367b687219351fbc5687ebd6fb1d25c4d6c3acce59b47b56d90976316f8f871327d833b254eb094bacb16cbe257aa60dc5815e07e  0018-ipa-simple-Use-the-digital-gain-of-the-sensor-local.patch
++e8ec53b6a42288cbbc552ea48d1957132788a8c0455715340a3d705f956586acf2750ae499910fd27d82ee97fad90987a5db6639953e7ae98f083be5dc2b7cdb  0019-ipa-simple-gcam_ae-Fall-back-to-the-Agc-algorithm-wi.patch
++3f775f53a1c2d5217a736aa0db518f710884e148ec3e169adea99b61f0888355df0228dcdb4fd970110856ed02551ee2519e8740aea8df9b8297a4d47c0d7932  0020-software_isp-Add-local-tone-mapping-with-an-HDRnet-g.patch
++d872ef3f9549b781dd102390578c0000f5d5449386497299f0a0a9f1591d800c34b24c52955e5709c41f0e6aeedcc91d66594f9c9622dd4bc4ee95acc36ac645  0021-libcamera-delayed_controls-Do-not-read-unqueued-slot.patch
++41f013b1849a5f4eb5bff88eb34cf4f975db9991b76dd3a2fa90f2cc0032e06d62f139c61b713b00382d8a2f3c2d64e29a10d4e26a7ed54867efbf2aef7374af  0022-software_isp-Reduce-the-noise-of-the-raw-Bayer-data-.patch
++f4412201220e768d91c52e0531c9fb7b22f34a0530226fb8f6f33f6cb27abafdc790d6138133657809dc41015f1751244e4c0810d6412663bae28072161b53c0  0023-software_isp-Reduce-the-chroma-noise-at-half-resolut.patch
++0ddc4ecbc2fa10243447ee05333ca855f968fdc771730846199b06fa6c9cba454ba89bc9b261b5676971bcc089cbc7cbeea173ad49fb733929739b46f27074fe  0024-ipa-simple-gcam_ae-Prefer-longer-frames-over-gain-in.patch
++062f11356eb3407e66d083eb0ed1d418cf6a86547aefbb46b20143367a4ba0b8f829aa63e1ab2f32ba56e51bb93e32886669b685c3876f25c3a686ea580019be  0025-software_isp-Add-temporal-noise-reduction-of-the-raw.patch
++f57697df76e3ff967c14395a7507dc57e368d6b9076fa9814bdafc26c8419cfb5129f277b25721219cfa934630917c1b72c23577a8dab40efb3f35942bfe2cdc  0026-software_isp-Demosaic-the-noise-reduced-data-with-Ma.patch
++a6749cc7f6b2ebac540f1f0175865d6e28d9b062356315ccb9a1f995c9df8bbb8464433815dba0c5ee35f967f491207cb9b4f0f3d145cf532a1e3f2bacf0161f  0027-software_isp-Correct-defect-pixels-and-sharpen-the-o.patch
++78f5e847c54e035def89853014aa32d5b38d65bbeaff973bb7555ef0e0a7f11b6f368836ff83f3160f712512f39f2bc48fb35b0f8e61bd8c4b53b6c8d0ee4e08  0028-software_isp-White-balance-the-samples-before-the-de.patch
++5f30d242fb37fc16026704247859c6183bdf1ef3e69f451eaf86ce082657dbb68e0ee30b193142da871f7c7d82a790fed5c7dda87fd67ea65d880e34a1aafe6e  0029-software_isp-Demosaic-with-part-of-the-cross-colour-.patch
++829bad375fab314f2079978cca1047438a273c5caccf42d99e8b1f65a176457dd53afe9f1544c0add39604be44ed875e1f7dd01ca5041e66ab5918125ded29df  0030-ipa-simple-lsc-Fade-out-only-the-luminance-part-at-h.patch
++c80da099a25e1ea444306979c274efc528f326c40dae5c3ffacd4e5b5f8c40230764a0fb7df6af0f148868e225a4d9253d0e5b06214c676b5f391862cbfe8bb1  0031-libcamera-Add-Sony-IMX386-sensor-properties-and-help.patch
++d76d5db7b55e2af404c1c7f2474314ae6b58520718385af0bd761729256772fa2dba268e49d9bfa75992bab15d6ac4c5f98b318f9f57c1e11d58215776102644  0032-libcamera-Add-Samsung-S5KGN1-sensor-properties-and-h.patch
++c25b7e065d84054baf9f5ace251b48ce6eb5315441eae8645eb12ab025fca16962d62b82b83be400004df3e76dbcff01d68b09d25b3884c93e51724f34626c19  0033-pipeline-simple-Pass-a-focus-lens-to-the-soft-IPA-an.patch
++f05dcb05b85b3f75c38d12ab8d0480e5882aa9d0b519fd1595df106a283b41686f6a72d704e751785da025f06ca8bbfaee3c3f7ae9a3cfe3cd3965e776bd3891  0034-software_isp-Gather-contrast-statistics-for-autofocu.patch
++d8f2890ebc3de59f4572d5bdcaa191537f176912a2adcabe048ba2cf0ec1e33ac2cf3305c2a4590aa34e5055634804bd0e3dd211897fc35cc407b6fcf3dce493  0035-ipa-simple-Add-a-contrast-autofocus-algorithm-local.patch
++9311fca206e85e140c87269ac8ffce28d121a11d9100ab3b598cc18e570f1035011fbf9c523295ca0cae8a384a8201376c987ff31b2071cb7c02a5ddc31647e9  0036-ipa-simple-af-Use-every-statistics-frame-calmer-resc.patch
++1d14d827007ad91d490cf372a983a7da89a7fddce5426855acacd7b55486246bd6eaec49c3615213cf564f64bba59e341459ef7a39b6f090bc9fbeec1fd31f6b  0037-ipa-simple-af-Level-of-the-AF-window-from-the-downsc.patch
++c5757592088cb8e1ebbc0f4f9567db9e6982674e34776f7add9351e0fb0df48c7b371d924840ac64fe4d882cdb580a69aba527b2c27bf638806fb313a41d105e  0038-ipa-simple-af-Search-and-focus-value-like-Google-s-g.patch
++a4aa0f02c4905219f1480741a678cedd322431f4f99d4cb1385560367c89d106a6270d71e0d1ad922b3a559d72bc3275ca755e4c9f3b9f8b39c873032a095654  0039-ipa-simple-af-Flat-curve-check-and-fail-position-lik.patch
++ca63828f02d9c2b1815ba22563c99ffddcc09db54b8a6d6738c69c1c5ffcbf16413a5d6eb39adc5ae783980f5c6ee109b7bddf64a980f80296b7f55de3d047a6  0040-ipa-simple-af-Restart-on-exposure-changes-two-fine-s.patch
++7f7a586fc9e3efbae1df75ed06ea56a3e3b035fe0b8c07c1d45c0ee381ae01c37cd6f340fd395d9b69ebfed375014be3eb622581625de9bf39f7f542fdb7a2f8  0041-software_isp-Gather-statistics-every-second-frame-lo.patch
++10e1c46aeaf3317a489e5c884706abdcca47e93eae5e2edfc0935ddbc02eaa334b74803d60ba79b429330365c0eb03ce7a6f8ca6dc53269b29504eb1e5debcb2  0042-software_isp-Filter-only-the-focus-window-for-the-AF.patch
++573d461f293ce5a31581545eff7026f601a5cbf69cbe436e37538654cac1dbfe8e668ff2010addc5b7e181c3d97f04d23b74eef1b2e032201c8467399fe77485  0043-software_isp-Sample-every-fourth-line-pair-of-large-.patch
++bedd073053ff54f6206784d73398c35e55fa52cec3e9e6a924538738ccd076f79f8e66b11906548089de0120993a6323f3fd18b78241cea2f167604ab59f0079  0044-software_isp-Prefer-the-high-capacity-CPUs-for-the-w.patch
++dbdba22b7f2d489b9115f1120a559fb81442c420ad6a2d446094d632216c6d397a9b4123a8383bf686e40b673b65995a33b3c9d3439b4c35b784b2e4b2289b8b  0045-ipa-simple-denoise-Take-the-noise-from-Android-s-HQD.patch
++7086dd3684a54243a9b55f43e75925989a777928d929fec283860ee4168340f6686a035d7fe9af7574ba536366276d9889e8bcd1c0a68665fa6c9e0e968262e4  0046-ipa-simple-af-Phase-detection-of-the-GN1-through-the.patch
+ 22167a4eceb6d1b40b0b7c45fdf116c71684f5340de7f767535cb8e160ad9d2ae0f00cb3d461f73a344520a48a4641cf46226841d78bee06bfbfd2a91337f754  qcam.desktop
+ 2ee566653b17d565d2c0de67cbe6ebad25df5aac6051cad78e6bae52016fa2ca0247e964d735ac776b3e0bd447ead9c4fcb26cd7629228cdba3ceb91b46f378f  hi846.yaml
+ 183a61fca9b8fbc7c009c89536b5d6bf8c118ce5596d1ef7e433a699c62ed1fac327f4548d2d7f5248ff342f33d61f0c52c83128839bd68c2992be55c4e28944  imx355.yaml
+diff --git a/temp/mesa/9001-panfrost-mali-g78-gs101.patch b/temp/mesa/9001-panfrost-mali-g78-gs101.patch
+index 86b207e7aa..5b2b8c89c5 100644
+--- a/temp/mesa/9001-panfrost-mali-g78-gs101.patch
++++ b/temp/mesa/9001-panfrost-mali-g78-gs101.patch
+@@ -1,6 +1,6 @@
+-Subject: [PATCH] panfrost: Mali-G78 (gs101), ohne Transaction Elimination (lokal)
++Subject: [PATCH] panfrost: Mali-G78 (gs101), without transaction elimination (local)
+ 
+-Lokal für das Pixel 6, nicht für upstream.
++Local change for the Pixel 6, not for upstream.
+ 
+ diff --git a/src/gallium/drivers/panfrost/pan_resource.c b/src/gallium/drivers/panfrost/pan_resource.c
+ index 30b59e2..d5f47d5 100644
+diff --git a/temp/mesa/APKBUILD b/temp/mesa/APKBUILD
+index 50bdb7369b..360db44a42 100644
+--- a/temp/mesa/APKBUILD
++++ b/temp/mesa/APKBUILD
+@@ -1,7 +1,7 @@
+-# Fork von Alpine main/mesa 26.2.4-r1: Mali-G78 (gs101) für panfrost, lokal für das Pixel 6
+-# lokal: clang/libclc/spirv in die Haupt-makedepends, weil pmbootstrap makedepends aus case-Blöcken nicht liest
++# Fork of Alpine main/mesa 26.2.4-r1: Mali-G78 (gs101) for panfrost, local change for the Pixel 6
++# local change for the Pixel 6: clang/libclc/spirv in the main makedepends, because pmbootstrap does not read makedepends from case blocks
+ # Contributor: David Heidelberg <david@ixit.cz>
+-maintainer=""
++maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=mesa
+ pkgver=26.2.4
+ pkgrel=101
+@@ -126,7 +126,7 @@ x86*|loongarch64)
+ 		"
+ 	;;
+ aarch64)
+-	# lokal: ohne nouveau (NVK braucht Rust, crossdirect hat kein rustc)
++	# local change for the Pixel 6: without nouveau (NVK needs Rust, crossdirect has no rustc)
+ 	_vulkan_drivers="$_vulkan_drivers,asahi,broadcom,freedreno,imagination,intel,panfrost,virtio"
+ 	subpackages="
+ 		$subpackages
+@@ -179,7 +179,7 @@ armv7|x86|x86_64|loongarch64)
+ 		"
+ 	;;
+ armhf|aarch64)
+-	# lokal aarch64: ohne rusticl (kein rustc bei crossdirect)
++	# local change for the Pixel 6, aarch64: without rusticl (no rustc with crossdirect)
+ 	# still requires clc for panfrost (https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/32720)
+ 	makedepends="
+ 		$makedepends
+@@ -437,5 +437,5 @@ bc1824e1e4452a40732fc69874d7e1a66f7803717a314790dcf48867eba34bc9441331ef031e3869
+ 91bdda3a4b5906963c8c0053ebb924b952dac3d50e66afee87a7abebf82141426b34dce7e1947fe18c54dedd33537792ec13a94504ff7ad890243507d57fdc88  23575.patch
+ ce1887fb7d425b94c375a0547bee40c308809c01f5ce1bcddabcc69a7fcb445efb9d5f5c7bac49b2778ab40687c7bce204d278b0bf028d124c75e59083107fba  riscv64-tls.patch
+ 0ca39282aa42d0b10a5d88a49cc91aea94caa6a9785e7bf75071d101c09ec5debd63a4478053657e163c94007d765d1f05c98a12fe16ad044c3fc10ef1fc27e9  llvm23.patch
+-671a174118bd8857567110d0bfdfe2eb98c9196b972401acd39ec15b930661356c5dc0851d3a2cdca7cfb83547b8bef1a6cd645d4de87844faf17e1fcfa85d9e  9001-panfrost-mali-g78-gs101.patch
++e78d60c929c88911ac178a459174e0b2f6ac0ab976765db264bfe8c0e6eeb76101aa9988c617732e27fac8eb6d0a6df90a6580baeda9c9159ce1edf87a21b27e  9001-panfrost-mali-g78-gs101.patch
+ "
+-- 
+2.56.1
+

@@ -1,0 +1,361 @@
+From 77bbd756d27e5f9c6915c37ee48ac3e573456bfa Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 12 Nov 2026 00:00:00 +0000
+Subject: [PATCH 148/262] =?UTF-8?q?local:=20Kernel=20r193=20(=3D=20r192=20?=
+ =?UTF-8?q?+=20G3D-Dom=C3=A4ne=20schalten=20wie=20Android,=20An/Aus-Folge?=
+ =?UTF-8?q?=20embedded=5Fg3d;=20gegen=20GPU-Seitenfehler=20nach=20deep)=20?=
+ =?UTF-8?q?=E2=80=93=20nur=20RAM-Test,=20nicht=20flashen?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: (entfernt)
+---
+ .../0097-pmdomain-gs101-g3d-domaene.patch     | 304 ++++++++++++++++++
+ .../testing/linux-postmarketos-gs101/APKBUILD |   4 +-
+ 2 files changed, 307 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/linux-postmarketos-gs101/0097-pmdomain-gs101-g3d-domaene.patch
+
+diff --git a/device/testing/linux-postmarketos-gs101/0097-pmdomain-gs101-g3d-domaene.patch b/device/testing/linux-postmarketos-gs101/0097-pmdomain-gs101-g3d-domaene.patch
+new file mode 100644
+index 0000000000..cfe2bd374e
+--- /dev/null
++++ b/device/testing/linux-postmarketos-gs101/0097-pmdomain-gs101-g3d-domaene.patch
+@@ -0,0 +1,304 @@
++From ef27e3a74c726d056125f9b28ad2bfef57d03ef3 Mon Sep 17 00:00:00 2001
++From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
++Date: Thu, 12 Nov 2026 19:17:08 +0100
++Subject: [PATCH] =?UTF-8?q?pmdomain:=20samsung:=20gs101:=20G3D-Dom=C3=A4ne?=
++ =?UTF-8?q?=20schalten=20wie=20Android,=20An/Aus-Folge=20f=C3=BCr=20embedd?=
++ =?UTF-8?q?ed=5Fg3d=20(S.2.3,=20lokal)?=
++MIME-Version: 1.0
++Content-Type: text/plain; charset=UTF-8
++Content-Transfer-Encoding: 8bit
++
++Nach einem echten Suspend-to-RAM (SYS_SLEEP) scheitert jeder GPU-Auftrag
++(panfrost: TRANSLATION_FAULT_0, gpu sched timeout). Android hat G3D beim
++Suspend immer aus und schaltet es danach über exynos-pd ein: g3d_save
++zurückschreiben (CMU_G3D samt PLLs) und TZPC-SMC (need_smc 0x1c410204).
++Unter Linux blieb G3D (top) dauerhaft an.
++
++- G3D als Domäne (PMU 0x1e00) mit Androids g3d_save-Liste und D_TZPC_G3D,
++  Eltern von embedded_g3d.
++- embedded_g3d: Androids Schritte vor dem An (PLL-Mux, EMBEDDED_G3D_OUT,
++  280 µs) und nach dem Aus (PLLs auf Umgehung).
++- Generator scripts/gen-gs101-pd-cal.py entsprechend erweitert; Bedingungs-
++  felder bei SAVE_RESTORE/CHECK_SKIP/WAIT wertet Android nicht aus.
++
++Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
++Claude-Session: (entfernt)
++---
++ arch/arm64/boot/dts/exynos/google/gs101.dtsi  | 23 +++++
++ .../pmdomain/samsung/exynos-pd-gs101-cal.h    | 98 ++++++++++++++++---
++ drivers/pmdomain/samsung/exynos-pm-domains.c  | 64 +++++++++++-
++ 3 files changed, 169 insertions(+), 16 deletions(-)
++
++diff --git a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++index a9993f362..c769400e9 100644
++--- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+++++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
++@@ -1906,10 +1906,27 @@ reboot-mode {
++ 			 * an wie vom Bootloader – Android sichert für top ~45
++ 			 * CMU-Register, das fehlt hier noch.
++ 			 */
+++			/*
+++			 * Lokal (S.2.3): G3D (top, mit CMU_G3D) wie bei Android
+++			 * als Eltern der Shader-Kerne. Ruht die GPU, gehen beide
+++			 * aus; der Treiber sichert Androids g3d_save-Liste und
+++			 * ruft nach dem An den TZPC-SMC. Ohne das bleibt G3D
+++			 * über SYS_SLEEP "an", und danach scheitert jeder
+++			 * GPU-Auftrag.
+++			 */
+++			pd_g3d: power-domain@1e00 {
+++				compatible = "google,gs101-pd";
+++				reg = <0x1e00 0x80>;
+++				#power-domain-cells = <0>;
+++				label = "g3d";
+++				samsung,dtzpc = <&dtzpc_g3d>;
+++			};
+++
++ 			pd_embedded_g3d: power-domain@2000 {
++ 				compatible = "google,gs101-pd";
++ 				reg = <0x2000 0x80>;
++ 				#power-domain-cells = <0>;
+++				power-domains = <&pd_g3d>;
++ 				label = "embedded_g3d";
++ 			};
++ 
++@@ -2221,6 +2238,12 @@ dpp0: dpp@1c0b0000 {
++ 		};
++ 
++ 		/* Lokal (Phase 5d.2) */
+++		/* Lokal (S.2.3) */
+++		dtzpc_g3d: dtzpc@1c410000 {
+++			compatible = "google,gs101-dtzpc";
+++			reg = <0x1c410000 0x10000>;
+++		};
+++
++ 		dtzpc_disp: dtzpc@1c210000 {
++ 			compatible = "google,gs101-dtzpc";
++ 			reg = <0x1c210000 0x10000>;
++diff --git a/drivers/pmdomain/samsung/exynos-pd-gs101-cal.h b/drivers/pmdomain/samsung/exynos-pd-gs101-cal.h
++index a40d88f49..0d0bb5235 100644
++--- a/drivers/pmdomain/samsung/exynos-pd-gs101-cal.h
+++++ b/drivers/pmdomain/samsung/exynos-pd-gs101-cal.h
++@@ -575,20 +575,88 @@ static const struct gs101_pd_cal_op gs101_cal_tpu_save[] = {
++ 	{ GS101_CAL_SAVE_RESTORE, 0x1cc20108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_TPU_MEMCLK */
++ };
++ 
+++static const struct gs101_pd_cal_op gs101_cal_g3d_save[] = {
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c401810, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_G3D_TOP */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c40180c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_G3D_STACKS */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c401808, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_G3D_L2_GLB */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c401804, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_DIV_CLK_G3D_BUSP */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c401800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* CLK_CON_DIV_CLK_G3D_ADD_CH_CLK */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c400650, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_G3D_SWITCH_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c400640, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_G3D_GLB_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c400630, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_G3D_BUSD_USER */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c400004, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_LOCKTIME_PLL_G3D */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c400004, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_LOCKTIME_PLL_G3D_L2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c400148, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON2_PLL_G3D */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c400188, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON2_PLL_G3D_L2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c400150, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON4_PLL_G3D */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c400190, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON4_PLL_G3D_L2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c40014c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON3_PLL_G3D */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c40018c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* PLL_CON3_PLL_G3D_L2 */
+++	{ GS101_CAL_CHECK_SKIP, 0x1c40014c, 0x80000000, 0x00000000, 0, 0, 0 }, /* PLL_CON3_PLL_G3D */
+++	{ GS101_CAL_WAIT, 0x1c40014c, 0x20000000, 0x20000000, 0, 0, 0 }, /* PLL_CON3_PLL_G3D */
+++	{ GS101_CAL_CHECK_SKIP, 0x1c40018c, 0x80000000, 0x00000000, 0, 0, 0 }, /* PLL_CON3_PLL_G3D_L2 */
+++	{ GS101_CAL_WAIT, 0x1c40018c, 0x20000000, 0x20000000, 0, 0, 0 }, /* PLL_CON3_PLL_G3D_L2 */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c40305c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_UASC_G3D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c403058, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_SYSREG_G3D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c403054, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_RSTNSYNC_CLK_G3D_DD_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c403050, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHS_AXI_P_INT_G3D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c40304c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_P_INT_G3D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c403048, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_LHM_AXI_P_G3D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c403044, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GPU_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c403040, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_GPC_G3D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c40303c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_G3D_CMU_G3D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c403038, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_D_TZPC_G3D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c403034, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_BUSIF_HPMG3D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c403030, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_ASB_G3D_QCH_LH_D3_G3D */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c40302c, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_ASB_G3D_QCH_LH_D2_G3D */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c403028, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_ASB_G3D_QCH_LH_D1_G3D */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c403024, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_ASB_G3D_QCH_LH_D0_G3D */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c403020, 0xffffffff, 0x00000000, 0, 0, 0 }, /* QCH_CON_ADD_APBIF_G3D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c403000, 0xffffffff, 0x00000000, 0, 0, 0 }, /* DMYQCH_CON_ADD_G3D_QCH */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c400800, 0xffffffff, 0x00000000, 0, 0, 0 }, /* G3D_CMU_G3D_CONTROLLER_OPTION */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c400804, 0xffffffff, 0x00000000, 0, 0, 0 }, /* G3D_CMU_EMBEDDED_G3D_CONTROLLER_OPTION */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c420104, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_G3D_BUS_COMPONENT_DRCG_EN */
+++	{ GS101_CAL_SAVE_RESTORE, 0x1c420108, 0xffffffff, 0x00000000, 0, 0, 0 }, /* SYSREG_G3D_MEMCLK */
+++};
+++
+++static const struct gs101_pd_cal_op gs101_cal_embedded_g3d_pre_on[] = {
+++	{ GS101_CAL_WRITE, 0x1c400144, 0xffffffff, 0x30000003, 0, 0, 0 }, /* PLL_CON1_PLL_G3D */
+++	{ GS101_CAL_WRITE, 0x1c400140, 0x00000010, 0x00000010, 0, 0, 0 }, /* PLL_CON0_PLL_G3D */
+++	{ GS101_CAL_WRITE, 0x1c400184, 0xffffffff, 0x30000003, 0, 0, 0 }, /* PLL_CON1_PLL_G3D_L2 */
+++	{ GS101_CAL_WRITE, 0x1c400180, 0x00000010, 0x00000010, 0, 0, 0 }, /* PLL_CON0_PLL_G3D_L2 */
+++	{ GS101_CAL_WRITE, 0x1c400600, 0x00000010, 0x00000010, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_EMBEDDED_G3D_COREGROUP_USER */
+++	{ GS101_CAL_WRITE, 0x1c400610, 0x00000010, 0x00000010, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_EMBEDDED_G3D_STACKS_USER */
+++	{ GS101_CAL_WRITE, 0x1c400620, 0x00000010, 0x00000010, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_EMBEDDED_G3D_TOP_USER */
+++	{ GS101_CAL_PMU_SET_BIT, 0x00002020, 0x00000000, 0x00000002, 0, 0, 0 }, /* EMBEDDED_G3D_OUT */
+++	{ GS101_CAL_DELAY, 0x00000000, 0x00000000, 0x00000118, 0, 0, 0 }, /* delay */
+++};
+++
+++static const struct gs101_pd_cal_op gs101_cal_embedded_g3d_post_off[] = {
+++	{ GS101_CAL_WRITE, 0x1c400600, 0x00000010, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_EMBEDDED_G3D_COREGROUP_USER */
+++	{ GS101_CAL_WRITE, 0x1c400610, 0x00000010, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_EMBEDDED_G3D_STACKS_USER */
+++	{ GS101_CAL_WRITE, 0x1c400620, 0x00000010, 0x00000000, 0, 0, 0 }, /* PLL_CON0_MUX_CLKCMU_EMBEDDED_G3D_TOP_USER */
+++	{ GS101_CAL_WRITE, 0x1c400140, 0x00000010, 0x00000000, 0, 0, 0 }, /* PLL_CON0_PLL_G3D */
+++	{ GS101_CAL_WRITE, 0x1c400144, 0xffffffff, 0x10000001, 0, 0, 0 }, /* PLL_CON1_PLL_G3D */
+++	{ GS101_CAL_WRITE, 0x1c400180, 0x00000010, 0x00000000, 0, 0, 0 }, /* PLL_CON0_PLL_G3D_L2 */
+++	{ GS101_CAL_WRITE, 0x1c400184, 0xffffffff, 0x10000001, 0, 0, 0 }, /* PLL_CON1_PLL_G3D_L2 */
+++};
+++
++ static const struct gs101_pd_cal gs101_pd_cals[] = {
++-	{ 0x2200, gs101_cal_dpu_save, ARRAY_SIZE(gs101_cal_dpu_save), NULL, 0 }, /* dpu */
++-	{ 0x2280, gs101_cal_disp_save, ARRAY_SIZE(gs101_cal_disp_save), NULL, 0 }, /* disp */
++-	{ 0x2300, gs101_cal_g2d_save, ARRAY_SIZE(gs101_cal_g2d_save), NULL, 0 }, /* g2d */
++-	{ 0x2380, gs101_cal_mfc_save, ARRAY_SIZE(gs101_cal_mfc_save), NULL, 0 }, /* mfc */
++-	{ 0x2400, gs101_cal_csis_save, ARRAY_SIZE(gs101_cal_csis_save), NULL, 0 }, /* csis */
++-	{ 0x2480, gs101_cal_pdp_save, ARRAY_SIZE(gs101_cal_pdp_save), NULL, 0 }, /* pdp */
++-	{ 0x2500, gs101_cal_dns_save, ARRAY_SIZE(gs101_cal_dns_save), NULL, 0 }, /* dns */
++-	{ 0x2580, gs101_cal_g3aa_save, ARRAY_SIZE(gs101_cal_g3aa_save), NULL, 0 }, /* g3aa */
++-	{ 0x2600, gs101_cal_ipp_save, ARRAY_SIZE(gs101_cal_ipp_save), NULL, 0 }, /* ipp */
++-	{ 0x2680, gs101_cal_itp_save, ARRAY_SIZE(gs101_cal_itp_save), NULL, 0 }, /* itp */
++-	{ 0x2700, gs101_cal_mcsc_save, ARRAY_SIZE(gs101_cal_mcsc_save), NULL, 0 }, /* mcsc */
++-	{ 0x2780, gs101_cal_gdc_save, ARRAY_SIZE(gs101_cal_gdc_save), NULL, 0 }, /* gdc */
++-	{ 0x2800, gs101_cal_tnr_save, ARRAY_SIZE(gs101_cal_tnr_save), gs101_cal_tnr_pre_off, ARRAY_SIZE(gs101_cal_tnr_pre_off) }, /* tnr */
++-	{ 0x2880, gs101_cal_bo_save, ARRAY_SIZE(gs101_cal_bo_save), NULL, 0 }, /* bo */
++-	{ 0x2900, gs101_cal_tpu_save, ARRAY_SIZE(gs101_cal_tpu_save), NULL, 0 }, /* tpu */
+++	{ 0x2200, gs101_cal_dpu_save, ARRAY_SIZE(gs101_cal_dpu_save), NULL, 0, NULL, 0, NULL, 0 }, /* dpu */
+++	{ 0x2280, gs101_cal_disp_save, ARRAY_SIZE(gs101_cal_disp_save), NULL, 0, NULL, 0, NULL, 0 }, /* disp */
+++	{ 0x2300, gs101_cal_g2d_save, ARRAY_SIZE(gs101_cal_g2d_save), NULL, 0, NULL, 0, NULL, 0 }, /* g2d */
+++	{ 0x2380, gs101_cal_mfc_save, ARRAY_SIZE(gs101_cal_mfc_save), NULL, 0, NULL, 0, NULL, 0 }, /* mfc */
+++	{ 0x2400, gs101_cal_csis_save, ARRAY_SIZE(gs101_cal_csis_save), NULL, 0, NULL, 0, NULL, 0 }, /* csis */
+++	{ 0x2480, gs101_cal_pdp_save, ARRAY_SIZE(gs101_cal_pdp_save), NULL, 0, NULL, 0, NULL, 0 }, /* pdp */
+++	{ 0x2500, gs101_cal_dns_save, ARRAY_SIZE(gs101_cal_dns_save), NULL, 0, NULL, 0, NULL, 0 }, /* dns */
+++	{ 0x2580, gs101_cal_g3aa_save, ARRAY_SIZE(gs101_cal_g3aa_save), NULL, 0, NULL, 0, NULL, 0 }, /* g3aa */
+++	{ 0x2600, gs101_cal_ipp_save, ARRAY_SIZE(gs101_cal_ipp_save), NULL, 0, NULL, 0, NULL, 0 }, /* ipp */
+++	{ 0x2680, gs101_cal_itp_save, ARRAY_SIZE(gs101_cal_itp_save), NULL, 0, NULL, 0, NULL, 0 }, /* itp */
+++	{ 0x2700, gs101_cal_mcsc_save, ARRAY_SIZE(gs101_cal_mcsc_save), NULL, 0, NULL, 0, NULL, 0 }, /* mcsc */
+++	{ 0x2780, gs101_cal_gdc_save, ARRAY_SIZE(gs101_cal_gdc_save), NULL, 0, NULL, 0, NULL, 0 }, /* gdc */
+++	{ 0x2800, gs101_cal_tnr_save, ARRAY_SIZE(gs101_cal_tnr_save), gs101_cal_tnr_pre_off, ARRAY_SIZE(gs101_cal_tnr_pre_off), NULL, 0, NULL, 0 }, /* tnr */
+++	{ 0x2880, gs101_cal_bo_save, ARRAY_SIZE(gs101_cal_bo_save), NULL, 0, NULL, 0, NULL, 0 }, /* bo */
+++	{ 0x2900, gs101_cal_tpu_save, ARRAY_SIZE(gs101_cal_tpu_save), NULL, 0, NULL, 0, NULL, 0 }, /* tpu */
+++	{ 0x1e00, gs101_cal_g3d_save, ARRAY_SIZE(gs101_cal_g3d_save), NULL, 0, NULL, 0, NULL, 0 }, /* g3d */
+++	{ 0x2000, NULL, 0, NULL, 0, gs101_cal_embedded_g3d_pre_on, ARRAY_SIZE(gs101_cal_embedded_g3d_pre_on), gs101_cal_embedded_g3d_post_off, ARRAY_SIZE(gs101_cal_embedded_g3d_post_off) }, /* embedded_g3d */
++ };
++diff --git a/drivers/pmdomain/samsung/exynos-pm-domains.c b/drivers/pmdomain/samsung/exynos-pm-domains.c
++index 6dbb92e87..70e72471e 100644
++--- a/drivers/pmdomain/samsung/exynos-pm-domains.c
+++++ b/drivers/pmdomain/samsung/exynos-pm-domains.c
++@@ -44,6 +44,9 @@ enum gs101_pd_cal_type {
++ 	GS101_CAL_CHECK_SKIP,	/* beim Zurückschreiben: stimmt der Wert, nächsten Schritt auslassen */
++ 	GS101_CAL_WAIT,		/* beim Zurückschreiben: auf den Wert warten */
++ 	GS101_CAL_COND_WRITE,	/* vor dem Aus: schreiben, wenn die Bedingung gilt */
+++	GS101_CAL_WRITE,	/* vor dem An/nach dem Aus: maskiert schreiben */
+++	GS101_CAL_PMU_SET_BIT,	/* vor dem An: PMU-Bit Nr. value setzen (pa = PMU-Offset) */
+++	GS101_CAL_DELAY,	/* vor dem An: value µs warten */
++ };
++ 
++ struct gs101_pd_cal_op {
++@@ -62,6 +65,10 @@ struct gs101_pd_cal {
++ 	unsigned int num_save;
++ 	const struct gs101_pd_cal_op *pre_off;
++ 	unsigned int num_pre_off;
+++	const struct gs101_pd_cal_op *pre_on;
+++	unsigned int num_pre_on;
+++	const struct gs101_pd_cal_op *post_off;
+++	unsigned int num_post_off;
++ };
++ 
++ #include "exynos-pd-gs101-cal.h"
++@@ -175,7 +182,8 @@ static int exynos_pd_cal_init(struct exynos_pm_domain *pd)
++ 	if (!cal)
++ 		return 0;
++ 
++-	n = cal->num_save + 2 * cal->num_pre_off;
+++	n = cal->num_save + 2 * cal->num_pre_off + cal->num_pre_on +
+++	    cal->num_post_off;
++ 	pd->cal_pages = devm_kcalloc(pd->dev, n, sizeof(*pd->cal_pages),
++ 				     GFP_KERNEL);
++ 	pd->cal_saved = devm_kcalloc(pd->dev, cal->num_save,
++@@ -198,6 +206,20 @@ static int exynos_pd_cal_init(struct exynos_pm_domain *pd)
++ 		if (ret)
++ 			return ret;
++ 	}
+++	for (i = 0; i < cal->num_pre_on; i++) {
+++		if (cal->pre_on[i].type != GS101_CAL_WRITE)
+++			continue;
+++		ret = exynos_pd_cal_map(pd, cal->pre_on[i].pa);
+++		if (ret)
+++			return ret;
+++	}
+++	for (i = 0; i < cal->num_post_off; i++) {
+++		if (cal->post_off[i].type != GS101_CAL_WRITE)
+++			continue;
+++		ret = exynos_pd_cal_map(pd, cal->post_off[i].pa);
+++		if (ret)
+++			return ret;
+++	}
++ 	pd->cal = cal;
++ 	debugfs_create_file(pd->pd.name, 0400,
++ 			    debugfs_lookup("exynos-pd", NULL) ?:
++@@ -243,6 +265,41 @@ static void exynos_pd_cal_pre_off(struct exynos_pm_domain *pd)
++ 	}
++ }
++ 
+++/*
+++ * Schritte der An-Folge vor CONFIGURATION = 1 bzw. der Aus-Folge nach
+++ * STATUS = 0 (embedded_g3d: PLL-Mux, EMBEDDED_G3D_OUT, Pause), wie
+++ * pmucal_rae_handle_seq()
+++ */
+++static void exynos_pd_cal_seq(struct exynos_pm_domain *pd,
+++			      const struct gs101_pd_cal_op *ops,
+++			      unsigned int num)
+++{
+++	unsigned int i;
+++
+++	for (i = 0; i < num; i++) {
+++		const struct gs101_pd_cal_op *op = &ops[i];
+++		void __iomem *va;
+++
+++		switch (op->type) {
+++		case GS101_CAL_WRITE:
+++			va = exynos_pd_cal_va(pd, op->pa);
+++			writel((readl(va) & ~op->mask) | (op->value & op->mask),
+++			       va);
+++			break;
+++		case GS101_CAL_PMU_SET_BIT:
+++			regmap_update_bits(pd->regmap, op->pa, BIT(op->value),
+++					   BIT(op->value));
+++			break;
+++		case GS101_CAL_DELAY:
+++			if (op->value <= 10)
+++				udelay(op->value);
+++			else
+++				usleep_range(op->value, op->value);
+++			break;
+++		}
+++	}
+++}
+++
++ /* Nach dem An und dem TZPC-SMC: wie pmucal_rae_restore_seq() */
++ static int exynos_pd_cal_restore(struct exynos_pm_domain *pd)
++ {
++@@ -310,6 +367,8 @@ static int exynos_pd_power(struct generic_pm_domain *domain, bool power_on)
++ 			return err;
++ 		}
++ 		exynos_pd_cal_pre_off(pd);
+++	} else if (pd->cal) {
+++		exynos_pd_cal_seq(pd, pd->cal->pre_on, pd->cal->num_pre_on);
++ 	}
++ 
++ 	pwr = power_on ? pd->cfg->local_pwr_cfg : 0;
++@@ -334,6 +393,9 @@ static int exynos_pd_power(struct generic_pm_domain *domain, bool power_on)
++ 		return err;
++ 	}
++ 
+++	if (!power_on && pd->cal)
+++		exynos_pd_cal_seq(pd, pd->cal->post_off, pd->cal->num_post_off);
+++
++ 	if (power_on) {
++ 		err = exynos_pd_access_controller_power(pd, power_on);
++ 		if (err) {
++-- 
++2.56.0
++
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 689b387a0e..b4ca91fc6a 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -2,7 +2,7 @@
+ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=linux-postmarketos-gs101
+ pkgver=7.3
+-pkgrel=192
++pkgrel=193
+ pkgdesc="Google gs101 (Pixel 6 Series) close-to-mainline kernel"
+ arch="aarch64"
+ _carch="arm64"
+@@ -132,6 +132,7 @@ source="
+ 	0094-soc-samsung-gs101-mif.patch
+ 	0095-soc-samsung-gs101-mif-int.patch
+ 	0096-media-gs101-csis-cam-dvfs.patch
++	0097-pmdomain-gs101-g3d-domaene.patch
+ 	bcmdhd4389-$_bcmdhd_short.tar.gz
+ 	bcmdhd-oriole.diff
+ "
+@@ -276,6 +277,7 @@ fc0b2741a36b01d0fc486c157b351bf9b9703d74129d7d7aab5f19b70e205fce1af03990b76f549c
+ e4f757490ae308b18491515199cec217daf3c598ae707701f5e37e6aa0dcd19302879323334ef942b4ece3846e91d46f8abddd2e27496698f2714cb9aa30bff1  0094-soc-samsung-gs101-mif.patch
+ bccd52c96fec708448f2739b286730279c96f753a8c39076f2cc4afb2c9dfc1e7ecbb4cbb2f7ea7b45222dee90ac7d99e910513bf3142ff4ad07bf460ebc56ba  0095-soc-samsung-gs101-mif-int.patch
+ c53836ed86b36c9f1a026496935593fdb958d788ae231e7cf82cd7baf0b23d30fdb76784d6be3ef8700e768ac4b443cb5a24b3e219d2cec66fe87b7045d3277e  0096-media-gs101-csis-cam-dvfs.patch
++a83fb00a072b1838aec322e6acdff7839ee5918a010f37e182ff290aab8cea009542af8da0c53f9c4461fcbd55c79b1c9babb4275be4399201be12d90fd5b6f9  0097-pmdomain-gs101-g3d-domaene.patch
+ 2990e551ba47690e49d296a2c8c1489836d8ff154829db3385d988ce20e83c0160effcbfd5fdf63618323753d4d501119064e129d924042a7c6547dda9ef50bd  bcmdhd4389-3c27c64d.tar.gz
+ 97070e695c0f567ae8619a2902e62ec3d035e5b8676e5fae26f561f3d822d29cfce1553dea33cafd770e7699af8a86a3f4e63bea30d4ef57519b583b9dc84bf8  bcmdhd-oriole.diff
+ "
+-- 
+2.56.1
+

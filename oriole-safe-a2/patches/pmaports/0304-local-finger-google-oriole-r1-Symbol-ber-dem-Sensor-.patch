@@ -1,0 +1,255 @@
+From 0ef6de2f18043412fe996000bb3d4453c3ff2b6e Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] =?UTF-8?q?local:=20finger-google-oriole=20r1:=20Symbol=20?=
+ =?UTF-8?q?=C3=BCber=20dem=20Sensor,=20Geheimnis=20bei=20Bedarf=20neu=20ei?=
+ =?UTF-8?q?nrichten?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/finger-google-oriole/APKBUILD  | 18 +++--
+ .../testing/finger-google-oriole/freigabe.py  |  6 +-
+ .../finger-google-oriole/oriole-finger        | 22 ++++--
+ .../finger-google-oriole/oriole-finger-punkt  | 71 +++++++++++++++++++
+ .../oriole-finger-punkt.service               | 15 ++++
+ 5 files changed, 122 insertions(+), 10 deletions(-)
+ create mode 100755 device/testing/finger-google-oriole/oriole-finger-punkt
+ create mode 100644 device/testing/finger-google-oriole/oriole-finger-punkt.service
+
+diff --git a/device/testing/finger-google-oriole/APKBUILD b/device/testing/finger-google-oriole/APKBUILD
+index 19a4494dea..5c2d42e22b 100644
+--- a/device/testing/finger-google-oriole/APKBUILD
++++ b/device/testing/finger-google-oriole/APKBUILD
+@@ -3,13 +3,13 @@
+ # Schnittstelle von fprintd. Nicht veröffentlichen. Quelle: tools/fingerabdruck/ und scripts/export-finger.sh.
+ pkgname=finger-google-oriole
+ pkgver=1
+-pkgrel=0
++pkgrel=1
+ pkgdesc="Fingerabdrucksensor des Pixel 6 (privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+ license="proprietary"
+ # fprintd bleibt installiert (D-Bus-Regeln, polkit, Befehle), sein Dienst wird ersetzt
+-depends="python3 py3-gobject3 py3-evdev fprintd fprintd-pam setpriv"
++depends="python3 py3-gobject3 py3-evdev fprintd fprintd-pam setpriv gtk4.0 gtk4-layer-shell breeze-icons"
+ options="!check !strip !archcheck !tracedeps pmb:cross-native"
+ source="
+ 	android-finger-root.tar.gz
+@@ -23,13 +23,15 @@ source="
+ 	oriole-finger-speicher.service
+ 	oriole-finger-trusty.service
+ 	fprintd.service
++	oriole-finger-punkt
++	oriole-finger-punkt.service
+ "
+ 
+ package() {
+ 	local l="$pkgdir"/usr/lib/oriole/finger s="$pkgdir"/usr/lib/systemd/system
+ 	mkdir -p "$l" "$s"/multi-user.target.wants
+ 	tar -xzf "$srcdir"/android-finger-root.tar.gz -C "$l" --no-same-owner
+-	for f in oriole-finger freigabe.py speicher.py logdw.py fp-umgebung fp-speicher; do
++	for f in oriole-finger oriole-finger-punkt freigabe.py speicher.py logdw.py fp-umgebung fp-speicher; do
+ 		install -Dm755 "$srcdir"/$f "$l"/$f
+ 	done
+ 	install -Dm644 "$srcdir"/dummy.pol "$l"/dummy.pol
+@@ -37,6 +39,10 @@ package() {
+ 		install -Dm644 "$srcdir"/$u "$s"/$u
+ 		ln -s ../$u "$s"/multi-user.target.wants/$u
+ 	done
++	# Symbol über dem Sensor, in jeder grafischen Sitzung
++	install -Dm644 "$srcdir"/oriole-finger-punkt.service "$pkgdir"/usr/lib/systemd/user/oriole-finger-punkt.service
++	mkdir -p "$pkgdir"/usr/lib/systemd/user/graphical-session.target.wants
++	ln -s ../oriole-finger-punkt.service "$pkgdir"/usr/lib/systemd/user/graphical-session.target.wants/
+ 	# /etc hat Vorrang vor der Datei aus fprintd
+ 	install -Dm644 "$srcdir"/fprintd.service "$pkgdir"/etc/systemd/system/fprintd.service
+ 	ln -s /etc/systemd/system/fprintd.service "$s"/multi-user.target.wants/fprintd.service
+@@ -45,8 +51,8 @@ package() {
+ sha512sums="
+ bb875103060c2c629b835ef4620e710c8c42ded26ac4e3404aaa2abc6810f31c9e04b0b5a15fb7913d80ee70b4ba57c9d63f6f0cb0217b3d2d8b544ca62f4f56  android-finger-root.tar.gz
+ 345b3b245337cd610d5113ca79038d68a87f5d1a04115f968cca675313b1ff2021748918218c178159b16e523328a2b40abbe3d03cf8fd28c264e4ec7dbd0edb  dummy.pol
+-b5d93e160c01207a2878703f06a77f0b2c9cb0a53d0781689f6ae2dd6ef18c7af0cc9083fdab3d88b2e1c2652bfadd9221807561a2780e38295bc178d4415a01  oriole-finger
+-22284c5f84ee48583687d02a3310b32cfa4153b40d84d9f8f5991a02ade0b59f48ac92f3b11282fcc8060d85395db8ec9147c3990d82a243ddb965f1837893bd  freigabe.py
++54919bbc2248d76a3832788b0fb95e1f38d687be412f99399e8b6fac724ace344b0a22e8534ab7a0b937bea1d89337cc0cd3883363e735a13ae47bfbb4132c76  oriole-finger
++e8cc6c6dea6173f1a7adfd0c838516eb682b98db436e80afb5dcf4380eb69180931a7b12047517efd3375104be1f6307a17fc2ccea3e05f728c923099ab78ef1  freigabe.py
+ 94d96eacdf13fbd28861d73060d24db45ed25b02be88932c560429a6741cc1730d9bcd6eb9b9fce78d14d7566e5441a0c0ea09f9d8f625d656e8ee955041e2d2  speicher.py
+ 53c6890115233e10c4f6dc0420b90fcc69758735978a1008e28ff266ee49db353e7713101c84efdce2eb8c8291bb070476781c2f2388fca20606544b4a353bd9  logdw.py
+ 5c41bc737e39f6f083178a60bda817fccb49a5647528724ce3d8807565364bfab3a932609d95e0ce3394bca9140189071ffd309b54022e8255e6499af9fb0abc  fp-umgebung
+@@ -54,4 +60,6 @@ b5d93e160c01207a2878703f06a77f0b2c9cb0a53d0781689f6ae2dd6ef18c7af0cc9083fdab3d88
+ cb8a3430005545daeafee4351f78f6e5a4b70af1f54bbf15270eeacefc54715678e382817121c2f9e138516d29481fa68d1fc25347ebbe5c4450a560087aea61  oriole-finger-speicher.service
+ c4bcf77c603bc0d25064de66cbd5d053eac1c585369ce2307b1762007c89534053fa143ac080485e149e3d6f4c0caf60d51a48e12ef3e1772b70538f77b53280  oriole-finger-trusty.service
+ b02a36b8dee5b8faaafb80284016304572b700db375221c5b952cd124b101ae0effe3560482661acc5afc69acf19b4020a0f732e6be5271183ceab02c0fdf2e2  fprintd.service
++745cf92ecaa7ae5760bb952721a0c7e6dd31293a6c692e424c1df0575ca7a496773c3995394a30d88e71b2a68a13ca6aba18b8e73a0342b59ecfba8894e0cd75  oriole-finger-punkt
++7e920aa59e10a770b45258e685a9de554f108817bd815682d468aac0028044edb177ccf822cf0f4d2b124275f70c3a70f4ed8d622ce5c2a1caea5397555897ad  oriole-finger-punkt.service
+ "
+diff --git a/device/testing/finger-google-oriole/freigabe.py b/device/testing/finger-google-oriole/freigabe.py
+index 9646714a1e..d2d77d26ef 100644
+--- a/device/testing/finger-google-oriole/freigabe.py
++++ b/device/testing/finger-google-oriole/freigabe.py
+@@ -24,6 +24,10 @@ class Fehler(Exception):
+ 	pass
+ 
+ 
++class Unbekannt(Fehler):
++	"""der Gatekeeper kennt den Nutzer nicht (mehr), sein Vermerk im RPMB fehlt"""
++
++
+ def puffer(b):
+ 	return struct.pack("<I", len(b)) + b
+ 
+@@ -47,7 +51,7 @@ def anfrage(befehl, nutzer, inhalt):
+ 		raise Fehler(f"unerwartete Antwort {cmd:#x}")
+ 	if fehler:
+ 		frist = struct.unpack("<I", a[12:16])[0] if fehler == 2 and len(a) >= 16 else 0
+-		raise Fehler(f"Gatekeeper: {FEHLER.get(fehler, fehler)}" + (f", {frist} ms" if frist else ""))
++		raise (Unbekannt if fehler == 3 else Fehler)(f"Gatekeeper: {FEHLER.get(fehler, fehler)}" + (f", {frist} ms" if frist else ""))
+ 	n = struct.unpack("<I", a[12:16])[0]
+ 	return a[16:16 + n]
+ 
+diff --git a/device/testing/finger-google-oriole/oriole-finger b/device/testing/finger-google-oriole/oriole-finger
+index 3034d17314..f09c886e07 100755
+--- a/device/testing/finger-google-oriole/oriole-finger
++++ b/device/testing/finger-google-oriole/oriole-finger
+@@ -254,9 +254,7 @@ class Dienst:
+ 	def ereignis(self, art, w):
+ 		if art == "schluessel" and self.auftrag == "anlernen":
+ 			try:
+-				if not os.path.exists(GEHEIM):
+-					freigabe.einrichten(GEHEIM)
+-				self.bruecke.sende("anlernen", freigabe.freigabe(GEHEIM, int(w[0])))
++				self.bruecke.sende("anlernen", self.freigabe_holen(int(w[0])))
+ 			except (freigabe.Fehler, OSError) as e:
+ 				log("Freigabe:", e)
+ 				self.melde("EnrollStatus", "enroll-unknown-error", True)
+@@ -305,10 +303,26 @@ class Dienst:
+ 					del self.finger[i]
+ 				self.speichern()
+ 
++	def freigabe_holen(self, wert):
++		if not os.path.exists(GEHEIM):
++			freigabe.einrichten(GEHEIM)
++		try:
++			return freigabe.freigabe(GEHEIM, wert)
++		except freigabe.Unbekannt:
++			if self.finger:		# die Finger gehören zum alten Geheimnis, nicht still wegwerfen
++				raise
++			log("Geheimnis dem Gatekeeper unbekannt, neu eingerichtet")
++			freigabe.einrichten(GEHEIM)
++			return freigabe.freigabe(GEHEIM, wert)
++
+ 	def entsperrt(self):
+ 		"""Nach zu vielen Fehlversuchen gilt wie bei Android erst wieder die PIN; sie wurde gerade eingegeben."""
+-		if os.path.exists(GEHEIM):
++		if not self.finger:
++			return
++		try:
+ 			self.bruecke.sende("entsperren", freigabe.freigabe(GEHEIM, 0))
++		except (freigabe.Fehler, OSError) as e:
++			log("Sperre bleibt:", e)
+ 
+ 	# ---- D-Bus
+ 	def melde(self, signal_, ergebnis, ende):
+diff --git a/device/testing/finger-google-oriole/oriole-finger-punkt b/device/testing/finger-google-oriole/oriole-finger-punkt
+new file mode 100755
+index 0000000000..69cbd11886
+--- /dev/null
++++ b/device/testing/finger-google-oriole/oriole-finger-punkt
+@@ -0,0 +1,71 @@
++#!/usr/bin/python3 -I
++"""oriole-finger-punkt – zeigt, wo der Fingerabdrucksensor unter dem Display sitzt (Pixel 6).
++
++Solange der Dienst einen Finger erwartet (finger-needed), liegt über dem Sensor ein Symbol, wie bei Android der
++UdfpsController. Es fängt auch die Berührung ab: Sonst träfe sie das Fenster darunter und schlösse z. B. den
++Dialog der Einstellungen. Auf dem Sperrbildschirm ist es nicht sichtbar (der liegt darüber).
++"""
++import gi
++gi.require_version("Gtk", "4.0")
++gi.require_version("Gdk", "4.0")
++gi.require_version("Gtk4LayerShell", "1.0")
++from gi.repository import Gdk, Gio, GLib, Gtk, Gtk4LayerShell as LS  # noqa: E402
++
++NAME, PFAD = "net.reactivated.Fprint", "/net/reactivated/Fprint/Device/0"
++MITTE, RADIUS, BREITE = (540, 1769), 113, 1080	# Bildpunkte des Displays, hochkant
++STIL = b"""
++window { background: transparent; }
++.sensor { border-radius: 999px; background: rgba(0,0,0,0.72); color: white; border: 1px solid rgba(255,255,255,0.35); }
++.sensor.drauf { color: transparent; }
++"""
++
++
++class Punkt:
++	def __init__(self):
++		p = Gtk.CssProvider()
++		p.load_from_data(STIL, -1)
++		Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), p, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
++		Gtk.Settings.get_default().props.gtk_icon_theme_name = "breeze"	# Plasmas Symbolsatz hat den Fingerabdruck
++		self.f = f = Gtk.Window()
++		LS.init_for_window(f)
++		LS.set_layer(f, LS.Layer.OVERLAY)
++		LS.set_namespace(f, "oriole-finger")
++		LS.set_exclusive_zone(f, -1)		# Ränder zählen ab der Displaykante, nicht ab der Leiste
++		LS.set_keyboard_mode(f, LS.KeyboardMode.NONE)
++		LS.set_anchor(f, LS.Edge.TOP, True)
++		LS.set_anchor(f, LS.Edge.LEFT, True)
++		self.bild = Gtk.Image(icon_name="fingerprint-symbolic", css_classes=["sensor"])
++		f.set_child(self.bild)
++		self.bus = Gio.bus_get_sync(Gio.BusType.SYSTEM)
++		self.bus.signal_subscribe(NAME, "org.freedesktop.DBus.Properties", "PropertiesChanged", PFAD, None,
++					  Gio.DBusSignalFlags.NONE, self.geaendert)
++		# endet der Dienst mitten im Auftrag, kommt kein finger-needed=false mehr
++		Gio.bus_watch_name_on_connection(self.bus, NAME, Gio.BusNameWatcherFlags.NONE, None, lambda *_a: self.zeigen(False))
++
++	def geaendert(self, _b, _s, _p, _i, _n, w):
++		w = w.unpack()[1]
++		if "finger-needed" in w:
++			self.zeigen(w["finger-needed"])
++		if "finger-present" in w:
++			(self.bild.add_css_class if w["finger-present"] else self.bild.remove_css_class)("drauf")
++
++	def zeigen(self, an):
++		m = Gdk.Display.get_default().get_monitors().get_item(0)
++		g = m.get_geometry() if m else None
++		if not an or not g or g.width > g.height:	# quer ist die Stelle eine andere; der Sensor geht trotzdem
++			self.f.set_visible(False)
++			return
++		s = g.width / BREITE
++		d = round(2 * RADIUS * s)
++		self.bild.set_size_request(d, d)
++		self.bild.set_pixel_size(round(d * 0.55))
++		self.f.set_default_size(d, d)
++		LS.set_margin(self.f, LS.Edge.LEFT, round(MITTE[0] * s - d / 2))
++		LS.set_margin(self.f, LS.Edge.TOP, round(MITTE[1] * s - d / 2))
++		self.bild.remove_css_class("drauf")
++		self.f.present()
++
++
++Gtk.init()
++punkt = Punkt()
++GLib.MainLoop().run()
+diff --git a/device/testing/finger-google-oriole/oriole-finger-punkt.service b/device/testing/finger-google-oriole/oriole-finger-punkt.service
+new file mode 100644
+index 0000000000..5efc92c138
+--- /dev/null
++++ b/device/testing/finger-google-oriole/oriole-finger-punkt.service
+@@ -0,0 +1,15 @@
++[Unit]
++Description=Pixel 6: Symbol über dem Fingerabdrucksensor
++PartOf=graphical-session.target
++After=graphical-session.target
++ConditionEnvironment=WAYLAND_DISPLAY
++
++[Service]
++# muss vor libwayland-client geladen sein
++Environment=LD_PRELOAD=/usr/lib/libgtk4-layer-shell.so.0
++ExecStart=/usr/lib/oriole/finger/oriole-finger-punkt
++Restart=on-failure
++RestartSec=5
++
++[Install]
++WantedBy=graphical-session.target
+-- 
+2.56.1
+

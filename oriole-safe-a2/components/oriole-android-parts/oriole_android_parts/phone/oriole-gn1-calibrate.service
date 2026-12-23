@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Reads the autofocus calibration of the main camera (GN1) from the LC898128 once and writes the calibrated tuning
+# file /etc/libcamera/ipa/softisp/s5kgn1.yaml (oriole-android-parts, oriole-camera-android). Runs before the
+# graphical login, while nothing uses the camera; skipped once the file exists. Undo: delete that file.
+# Off: systemctl mask oriole-gn1-calibrate.service
+[Unit]
+Description=Add the GN1 autofocus calibration to the main camera tuning
+ConditionPathExists=!/etc/libcamera/ipa/softisp/s5kgn1.yaml
+ConditionPathExists=/usr/share/libcamera/ipa/softisp/s5kgn1.yaml
+After=systemd-modules-load.service systemd-udev-trigger.service
+Before=display-manager.service greetd.service sddm.service
+
+[Service]
+Type=oneshot
+# only while the packaged file still has the placeholder markers
+ExecCondition=/bin/grep -qF "# @CALIBRATION:af@" /usr/share/libcamera/ipa/softisp/s5kgn1.yaml
+ExecStart=/usr/lib/gcam-oriole/oriole-gn1-calibrate --wait 30
+TimeoutStartSec=90
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,58 @@
+From fe5790d08928e28346b9601cfbe578949bc43e8e Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH 313/314] =?UTF-8?q?local:=20klang-google-oriole=20r3:=20Sp?=
+ =?UTF-8?q?rachabstimmung=20f=C3=BCr=20Bluetooth?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ device/testing/klang-google-oriole/APKBUILD   |   6 +++---
+ device/testing/klang-google-oriole/sprache.py |   4 +++-
+ .../klang-google-oriole/sprache.tar.gz        | Bin 7754 -> 9779 bytes
+ 3 files changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/device/testing/klang-google-oriole/APKBUILD b/device/testing/klang-google-oriole/APKBUILD
+index 4e8c71f271..bd49ae3c0e 100644
+--- a/device/testing/klang-google-oriole/APKBUILD
++++ b/device/testing/klang-google-oriole/APKBUILD
+@@ -4,7 +4,7 @@
+ # Quelle: tools/audio/waves/, tools/audio/sprache/ und scripts/export-klang.sh im Pixel6-Repo.
+ pkgname=klang-google-oriole
+ pkgver=1
+-pkgrel=2
++pkgrel=3
+ pkgdesc="Klangabstimmung des Lautsprechers wie unter Android, Pixel 6 (privat)"
+ url="https://developers.google.com/android/images"
+ arch="aarch64"
+@@ -32,8 +32,8 @@ package() {
+ 
+ sha512sums="
+ 7412ceaf5f418493606a084a1d96d6bc1159dfbc1727db71f3631d01b109e866e1979d55cf721ba4123480ad264f317bdff931c76f5a3bdab962eaa6f6067645  android-klang-root.tar.gz
+-ed5c92f21df6fffba107d5efaacd021f1ed4bbc743849478ac58d72dcb4fe1f67413aea0a78cbd837741c507c932cc972685bede6135da5c94ef1a144cc57bb3  sprache.tar.gz
+-c4946f6dc6365e3eacbfce083450dfdc66d9a50a7dc6e55b57fdf21138ce01d10270f514b9f0c81512cedf814e0056ae059cac21adea9932a007995bf52b796d  sprache.py
++3b03dd74fdce2d8f2dc921cc1f8fbb2da5e0b3d51273104c4df3f807dd48c25389673e221d447aee41a760bff315670ac44f2ba3224d0d7364a68f4f80c552e4  sprache.tar.gz
++3382565b1ee29e4d00bf5f6c63a67bfbcd45b73441aee5fcad500921c4d0951636997f79ba8520bc48b0ad339f4be1f8643f6d9ed4f0f18fae5788ef64d33b46  sprache.py
+ 4d9c88a4a1b7968ecf6919a3adcde70e272c5848643670d1e9de29041080d257c8a6a990e22e071e9ae3146a687084290fc379848782c0a4627aa982cafbfa72  oriole-klang
+ d7341e0d1f760479b5ff87fd7139b308481c13851211736b02ce2695d49f9084e92b756c70d8011600358cf8bae014bdd1a4ca0438549c35dc83750256833cfc  oriole-klang.service
+ "
+diff --git a/device/testing/klang-google-oriole/sprache.py b/device/testing/klang-google-oriole/sprache.py
+index 6337c06291..15c6125378 100644
+--- a/device/testing/klang-google-oriole/sprache.py
++++ b/device/testing/klang-google-oriole/sprache.py
+@@ -14,7 +14,9 @@ import time
+ 
+ ORDNER = os.path.join(os.path.dirname(os.path.realpath(__file__)), "sprache")
+ HOERER, LAUTSPRECHER = 0, 32            # Gerätekennung in HANDSET.dat und HANDSFREE.dat
+-MIKROFONE = {HOERER: 2, LAUTSPRECHER: 3}
++# BLUETOOTH.dat: 67, wenn das Headset Echo und Geräusche selbst unterdrückt (AT+NREC=0), sonst 68 (remap_to_fvsam_dev)
++BLUETOOTH, BLUETOOTH_NREC = 67, 68
++MIKROFONE = {HOERER: 2, LAUTSPRECHER: 3, BLUETOOTH: 1, BLUETOOTH_NREC: 1}
+ STUFEN = 7
+ RING, BLOCK, FORTE, MCPS = 0x4000, 19, 3, 31
+ PARAMETER, MASSE = 0xD1, 0xD2           # CMD_AUDIO_OUTPUT_SET_PARAMETER(_BULK)
+-- 
+2.56.1
+

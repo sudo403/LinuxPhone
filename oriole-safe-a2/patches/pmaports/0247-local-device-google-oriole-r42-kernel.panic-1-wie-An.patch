@@ -1,0 +1,73 @@
+From b62b39084b699fe22cf37845503cdf48e47cb37a Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 00:00:00 +0000
+Subject: [PATCH 247/262] local: device-google-oriole: r42 kernel.panic = -1
+ wie Android (Alpine-sysctl setzte 120)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Kernel r288 ist mit CONFIG_PANIC_TIMEOUT=-1 gebaut wie Androids Stock-Kernel,
+aber Alpines /usr/lib/sysctl.d/00-alpine.conf setzt kernel.panic = 120 und
+überschrieb das (am Handy gemessen: /proc/sys/kernel/panic = 120). Neue Datei
+/usr/lib/sysctl.d/90-oriole-panic.conf setzt -1 (sortiert nach 00-alpine.conf).
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ device/testing/device-google-oriole/90-oriole-panic.conf | 6 ++++++
+ device/testing/device-google-oriole/APKBUILD             | 7 ++++++-
+ 2 files changed, 12 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/device-google-oriole/90-oriole-panic.conf
+
+diff --git a/device/testing/device-google-oriole/90-oriole-panic.conf b/device/testing/device-google-oriole/90-oriole-panic.conf
+new file mode 100644
+index 0000000000..52ccc26408
+--- /dev/null
++++ b/device/testing/device-google-oriole/90-oriole-panic.conf
+@@ -0,0 +1,6 @@
++# Pixel 6: nach einer Kernel-Panik sofort neu starten, wie Androids Stock-Kernel
++# (CONFIG_PANIC_TIMEOUT=-1; unser Kernel ist ab r288 ebenso gebaut). Alpines
++# /usr/lib/sysctl.d/00-alpine.conf setzt kernel.panic = 120 und überschrieb das:
++# das Handy stand nach einer Panik zwei Minuten. Abschalten: gleichnamige Datei
++# in /etc/sysctl.d mit dem gewünschten Wert.
++kernel.panic = -1
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 596a8f23df..483b8bd83a 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=41
++pkgrel=42
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -46,6 +46,7 @@ source="
+ 	oriole-testboot
+ 	oriole-testboot.service
+ 	50-oriole-watchdog.conf
++	90-oriole-panic.conf
+ "
+ 
+ build() {
+@@ -107,6 +108,9 @@ package() {
+ 		"$pkgdir"/usr/lib/systemd/system/multi-user.target.wants/oriole-testboot.service
+ 	install -Dm644 "$srcdir"/50-oriole-watchdog.conf \
+ 		"$pkgdir"/usr/lib/systemd/system.conf.d/50-oriole-watchdog.conf
++	# Panik: sofortiger Neustart wie Android (Alpine-sysctl setzt sonst 120 s)
++	install -Dm644 "$srcdir"/90-oriole-panic.conf \
++		"$pkgdir"/usr/lib/sysctl.d/90-oriole-panic.conf
+ }
+ 
+ sha512sums="
+@@ -133,4 +137,5 @@ ea73538d33bdd3041b851cc436935ed82aa92010843d8ef8cded1c95b877207d081ae9a4eda3b7b3
+ 74a2395069f9afc5d814351359e6b300141a2ec26a29bc72dc8b762628f9c7853c87123476dc3adf9045f90beb0a4c23179f556965f31b3d34be48348b739769  oriole-testboot
+ 3dd451b02fda3a334d17c2de589cfb6d39023a6e76262fb86e658e7c87a2a3ef6fe47205658d1275808f6eeb9f18b0099bdd816fc4997f5babf06db03d191bfd  oriole-testboot.service
+ e1abae18e72936dd49dbcf6f66c3aee27d88faf0d73d60303a04af716715f0b524c099f661e755977b0923054817dd9a29883556e9b1ee290eaf2a7b66844f45  50-oriole-watchdog.conf
++22f74871874f56deb76e5631fdbccfc33ead62ddc2ef6e893f093b67985ac1b3d0c6a3e3a873c2802304dd0369dbd715a04cfe8acfa9cfd77ddcd4b19ff3e3e8  90-oriole-panic.conf
+ "
+-- 
+2.56.1
+

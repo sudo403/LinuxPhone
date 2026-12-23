@@ -1,0 +1,30 @@
+From 9b91723a10526db80927cc611b74cd7db94e0094 Mon Sep 17 00:00:00 2001
+From: Lukas Timmermann <foss@timmermann.space>
+Date: Sun, 11 Oct 2026 00:00:00 +0000
+Subject: [PATCH 010/262] linux-postmarketos-gs101: Fix kernel.release file
+ modes
+
+Fix the file permissions for kernel.release as suggested by
+@JustSoup321.
+
+Signed-off-by: Lukas Timmermann <foss@timmermann.space>
+---
+ device/testing/linux-postmarketos-gs101/APKBUILD | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/device/testing/linux-postmarketos-gs101/APKBUILD b/device/testing/linux-postmarketos-gs101/APKBUILD
+index 803bb07b20..8fba58d054 100644
+--- a/device/testing/linux-postmarketos-gs101/APKBUILD
++++ b/device/testing/linux-postmarketos-gs101/APKBUILD
+@@ -63,7 +63,7 @@ package() {
+ 		INSTALL_DTBS_PATH="$pkgdir"/boot/dtbs
+ 	rm -f "$pkgdir"/usr/lib/modules/*/build "$pkgdir"/usr/lib/modules/*/source
+ 
+-	install -D "$builddir"/include/config/kernel.release \
++	install -Dm644 "$builddir"/include/config/kernel.release \
+ 		"$pkgdir"/usr/share/kernel/$_flavor/kernel.release
+ }
+ 
+-- 
+2.56.1
+

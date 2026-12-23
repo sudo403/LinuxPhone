@@ -1,0 +1,22 @@
+return 77 2>/dev/null || exit 77  # quarantined template
+# Telephony of the Google Pixel 6, built from https://github.com/Rocho-EL-Locho/oriole-modem
+pkgname=oriole-modem
+pkgver=1.2.0
+pkgrel=0
+pkgdesc="Google Pixel 6: modem start, ModemManager-compatible service, LTE data, SMS, VoLTE calls, eSIM, headset"
+url="https://github.com/Rocho-EL-Locho/oriole-modem"
+arch="noarch"
+license="GPL-3.0-or-later"
+depends="python3 py3-gobject3 modemmanager mobile-broadband-provider-info iproute2 nftables setpriv lpac alsa-utils callaudiod py3-evdev oriole-audio pulseaudio-utils"
+# callaudiod: own D-Bus activation file org.mobian_project.CallAudio.service
+replaces="modem-google-oriole callaudiod"
+source="$pkgname-$pkgver.tar.gz::https://github.com/Rocho-EL-Locho/oriole-modem/archive/refs/tags/v$pkgver.tar.gz"
+options="!check"	# tests run in the repository ("make check")
+
+package() {
+	make install DESTDIR="$pkgdir" PREFIX=/usr
+}
+
+sha512sums="
+d622cb7ce2db3039a9b189423fa1a25c7600c5bad87a163e0332c4556eb13421175c5986cf5f023f864ed1d703304a4c528bff447190d233d9824135d3def575  oriole-modem-1.2.0.tar.gz
+"

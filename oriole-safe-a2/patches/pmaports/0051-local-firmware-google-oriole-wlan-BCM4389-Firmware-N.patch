@@ -1,0 +1,55 @@
+From dc4910431db15e75312c2b5409846c0544851a80 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Wed, 14 Oct 2026 00:00:00 +0000
+Subject: [PATCH 051/262] local: firmware-google-oriole-wlan:
+ BCM4389-Firmware/NVRAM/CLM aus Stock (privat, C.2)
+
+---
+ .../firmware-google-oriole-wlan/APKBUILD      |  25 +
+ .../firmware-google-oriole-wlan/bcmdhd.cal    | 707 ++++++++++++++++++
+ .../bcmdhd.cal_ROW                            | 707 ++++++++++++++++++
+ .../bcmdhd_clm.blob                           | Bin 0 -> 15976 bytes
+ .../bcmdhd_clm.blob_ROW                       | Bin 0 -> 15724 bytes
+ .../firmware-google-oriole-wlan/fw_bcmdhd.bin | Bin 0 -> 1764018 bytes
+ 6 files changed, 1439 insertions(+)
+ create mode 100644 device/testing/firmware-google-oriole-wlan/APKBUILD
+ create mode 100644 device/testing/firmware-google-oriole-wlan/bcmdhd.cal
+ create mode 100644 device/testing/firmware-google-oriole-wlan/bcmdhd.cal_ROW
+ create mode 100644 device/testing/firmware-google-oriole-wlan/bcmdhd_clm.blob
+ create mode 100644 device/testing/firmware-google-oriole-wlan/bcmdhd_clm.blob_ROW
+ create mode 100644 device/testing/firmware-google-oriole-wlan/fw_bcmdhd.bin
+
+diff --git a/device/testing/firmware-google-oriole-wlan/APKBUILD b/device/testing/firmware-google-oriole-wlan/APKBUILD
+new file mode 100644
+index 0000000000..591d586fe9
+--- /dev/null
++++ b/device/testing/firmware-google-oriole-wlan/APKBUILD
+@@ -0,0 +1,25 @@
++# Lokal und privat: WLAN-Firmware aus dem Stock-Image des Pixel 6
++# (Android 17 CP3A.261005.002.A1). Nicht veröffentlichen.
++pkgname=firmware-google-oriole-wlan
++pkgver=20.101.91
++pkgrel=0
++pkgdesc="BCM4389-WLAN-Firmware, NVRAM und CLM des Pixel 6 (Stock, privat)"
++url="https://developers.google.com/android/images"
++arch="aarch64"
++license="proprietary"
++options="!check !strip !archcheck !tracedeps pmb:cross-native"
++source="fw_bcmdhd.bin bcmdhd.cal bcmdhd.cal_ROW bcmdhd_clm.blob bcmdhd_clm.blob_ROW"
++
++package() {
++	local f
++	for f in $source; do
++		install -Dm644 "$srcdir/$f" "$pkgdir/usr/lib/firmware/$f"
++	done
++}
++sha512sums="
++9cae15266c1e8dac89983da303d7ceec1ba42e81d8f1c3b4a750725741ef3b76d5063ea2e4c584e11940d29731a63e63acb7022b50cc936593ca954914a55fea  fw_bcmdhd.bin
++2389fb5570ba54e4975fb243002a5c08264276bec2cb72635c257d332138a67f0e2f37b255da883c3d1d5c594567606b46ffaef1e7c0b0323c93efe3f1724ba3  bcmdhd.cal
++f6c6d1276862110f8ef3f2e0974714cf2cdc346aab30f7e00691b305b48c553864387c6fc1f81bd4151e194f532fdd3c2a7dc8a31e2101dcd92295c30b7becc9  bcmdhd.cal_ROW
++cfc3bce1e033c37650d5fa9265d8ad1357bfa5579b95613dc72a7162977d8c7ed7b66b624bf6670fd311d6645850390880629eb5ee4b49e32e7eeb49c5dd2027  bcmdhd_clm.blob
++d9621ffc0d707d63afaaf90982978c98d4b1eac192d1fd18e840f7c4fd66d58f8e8a3decbface4f9cd9d7518fd1ad2f9e06c65b4e543d8be14c5a8b2bea41978  bcmdhd_clm.blob_ROW
++"
+-- 
+2.56.1
+

@@ -1,0 +1,517 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Add this phone's autofocus calibration of the main camera (GN1) to its libcamera tuning file.
+
+The AK7377 infinity/macro codes and the two 8x6 PDAF DCC maps of the camera module are stored only in the flash of
+the LC898128 OIS chip (I2C address 0x24, on the bus of the AK7377), not in the factory image. This program reads
+them READ-ONLY, exactly like Google's camera HAL does (liblyric_hwl.so: PhoneUpdate.cc, lc898128/eeprom_driver.cc,
+eeprom_parsers/focus.cc and pdaf.cc):
+
+ 1. Find the AK7377 lens sub-device and its I2C bus; refuse if the camera is in use by another process.
+ 2. Keep the camera supplies (ldo1..ldo3, shared by GN1, AK7377 and LC898128) on: a thread sets the focus control
+    of the AK7377 to 0 every 0.5 s (VIDIOC_S_CTRL, like `v4l2-ctl -c focus_absolute=0` in a loop).
+ 3. Check the chip version (0x8000/0x8008), load Google's helper program into the program memory, check its
+    checksum, let it load the user area into memory, then read flash words through 0x5000/0x5001. The only writes
+    go to RAM/command addresses of this read sequence (allow-list below); the flash and write-protection registers
+    of the firmware update are never touched.
+ 4. Layout A of "gargoyle-nagual" (the one that matches the Pixel 6, version 0x0901): infinity/macro pairs
+    up/forward/down (s16 big-endian at bytes 0x7A4..0x7AE), selected like the HAL (forward, else up, else down;
+    a pair of 0xFFFF is empty); DCC slope map (u16 big-endian / 4) at byte 0x7C4 and offset map (s16 big-endian
+    / 4) at byte 0x824, 8x6 values each, in flash order. Byte n of the image is flash word 0x2200 + n/4, byte n%4
+    (MSB first).
+ 5. Stop the focus thread (the supplies switch off 2 s later and the chip restarts its OIS firmware), insert the
+    values at the two markers of the tuning file and write the result atomically.
+
+Usage (as root, camera idle):
+  oriole-gn1-calibrate                       read and write /etc/libcamera/ipa/softisp/s5kgn1.yaml
+  oriole-gn1-calibrate --values-only         only print the values as JSON, change nothing
+  oriole-gn1-calibrate --input IN --output OUT [--force]
+
+libcamera prefers /etc/libcamera/ipa over /usr/share/libcamera/ipa; delete the output file to undo.
+"""
+import argparse
+import ctypes
+import fcntl
+import glob
+import hashlib
+import json
+import os
+import re
+import struct
+import sys
+import tempfile
+import threading
+import time
+
+INPUT = '/usr/share/libcamera/ipa/softisp/s5kgn1.yaml'
+OUTPUT = '/etc/libcamera/ipa/softisp/s5kgn1.yaml'
+HELPER = '/usr/lib/gcam-oriole/lc898128-af-helper.bin'
+
+# ---- LC898128 access (read-only path of the HAL) -------------------------------------------------------------------
+
+ADDR = 0x24
+I2C_RDWR = 0x0707
+I2C_M_RD = 0x0001
+HELPER_SHA256 = '2f5ad2a352bc953453b2637f8c87271a4df16a2ac7d97dd4ede7235df3dae150'
+HELPER_LENGTH = 1725
+CHECKSUM = bytes([0x00, 0x00, 0x78, 0x8F, 0xEB, 0x08, 0x2A, 0x89])
+
+# The only allowed write targets (RAM/command, and IO registers through 0xC000/0xD000)
+RAM_WRITES = {0xC000, 0xD000, 0xE000, 0x3000, 0xF007, 0x5004, 0x5000}
+CNT_WRITES = {0x4000, 0xF00E}
+IO_WRITES = {0xE0701C, 0xD000AC}
+IO_FORBIDDEN = set(range(0xE07000, 0xE07019)) | {0xE07554, 0xE07AA8, 0xE074CC, 0xE07664, 0xE07CCC}
+
+
+class Msg(ctypes.Structure):
+    _fields_ = [('addr', ctypes.c_uint16), ('flags', ctypes.c_uint16),
+                ('len', ctypes.c_uint16), ('buf', ctypes.c_void_p)]
+
+
+class RdWr(ctypes.Structure):
+    _fields_ = [('msgs', ctypes.POINTER(Msg)), ('nmsgs', ctypes.c_uint32)]
+
+
+class I2cBus:
+    """/dev/i2c-N; one I2C_RDWR transaction per access (write, optionally followed by a read)."""
+
+    def __init__(self, dev):
+        self.fd = os.open(dev, os.O_RDWR)
+
+    def xfer(self, wbuf, rlen=0):
+        w = ctypes.create_string_buffer(bytes(wbuf), len(wbuf))
+        msgs = [Msg(ADDR, 0, len(wbuf), ctypes.cast(w, ctypes.c_void_p))]
+        r = None
+        if rlen:
+            r = ctypes.create_string_buffer(rlen)
+            msgs.append(Msg(ADDR, I2C_M_RD, rlen, ctypes.cast(r, ctypes.c_void_p)))
+        arr = (Msg * len(msgs))(*msgs)
+        data = RdWr(arr, len(msgs))
+        fcntl.ioctl(self.fd, I2C_RDWR, data)
+        return r.raw if r is not None else None
+
+    def close(self):
+        os.close(self.fd)
+
+
+class Lc898128:
+    def __init__(self, xfer):
+        """xfer(write bytes, read length) -> bytes or None (I2cBus.xfer, or a recording in the tests)"""
+        self._xfer = xfer
+
+    def ram_write(self, a, v):
+        if a not in RAM_WRITES:
+            raise SystemExit(f'write to 0x{a:04x} not allowed')
+        self._xfer([a >> 8, a & 0xFF, (v >> 24) & 0xFF, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF])
+
+    def ram_read(self, a):
+        return int.from_bytes(self._xfer([a >> 8, a & 0xFF], 4), 'big')
+
+    def io_write(self, r, v):
+        if r in IO_FORBIDDEN or r not in IO_WRITES:
+            raise SystemExit(f'IO write to 0x{r:06x} not allowed')
+        self.ram_write(0xC000, r)
+        self.ram_write(0xD000, v)
+
+    def io_read(self, r):
+        self.ram_write(0xC000, r)
+        return self.ram_read(0xD000)
+
+    def cnt_write(self, r, data):
+        if r not in CNT_WRITES:
+            raise SystemExit(f'CntWrt to 0x{r:04x} not allowed')
+        self._xfer([r >> 8, r & 0xFF] + list(data))
+
+    def cnt_read(self, r, n):
+        return self._xfer([r >> 8, r & 0xFF], n)
+
+
+def wait_zero(chip, address, error):
+    for _ in range(12):
+        time.sleep(0.004)
+        if chip.ram_read(address) == 0:
+            return
+    time.sleep(0.004)
+    chip.io_write(0xE0701C, 2)
+    raise SystemExit(f'timeout at 0x{address:04x} (HAL error 0x{error:02x})')
+
+
+def load_user_area(chip, helper, log=print):
+    """PhoneUpdate.cc: check the version, run the helper program, load the user area into memory."""
+    v0, v8 = chip.ram_read(0x8000), chip.ram_read(0x8008)
+    version = ((v0 >> 24) << 8) | ((v8 >> 8) & 0xFF)
+    log(f'0x8000 = 0x{v0:08x}, 0x8008 = 0x{v8:08x}, version 0x{version:04x}')
+    if version not in (0x0101, 0x0901):
+        raise SystemExit('unknown version - aborted (HAL 0xF0)')
+    if (v0 >> 16) & 0xFF != 0x17:
+        raise SystemExit('byte 2 of 0x8000 != 0x17 - aborted (HAL 1)')
+
+    chip.ram_write(0xE000, 0)
+    time.sleep(0.060)
+    if chip.io_read(0xE050D4) != 0x0B:
+        log('0xE050D4 != 0x0B, fallback like the HAL: 0xD000AC = 0x1400')
+        chip.io_write(0xD000AC, 0x1400)
+        time.sleep(0.060)
+        if chip.io_read(0xE050D4) != 0x0B:
+            raise SystemExit('0xE050D4 != 0x0B - aborted (HAL 2)')
+
+    chip.io_write(0xE0701C, 0)
+    chip.ram_write(0x3000, 0x00080000)
+    for i in range(0, len(helper), 20):
+        chip.cnt_write(0x4000, helper[i:i + 20])
+    words = len(helper) // 5
+    chip.cnt_write(0xF00E, [words >> 8, words & 0xFF, 0, 0])
+    wait_zero(chip, 0x88, 0x21)
+    checksum = chip.cnt_read(0xF00E, 8)
+    chip.io_write(0xE0701C, 2)
+    if checksum != CHECKSUM:
+        raise SystemExit(f'checksum {checksum.hex()} wrong - aborted (HAL 0x22)')
+
+    chip.io_write(0xE0701C, 0)
+    chip.ram_write(0xF007, 0)
+    chip.ram_write(0x5004, 0)
+    wait_zero(chip, 0x5004, 0x10)
+    chip.io_write(0xE0701C, 2)
+    log('user area loaded')
+    return version
+
+
+def word(chip, flash_addr):
+    if flash_addr & 0xFFFFF800 != 0x2000:
+        raise SystemExit('flash address outside 0x2000..0x27FF')
+    chip.ram_write(0x5000, flash_addr * 4 - 0x8000)
+    return chip.ram_read(0x5001)
+
+
+def s16(v):
+    return v - 0x10000 if v & 0x8000 else v
+
+
+def u16_at(chip, cache, n):
+    """16-bit big-endian value at byte offset n of the image from word 0x2200 (n even)"""
+    a = 0x2200 + n // 4
+    if a not in cache:
+        cache[a] = word(chip, a)
+    return (cache[a] >> (16 - 8 * (n % 4))) & 0xFFFF
+
+
+# Byte offsets in the image from word 0x2200, layout A of "gargoyle-nagual" (HAL descriptors 0x13a84f0/0x13a8510,
+# words 0x2200..0x24E2), s16 big-endian
+LAYOUT_A = {
+    'infinity_up': 0x7A4, 'macro_up': 0x7AA, 'infinity_fwd': 0x7A6, 'macro_fwd': 0x7AC,
+    'infinity_down': 0x7A8, 'macro_down': 0x7AE, 'af_sensitivity': 0x7BA}
+DCC_SLOPE = 0x7C4       # u16 big-endian / 4, 8x6
+DCC_OFFSET = 0x824      # s16 big-endian / 4, 8x6
+DCC_VALUES = 48
+DCC_DIVISOR = 4.0
+
+
+def read_calibration(chip, helper, log=print):
+    """Load the user area and read layout A; returns the raw fields (dict) and the two raw DCC maps (u16 lists)."""
+    version = load_user_area(chip, helper, log)
+    cache = {}
+    fields = {k: s16(u16_at(chip, cache, n)) for k, n in LAYOUT_A.items()}
+    slope = [u16_at(chip, cache, DCC_SLOPE + 2 * i) for i in range(DCC_VALUES)]
+    offset = [u16_at(chip, cache, DCC_OFFSET + 2 * i) for i in range(DCC_VALUES)]
+    return version, fields, slope, offset
+
+
+def evaluate(version, fields, slope_raw, offset_raw):
+    """Select infinity/macro like the HAL (eeprom_parsers/focus.cc) and scale the DCC maps (pdaf.cc)."""
+    for pair in ('fwd', 'up', 'down'):
+        infinity, macro = fields['infinity_' + pair], fields['macro_' + pair]
+        if (infinity, macro) != (-1, -1):        # 0xFFFF/0xFFFF = empty
+            break
+    else:
+        raise SystemExit('no AF calibration in the flash (all infinity/macro pairs are 0xFFFF)')
+    if not (0 <= infinity <= 4095 and 0 <= macro <= 4095):
+        raise SystemExit(f'AF calibration outside 0..4095 (infinity {infinity}, macro {macro})')
+    if all(v == 0xFFFF for v in slope_raw) or not any(slope_raw):
+        raise SystemExit('no DCC slope map in the flash')
+    values = {'version': f'0x{version:04x}', 'layout': 'A'}
+    values.update(fields)
+    values.update({
+        'selected': {'fwd': 'forward', 'up': 'up', 'down': 'down'}[pair],
+        'infinity': infinity, 'macro': macro,
+        'dcc_slope': [v / DCC_DIVISOR for v in slope_raw],
+        'dcc_offset': [s16(v) / DCC_DIVISOR for v in offset_raw]})
+    return values
+
+
+def check_helper(path):
+    with open(path, 'rb') as f:
+        helper = f.read()
+    if hashlib.sha256(helper).hexdigest() != HELPER_SHA256 or len(helper) != HELPER_LENGTH:
+        raise SystemExit(f'{path}: helper program does not match (SHA-256/length)')
+    return helper
+
+
+# ---- tuning file (same as oriole_android_parts.tuning.gn1.calibrate with data/s5kgn1-pdaf.yaml) --------------------
+
+AF_MARK = '      # @CALIBRATION:af@'
+PDAF_MARK = '      # @CALIBRATION:pdaf@'
+MISSING_NOTE = (
+    '      # PER-PHONE CALIBRATION MISSING: the infinity/macro AK7377 codes and the\n'
+    '      # PDAF DCC maps of the module are stored in the LC898128 OIS flash of each\n'
+    '      # phone, not in the factory image. Until the on-phone calibration step adds\n'
+    '      # them at the two markers below, the lens uses the full actuator range\n'
+    '      # (infinity 0, macro 4095) with contrast AF only (no phase detection).\n')
+CALIBRATED_NOTE = (
+    '      # infinity/macro and the PDAF DCC maps: module calibration read from the\n'
+    '      # LC898128 OIS flash of this phone by oriole-gn1-calibrate.\n')
+PDAF_TEMPLATE = '''\
+      # Phase detection with libgoog_pdaf2_core.so of the HAL (PDAF service, K.6e).
+      # DCC maps of this module (LC898128 flash, layout A at 0x7C4/0x824,
+      # u16/s16 big-endian / 4), infinity/macro physical = AF calibration.
+      pdaf:
+        socket: /run/pdaf.sock
+        infinity: {infinity}
+        macro: {macro}
+        sensorPd: [ 2032, 768 ]
+        dccSize: [ 8, 6 ]
+        dccSlope: [ {dcc_slope} ]
+        dccOffset: [ {dcc_offset} ]
+        grid: 4
+        window: [ 0.3125, 0.3333, 0.6875, 0.6667 ]
+        minConfidence: 0.8
+        minTiles: 4
+        inFocus: 80
+        refocus: 200
+        maxJumps: 3'''
+
+
+def has_markers(text):
+    return text.count(AF_MARK + '\n') == 1 and text.count(PDAF_MARK + '\n') == 1
+
+
+def calibrate(text, infinity, macro, dcc_slope, dcc_offset):
+    """Insert one phone's AF/PDAF calibration into a finished s5kgn1.yaml.
+
+    infinity/macro: AK7377 codes; dcc_slope/dcc_offset: 48 values each (8x6 DCC maps)."""
+    if len(dcc_slope) != 48 or len(dcc_offset) != 48:
+        raise ValueError('the DCC maps have 8x6 values')
+    pdaf = PDAF_TEMPLATE
+
+    def num(x):
+        return '%g' % x
+
+    def rows(values, indent):
+        return (',\n' + ' ' * indent).join(', '.join(num(x) for x in values[k:k + 24]) for k in (0, 24))
+
+    pdaf = pdaf.format(infinity=infinity, macro=macro, dcc_slope=rows(dcc_slope, 20), dcc_offset=rows(dcc_offset, 21))
+    if not has_markers(text):
+        raise ValueError('calibration markers not found (already calibrated?)')
+    text = text.replace(MISSING_NOTE, CALIBRATED_NOTE)
+    text = text.replace(AF_MARK + '\n', '      infinity: %d\n      macro: %d\n' % (infinity, macro))
+    return text.replace(PDAF_MARK + '\n', pdaf + '\n')
+
+
+def write_atomic(path, text):
+    d = os.path.dirname(os.path.abspath(path))
+    os.makedirs(d, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=d, prefix='.' + os.path.basename(path) + '.')
+    try:
+        with os.fdopen(fd, 'w') as f:
+            f.write(text)
+            f.flush()
+            os.fchmod(f.fileno(), 0o644)
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+    dfd = os.open(d, os.O_RDONLY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+
+
+# ---- devices ---------------------------------------------------------------------------------------------------------
+
+V4L = '/sys/class/video4linux'
+VIDIOC_S_CTRL = 0xC008561C              # _IOWR('V', 28, struct v4l2_control)
+V4L2_CID_FOCUS_ABSOLUTE = 0x009A090A    # V4L2_CID_CAMERA_CLASS_BASE + 10
+KEEP_PERIOD = 0.5                       # s; the AK7377 driver switches off 2 s after the last request
+SETTLE = 1.0                            # s after the supplies are on, before the first access to the LC898128
+
+
+def _read(path):
+    try:
+        with open(path, 'rb') as f:
+            return f.read()
+    except OSError:
+        return b''
+
+
+def find_subdev(compatible, name):
+    """/dev node of the V4L2 sub-device of an I2C client, by device tree compatible or by sub-device name"""
+    for d in sorted(glob.glob(os.path.join(V4L, 'v4l-subdev*'))):
+        compat = _read(os.path.join(d, 'device', 'of_node', 'compatible')).split(b'\0')
+        if compatible.encode() in compat or _read(os.path.join(d, 'name')).decode().startswith(name + ' '):
+            return '/dev/' + os.path.basename(d), os.path.realpath(os.path.join(d, 'device'))
+    return None, None
+
+
+def bus_of(client):
+    """/dev/i2c-N of the adapter an I2C client (sysfs path .../i2c-N/N-00xx) sits on"""
+    adapter = os.path.basename(os.path.dirname(client))
+    m = re.fullmatch(r'i2c-(\d+)', adapter)
+    if not m or not os.path.basename(client).startswith(m.group(1) + '-'):
+        raise SystemExit(f'{client}: not an I2C client, cannot find the bus of the LC898128 (use --bus)')
+    return '/dev/' + adapter
+
+
+def holders(paths):
+    """Other processes that have one of the device nodes open: [(pid, name, node)]"""
+    targets = {os.path.realpath(p) for p in paths}
+    me, out = os.getpid(), []
+    for d in glob.glob('/proc/[0-9]*'):
+        pid = int(os.path.basename(d))
+        if pid == me:
+            continue
+        try:
+            fds = os.listdir(os.path.join(d, 'fd'))
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                target = os.readlink(os.path.join(d, 'fd', fd))
+            except OSError:
+                continue
+            if target in targets:
+                out.append((pid, _read(os.path.join(d, 'comm')).decode().strip(), target))
+                break
+    return out
+
+
+class PowerKeeper:
+    """Sets the AK7377 focus control to 0 every KEEP_PERIOD seconds, which keeps ldo1..ldo3 on."""
+
+    def __init__(self, node):
+        self.node = node
+        self.fd = os.open(node, os.O_RDWR)
+        self.ready = threading.Event()
+        self.stopped = threading.Event()
+        self.error = None
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self):
+        ctrl = struct.pack('=Ii', V4L2_CID_FOCUS_ABSOLUTE, 0)
+        while True:
+            try:
+                fcntl.ioctl(self.fd, VIDIOC_S_CTRL, ctrl)
+            except OSError as e:
+                self.error = e
+                self.ready.set()
+                return
+            self.ready.set()
+            if self.stopped.wait(KEEP_PERIOD):
+                return
+
+    def start(self):
+        self.thread.start()
+        if not self.ready.wait(5) or self.error:
+            raise SystemExit(f'{self.node}: cannot set the focus control ({self.error or "timeout"})')
+
+    def stop(self):
+        self.stopped.set()
+        if self.thread.is_alive():
+            self.thread.join(5)
+        os.close(self.fd)
+
+
+def find_devices(bus, wait):
+    end = time.monotonic() + wait
+    while True:
+        lens, client = find_subdev('asahi-kasei,ak7377', 'ak7377')
+        if lens and os.path.exists(lens):
+            dev = bus or bus_of(client)
+            if os.path.exists(dev):
+                return lens, dev
+        if time.monotonic() >= end:
+            if not lens:
+                raise SystemExit('AK7377 lens sub-device not found (is the ak7377 module loaded?)')
+            raise SystemExit(f'{bus or bus_of(client)} not found (is i2c-dev available?)')
+        time.sleep(0.5)
+
+
+def read_phone(helper, bus, wait, log):
+    lens, dev = find_devices(bus, wait)
+    sensor, _ = find_subdev('samsung,s5kgn1', 's5kgn1')
+    nodes = [lens, dev] + ([sensor] if sensor else []) + sorted(glob.glob('/dev/video[0-9]*'))
+    busy = holders(nodes)
+    if busy:
+        raise SystemExit('the camera is in use, close these first: ' +
+                         ', '.join(f'{name} (pid {pid}, {node})' for pid, name, node in busy))
+    m = re.fullmatch(r'/dev/i2c-(\d+)', os.path.realpath(dev))
+    if m and os.path.exists(f'/sys/bus/i2c/devices/{m.group(1)}-{ADDR:04x}/driver'):
+        raise SystemExit(f'a kernel driver is bound to {m.group(1)}-{ADDR:04x}, not touching the chip')
+    log(f'lens {lens}, LC898128 on {dev} at 0x{ADDR:02x}')
+
+    try:
+        keeper = PowerKeeper(lens)
+    except OSError as e:
+        raise SystemExit(f'{lens}: {e}')
+    i2c = None
+    try:
+        keeper.start()
+        time.sleep(SETTLE)
+        try:
+            i2c = I2cBus(dev)
+        except OSError as e:
+            raise SystemExit(f'{dev}: {e}')
+        try:
+            raw = read_calibration(Lc898128(i2c.xfer), helper, log)
+        except OSError as e:
+            raise SystemExit(f'I2C error ({e}); aborted without retrying, no file written')
+        if keeper.error:
+            raise SystemExit(f'the focus control failed during the read ({keeper.error}); values discarded')
+    finally:
+        if i2c:
+            i2c.close()
+        keeper.stop()
+    log('done with the chip; it restarts its OIS firmware when the camera supplies switch off')
+    return evaluate(*raw)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    p.add_argument('--values-only', action='store_true', help='print the values as JSON, change nothing')
+    p.add_argument('--input', default=INPUT, help='tuning file with the markers (default %(default)s)')
+    p.add_argument('--output', default=OUTPUT, help='calibrated tuning file (default %(default)s)')
+    p.add_argument('--helper', default=HELPER, help='LC898128 helper program (default %(default)s)')
+    p.add_argument('--bus', help='I2C bus of the LC898128, e.g. /dev/i2c-0 (default: bus of the AK7377)')
+    p.add_argument('--force', action='store_true', help='overwrite an existing output file')
+    p.add_argument('--wait', type=float, default=0, metavar='SECONDS',
+                   help='wait this long for the AK7377 and its I2C bus to appear (for the boot service)')
+    o = p.parse_args(argv)
+
+    def log(msg):
+        print(msg, file=sys.stderr if o.values_only else sys.stdout, flush=True)
+
+    text = None
+    if not o.values_only:
+        # everything that can fail without the chip is checked before touching it
+        if os.path.lexists(o.output) and not o.force:
+            raise SystemExit(f'{o.output} exists (use --force to overwrite, or delete it)')
+        with open(o.input) as f:
+            text = f.read()
+        if not has_markers(text):
+            raise SystemExit(f'{o.input}: calibration markers not found (already calibrated?)')
+    helper = check_helper(o.helper)
+
+    values = read_phone(helper, o.bus, o.wait, log)
+    if o.values_only:
+        print(json.dumps(values, indent=1))
+        return 0
+    log(f'infinity {values["infinity"]}, macro {values["macro"]} ({values["selected"]} pair), DCC maps 8x6')
+    write_atomic(o.output, calibrate(text, values['infinity'], values['macro'],
+                                     values['dcc_slope'], values['dcc_offset']))
+    log(f'written {o.output}')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

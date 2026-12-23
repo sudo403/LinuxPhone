@@ -1,0 +1,422 @@
+From 18c818922715e65aad271f7c372831d65d46b874 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 00:00:00 +0000
+Subject: [PATCH] local: Forks mesa 26.3.2-r100, gst-plugins-base 1.28.9-r100,
+ networkmanager r102 aus refresh-fork.py (pmaports-oriole)
+
+---
+ extra-repos/systemd/networkmanager/APKBUILD  |  3 +-
+ extra-repos/systemd/networkmanager/fork.conf |  3 +
+ extra-repos/systemd/networkmanager/fork.diff | 17 +++++
+ temp/gst-plugins-base/APKBUILD               | 11 ++-
+ temp/gst-plugins-base/fork.conf              |  3 +
+ temp/gst-plugins-base/fork.diff              | 22 ++++++
+ temp/gst-plugins-base/loongarch.patch        | 19 ++++++
+ temp/mesa/9001-panfrost-mali-g78-gs101.patch | 11 ++-
+ temp/mesa/APKBUILD                           | 18 ++---
+ temp/mesa/fork.conf                          |  3 +
+ temp/mesa/fork.diff                          | 71 ++++++++++++++++++++
+ temp/mesa/llvm23.patch                       | 36 ----------
+ 12 files changed, 161 insertions(+), 56 deletions(-)
+ create mode 100644 extra-repos/systemd/networkmanager/fork.conf
+ create mode 100644 extra-repos/systemd/networkmanager/fork.diff
+ create mode 100644 temp/gst-plugins-base/fork.conf
+ create mode 100644 temp/gst-plugins-base/fork.diff
+ create mode 100644 temp/gst-plugins-base/loongarch.patch
+ create mode 100644 temp/mesa/fork.conf
+ create mode 100644 temp/mesa/fork.diff
+ delete mode 100644 temp/mesa/llvm23.patch
+
+diff --git a/extra-repos/systemd/networkmanager/APKBUILD b/extra-repos/systemd/networkmanager/APKBUILD
+index 4cb3d7c601..272e7362b9 100644
+--- a/extra-repos/systemd/networkmanager/APKBUILD
++++ b/extra-repos/systemd/networkmanager/APKBUILD
+@@ -1,11 +1,12 @@
+ # Forked from Alpine to build with systemd support.
+ # integrates with logind for sleepmonitor and sessionmonitor.
++# Local change for the Pixel 6: keep-on-suspend.patch, the modem stays connected across suspend.
+ # Contributor: Achill Gilgenast <achill@achill.org>
+ maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=networkmanager
+ _pkgver=1.58.0
+ pkgver=9999$_pkgver
+-pkgrel=100
++pkgrel=102
+ pkgdesc="Network Management daemon"
+ url="https://wiki.gnome.org/Projects/NetworkManager"
+ # armhf: pmb#2618
+diff --git a/extra-repos/systemd/networkmanager/fork.conf b/extra-repos/systemd/networkmanager/fork.conf
+new file mode 100644
+index 0000000000..10dbe25682
+--- /dev/null
++++ b/extra-repos/systemd/networkmanager/fork.conf
+@@ -0,0 +1,3 @@
++# upstream recipe this fork follows, and our own files kept as they are (see tools/refresh-fork.py)
++upstream=pmaports:extra-repos/systemd/networkmanager
++ours=keep-on-suspend.patch
+diff --git a/extra-repos/systemd/networkmanager/fork.diff b/extra-repos/systemd/networkmanager/fork.diff
+new file mode 100644
+index 0000000000..637bfe5e4a
+--- /dev/null
++++ b/extra-repos/systemd/networkmanager/fork.diff
+@@ -0,0 +1,17 @@
++--- a/APKBUILD
+++++ b/APKBUILD
++@@ -1,5 +1,6 @@
++ # Forked from Alpine to build with systemd support.
++ # integrates with logind for sleepmonitor and sessionmonitor.
+++# Local change for the Pixel 6: keep-on-suspend.patch, the modem stays connected across suspend.
++ pkgname=networkmanager
++ _pkgver=1.58.0
++ pkgver=9999$_pkgver
++@@ -81,6 +82,7 @@
++ 	$pkgname.conf
++ 	$pkgname.rules
++ 	2469.patch
+++	keep-on-suspend.patch
++ 	"
++ builddir="$srcdir/NetworkManager-$_pkgver"
++ 
+diff --git a/temp/gst-plugins-base/APKBUILD b/temp/gst-plugins-base/APKBUILD
+index 4ef62501e6..57f5c56b30 100644
+--- a/temp/gst-plugins-base/APKBUILD
++++ b/temp/gst-plugins-base/APKBUILD
+@@ -1,9 +1,9 @@
+-# Local copy of Alpine main/gst-plugins-base 1.28.7-r0 (local change for the Pixel 6, not for upstream):
++# Fork of Alpine main/gst-plugins-base (local change for the Pixel 6, not for upstream):
+ # patch 0001 fixes the Snapshot crash on the second photo (eglTerminate on GTK's EGLDisplay).
+ # Contributor: team/alpine-desktop <achill@achill.org>
+ maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=gst-plugins-base
+-pkgver=1.28.7
++pkgver=1.28.9
+ pkgrel=100
+ # NOTE: Upgrade together with the whole GStreamer suite &
+ # only to even-numbered versions (e.g. 1.18.x, 1.20.x)!
+@@ -39,6 +39,7 @@ makedepends="
+ 	"
+ checkdepends="font-dejavu"
+ source="https://gstreamer.freedesktop.org/src/gst-plugins-base/gst-plugins-base-$pkgver.tar.xz
++	loongarch.patch
+ 	0001-gl-egl-keep-the-EGLDisplay-of-a-foreign-wl_display.patch
+ 	"
+ ldpath="/usr/lib/gstreamer-1.0"
+@@ -52,6 +53,9 @@ arm*|x86|riscv64|s390x) options="$options !check" ;;
+ esac
+ 
+ # secfixes:
++#   1.28.9-r0:
++#     - CVE-2026-86476
++#     - CVE-2026-111183
+ #   1.26.2-r0:
+ #     - CVE-2025-47807
+ #     - CVE-2025-47808
+@@ -101,6 +105,7 @@ doc() {
+ }
+ 
+ sha512sums="
+-f9ac8868970ff839d04bb6ea97b6e0eef98856637bc36c1afaa8785bfca371d9b7428db254a0007101b76791f872340f995d48077b8d35f446d3a81f0f046ed3  gst-plugins-base-1.28.7.tar.xz
++b1e7dacefd085365e4a94f12c90739806ab04f36663425ca487685aa2316759c411099713a41acb55860005b5f79dc890ef9b22e3c75c4f357dd728cb616ac1a  gst-plugins-base-1.28.9.tar.xz
++60bc5a524bdc30d45a2e84ecd8f69a9f3a3746e334a61e5b3e3a2bdd840f95b98a22ae53c0e318264121570419a957d9549a0dd3e26aeafeb192d06e6532424e  loongarch.patch
+ 4fabd8e46ada93f72a0e3bf858096736d2cc702b4f952c7f89a293d05ea6704acb0c6ee189f40daa26f405e2ca0a75ed6a3da9055d6bc3d836821c401918e741  0001-gl-egl-keep-the-EGLDisplay-of-a-foreign-wl_display.patch
+ "
+diff --git a/temp/gst-plugins-base/fork.conf b/temp/gst-plugins-base/fork.conf
+new file mode 100644
+index 0000000000..5eedced70e
+--- /dev/null
++++ b/temp/gst-plugins-base/fork.conf
+@@ -0,0 +1,3 @@
++# upstream recipe this fork follows, and our own files kept as they are (see tools/refresh-fork.py)
++upstream=alpine:main/gst-plugins-base
++ours=0001-gl-egl-keep-the-EGLDisplay-of-a-foreign-wl_display.patch
+diff --git a/temp/gst-plugins-base/fork.diff b/temp/gst-plugins-base/fork.diff
+new file mode 100644
+index 0000000000..8256cf34da
+--- /dev/null
++++ b/temp/gst-plugins-base/fork.diff
+@@ -0,0 +1,22 @@
++--- a/APKBUILD
+++++ b/APKBUILD
++@@ -1,3 +1,5 @@
+++# Fork of Alpine main/gst-plugins-base (local change for the Pixel 6, not for upstream):
+++# patch 0001 fixes the Snapshot crash on the second photo (eglTerminate on GTK's EGLDisplay).
++ pkgname=gst-plugins-base
++ pkgver=1.28.9
++ # NOTE: Upgrade together with the whole GStreamer suite &
++@@ -34,8 +36,12 @@
++ 	"
++ checkdepends="font-dejavu"
++ source="https://gstreamer.freedesktop.org/src/gst-plugins-base/gst-plugins-base-$pkgver.tar.xz
++-	loongarch.patch"
+++	loongarch.patch
+++	0001-gl-egl-keep-the-EGLDisplay-of-a-foreign-wl_display.patch
+++	"
++ ldpath="/usr/lib/gstreamer-1.0"
+++# Local change for the Pixel 6: the tests need a GL environment that the build container lacks
+++options="!check"
++ 
++ case "$CARCH" in
++ # FIXME 32bit: too many tests fail
+diff --git a/temp/gst-plugins-base/loongarch.patch b/temp/gst-plugins-base/loongarch.patch
+new file mode 100644
+index 0000000000..282966949a
+--- /dev/null
++++ b/temp/gst-plugins-base/loongarch.patch
+@@ -0,0 +1,19 @@
++diff --git a/tests/check/elements/subparse.c b/tests/check/elements/subparse.c
++index a9dd9dc..170cda0 100644
++--- a/tests/check/elements/subparse.c
+++++ b/tests/check/elements/subparse.c
++@@ -1075,8 +1075,14 @@ GST_START_TEST (test_sami_unclosed_tags_perf)
++    * is meaningless */
++   if (!RUNNING_ON_VALGRIND)
++ #endif
+++#ifdef __loongarch__
+++    /* loongarch64 needs a bit more time here */
+++    fail_unless ((g_get_monotonic_time () - start) < 15 * G_USEC_PER_SEC,
+++        "500k unclosed-tag lines took >15s (quadratic rescan / unbounded buffer?)");
+++#else
++     fail_unless ((g_get_monotonic_time () - start) < 5 * G_USEC_PER_SEC,
++         "500k unclosed-tag lines took >5s (quadratic rescan / unbounded buffer?)");
+++#endif
++ 
++   teardown_subparse ();
++   g_string_free (chunk, TRUE);
+diff --git a/temp/mesa/9001-panfrost-mali-g78-gs101.patch b/temp/mesa/9001-panfrost-mali-g78-gs101.patch
+index 5b2b8c89c5..e028f86879 100644
+--- a/temp/mesa/9001-panfrost-mali-g78-gs101.patch
++++ b/temp/mesa/9001-panfrost-mali-g78-gs101.patch
+@@ -3,10 +3,9 @@ Subject: [PATCH] panfrost: Mali-G78 (gs101), without transaction elimination (lo
+ Local change for the Pixel 6, not for upstream.
+ 
+ diff --git a/src/gallium/drivers/panfrost/pan_resource.c b/src/gallium/drivers/panfrost/pan_resource.c
+-index 30b59e2..d5f47d5 100644
+ --- a/src/gallium/drivers/panfrost/pan_resource.c
+ +++ b/src/gallium/drivers/panfrost/pan_resource.c
+-@@ -849,7 +849,7 @@ panfrost_should_checksum(const struct panfrost_device *dev,
++@@ -802,7 +802,7 @@
+  
+     return pres->base.bind & PIPE_BIND_RENDER_TARGET && panfrost_is_2d(pres) &&
+            bytes_per_pixel <= bytes_per_pixel_max &&
+@@ -16,12 +15,11 @@ index 30b59e2..d5f47d5 100644
+  
+  static bool
+ diff --git a/src/panfrost/model/pan_model.c b/src/panfrost/model/pan_model.c
+-index 22fb4f7..3487e52 100644
+ --- a/src/panfrost/model/pan_model.c
+ +++ b/src/panfrost/model/pan_model.c
+-@@ -85,6 +85,10 @@ const struct pan_model pan_model_list[] = {
++@@ -92,6 +92,10 @@
+                                                MODEL_RATES_X(2, 4, 8,  32,  32, 8)),
+-    VALHALL_MODEL(PAN_PROD_ID(9, 0, 3), 0, "G57",    "G77", MODEL_ANISO(ALL),  MODEL_TB_SIZES(16384,  8192),
++    VALHALL_MODEL(PAN_PROD_ID(9, 2, 4), 0, "G68",    "G78", MODEL_ANISO(ALL),  MODEL_TB_SIZES(16384,  8192),
+                                                MODEL_RATES_X(2, 4, 8,  32,  32, 8)),
+ +   /* Google Tensor gs101: transaction elimination yields stale tiles */
+ +   VALHALL_MODEL(PAN_PROD_ID(9, 2, 2), 0, "G78",    "G78", MODEL_ANISO(ALL),  MODEL_TB_SIZES(16384,  8192),
+@@ -31,10 +29,9 @@ index 22fb4f7..3487e52 100644
+                                                MODEL_RATES_X(4, 8, 16,  64,  64, 16)),
+     /* var/cvt/sfu rates might not be correct (we haven't found any detailed documentation) */
+ diff --git a/src/panfrost/model/pan_model.h b/src/panfrost/model/pan_model.h
+-index 3858b73..5c86edf 100644
+ --- a/src/panfrost/model/pan_model.h
+ +++ b/src/panfrost/model/pan_model.h
+-@@ -88,6 +88,8 @@ struct pan_model {
++@@ -94,6 +94,8 @@
+         */
+        bool no_hierarchical_tiling;
+        bool max_4x_msaa;
+diff --git a/temp/mesa/APKBUILD b/temp/mesa/APKBUILD
+index 360db44a42..da71fc753c 100644
+--- a/temp/mesa/APKBUILD
++++ b/temp/mesa/APKBUILD
+@@ -1,10 +1,11 @@
+-# Fork of Alpine main/mesa 26.2.4-r1: Mali-G78 (gs101) for panfrost, local change for the Pixel 6
++# Fork of Alpine main/mesa: Mali-G78 (gs101) for panfrost, local change for the Pixel 6
+ # local change for the Pixel 6: clang/libclc/spirv in the main makedepends, because pmbootstrap does not read makedepends from case blocks
+ # Contributor: David Heidelberg <david@ixit.cz>
++# Contributor: team/alpine-desktop <achill@achill.org>
+ maintainer="Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>"
+ pkgname=mesa
+-pkgver=26.2.4
+-pkgrel=101
++pkgver=26.3.2
++pkgrel=100
+ pkgdesc="Mesa DRI OpenGL library"
+ url="https://www.mesa3d.org"
+ arch="all"
+@@ -30,7 +31,7 @@ depends_dev="
+ 	"
+ makedepends="
+ 	$depends_dev
+-	clang23-dev
++	clang$_llvmver-dev
+ 	libclc-dev
+ 	spirv-llvm-translator-dev
+ 	binutils
+@@ -59,6 +60,7 @@ makedepends="
+ 	py3-ply
+ 	py3-yaml
+ 	python3
++	venus-protocol
+ 	vulkan-loader-dev
+ 	wayland-dev
+ 	wayland-protocols
+@@ -81,9 +83,8 @@ source="https://mesa.freedesktop.org/archive/mesa-${pkgver/_/-}.tar.xz
+ 	rustc-hash-$_rustc_hash_version.tar.gz::https://static.crates.io/crates/rustc-hash/rustc-hash-$_rustc_hash_version.crate
+ 	23575.patch
+ 	riscv64-tls.patch
+-	llvm23.patch
+ 	9001-panfrost-mali-g78-gs101.patch
+-"
++	"
+ builddir="$srcdir/mesa-${pkgver/_/-}"
+ options="!check" # TODO
+ 
+@@ -427,7 +428,7 @@ _vulkan_layers() {
+ }
+ 
+ sha512sums="
+-42e793561661a567e72c7324d071ab9f82d3a9f1e000827ed989b8d5fcc2cd16e50c02808d43465b3135c25a3cad77649ba0bf9e35d95b848f8fc8d8b9ce327c  mesa-26.2.4.tar.xz
++5310730e3f3e4b8c258667dc0d38cb363da9ba29898ab20f47616e229817ca023ba6b2e660abf4392f72911e3211320d36ead699d09a615b3316060cbfd3b31a  mesa-26.3.2.tar.xz
+ 3a793f0e5e773a7f7defc798a4c17ae9a40d715144632ea6cb0a8c785e14c4212046491df016bb9838281f8eaf327a79f01c1e2ac5f26785c028bc880faff9ee  paste-1.0.14.tar.gz
+ 1cdb7e22a35ae231d880c9420784c9acf97bda2db258b3d34aae5061dc1858449defe19a49e12c6a4173906aa72a4115059ac2db0fc760205fd2ab8b5b414434  proc-macro2-1.0.86.tar.gz
+ c1e76c3c017e8554eebe309f8167fd56fce931981c06798aa85a0cc6d64a9cba6ab103f5a1324e69c6f9ca5dc47a8e31ff2e847850542748697afcd265b5939c  quote-1.0.33.tar.gz
+@@ -436,6 +437,5 @@ bc1824e1e4452a40732fc69874d7e1a66f7803717a314790dcf48867eba34bc9441331ef031e3869
+ 87097d98d47f327d000041ab13acddc366f1500d9c3e5c82169c3358112c7a7c03701c9b3c2c81d9f9da65b7ebac1c479b179dfaf7c059cd0b929b4673e51084  rustc-hash-2.1.1.tar.gz
+ 91bdda3a4b5906963c8c0053ebb924b952dac3d50e66afee87a7abebf82141426b34dce7e1947fe18c54dedd33537792ec13a94504ff7ad890243507d57fdc88  23575.patch
+ ce1887fb7d425b94c375a0547bee40c308809c01f5ce1bcddabcc69a7fcb445efb9d5f5c7bac49b2778ab40687c7bce204d278b0bf028d124c75e59083107fba  riscv64-tls.patch
+-0ca39282aa42d0b10a5d88a49cc91aea94caa6a9785e7bf75071d101c09ec5debd63a4478053657e163c94007d765d1f05c98a12fe16ad044c3fc10ef1fc27e9  llvm23.patch
+-e78d60c929c88911ac178a459174e0b2f6ac0ab976765db264bfe8c0e6eeb76101aa9988c617732e27fac8eb6d0a6df90a6580baeda9c9159ce1edf87a21b27e  9001-panfrost-mali-g78-gs101.patch
++b880ce733943ee308f16b94dd3adb43086d9d4c3a7235bc6df97e7026829744baefe0f83758fa70edcb1ce45c868f1765a2864a6d98f46f8bbf1fc88bf98a770  9001-panfrost-mali-g78-gs101.patch
+ "
+diff --git a/temp/mesa/fork.conf b/temp/mesa/fork.conf
+new file mode 100644
+index 0000000000..8fe0b49270
+--- /dev/null
++++ b/temp/mesa/fork.conf
+@@ -0,0 +1,3 @@
++# upstream recipe this fork follows, and our own files kept as they are (see tools/refresh-fork.py)
++upstream=alpine:main/mesa
++ours=9001-panfrost-mali-g78-gs101.patch
+diff --git a/temp/mesa/fork.diff b/temp/mesa/fork.diff
+new file mode 100644
+index 0000000000..45dc56ca63
+--- /dev/null
++++ b/temp/mesa/fork.diff
+@@ -0,0 +1,71 @@
++--- a/APKBUILD
+++++ b/APKBUILD
++@@ -1,3 +1,5 @@
+++# Fork of Alpine main/mesa: Mali-G78 (gs101) for panfrost, local change for the Pixel 6
+++# local change for the Pixel 6: clang/libclc/spirv in the main makedepends, because pmbootstrap does not read makedepends from case blocks
++ # Contributor: David Heidelberg <david@ixit.cz>
++ pkgname=mesa
++ pkgver=26.3.2
++@@ -26,6 +28,9 @@
++ 	"
++ makedepends="
++ 	$depends_dev
+++	clang$_llvmver-dev
+++	libclc-dev
+++	spirv-llvm-translator-dev
++ 	binutils
++ 	bison
++ 	cbindgen
++@@ -49,6 +54,7 @@
++ 	py3-cparser
++ 	py3-mako
++ 	py3-packaging
+++	py3-ply
++ 	py3-yaml
++ 	python3
++ 	venus-protocol
++@@ -74,6 +80,7 @@
++ 	rustc-hash-$_rustc_hash_version.tar.gz::https://static.crates.io/crates/rustc-hash/rustc-hash-$_rustc_hash_version.crate
++ 	23575.patch
++ 	riscv64-tls.patch
+++	9001-panfrost-mali-g78-gs101.patch
++ 	"
++ builddir="$srcdir/mesa-${pkgver/_/-}"
++ options="!check" # TODO
++@@ -117,7 +124,8 @@
++ 		"
++ 	;;
++ aarch64)
++-	_vulkan_drivers="$_vulkan_drivers,asahi,broadcom,freedreno,imagination,intel,nouveau,panfrost,virtio"
+++	# local change for the Pixel 6: without nouveau (NVK needs Rust, crossdirect has no rustc)
+++	_vulkan_drivers="$_vulkan_drivers,asahi,broadcom,freedreno,imagination,intel,panfrost,virtio"
++ 	subpackages="
++ 		$subpackages
++ 		$pkgname-vulkan-asahi:_vulkan
++@@ -125,7 +133,6 @@
++ 		$pkgname-vulkan-freedreno:_vulkan
++ 		$pkgname-vulkan-imagination:_vulkan
++ 		$pkgname-vulkan-intel:_vulkan
++-		$pkgname-vulkan-nouveau:_vulkan
++ 		$pkgname-vulkan-panfrost:_vulkan
++ 		$pkgname-vulkan-virtio:_vulkan
++ 		"
++@@ -154,7 +161,7 @@
++ esac
++ 
++ case "$CARCH" in
++-armv7|aarch64|x86|x86_64|loongarch64)
+++armv7|x86|x86_64|loongarch64)
++ 	_rusticl=true
++ 	makedepends="
++ 		$makedepends
++@@ -169,7 +176,8 @@
++ 		$pkgname-rusticl
++ 		"
++ 	;;
++-armhf)
+++armhf|aarch64)
+++	# local change for the Pixel 6, aarch64: without rusticl (no rustc with crossdirect)
++ 	# still requires clc for panfrost (https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/32720)
++ 	makedepends="
++ 		$makedepends
+diff --git a/temp/mesa/llvm23.patch b/temp/mesa/llvm23.patch
+deleted file mode 100644
+index aab79935c1..0000000000
+--- a/temp/mesa/llvm23.patch
++++ /dev/null
+@@ -1,36 +0,0 @@
+-From 8cf39e2058e72fa5ed41dfafa11b38b84845144f Mon Sep 17 00:00:00 2001
+-From: Aelin <aelin@postmarketos.org>
+-Date: Wed, 9 Sep 2026 22:44:40 +0200
+-Subject: [PATCH] gallivm: Fix compilation with LLVM 23
+-
+----
+- src/gallium/auxiliary/gallivm/lp_bld_init_orc.cpp | 6 ++++++
+- 1 file changed, 6 insertions(+)
+-
+-diff --git a/src/gallium/auxiliary/gallivm/lp_bld_init_orc.cpp b/src/gallium/auxiliary/gallivm/lp_bld_init_orc.cpp
+-index 9a02de3b945..7a1c305d4fb 100644
+---- a/src/gallium/auxiliary/gallivm/lp_bld_init_orc.cpp
+-+++ b/src/gallium/auxiliary/gallivm/lp_bld_init_orc.cpp
+-@@ -341,6 +341,11 @@ LPJit::LPJit() :jit_dylib_count(0) {
+-          .setJITTargetMachineBuilder(std::move(JTMB))
+- #ifdef USE_JITLINK
+-          .setObjectLinkingLayerCreator(
+-+#if LLVM_VERSION_MAJOR >= 23
+-+            [&](ExecutionSession &ES, llvm::jitlink::JITLinkMemoryManager &MemMgr) {
+-+               return std::make_unique<ObjectLinkingLayer>(ES, MemMgr);
+-+            })
+-+#else
+- #if LLVM_VERSION_MAJOR >= 21
+-             /* LLVM 21 removed the Triple argument */
+-             [&](ExecutionSession &ES) {
+-@@ -350,6 +355,7 @@ LPJit::LPJit() :jit_dylib_count(0) {
+-                return std::make_unique<ObjectLinkingLayer>(
+-                   ES, ExitOnErr(llvm::jitlink::InProcessMemoryManager::Create()));
+-             })
+-+#endif
+- #else
+- #if LLVM_USE_INTEL_JITEVENTS
+-          .RegisterJITEventListener(
+--- 
+-2.55.0
+-
+-- 
+2.56.1
+

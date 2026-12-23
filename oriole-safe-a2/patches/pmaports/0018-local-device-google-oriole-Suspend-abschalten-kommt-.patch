@@ -1,0 +1,68 @@
+From fba63ea3e612ed69d1cd275bc3810ee2ef454014 Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Mon, 12 Oct 2026 00:00:00 +0000
+Subject: [PATCH 018/262] =?UTF-8?q?local:=20device-google-oriole:=20Suspen?=
+ =?UTF-8?q?d=20abschalten=20(kommt=20auf=20gs101=20nicht=20zur=C3=BCck),?=
+ =?UTF-8?q?=20pkgrel=205?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../90-google-oriole-kein-suspend.conf                     | 7 +++++++
+ device/testing/device-google-oriole/APKBUILD               | 6 +++++-
+ 2 files changed, 12 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/device-google-oriole/90-google-oriole-kein-suspend.conf
+
+diff --git a/device/testing/device-google-oriole/90-google-oriole-kein-suspend.conf b/device/testing/device-google-oriole/90-google-oriole-kein-suspend.conf
+new file mode 100644
+index 0000000000..110b319acc
+--- /dev/null
++++ b/device/testing/device-google-oriole/90-google-oriole-kein-suspend.conf
+@@ -0,0 +1,7 @@
++# Suspend-to-RAM kommt auf gs101 (Kernel 7.3) nicht zurück – Gerät wirkt tot.
++# Erst wieder erlauben, wenn Aufwachen nachgewiesen ist (siehe logbuch.md 2026-10-12).
++[Sleep]
++AllowSuspend=no
++AllowHibernation=no
++AllowHybridSleep=no
++AllowSuspendThenHibernate=no
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 0bbb8cfae7..ebb7e967f7 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=4
++pkgrel=5
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -20,6 +20,7 @@ source="
+ 	modules-initfs
+ 	phoc.ini
+ 	90_google-oriole.gschema.override
++	90-google-oriole-kein-suspend.conf
+ "
+ 
+ build() {
+@@ -31,6 +32,8 @@ package() {
+ 	install -Dm644 "$srcdir"/phoc.ini "$pkgdir"/etc/phosh/phoc.ini
+ 	install -Dm644 "$srcdir"/90_google-oriole.gschema.override \
+ 		"$pkgdir"/usr/share/glib-2.0/schemas/90_google-oriole.gschema.override
++	install -Dm644 "$srcdir"/90-google-oriole-kein-suspend.conf \
++		"$pkgdir"/usr/lib/systemd/sleep.conf.d/90-google-oriole-kein-suspend.conf
+ }
+ 
+ sha512sums="
+@@ -39,4 +42,5 @@ sha512sums="
+ a5171dc7a4221a5a63c02820bac1e372c557cee72db9f777099f67eb272595fad6019f876cb47dd1bf455eeb3a45a74f215f2e8c44a6e1bf7cf3d7d9f49d98ad  modules-initfs
+ 1af55ca370540704a918777215dfbd43b6ea2d01cded42a287a908e1b13e4b28ea6cbfdf6a28b2fc4eeb43fc61608649f4123c326b6cad56c899e1b196f9e9e6  phoc.ini
+ 72b86434432b8107594d88ccb24fa22a53233ef81d25983f267f506c646f27d2ae6c0f7f52110395d8775da1e890ef1dcc6d75642e9b9b0b713a785f3b36eb27  90_google-oriole.gschema.override
++e2900aa61b399696e159758ba9aa7d2c483a9c7e282d2f4e4ad14324f75a8e2e8d1a29e4b2dfb9df9696dfdc096dcf6c6e83724db45238e0e09fc58646a53d17  90-google-oriole-kein-suspend.conf
+ "
+-- 
+2.56.1
+

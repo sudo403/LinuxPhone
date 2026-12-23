@@ -1,0 +1,42 @@
+# Blocks of the main camera tuning (s5kgn1.yaml) that replace the generator's Agc block. The values in braces
+# come from the gAF and actuator tuning in libg3a.so (oriole_android_parts/tuning/gn1.py).
+  - Af:
+      # Google gAF (libg3a gaf_rear_normal / actuator_tuning_rear_normal, REA K.6d):
+      # logical lens positions 0..{range}, calibrated macro/infinity at {macro_logical}/{infinity_logical}.
+      # PER-PHONE CALIBRATION MISSING: the infinity/macro AK7377 codes and the
+      # PDAF DCC maps of the module are stored in the LC898128 OIS flash of each
+      # phone, not in the factory image. Until the on-phone calibration step adds
+      # them at the two markers below, the lens uses the full actuator range
+      # (infinity 0, macro 4095) with contrast AF only (no phase detection).
+      # @CALIBRATION:af@
+      range: {range}
+      macroLogical: {macro_logical}
+      infinityLogical: {infinity_logical}
+      hyperfocalLogical: {hyperfocal_logical}
+      flatCurveRatio: {flat_curve_ratio}
+      macroDistance: {macro_distance}
+      searchMin: {search_min}
+      searchMax: {search_max}
+      start: {start}
+      centre: {centre}
+      coarseFrom: [ {coarse_from} ]
+      coarseStep: [ {coarse_step} ]
+      fineStep: {fine_step}
+      # @CALIBRATION:pdaf@
+  - GcamAe:
+      # libgcam_ae chooses the main camera tuning of oriole for sensor_id
+      # 0/10/11 (REA K.5c gcam-ae-abi §4); f/1.85 of the GN1 module.
+      socket: /run/gcam-ae.sock
+      sensorId: 0
+      fNumber: 1.85
+      maxExposureTime: 66667
+      lowLightGain: 4.0
+      fallback:
+        highlightQuantile: 0.02
+        highlightTarget: 0.9
+        highlightMinMsv: 1.5
+        maxFrameDuration: 66667
+        longFrameGain: 4.0
+  - Ltm:
+      model: /usr/lib/gcam-oriole/hdrnet0.hdrw
+      gridFilter: 0.75

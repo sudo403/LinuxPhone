@@ -1,0 +1,677 @@
+From fcaf70725f49795838ff6b73350ba5d06c74292b Mon Sep 17 00:00:00 2001
+From: Rocho-EL-Locho <222026832+Rocho-EL-Locho@users.noreply.github.com>
+Date: Tue, 15 Dec 2026 00:00:00 +0000
+Subject: [PATCH 265/265] =?UTF-8?q?local:=20device-google-oriole:=20r48=20?=
+ =?UTF-8?q?=E2=80=93=20Unterpaket=20zurueck=20(Zur=C3=BCck-Geste=20wie=20A?=
+ =?UTF-8?q?ndroid=20f=C3=BCr=20Plasma=20Mobile)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../72-oriole-zurueck.rules                   |   5 +
+ device/testing/device-google-oriole/APKBUILD  |  42 +-
+ .../device-google-oriole/oriole-haptik-kal    |  10 +
+ .../oriole-haptik-kal.service                 |  11 +
+ .../oriole-zurueck.service                    |  14 +
+ device/testing/device-google-oriole/zurueck   | 467 ++++++++++++++++++
+ .../device-google-oriole/zurueck-kwin-main.js |   6 +
+ .../zurueck-kwin-metadata.json                |  12 +
+ 8 files changed, 566 insertions(+), 1 deletion(-)
+ create mode 100644 device/testing/device-google-oriole/72-oriole-zurueck.rules
+ create mode 100644 device/testing/device-google-oriole/oriole-haptik-kal
+ create mode 100644 device/testing/device-google-oriole/oriole-haptik-kal.service
+ create mode 100644 device/testing/device-google-oriole/oriole-zurueck.service
+ create mode 100755 device/testing/device-google-oriole/zurueck
+ create mode 100644 device/testing/device-google-oriole/zurueck-kwin-main.js
+ create mode 100644 device/testing/device-google-oriole/zurueck-kwin-metadata.json
+
+diff --git a/device/testing/device-google-oriole/72-oriole-zurueck.rules b/device/testing/device-google-oriole/72-oriole-zurueck.rules
+new file mode 100644
+index 0000000000..9d829f7057
+--- /dev/null
++++ b/device/testing/device-google-oriole/72-oriole-zurueck.rules
+@@ -0,0 +1,5 @@
++# Zurück-Geste (device-google-oriole-zurueck): uinput (KEY_BACK) und Touchscreen fts für den Nutzer am Sitz
++KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
++SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="fts", TAG+="uaccess"
++# Haptik-Tick wie Pixels Vibrations-HAL: Tabellenplatz und Stärke für die Gruppe feedbackd
++SUBSYSTEM=="leds", KERNEL=="vibrator", ACTION=="add", RUN+="/bin/sh -c 'cd /sys/class/leds/vibrator && chgrp feedbackd brightness device/dig_scale device/cp_dig_scale device/cp_trigger_index && chmod g+w brightness device/dig_scale device/cp_dig_scale device/cp_trigger_index'"
+diff --git a/device/testing/device-google-oriole/APKBUILD b/device/testing/device-google-oriole/APKBUILD
+index 5eb2157829..dff053cfd5 100644
+--- a/device/testing/device-google-oriole/APKBUILD
++++ b/device/testing/device-google-oriole/APKBUILD
+@@ -2,7 +2,7 @@ maintainer="Ingo Reitz <9l@9lo.re>"
+ pkgname=device-google-oriole
+ pkgdesc="Google Pixel 6"
+ pkgver=6
+-pkgrel=47
++pkgrel=48
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="aarch64"
+@@ -22,6 +22,7 @@ depends="
+ 	soc-google-gs101
+ "
+ makedepends="devicepkg-dev"
++subpackages="$pkgname-zurueck:zurueck:noarch"
+ source="
+ 	deviceinfo
+ 	kernel-cmdline.conf
+@@ -47,6 +48,13 @@ source="
+ 	oriole-testboot.service
+ 	50-oriole-watchdog.conf
+ 	90-oriole-panic.conf
++	zurueck
++	oriole-zurueck.service
++	72-oriole-zurueck.rules
++	zurueck-kwin-metadata.json
++	zurueck-kwin-main.js
++	oriole-haptik-kal
++	oriole-haptik-kal.service
+ "
+ 
+ build() {
+@@ -113,6 +121,31 @@ package() {
+ 		"$pkgdir"/usr/lib/sysctl.d/90-oriole-panic.conf
+ }
+ 
++# Bedienung wie Android (Plasma Mobile): Zurück-Geste mit Pfeil und Haptik-Tick
++# wie Androids SystemUI und Pixels Vibrations-HAL (docs/bedienung/2026-12-14-zurueck-geste.md)
++zurueck() {
++	pkgdesc="Google Pixel 6: Zurück-Geste wie Android (Plasma Mobile)"
++	depends="kwin py3-evdev py3-cairo py3-gobject3 gtk4.0 gtk4-layer-shell"
++	install -Dm755 "$srcdir"/zurueck "$subpkgdir"/usr/lib/oriole/oriole-zurueck
++	install -Dm644 "$srcdir"/oriole-zurueck.service \
++		"$subpkgdir"/usr/lib/systemd/user/oriole-zurueck.service
++	mkdir -p "$subpkgdir"/usr/lib/systemd/user/graphical-session.target.wants
++	ln -s ../oriole-zurueck.service \
++		"$subpkgdir"/usr/lib/systemd/user/graphical-session.target.wants/oriole-zurueck.service
++	install -Dm644 "$srcdir"/72-oriole-zurueck.rules \
++		"$subpkgdir"/usr/lib/udev/rules.d/72-oriole-zurueck.rules
++	install -Dm644 "$srcdir"/zurueck-kwin-metadata.json \
++		"$subpkgdir"/usr/share/kwin/scripts/oriole-zurueck/metadata.json
++	install -Dm644 "$srcdir"/zurueck-kwin-main.js \
++		"$subpkgdir"/usr/share/kwin/scripts/oriole-zurueck/contents/code/main.js
++	install -Dm755 "$srcdir"/oriole-haptik-kal "$subpkgdir"/usr/libexec/oriole-haptik-kal
++	install -Dm644 "$srcdir"/oriole-haptik-kal.service \
++		"$subpkgdir"/usr/lib/systemd/system/oriole-haptik-kal.service
++	mkdir -p "$subpkgdir"/usr/lib/systemd/system/multi-user.target.wants
++	ln -s ../oriole-haptik-kal.service \
++		"$subpkgdir"/usr/lib/systemd/system/multi-user.target.wants/oriole-haptik-kal.service
++}
++
+ sha512sums="
+ 7f52c3a5d477d648dca32d4aad61e62fb625598f15a1fb254975ac5f15fe94a99783517952ddf416427e494c012e466c7033245f958656ee5e27b7117f5dc8d7  deviceinfo
+ 3c09df1d91c1bbdccbb3ea9b85dc49a638a9d34fe487f41d272d26c317a8ec5e2a4d142b3c7152573d3f7c6446708314a6b933b7682675a82c0f2f109409ec9c  kernel-cmdline.conf
+@@ -138,4 +171,11 @@ ea73538d33bdd3041b851cc436935ed82aa92010843d8ef8cded1c95b877207d081ae9a4eda3b7b3
+ 3dd451b02fda3a334d17c2de589cfb6d39023a6e76262fb86e658e7c87a2a3ef6fe47205658d1275808f6eeb9f18b0099bdd816fc4997f5babf06db03d191bfd  oriole-testboot.service
+ e1abae18e72936dd49dbcf6f66c3aee27d88faf0d73d60303a04af716715f0b524c099f661e755977b0923054817dd9a29883556e9b1ee290eaf2a7b66844f45  50-oriole-watchdog.conf
+ 22f74871874f56deb76e5631fdbccfc33ead62ddc2ef6e893f093b67985ac1b3d0c6a3e3a873c2802304dd0369dbd715a04cfe8acfa9cfd77ddcd4b19ff3e3e8  90-oriole-panic.conf
++4d5b24e7d3ea30cb3426ed5a0ad5ab64254d0b2f1d0164a1958cbc99c34fdeabe2dac89ef97668bb7026ee5b2f88c29fe4f28686daebc78caa49342f38f1e6f2  zurueck
++5e928ea5bace27ba6384b4eb3e3b6d88a8db5895830013132c12c3802a4a1e9f6d41e1499307db52269a606751d02a3b0e684e42d1d30b5f11cd9924515f6411  oriole-zurueck.service
++14b6bb4f87c60cd32cd425a9de17e0fff261441175d7bf3b6e7df3d0d50c9c7c51d24db6a5008595711af1363fb67e1df8b43e828657476b2321208ce74ea5a7  72-oriole-zurueck.rules
++85b46377cb14645c92e930bde3fe30beda1e6682dc89fd55de2d6dc4696314ea9e867e8bf479f0950ed78d93e6512d29a4845d5928fee1b0ea9a84575145f89a  zurueck-kwin-metadata.json
++8ac31cdad54d8a3bf29ef29807f3d8a359d91b381a52d5cb2e7b42b75e1644fc83f86170ec89ee2599df0332fae31f7a4666decfaa77cfb0f9102d0203dc16f1  zurueck-kwin-main.js
++9665f730a6ab51306c0bea3fc980103279b2bd24077ed02d8a60c4511b50b0d1c22480370ef287df0a08eac774107f8f493e3c0423f87d77466fb0fe53db81d8  oriole-haptik-kal
++e43700f2f9025a806550852d974460ecc45657201a7874214b116c6aa859666d42f269f66627c40345f87b6fe6cac722b8f072c0d19cd01ba197a7a315d9ca3a  oriole-haptik-kal.service
+ "
+diff --git a/device/testing/device-google-oriole/oriole-haptik-kal b/device/testing/device-google-oriole/oriole-haptik-kal
+new file mode 100644
+index 0000000000..f9b6e006ae
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-haptik-kal
+@@ -0,0 +1,10 @@
++#!/bin/sh
++# Werkskalibrierung des Vibrationsmotors (persist/haptics/cs40l25a.cal, wie Androids
++# CALIBRATION_FILEPATH) einmalig nach /var/lib/oriole/haptik.cal kopieren – persist nur lesend.
++set -e
++Z=/var/lib/oriole/haptik.cal
++M=$(mktemp -d)
++mount -o ro,noload /dev/disk/by-partlabel/persist "$M"
++mkdir -p /var/lib/oriole
++cp "$M"/haptics/cs40l25a.cal "$Z.neu" && chmod 644 "$Z.neu" && mv "$Z.neu" "$Z" || true
++umount "$M"; rmdir "$M"
+diff --git a/device/testing/device-google-oriole/oriole-haptik-kal.service b/device/testing/device-google-oriole/oriole-haptik-kal.service
+new file mode 100644
+index 0000000000..348a816994
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-haptik-kal.service
+@@ -0,0 +1,11 @@
++[Unit]
++Description=Werkskalibrierung des Vibrationsmotors aus persist kopieren
++ConditionPathExists=!/var/lib/oriole/haptik.cal
++ConditionPathExists=/dev/disk/by-partlabel/persist
++
++[Service]
++Type=oneshot
++ExecStart=/usr/libexec/oriole-haptik-kal
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/device/testing/device-google-oriole/oriole-zurueck.service b/device/testing/device-google-oriole/oriole-zurueck.service
+new file mode 100644
+index 0000000000..19c937e2b8
+--- /dev/null
++++ b/device/testing/device-google-oriole/oriole-zurueck.service
+@@ -0,0 +1,14 @@
++[Unit]
++Description=Zurück-Geste wie Android (Randwisch, Pfeil, Haptik, KEY_BACK)
++PartOf=graphical-session.target
++After=graphical-session.target
++
++[Service]
++# nur unter Plasma (KWin reserviert den Rand); unter Phosh fehlt die Reservierung
++ExecCondition=/bin/sh -c 'case "$XDG_CURRENT_DESKTOP" in *KDE*) exit 0;; esac; exit 1'
++Environment=LD_PRELOAD=/usr/lib/libgtk4-layer-shell.so.0
++ExecStart=/usr/lib/oriole/oriole-zurueck
++Restart=on-failure
++
++[Install]
++WantedBy=graphical-session.target
+diff --git a/device/testing/device-google-oriole/zurueck b/device/testing/device-google-oriole/zurueck
+new file mode 100755
+index 0000000000..fdabc578c9
+--- /dev/null
++++ b/device/testing/device-google-oriole/zurueck
+@@ -0,0 +1,467 @@
++#!/usr/bin/python3
++# oriole-zurueck – Zurück-Geste wie Android (Nebenprojekt Bedienung, ab 2026-12-14)
++#
++# Nachbau von Androids SystemUI-Rückgeste (EdgeBackGestureHandler, BackPanelController,
++# BackPanel, EdgePanelParams; AOSP main) für Plasma Mobile:
++#   - KWin reserviert über das KWin-Skript „oriole-zurueck“ einen Touch-Rand links und rechts
++#     ([ScreenEdges] TouchTarget = 30 dp); Touches, die dort beginnen, sieht die App nicht.
++#   - Dieser Dienst liest denselben Finger direkt vom Touchscreen (fts, evdev), führt Androids
++#     Zustandsautomaten (GONE → ENTRY → ACTIVE/INACTIVE → COMMITTED/FLUNG/CANCELLED) mit
++#     Androids Schwellen, zeichnet Hintergrund und Pfeil als Overlay (gtk4-layer-shell) mit
++#     Androids Federn und schickt beim Auslösen KEY_BACK (uinput).
++#   - Haptik wie Pixels Vibrations-HAL (cs40l25, aus dem Stock-Vendor-Abbild ausgewertet):
++#     ACTIVE → EFFECT_TICK (Wellenform 2, Stärke MEDIUM 0,7 × 0,5, Lautstärke aus v_click),
++#     INACTIVE → PRIMITIVE_TICK × 0,4 (Wellenform 9, Lautstärke aus v_tick); dig_scale 0
++#     während des Effekts, cp_dig_scale = round(−20·log10(vol/100)·8).
++# Bewusste Abweichungen (Entwurf): keine Fling-Erkennung über Geschwindigkeits-Tracker im
++# Detail, Pfeilposition folgt dem Finger vertikal nicht (Android: stark gedämpft), Farben
++# fest (Material-3-Grundpalette statt Material You).
++import math
++import os
++import struct
++import threading
++import time
++
++import evdev
++from evdev import ecodes
++import gi
++gi.require_version('Gtk', '4.0')
++gi.require_version('Gtk4LayerShell', '1.0')
++from gi.repository import Gio, GLib, Gtk, Gdk, Gtk4LayerShell as LS
++import cairo
++
++# --- Geräte- und Android-Werte -------------------------------------------------------------
++BREITE_PX, HOEHE_PX = 1080, 2400	# fts-Koordinaten = Panel-Pixel
++DICHTE = 2.625				# Android-Dichte des Pixel 6 (420 dpi): px je dp
++def dp(x):
++	return x * DICHTE
++RAND = dp(30)			# config_backGestureInset (NavigationBarModeGesturalOverlay) 30 dp
++UNTEN_FREI = dp(48)		# navigation_bar_gesture_height 48 dp
++ECKE = 110			# KWin m_cornerOffset (40 logische px) × Skalierung; beim Start neu berechnet
++KWIN_ECKE = 40			# screenedge.cpp: m_cornerOffset(40), dort reserviert KWin nichts
++RAND_SLOP = round(12 * DICHTE)	# ViewConfiguration EDGE_SLOP 12 dp (scaledEdgeSlop)
++AUSLOESE = dp(16)		# navigation_edge_action_drag_threshold
++DEAKTIV = dp(32)		# navigation_edge_action_deactivation_drag_threshold
++REAKTIV = dp(32)		# navigation_edge_action_reactivation_drag_threshold
++STRECK = min(BREITE_PX, dp(412))	# navigation_edge_action_progress_threshold
++LANGDRUCK = 0.25		# gestures.back_timeout 250 ms
++MIN_AKTIV_VOR_INAKTIV = 0.3	# MIN_DURATION_ACTIVE_BEFORE_INACTIVE_ANIMATION
++FINGER_OFFSET = dp(64)		# navigation_edge_finger_offset / arrow_min_y
++PANEL_B, PANEL_H = dp(105), dp(268)	# navigation_edge_panel_width/height
++PFEIL_DICKE = dp(4)		# navigation_edge_arrow_thickness
++
++# EdgePanelParams: Hintergrund B×H, Ecke Rand/fern, Pfeil L×H(halb), Rand-Abstand, Scale
++ZIELE = {
++	'entry':    dict(b=0,  h=48, er=6,  fr=6,  pl=8.6, ph=5.0, m=4,  s=0.98),
++	'pre':      dict(b=51, h=46, er=16, fr=20, pl=8.0, ph=5.6, m=4,  s=0.98),
++	'active':   dict(b=48, h=48, er=24, fr=24, pl=6.4, ph=7.2, m=14, s=1.0),
++	'stretch':  dict(b=60, h=48, er=24, fr=24, pl=5.6, ph=8.0, m=18, s=1.0),
++}
++# Federn (Steifigkeit, Dämpfungsverhältnis) je Zustand und Größe
++FEDERN = {
++	'entry':     dict(m=(800, .76), s=(120, .8), pl=(600, .4), ph=(600, .4), b=(450, .65), h=(1500, .45), fr=(300, .5), er=(150, .5)),
++	'pre':       dict(m=(6000, 1), s=(120, .8), pl=(100, .6), ph=(100, .6), b=(650, 1), h=(1500, .45), fr=(300, 1), er=(250, .5)),
++	'active':    dict(m=(1000, .8), s=(325, .55), pl=(1500, .29), ph=(1500, .29), b=(850, .75), h=(10000, 1), er=(2600, .855), fr=(1200, .3)),
++	'committed': dict(pl=(1500, .29), ph=(1500, .29), s=(5700, 1), a=(1400, 1), b=(10000, 1), h=(10000, 1), er=(10000, 1), fr=(10000, 1)),
++	'cancelled': dict(a=(450, 1), b=(450, .65)),
++}
++FARBE_HG = (0xCC / 255, 0xC2 / 255, 0xDC / 255)		# M3 secondaryFixedDim (Grundpalette)
++FARBE_PFEIL = (0x1D / 255, 0x19 / 255, 0x2B / 255)	# M3 onSecondaryFixed
++
++# --- Haptik (cs40l2x, Werte des Pixel-HAL) ---------------------------------------------------
++VIB = '/sys/class/leds/vibrator'
++CAL = '/var/lib/oriole/haptik.cal'	# Kopie von persist/haptics/cs40l25a.cal (v_click/v_tick)
++
++
++def kalibrierung():
++	werte = {'v_click': (5, 95), 'v_tick': (5, 100)}	# Werte dieses Geräts (persist, 2021)
++	try:
++		with open(CAL) as f:
++			for zeile in f:
++				k, _, v = zeile.partition(':')
++				if k.strip() in werte:
++					a, b = v.split()
++					werte[k.strip()] = (int(a), int(b))
++	except OSError:
++		pass
++	return werte
++
++
++def f32(x):				# der HAL rechnet in float (32 Bit)
++	return struct.unpack('<f', struct.pack('<f', x))[0]
++
++
++def runden(x):				# fcvtas: kaufmännisch, ,5 von null weg
++	return int(math.floor(abs(x) + 0.5)) * (1 if x >= 0 else -1)
++
++
++def vol_level(intensitaet, bereich):	# Vibrator::intensityToVolLevel
++	return runden(f32(intensitaet * (bereich[1] - bereich[0]))) + bereich[0]
++
++
++def skala(vol):				# Vibrator::setEffectAmplitude (0,125-dB-Schritte)
++	return runden(f32(f32(-20 * math.log10(f32(vol / 100))) * 8))
++
++
++KAL = kalibrierung()
++TICK = (2, skala(vol_level(f32(f32(0.7) * f32(0.5)), KAL['v_click'])))	# EFFECT_TICK, MEDIUM
++TICK_ZURUECK = (9, skala(vol_level(f32(0.4), KAL['v_tick'])))		# PRIMITIVE_TICK × 0,4
++
++
++def schreib(pfad, wert):
++	with open(pfad, 'w') as f:
++		f.write(str(wert))
++
++
++def vibrieren(effekt):
++	index, cp_skala = effekt
++	try:
++		with open(f'{VIB}/device/dig_scale') as f:
++			global_alt = f.read().strip()
++		schreib(f'{VIB}/device/dig_scale', 0)
++		schreib(f'{VIB}/device/cp_dig_scale', cp_skala)
++		schreib(f'{VIB}/device/cp_trigger_index', index)
++		schreib(f'{VIB}/brightness', 1)
++	except OSError as fehler:
++		print(f'Haptik: {fehler}', flush=True)
++		return
++
++	def zurueck():
++		try:
++			schreib(f'{VIB}/brightness', 0)
++			schreib(f'{VIB}/device/cp_trigger_index', 0)
++			schreib(f'{VIB}/device/dig_scale', global_alt)
++		except OSError:
++			pass
++		return False
++	GLib.timeout_add(60, zurueck)
++
++
++# --- Taste ------------------------------------------------------------------------------------
++taste = evdev.UInput({ecodes.EV_KEY: [ecodes.KEY_BACK]}, name='oriole-zurueck')
++
++
++def zurueck_taste():
++	taste.write(ecodes.EV_KEY, ecodes.KEY_BACK, 1)
++	taste.syn()
++	taste.write(ecodes.EV_KEY, ecodes.KEY_BACK, 0)
++	taste.syn()
++
++
++# --- Federn -----------------------------------------------------------------------------------
++class Feder:
++	def __init__(self, wert):
++		self.x = self.ziel = wert
++		self.v = 0.0
++		self.k, self.z = 1500.0, 1.0
++
++	def setze(self, ziel, feder=None, sofort=False):
++		self.ziel = ziel
++		if feder:
++			self.k, self.z = feder
++		if sofort:
++			self.x, self.v = ziel, 0.0
++
++	def schritt(self, dt):
++		# gedämpfter Oszillator wie androidx SpringForce (Masse 1), halbimplizit in Teilschritten
++		n = max(1, int(dt / 0.002))
++		h = dt / n
++		w = math.sqrt(self.k)
++		for _ in range(n):
++			a = -self.k * (self.x - self.ziel) - 2 * self.z * w * self.v
++			self.v += a * h
++			self.x += self.v * h
++		if abs(self.x - self.ziel) < 1e-3 and abs(self.v) < 1e-2:
++			self.x, self.v = self.ziel, 0.0
++			return False
++		return True
++
++
++# --- Overlay ----------------------------------------------------------------------------------
++class Panel:
++	GROESSEN = ('b', 'h', 'er', 'fr', 'pl', 'ph', 'm', 's', 'a')
++
++	def __init__(self, app, links):
++		self.links = links
++		self.f = {k: Feder(0.0) for k in self.GROESSEN}
++		self.f['s'].setze(1.0, sofort=True)
++		self.fenster = Gtk.Window(application=app)
++		self.fenster.set_decorated(False)
++		LS.init_for_window(self.fenster)
++		LS.set_layer(self.fenster, LS.Layer.OVERLAY)
++		LS.set_namespace(self.fenster, 'oriole-zurueck')
++		LS.set_keyboard_mode(self.fenster, LS.KeyboardMode.NONE)
++		LS.set_exclusive_zone(self.fenster, -1)
++		LS.set_anchor(self.fenster, LS.Edge.LEFT if links else LS.Edge.RIGHT, True)
++		LS.set_anchor(self.fenster, LS.Edge.TOP, True)
++		self.flaeche = Gtk.DrawingArea()
++		self.flaeche.set_draw_func(self.zeichnen)
++		self.fenster.set_child(self.flaeche)
++		css = Gtk.CssProvider()
++		css.load_from_string('window { background: transparent; }')
++		Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css,
++							   Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
++		self.skala = 1.0
++		self.sichtbar = False
++		self.letzte = None
++		self.gen = 0
++
++	def spaeter_verstecken(self, ms):
++		gen = self.gen
++		GLib.timeout_add(ms, lambda: (self.verstecke() if gen == self.gen else None) or False)
++
++	def zeige(self, y_px):
++		mon = Gdk.Display.get_default().get_monitors().get_item(0)
++		self.skala = HOEHE_PX / mon.get_geometry().height	# Panel-px je logischem px
++		bl, hl = PANEL_B / self.skala, PANEL_H / self.skala
++		self.fenster.set_default_size(int(bl), int(hl))
++		self.flaeche.set_size_request(int(bl), int(hl))
++		self.gen += 1
++		mitte = max(y_px - FINGER_OFFSET, FINGER_OFFSET)
++		oben = min(max(mitte - PANEL_H / 2, 0), HOEHE_PX - PANEL_H)
++		LS.set_margin(self.fenster, LS.Edge.TOP, int(oben / self.skala))
++		if not self.sichtbar:
++			self.fenster.present()
++			oberflaeche = self.fenster.get_surface()
++			if oberflaeche:
++				oberflaeche.set_input_region(cairo.Region())	# Touches gehen durch
++			self.sichtbar = True
++			self.letzte = None
++			self.flaeche.add_tick_callback(self.takt)
++
++	def verstecke(self):
++		if self.sichtbar:
++			self.fenster.set_visible(False)
++			self.sichtbar = False
++
++	def ziel(self, zustand, mitte=None):
++		federn = FEDERN.get(zustand, FEDERN['active'])
++		for k, w in (mitte or {}).items():
++			self.f[k].setze(w, federn.get(k))
++
++	def takt(self, widget, uhr):
++		jetzt = uhr.get_frame_time() / 1e6
++		dt = min(jetzt - self.letzte, 0.05) if self.letzte else 1 / 90
++		self.letzte = jetzt
++		for feder in self.f.values():
++			feder.schritt(dt)
++		self.flaeche.queue_draw()
++		return self.sichtbar
++
++	def zeichnen(self, flaeche, cr, breite, hoehe):
++		g = {k: f.x for k, f in self.f.items()}
++		if g['a'] <= 0.005:
++			return
++		u = DICHTE / self.skala			# logische px je dp
++		cr.translate(0 if self.links else breite, hoehe / 2)
++		if not self.links:
++			cr.scale(-1, 1)
++		cr.scale(g['s'], g['s'])
++		b, h = max(g['b'], 0) * u, max(g['h'], 0) * u
++		x0 = g['m'] * u
++		er = min(g['er'] * u, h / 2, b / 2 if b else 0)
++		fr = min(g['fr'] * u, h / 2, b / 2 if b else 0)
++		if b > 0.5:
++			y0 = -h / 2
++			cr.new_path()
++			cr.move_to(x0 + er, y0)
++			cr.line_to(x0 + b - fr, y0)
++			cr.arc(x0 + b - fr, y0 + fr, fr, -math.pi / 2, 0)
++			cr.line_to(x0 + b, y0 + h - fr)
++			cr.arc(x0 + b - fr, y0 + h - fr, fr, 0, math.pi / 2)
++			cr.line_to(x0 + er, y0 + h)
++			cr.arc(x0 + er, y0 + h - er, er, math.pi / 2, math.pi)
++			cr.line_to(x0, y0 + er)
++			cr.arc(x0 + er, y0 + er, er, math.pi, 3 * math.pi / 2)
++			cr.close_path()
++			cr.set_source_rgba(*FARBE_HG, g['a'])
++			cr.fill()
++		# Pfeil: Spitze zur Bildschirmkante, mittig im Hintergrund
++		pl, ph = g['pl'] * u, g['ph'] * u
++		mx = x0 + max(b, pl) / 2 - pl / 2
++		cr.set_line_width(PFEIL_DICKE / self.skala * g['s'])
++		cr.set_line_cap(cairo.LINE_CAP_SQUARE)
++		cr.move_to(mx + pl, -ph)
++		cr.line_to(mx, 0)
++		cr.line_to(mx + pl, ph)
++		cr.set_source_rgba(*FARBE_PFEIL, g['a'])
++		cr.stroke()
++
++
++# --- Zustandsautomat (BackPanelController) ------------------------------------------------------
++class Geste:
++	def __init__(self, app):
++		self.panels = {True: Panel(app, True), False: Panel(app, False)}
++		self.zustand = 'gone'
++		self.panel = None
++
++	def setze_ziel(self, name, fortschritt=0.0, nach=None):
++		z = dict(ZIELE[name])
++		if nach:
++			n = ZIELE[nach]
++			z = {k: z[k] + fortschritt * (n[k] - z[k]) for k in z}
++		federn = 'pre' if name == 'entry' and nach else name
++		self.panel.ziel(federn, z)
++
++	# Aufrufe aus dem Touch-Faden laufen über GLib.idle_add im Hauptfaden
++	def unten(self, x, y):
++		self.links = x <= RAND
++		self.panel = self.panels[self.links]
++		self.x0, self.y0, self.t0 = x, y, time.monotonic()
++		self.zustand = 'wartet'
++		self.max_dx = 0.0
++		self.panel.f['a'].setze(0.0, sofort=True)
++
++	def bewegt(self, x, y):
++		if self.zustand in ('gone', 'aus'):
++			return
++		dx = (x - self.x0) if self.links else (self.x0 - x)
++		dy = y - self.y0
++		jetzt = time.monotonic()
++		if self.zustand == 'wartet':
++			if jetzt - self.t0 > LANGDRUCK:
++				self.zustand = 'aus'
++				return
++			if abs(dx) <= RAND_SLOP:
++				return
++			if dx <= 0:
++				self.zustand = 'aus'
++				return
++			self.zustand = 'entry'
++			self.t_entry = jetzt
++			self.x_entry = dx
++			for k, w in ZIELE['entry'].items():
++				self.panel.f[k].setze(w, sofort=True)
++			self.panel.f['a'].setze(1.0, (2000, .6), sofort=True)
++			self.panel.zeige(self.y0)
++		tx = dx - RAND_SLOP		# Verschiebung ab Gestenbeginn
++		winkel_ok = 2 * abs(tx) >= abs(dy)
++		if self.zustand == 'entry':
++			self.setze_ziel('entry', min(max(tx / dp(16), 0), 1), 'pre')
++			if tx > AUSLOESE and winkel_ok:
++				self.aktiv(jetzt, tx)
++		elif self.zustand == 'active':
++			self.max_dx = max(self.max_dx, tx)
++			fort = min(max((tx - self.x_aktiv) / STRECK, 0), 1)
++			self.setze_ziel('active', fort, 'stretch')
++			if jetzt - self.t_entry > MIN_AKTIV_VOR_INAKTIV and (tx - self.max_dx <= -DEAKTIV or not winkel_ok):
++				self.zustand = 'inactive'
++				self.min_dx = tx
++				vibrieren(TICK_ZURUECK)
++				self.setze_ziel('pre')
++		elif self.zustand == 'inactive':
++			self.min_dx = min(self.min_dx, tx)
++			if tx > AUSLOESE and tx - self.min_dx >= REAKTIV and winkel_ok:
++				self.aktiv(jetzt, tx)
++
++	def aktiv(self, jetzt, tx):
++		self.zustand = 'active'
++		self.x_aktiv = tx
++		self.max_dx = tx
++		vibrieren(TICK)
++		self.setze_ziel('active')
++
++	def oben(self):
++		z = self.zustand
++		self.zustand = 'gone'
++		if z == 'active':
++			zurueck_taste()
++			p = self.panel
++			p.f['s'].setze(0.86, FEDERN['committed']['s'])
++			GLib.timeout_add(80, lambda: p.f['a'].setze(0.0, FEDERN['committed']['a']) or False)
++			p.spaeter_verstecken(350)	# FAILSAFE_DELAY_MS
++		elif z in ('entry', 'inactive'):
++			self.abbrechen()
++
++	def abbruch(self):
++		if self.zustand in ('entry', 'active', 'inactive'):
++			self.abbrechen()
++		self.zustand = 'gone'
++
++	def abbrechen(self):
++		p = self.panel
++		p.f['b'].setze(0.0, FEDERN['cancelled']['b'])
++		p.f['a'].setze(0.0, FEDERN['cancelled']['a'])
++		p.spaeter_verstecken(350)
++
++
++def touch_faden(geste):
++	geraet = None
++	for pfad in evdev.list_devices():
++		d = evdev.InputDevice(pfad)
++		if d.name == 'fts':
++			geraet = d
++			break
++	if not geraet:
++		print('Touchscreen fts nicht gefunden', flush=True)
++		return
++	slot, finger = 0, {}
++	x = y = None
++	aktiv = None		# Slot der Geste
++	for ev in geraet.read_loop():
++		if ev.type == ecodes.EV_ABS:
++			if ev.code == ecodes.ABS_MT_SLOT:
++				slot = ev.value
++			elif ev.code == ecodes.ABS_MT_TRACKING_ID:
++				if ev.value >= 0:
++					finger[slot] = [None, None, True]
++				else:
++					finger.pop(slot, None)
++					if slot == aktiv:
++						aktiv = None
++						GLib.idle_add(geste.oben)
++			elif ev.code == ecodes.ABS_MT_POSITION_X and slot in finger:
++				finger[slot][0] = ev.value
++			elif ev.code == ecodes.ABS_MT_POSITION_Y and slot in finger:
++				finger[slot][1] = ev.value
++		elif ev.type == ecodes.EV_SYN and ev.code == ecodes.SYN_REPORT:
++			for s, f in list(finger.items()):
++				if f[0] is None or f[1] is None:
++					continue
++				if f[2]:
++					f[2] = False
++					if aktiv is None and len(finger) == 1 and (f[0] <= RAND or f[0] >= BREITE_PX - RAND) \
++							and ECKE <= f[1] < HOEHE_PX - max(UNTEN_FREI, ECKE):
++						aktiv = s
++						GLib.idle_add(geste.unten, f[0], f[1])
++					elif aktiv is not None and s != aktiv:
++						# zweiter Finger bricht ab (ACTION_POINTER_DOWN)
++						GLib.idle_add(geste.abbruch)
++						aktiv = None
++				elif s == aktiv:
++					GLib.idle_add(geste.bewegt, f[0], f[1])
++
++
++def kwin_einrichten():
++	# KWin-Randzone = Androids 30 dp bei der aktuellen Skalierung ([ScreenEdges] TouchTarget,
++	# logische px), KWin-Skript ein, KWin neu einlesen lassen. Liefert die Skalierung.
++	global ECKE
++	import subprocess
++	mon = Gdk.Display.get_default().get_monitors().get_item(0)
++	skala = HOEHE_PX / mon.get_geometry().height
++	ECKE = round(KWIN_ECKE * skala)
++	ziel = str(round(RAND / skala))
++	for gruppe, schluessel, wert in (('ScreenEdges', 'TouchTarget', ziel),
++					 ('Plugins', 'oriole-zurueckEnabled', 'true')):
++		subprocess.run(['kwriteconfig6', '--file', 'kwinrc', '--group', gruppe, '--key', schluessel, wert])
++	try:
++		bus = Gio.bus_get_sync(Gio.BusType.SESSION)
++		bus.call_sync('org.kde.KWin', '/KWin', 'org.kde.KWin', 'reconfigure', None, None,
++			      Gio.DBusCallFlags.NONE, 2000, None)
++	except GLib.Error as fehler:
++		print(f'KWin nicht neu eingelesen: {fehler.message}', flush=True)
++	return skala, ziel
++
++
++def start(app):
++	skala, ziel = kwin_einrichten()
++	print(f'Skalierung {skala:.2f}: KWin-Randzone {ziel} logische px, Ecken {ECKE} px', flush=True)
++	geste = Geste(app)
++	app.hold()
++	threading.Thread(target=touch_faden, args=(geste,), daemon=True).start()
++	print(f'bereit: Rand {RAND:.0f} px, Tick {TICK}, Rücknahme {TICK_ZURUECK}', flush=True)
++
++
++app = Gtk.Application(application_id='org.oriole.Zurueck', flags=Gio.ApplicationFlags.NON_UNIQUE)
++app.connect('activate', start)
++app.run(None)
+diff --git a/device/testing/device-google-oriole/zurueck-kwin-main.js b/device/testing/device-google-oriole/zurueck-kwin-main.js
+new file mode 100644
+index 0000000000..1aa23cdd0f
+--- /dev/null
++++ b/device/testing/device-google-oriole/zurueck-kwin-main.js
+@@ -0,0 +1,6 @@
++// Zurück-Geste: reserviert links und rechts einen Touch-Rand ([ScreenEdges] TouchTarget in kwinrc),
++// damit Touches, die dort beginnen, nicht bei der App ankommen. Erkennung, Animation, Haptik und
++// KEY_BACK macht der Dienst oriole-zurueck (wie Androids BackPanelController).
++function nichts() {}
++registerTouchScreenEdge(KWin.ElectricLeft, nichts);
++registerTouchScreenEdge(KWin.ElectricRight, nichts);
+diff --git a/device/testing/device-google-oriole/zurueck-kwin-metadata.json b/device/testing/device-google-oriole/zurueck-kwin-metadata.json
+new file mode 100644
+index 0000000000..e9f8f1cb3f
+--- /dev/null
++++ b/device/testing/device-google-oriole/zurueck-kwin-metadata.json
+@@ -0,0 +1,12 @@
++{
++    "KPackageStructure": "KWin/Script",
++    "KPlugin": {
++        "Id": "oriole-zurueck",
++        "Name": "Zurück-Geste",
++        "Description": "Wischen vom linken oder rechten Rand zur Mitte = Zurück (wie Android)",
++        "EnabledByDefault": true,
++        "License": "GPL",
++        "Version": "1"
++    },
++    "X-Plasma-API": "javascript"
++}
+-- 
+2.56.1
+
