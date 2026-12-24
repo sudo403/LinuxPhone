@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="350" viewBox="0 0 800 350" role="img" aria-labelledby="t d">
+<title id="t">NI-02 observed temperature maxima</title><desc id="d">CPU 55 degrees Celsius, GPU 38 and battery 27.8 during a 182.05 second session.</desc>
+<rect width="800" height="350" rx="18" fill="#111820"/><text x="40" y="55" fill="#e6edf3" font-family="sans-serif" font-size="24">Observed temperature maxima</text><text x="40" y="82" fill="#8b949e" font-family="sans-serif" font-size="14">NI-02 · 182.05 s · not a sustained-load test</text>
+<g font-family="sans-serif" font-size="18" fill="#e6edf3"><text x="40" y="141">CPU</text><text x="40" y="204">GPU</text><text x="40" y="267">Battery</text></g>
+<g fill="#1b3035"><rect x="160" y="115" width="500" height="30" rx="4"/><rect x="160" y="178" width="500" height="30" rx="4"/><rect x="160" y="241" width="500" height="30" rx="4"/></g>
+<g fill="#00e5b0"><rect x="160" y="115" width="458" height="30" rx="4"/><rect x="160" y="178" width="317" height="30" rx="4"/><rect x="160" y="241" width="232" height="30" rx="4"/></g><g fill="#e6edf3" font-family="sans-serif" font-size="18"><text x="680" y="138">55 °C</text><text x="680" y="201">38 °C</text><text x="680" y="264">27.8 °C</text></g><text x="160" y="315" fill="#8b949e" font-family="sans-serif" font-size="14">Bar scale 0–60 °C</text></svg>
