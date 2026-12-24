@@ -274,4 +274,16 @@ int main(void) {
   }
   puts("PASS navigation, multitouch, hold, swipe, dropped sync, invalid slot, "
        "hardware keys, safety and confirmation, 100000 queue cycles");
+  reset(&r);r.blocked=0;go(0);l->reason=0;l->peak=72000;l->limited=1;
+  s.progress=56;s.rate31=22875;s.received31=675749888;
+  EMIT31(&s,COOL31);
+  for(int j=0;j<2;j++){
+    if(j)FAIL31(&s,SHA31,"DiskHash",0);
+    assert(cover31(&s));
+    paint(&s);panel31(&s);
+    FILE*shot=fopen(j?"20.raw":"19.raw","wb");
+    assert(shot&&fwrite(canvas,1,sizeof canvas,shot)==sizeof canvas);fclose(shot);
+    tap(300,800);assert(!cover31(&s)&&!u.app);
+  }
+  puts("PASS cooling, terminal error, tap to diagnostics");
 }

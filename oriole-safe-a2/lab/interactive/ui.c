@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "atlas.h"
 #include "backend.h"
+#include "live31.h"
 #include <dirent.h>
 #include <linux/input.h>
 #include <stdarg.h>
@@ -19,7 +20,7 @@ static unsigned canvas[H][W], ink[H][W];
 static const char *titles[] = {
     "Nura",           "Система",       "Сенсор",       "Питание",
     "Графика",        "USB",           "Журналы",      "Оборудование",
-    "Настройки",      "Возврат",       "Панель NI-03", "Проверка GPU",
+    "Настройки",      "Возврат",       "Панель NI-03.1", "Проверка GPU",
     "Сравнение",      "Поток энергии", "Модель АКБ",   "Температуры",
     "Быстродействие", "Драйверы",      "Экран"};
 static const unsigned tint[] = {CY,   SKY,  CY,  GOLD, PLUM, SKY, CY,
@@ -579,7 +580,7 @@ static void home(struct shared *s, const char *clock) {
   struct live *l = &s->l;
   icon(0, 97, 211, CY);
   txt(165, 235, 440, 3, FG, "Nura");
-  txt(1020, 226, -460, 1, DIM, "Interactive   /   NI-03");
+  txt(1020, 226, -460, 1, DIM, "Interactive   /   NI-03.1");
   for (int i = 0; i < 550; i++) {
     int d = i < 54 ? 54 - i : i >= 496 ? i - 495 : 0, k = 0;
     while ((54 - k) * (54 - k) + d * d > 54 * 54)
@@ -603,13 +604,13 @@ static void home(struct shared *s, const char *clock) {
     txt(x + 37, y + 161, 414, i == 6 ? 1 : 2, FG, "%s", titles[i + 1]);
     txt(x + 37, y + 219, 410, 0, DIM, "%s", sub[i]);
   }
-  button(0, 54, 2140, 972, 195, "Панель NI-03", CY);
+  button(0, 54, 2140, 972, 195, "Панель NI-03.1", CY);
   txt(973, 2250, -465, 0, DIM, "Питание  /  GPU   →");
 }
 static void system_view(struct live *l) {
   card(338, 340);
   row(416, "Google Pixel 6", "Tensor GS101", FG);
-  row(486, "Nura RAM  NI-03", "Linux 7.3.10", FG);
+  row(486, "Nura RAM  NI-03.1", "Linux 7.3.10", FG);
   row(556, "В работе", val(u.time / SEC, " с"), CY);
   row(626, "Процессоры", val(sysconf(_SC_NPROCESSORS_ONLN), ""), FG);
   card(708, 735);
@@ -883,7 +884,7 @@ static void settings(void) {
   }
   card(1120, 440);
   row(1216, "Язык", "Русский", FG);
-  row(1316, "Сборка", "NI-03", FG);
+  row(1316, "Сборка", "NI-03.1", FG);
   row(1416, "Хранение", "Только RAM", CY);
   row(1516, "Остановка", "Громкость ±", GOLD);
   button(3, 54, 1610, 972, 210, "Перезагрузить в Android", RED);
@@ -967,6 +968,54 @@ static void paint(struct shared *s) {
       for (int x = 0; x < W; x++)
         canvas[y][x] = mix(0, canvas[y][x], u.dim == 1 ? 179 : 102);
 }
+static int hide31;
+static int cover31(struct shared*s){
+ return s->latest31&&!u.app&&(!hide31||(s->fault31&&hide31==1));
+}
+static void panel31(struct shared*s){
+ unsigned n=s->fault31?s->fault31:s->latest31;
+ struct event31*e=&s->events31[n-1];
+ int failed=!!s->fault31,p=e->stage;
+ unsigned accent=failed?RED:p==COOL31?GOLD:CY;
+ char b[112];
+ rect(0,160,W,2210,0,BG);
+ center(265,2,accent,"Nura Live   /   NI-03.1");
+ center(430,2,FG,names31[p]);
+ int percent=failed?e->pct:s->progress;if(percent<0)percent=0;
+ rect(90,560,900,22,10,CARD);
+ if(percent>=3)rect(90,560,9*percent,22,10,accent);
+ snprintf(b,sizeof b,"%u MiB    %d %%    %u.%u MiB/s",s->received31>>20,percent,s->rate31/1024,(s->rate31%1024)*10/1024);
+ center(672,1,FG,b);
+ snprintf(b,sizeof b,"CPU %d C     RAM %d MiB     limit %d",s->l.peak/1000,s->l.avail/1024,s->l.limited);
+ center(770,1,DIM,b);
+ if(failed){
+  card(870,880);
+  center(980,2,RED,"Запуск остановлен");
+  snprintf(b,sizeof b,"%s   /   %d   errno %d",e->why,e->line,e->error);center(1090,1,FG,b);
+  const char*why=!strcmp(e->why,"Sensors")?"Нет достоверных датчиков":
+    !strcmp(e->why,"LowRAM")?"Недостаточно памяти":
+    strstr(e->why,"Hash")?"Повреждён образ системы":
+    p==COOL31?"Нет устойчивого охлаждения":
+    p==LOOP31?"Ошибка устройства loop":
+    p==SQ31||p==OV31?"Ошибка монтирования":
+    p>=INIT31?"Сбой запуска окружения":"Ошибка доставки образа";
+  center(1230,1,FG,why);snprintf(b,sizeof b,"%s   /   %llu ms",e->fn,(unsigned long long)e->at);
+  center(1360,1,FG,b);
+  snprintf(b,sizeof b,"%u B    RAM %u MiB",e->bytes,e->ram/1024);
+  center(1470,1,DIM,b);
+  center(1620,1,DIM,"Подробности в desktop.log");
+ }else{
+  for(int j=RX31;j<=UP31;j++){
+   if(j==COOL31&&p!=COOL31)continue;
+   int y=860+j*102;
+   rect(110,y-19,18,18,8,j==p?accent:j<p?CY:CARD);
+   txt(172,y,845,1,j==p?accent:j<p?FG:DIM,"%s",names31[j]);
+  }
+  if(p==COOL31)center(2000,1,GOLD,"Охлаждение до 45 секунд");
+ }
+ center(2180,1,accent,"Коснитесь для диагностики");
+ center(2290,1,DIM,"Обе кнопки громкости 3 с — выход");
+}
 static void update(struct shared *s, uint64_t now) {
   struct live *l = &s->l;
   u.time = now;
@@ -980,6 +1029,10 @@ static void update(struct shared *s, uint64_t now) {
       u.down = u.count = 0;
       continue;
     }
+    if(cover31(s)){
+      if(e.key||!e.cancel)hide31=s->fault31?2:1;
+      u.down=u.count=0;continue;
+    }
     handle(l, &e);
   }
 }
@@ -992,10 +1045,7 @@ static bool draw(struct frame *f, struct shared *s, uint64_t now) {
   record02(&s->l);
   paint(s);
   adopt02(&s->l);
-  if(s->progress>0){
-    card(320,180);
-    char msg[64];snprintf(msg,sizeof msg,"SquashFS   %d %%",s->progress);center(410,2,CY,msg);
-  } else if(s->progress<0)center(330,1,RED,"Live STOP");
+  if(cover31(s))panel31(s);
   if (!u.still && u.entered && now >= u.entered &&
       now - u.entered < 140000000) {
     unsigned shift = 48 - (now - u.entered) * 48 / 140000000;

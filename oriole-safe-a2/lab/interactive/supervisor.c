@@ -3,6 +3,7 @@
 #include "diag.h"
 extern void receive03(struct shared*);
 #include <errno.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <linux/capability.h>
 #include <signal.h>
@@ -104,6 +105,17 @@ static void beat(struct shared *s, uint64_t now) {
     }
   }
 }
+static int running31(const char*name){
+ DIR*d=opendir("/proc");if(!d)return 0;
+ struct dirent*e;int found=0;
+ while(!found&&(e=readdir(d))){
+  if(e->d_name[0]<'1'||e->d_name[0]>'9')continue;
+  char b[320];snprintf(b,sizeof b,"/proc/%s/comm",e->d_name);
+  FILE*f=fopen(b,"r");
+  if(f){if(fgets(b,sizeof b,f)&&!strcmp(b,name))found=1;fclose(f);}
+ }
+ closedir(d);return found;
+}
 int main(void) {
   uint64_t start = verify_timer_guards(), next = start;
   struct shared *s = mmap(NULL, sizeof *s, PROT_READ | PROT_WRITE,
@@ -111,6 +123,7 @@ int main(void) {
   if (s == MAP_FAILED ||
       mount("devtmpfs", "/dev", "devtmpfs", MS_NOEXEC | MS_NOSUID, "mode=0755"))
     finish_timer(start);
+  ctx31=s;
   s->start_ns = start;
   s->deadline_ns = UINT64_MAX;
   s->drm_cards = s->kms_connectors = -1;
@@ -139,7 +152,7 @@ int main(void) {
       if(waitpid(supervisor,NULL,WNOHANG)==supervisor)finish_timer(start);
       if(s->handoff==2) {
         note("NI03 systemd handoff\n");
-        if(enter03()<0)finish_timer(start);
+        if(enter03()<0){s->handoff=4;for(;;){if(waitpid(supervisor,NULL,WNOHANG)==supervisor)finish_timer(start);sleep(1);}}
       }
       usleep(50000);
     }
@@ -154,7 +167,9 @@ int main(void) {
   if (failed || gui <= 0)
     request(l, SENSOR);
   _Atomic int transfer_failed=0;
-  if(spawn(s,receive03,&transfer_failed)<0)s->progress=-1;
+  pid_t receiver=spawn(s,receive03,&transfer_failed);
+  if(receiver<0)FAIL31(s,RX31,"Spawn",errno);
+  int comp31=0,phosh31=0;
   uint64_t killed = 0, entered=0;
   int ready=0;
   while (!l->reason) {
@@ -164,6 +179,7 @@ int main(void) {
     if (!now)
       stop("clock");
     while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
+      if(pid==receiver&&!s->handoff&&!s->fault31)FAIL31(s,RX31,"Worker",0);
       if (pid == log)
         s->logger_dead = 1;
       if (pid == usb)
@@ -197,15 +213,25 @@ int main(void) {
       }
     }
     if(s->handoff==1 && gui>0 && !killed){kill(gui,SIGKILL);killed=now;}
+    if(s->handoff==4){
+      s->handoff=3;l->gui=now;
+      gui=spawn(s,screen_worker,&s->screen_dead);
+      if(gui<=0)request(l,GUI);
+    }
     if(s->handoff==2) {
       l->out=l->in;
-      if(!access(RUN03 "/ready",F_OK))ready=1;
+      if(!ready&&now>=next){
+        if(!comp31&&running31("phoc\n")){EMIT31(s,COMP31);comp31=1;}
+        if(!phosh31&&running31("phosh\n")){EMIT31(s,PHOSH31);phosh31=1;}
+        if(!access(RUN03 "/ready",F_OK)){EMIT31(s,UP31);ready=1;}
+      }
       if(!access(RUN03 "/fallback",F_OK)) {
+        FAIL31(s,phosh31?PHOSH31:COMP31,"Fallback",0);
         s->handoff=3;s->progress=-1;l->gui=now;
         l->g.backend=l->g.mode=l->g.verified=l->g.bench=0;
         gui=spawn(s,screen_worker,&s->screen_dead);
         if(gui<=0)request(l,GUI);
-      } else if(!ready && now>entered+420*SEC)request(l,GUI);
+      } else if(!ready && now>entered+420*SEC){FAIL31(s,phosh31?PHOSH31:COMP31,"DesktopTimeout",ETIMEDOUT);request(l,GUI);}
     }
     if (now > l->sensors + 8 * SEC)
       request(l, SENSOR);
@@ -223,6 +249,7 @@ int main(void) {
     }
     usleep(50000);
   }
+  if(!s->fault31&&s->latest31&&!ready)FAIL31(s,s->events31[s->latest31-1].stage,"SafetyStop",0);
   beat(s, mono_ns());
   usleep(250000); // bounded opportunity for a final ACM record
   finish_timer(start);

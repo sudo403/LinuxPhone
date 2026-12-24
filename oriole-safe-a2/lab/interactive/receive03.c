@@ -25,15 +25,23 @@ static int line03(int f,char *s,size_t n){
  }
  return -1;
 }
+static int reply31=-1;
 static int transfer03(struct shared*s){
  char id[37]={0},buf[256],mode[12]={0},pin[8]={0},key[100]={0},prev[128]={0};
+ ctx31=s;
+ AvbSHA256Ctx stream;avb_sha256_init(&stream);
+ uint64_t first=0,activity=0;
  int file=-1,f=-1;
  int src=open("/proc/sys/kernel/random/boot_id",O_RDONLY|O_CLOEXEC);
- if(src<0||read(src,id,36)!=36)return -1;
+ CHECK03(src);
+ ssize_t digits=read(src,id,36);
+ if(digits!=36)return FAIL31(s,RX31,"BootID",digits<0?errno:EIO);
  close(src);
  size_t pos=0;
  while(!s->l.reason && mono_ns()<s->start_ns+960*SEC){
+  reply31=-1;
   if(f>=0)close(f);
+  if(activity&&mono_ns()>activity+60*SEC)return FAIL31(s,RX31,"Idle",ETIMEDOUT);
   usleep(100000);
   if(!s->delivery)continue;
   f=open("/dev/ttyGS1",O_RDWR|O_NONBLOCK|O_NOCTTY|O_CLOEXEC|O_NOFOLLOW);
@@ -43,16 +51,19 @@ static int transfer03(struct shared*s){
   if(tcsetattr(f,TCSANOW,&t)||line03(f,buf,sizeof buf)||strcmp(buf,"HELLO"))continue;
   snprintf(buf,sizeof buf,"NURA3 %s %zu %s %zu\n",ROOT_HASH,(size_t)ROOT_SIZE,id,pos);
   if(io03(f,buf,strlen(buf),1,2000)||line03(f,buf,sizeof buf))continue;
+  reply31=f;
   char enc[69],extra;
   if(sscanf(buf,"%11s %7s %68s%c",mode,pin,enc,&extra)!=3||
      (strcmp(mode,"software")&&strcmp(mode,"offline")&&strcmp(mode,"gpu"))||
      strlen(pin)!=6||strspn(pin,"0123456789")!=6||
      (strcmp(enc,"-")&&(strlen(enc)!=68||strspn(enc,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")!=68))||
-     strlen(buf)>=sizeof prev||(*prev&&strcmp(buf,prev)))return -1;
+     strlen(buf)>=sizeof prev||(*prev&&strcmp(buf,prev)))return FAIL31(s,RX31,"Session",0);
   strcpy(prev,buf);
   if(strcmp(enc,"-"))snprintf(key,sizeof key,"ssh-ed25519 %s\n",enc);
   if(file<0){
-   if(s->l.avail<ROOT_SIZE/1024+1048576||s->l.limited)return -1;
+   if(gate31(s,RX31))return -1;
+   if(s->l.avail<ROOT_SIZE/1024+1048576)return FAIL31(s,RX31,"LowRAM",0);
+   first=activity=mono_ns();EMIT31(s,RX31);
    CHECK03(mkdir("/backing",0700));
    CHECK03(mount("tmpfs","/backing","tmpfs",SAFE03,"mode=0700,size=2048m,noswap"));
    file=open(BACK03,O_CREAT|O_EXCL|O_RDWR|O_CLOEXEC,0600);CHECK03(file);
@@ -61,26 +72,57 @@ static int transfer03(struct shared*s){
    snprintf(buf,sizeof buf,"NEXT %zu\n",pos);
    size_t n=ROOT_SIZE-pos;if(n>sizeof data)n=sizeof data;
    if(io03(f,buf,strlen(buf),1,2000)||io03(f,data,n,0,8000))break;
-   if(s->l.avail<524288||s->l.reason||write(file,data,n)!=(ssize_t)n)return -1;
-   pos+=n;s->progress=1+(99ULL*pos/ROOT_SIZE);
+   if(gate31(s,RX31))return -1;
+   if(mono_ns()>=s->start_ns+960*SEC)return FAIL31(s,RX31,"Timeout",ETIMEDOUT);
+   ssize_t written=write(file,data,n);
+   if(written!=(ssize_t)n)return FAIL31(s,RX31,"Store",written<0?errno:EIO);
+   avb_sha256_update(&stream,data,n); // only committed, complete blocks
+   int old=s->progress;
+   activity=mono_ns();pos+=n;s->received31=pos;s->progress=1+(99ULL*pos/ROOT_SIZE);
+   s->rate31=(pos/1024)*SEC/(mono_ns()-first+1);
+   if(old/5!=s->progress/5)EMIT31(s,RX31);
   }
   if(pos==ROOT_SIZE)break;
  }
- if(pos!=ROOT_SIZE||lseek(file,0,SEEK_END)!=ROOT_SIZE||lseek(file,0,SEEK_SET))return -1;
+ if(!first&&!s->l.reason)return FAIL31(s,RX31,"NoSession",ETIMEDOUT);
+ if(pos!=ROOT_SIZE)return FAIL31(s,RX31,s->l.reason?"Emergency":"Timeout",s->l.reason?0:ETIMEDOUT);
+ phase31=SHA31;s->progress=0;EMIT31(s,SHA31);
+ unsigned char *wire=avb_sha256_final(&stream);
+ for(int i=0;i<32;i++)snprintf(buf+2*i,3,"%02x",wire[i]);
+ if(strcmp(buf,ROOT_HASH))return FAIL31(s,SHA31,"WireHash",0);
+ off_t end=lseek(file,0,SEEK_END);CHECK03(end);
+ if(end!=ROOT_SIZE)return FAIL31(s,SHA31,"Size",0);
+ CHECK03(lseek(file,0,SEEK_SET));
  AvbSHA256Ctx ctx;avb_sha256_init(&ctx);
- ssize_t n;
- while((n=read(file,data,sizeof data))>0)avb_sha256_update(&ctx,data,n);
- close(file);
- if(n)return -1;
+ size_t count=0;
+ while(count<ROOT_SIZE){
+  if(gate31(s,SHA31))return -1;
+  size_t n=ROOT_SIZE-count;
+  if(n>262144)n=262144;
+  ssize_t r=read(file,data,n);
+  if(r<=0)return FAIL31(s,SHA31,"Readback",r<0?errno:EIO);
+  avb_sha256_update(&ctx,data,r);count+=r;
+  int old=s->progress;s->progress=100ULL*count/ROOT_SIZE;
+  if(old/5!=s->progress/5)EMIT31(s,SHA31);
+  usleep(4000);
+ }
+ CHECK03(close(file));
  unsigned char *digest=avb_sha256_final(&ctx);
  for(int i=0;i<32;i++)snprintf(buf+2*i,3,"%02x",digest[i]);
- if(strcmp(buf,ROOT_HASH)||s->l.limited||s->l.reason)return -1;
+ if(strcmp(buf,ROOT_HASH))return FAIL31(s,SHA31,"DiskHash",0);
  CHECK03(handoff03(mode,pin,key));
- if(io03(f,"OK\n",3,1,3000))return -1;
+ if(gate31(s,INIT31))return -1;
+ EMIT31(s,INIT31);
+ // The ACM00 journal also confirms handoff if the last ACM02 ACK is lost.
+ (void)io03(f,"OK\n",3,1,3000);
  close(f);
  return 0;
 }
 void receive03(struct shared*s){
- if(transfer03(s)){s->progress=-1;return;}
- s->handoff=1;
+ if(transfer03(s)){
+  if(reply31>=0)(void)io03(reply31,"ERROR\n",6,1,500);
+  s->progress=-1;return;
+ }
+ usleep(700000);
+ if(!gate31(s,INIT31))s->handoff=1;
 }

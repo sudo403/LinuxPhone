@@ -76,13 +76,20 @@ class Network(unittest.TestCase):
     def test_offline(self):
         self.s.mode='offline'
         tty=mock_open()
-        with patch('lab.interactive.delivery.send') as send,patch.object(net,'routes') as routes:
+        from lab.interactive.delivery import Journal
+        with patch('lab.interactive.delivery.send') as send,patch.object(net,'routes') as routes,patch.object(Journal,'poll',side_effect=['VERIFYING','READY']):
             self.s.prepare()
             with patch('builtins.open',tty):
                 self.s.start()
                 self.s.start()
                 self.s.worker.join(2)
-            send.assert_called_once_with(self.port,self.d/'nura.sqfs','offline','',self.s.cancel,self.s.pin)
+            send.assert_called_once()
+            args=send.call_args.args
+            self.assertEqual(args[:5],(self.port,self.d/'nura.sqfs','offline','',self.s.cancel))
+            self.assertTrue(args[5]==self.s.pin)
+            self.assertIsInstance(args[6],Journal)
+            self.assertTrue(self.s.sent)
+            self.assertIn('READY',(self.d/'desktop.log').read_text())
             routes.assert_not_called()
             self.assertRegex(self.s.pin,r'^[1-9][0-9]{5}$')
             self.s.close()

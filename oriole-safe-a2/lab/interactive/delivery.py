@@ -1,5 +1,5 @@
 """Second ACM only. Receiver owns the committed offset. No shell protocol."""
-import hashlib,os,re,select,time,termios,tty,fcntl
+import json,hashlib,os,re,select,time,termios,tty,fcntl
 from pathlib import Path
 BLOCK=2**20
 
@@ -21,7 +21,50 @@ def connect(port):
             raise
     raise OSError('waiting for ACM 02')
 
-def send(port,path,mode,public_key,cancel,pin):
+class Mounted(Exception):
+    """The pinned transfer already ended and ACM00 observed handoff."""
+
+class Journal:
+    """Tail only the current trial's independent ACM00 events, including split writes."""
+    def __init__(self,run,record):
+        self.run,self.record=run,record
+        self.offset=0
+        self.state=''
+        self.mounted=False
+        self.changed=self.scan=0
+        self.stamp=-1
+        self.path=None
+
+    def poll(self):
+        now=time.monotonic()
+        if now-self.scan<.1:return self.state
+        self.scan=now
+        paths=list(self.run.glob('*/events.jsonl'))
+        if len(paths)>1 or (paths and self.path and paths[0]!=self.path):
+            raise RuntimeError('diagnostic session changed')
+        if not paths:return self.state
+        self.path=paths[0]
+        with self.path.open('rb') as f:
+            f.seek(self.offset)
+            for row in f:
+                if not row.endswith(b'\n'):break
+                self.offset+=len(row)
+                event=json.loads(row)
+                if event['source']!='desktop':continue
+                line=event['text']
+                parts=line.split()
+                fields=dict(x.split('=',1) for x in parts[2:])
+                stamp=int(fields['mono_ms'])
+                if stamp<self.stamp and parts[1]!='ERROR':continue
+                self.stamp=stamp
+                self.state=parts[1]
+                self.changed=now
+                self.record(line)
+                if self.state=='ERROR':raise RuntimeError('target stopped')
+                if fields['stage'] in ('Systemd','Compositor','Phosh','Desktop'):self.mounted=True
+        return self.state
+
+def send(port,path,mode,public_key,cancel,pin,journal=None):
     if mode not in ('software','offline','gpu') or not re.fullmatch('[0-9]{6}',pin):raise ValueError('mode/pin')
     if public_key and not re.fullmatch(r'ssh-ed25519 [a-zA-Z0-9+/]{68}',public_key):raise ValueError('public key')
     with path.open('rb') as f:
@@ -29,8 +72,17 @@ def send(port,path,mode,public_key,cancel,pin):
         size=os.fstat(f.fileno()).st_size
         start=time.monotonic(); notice=start+5
         session=None
+        activity=start
+        def check():
+            nonlocal limit
+            if journal:
+                status=journal.poll()
+                if journal.mounted and session:raise Mounted
+                if status in ('COOLING','VERIFYING','PROGRESS'):
+                    limit=max(limit,journal.changed+65)
         def wait(write=False):
             while time.monotonic()<min(limit,start+900) and not cancel.is_set():
+                check()
                 if select.select([] if write else [fd],[fd] if write else [],[],.2)[int(write)]:return
             raise TimeoutError('USB')
         def line():
@@ -50,6 +102,13 @@ def send(port,path,mode,public_key,cancel,pin):
                 if not n:raise OSError('stalled')
                 view=view[n:]
         while not cancel.is_set() and time.monotonic()<start+900:
+            limit=time.monotonic()+30
+            try:check()
+            except Mounted:return
+            if journal and journal.state in ('VERIFYING','COOLING'):
+                if time.monotonic()-journal.changed>65:raise RuntimeError('no verification progress')
+                cancel.wait(.2)
+                continue
             fd=None
             try:
                 fd=connect(port)
@@ -59,13 +118,21 @@ def send(port,path,mode,public_key,cancel,pin):
                 if len(parts)!=5 or parts[:3]!=['NURA3',digest,str(size)] or not re.fullmatch('[a-f0-9-]{36}',parts[3]):raise RuntimeError('unexpected receiver')
                 if session and session!=parts[3]:raise RuntimeError('different session')
                 session=parts[3]
+                activity=time.monotonic()
                 pos=int(parts[4])
                 if not 0<=pos<=size or (pos!=size and pos%BLOCK):raise RuntimeError('bad offset')
                 push(f'{mode} {pin} {public_key[12:] or "-"}\n'.encode())
                 f.seek(pos)
                 while True:
-                    limit=time.monotonic()+60
+                    limit=time.monotonic()+65
                     ack=line()
+                    if ack=='ERROR':
+                        # A final rejection is never a transient cable failure.
+                        if journal:
+                            for _ in range(15):
+                                if cancel.wait(.1):break
+                                journal.poll()
+                        raise RuntimeError('target stopped')
                     if ack=='OK' and pos==size:
                         print(f'\nSquashFS verified {size} bytes {time.monotonic()-start:.1f}s',flush=True)
                         return
@@ -74,8 +141,18 @@ def send(port,path,mode,public_key,cancel,pin):
                     if not chunk:raise RuntimeError('short file')
                     push(chunk)
                     pos+=len(chunk)
+                    activity=time.monotonic()
                     if pos%(8*BLOCK)==0 or pos==size:print(f'\rSquashFS {pos*100//size}% · {time.monotonic()-start:.1f}s',end='',flush=True)
+            except Mounted:
+                return
+            except TimeoutError as exc:
+                if cancel.is_set():break
+                try:check()
+                except Mounted:return
+                raise RuntimeError('ACM deadline') from exc
             except OSError as e:
+                if time.monotonic()-max(activity,journal.changed if journal else 0)>65:
+                    raise RuntimeError('ACM disconnected') from e
                 if time.monotonic()>=notice:
                     print(f"Ожидание ACM 02 {time.monotonic()-start:.0f} с · {type(e).__name__}",flush=True)
                     notice=time.monotonic()+10

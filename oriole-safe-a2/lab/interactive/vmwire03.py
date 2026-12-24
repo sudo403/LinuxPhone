@@ -12,7 +12,7 @@ w=p/'work/ni03'
 if sys.argv[3:] not in ([],['--fallback']):raise SystemExit("VM-NAME SQUASHFS [--fallback]")
 fallback=bool(sys.argv[3:])
 image=Path(sys.argv[2]).resolve()
-q=w/'vm'/sys.argv[1]
+q=p/'work/ni031/vm'/sys.argv[1]
 q.mkdir(mode=0o700,exist_ok=False,parents=True)
 a=p/'work/no-ufs-avb/avb/libavb'
 with image.open('rb') as f:digest=hashlib.file_digest(f,'sha256').hexdigest()
@@ -25,12 +25,14 @@ init=(here/'vm03.c').read_text()
 src+='\n'+init[:init.index(' CHECK03(mkdir("/backing"')]+'''
  CHECK03(mount(NULL,"/proc",NULL,SAFE03|MS_REMOUNT|MS_BIND|MS_RDONLY,NULL));
  static struct shared s;
- s.delivery=1;s.l.avail=3000000;s.start_ns=mono_ns();
+ s.delivery=1;s.l.avail=3000000;s.start_ns=mono_ns();s.l.temp=220;s.l.battery=90;s.l.peak=36000;
+ for(int j=0;j<4;j++)s.l.zone[j]=36000;
  CHECK03(transfer03(&s));
  sample_guest();
  puts("NURA VM ARM64 digest + mounts OK");fflush(stdout);
 '''+init[init.index(' return enter03();'):]
-src=src.replace('#include "diag.h"','#include "diag.h"'+chr(10)+'#include "vm-sample.h"')
+src=src.replace('#include "handoff.h"', '#define _GNU_SOURCE 1\n#include "diag.h"\nstatic void refresh31(struct shared *sh){sh->l.sensors=mono_ns();}\n#include "handoff.h"',1).replace('if(gate31(s,','refresh31(s);if(gate31(s,')
+src=src.replace('#include "root03.h"','#include "root03.h"'+chr(10)+'#include "vm-sample.h"')
 (q/'guest.c').write_text(('#define VM_FALLBACK_TEST 1\n' if fallback else '')+src)
 sp.run([NDK/'bin/aarch64-linux-android34-clang','-static','-Wall','-Werror','-O2','-DAVB_COMPILATION','-I',here,'-I',a,'-I',a/'crypto',q/'guest.c',a/'crypto/sha256_impl.c','-o',q/'init'],check=True)
 (q/'initrd').write_bytes(cpio({'init':(q/'init').read_bytes()}))

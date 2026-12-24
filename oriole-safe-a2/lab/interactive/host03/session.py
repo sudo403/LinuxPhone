@@ -209,22 +209,31 @@ class Session:
         # Avoid leaking a session credential into redirected console logs.
         with open('/dev/tty', 'w') as terminal:
             print('Временный PIN lab ·', self.pin, '· не записывайте экран ноутбука', file=terminal, flush=True)
+        self.record("PROGRESS · ожидание приёмника NI-03.1")
         self.worker = threading.Thread(target=self.work, daemon=True)
         self.worker.start()
 
     def work(self):
         try:
-            self.send(self.port, self.image, self.mode, self.public, self.cancel, self.pin)
+            from lab.interactive.delivery import Journal
+            journal=Journal(self.run,self.record)
+            self.send(self.port, self.image, self.mode, self.public, self.cancel, self.pin,journal)
+            end=time.monotonic()+425
+            while not self.cancel.is_set() and journal.poll()!='READY':
+                if time.monotonic()>=end:raise RuntimeError('desktop deadline')
+                self.cancel.wait(.2)
             if self.cancel.is_set():
                 return
             self.sent = True
-            self.record('Доставка rootfs завершена. Состояние рабочего стола проверяйте по экрану.')
+            self.record('READY · Phosh подтвердил запуск через ACM 00.')
             if self.public:
                 self.network()
         except Exception as e:
             if not self.cancel.is_set():
                 # Never print potentially sensitive wire data from exceptions.
-                self.record('Сбой ' + ('USB-сети' if self.sent else 'доставки rootfs') +
+                if isinstance(e,RuntimeError) and str(e) in {'target stopped','ACM deadline','ACM disconnected','no verification progress','desktop deadline','diagnostic session changed','transfer stopped'}:
+                    self.record('ERROR · '+str(e))
+                self.record('ERROR · сбой ' + ('USB-сети' if self.sent else 'доставки rootfs') +
                             ' (' + type(e).__name__ + '). Журнал и контроль возврата продолжаются.')
 
     def network(self):

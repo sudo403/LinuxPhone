@@ -125,6 +125,10 @@ class Wire:
         self.buf=lines.pop()[-2048:]
         for raw in lines:
             line=raw.rstrip(b'\r')
+            if re.fullmatch(rb'NI031 (?:PROGRESS|VERIFYING|COOLING|READY|ERROR) stage=[A-Za-z0-9]+ code=[A-Za-z0-9]+_[0-9]+ fn=[a-zA-Z0-9_]+ errno=-?\d+ soc_mC=-?\d+ batt_dC=-?\d+ limited=\d+ reason=\d+ ram_KiB=-?\d+ bytes=\d+ mono_ms=\d+ pct=-?\d+ rate_KiBs=\d+',line):
+                if line!=getattr(self,'last_live',None):
+                    self.log.write('desktop',line.decode('ascii'))
+                    self.last_live=line
             r=READY.fullmatch(line)
             match=BEAT.match(line)
             if match:

@@ -8,7 +8,11 @@
 #define KMSG_SIZE (4u * 1024 * 1024)
 enum status { UNKNOWN = 0, WAITING = 1, READY = 2, FAILED = 3 };
 #include "types.h"
+#define EVENTS31 512
+struct event31 { _Atomic int ready; int stage,error,line,pct; unsigned bytes,ram; uint64_t at; char fn[36]; char why[32],text[320]; };
 struct shared {
+  _Atomic unsigned latest31,count31,fault31,received31,rate31;
+  struct event31 events31[EVENTS31];
   struct live l;
   _Atomic int delivery, progress, handoff;
   uint64_t start_ns, deadline_ns;

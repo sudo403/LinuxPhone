@@ -23,6 +23,8 @@ static int guest(void) {
  if(getrandom(&v,sizeof v,0)!=sizeof v)return -1;
  char p[8];
  snprintf(p,sizeof p,"%06u",v%1000000);
+ static struct shared fixture;
+ ctx31=&fixture; fixture.l.sensors=mono_ns(); fixture.l.temp=220; fixture.l.battery=90; fixture.l.peak=36000; fixture.l.avail=3000000;
  CHECK03(handoff03("offline",p,""));
  puts("VM03 mounted RAM SquashFS + overlay");
  fflush(stdout);

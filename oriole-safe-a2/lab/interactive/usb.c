@@ -310,7 +310,7 @@ static int raw_output(int fd) {
 // and snapshots preempt the next kmsg packet. Repeat the retained log so that
 // a late reader can recover offset zero. A write is never a host receipt.
 struct stream {
-  unsigned sent_heartbeat, offset, part;
+  unsigned sent_heartbeat, offset, part, live_seq;
   uint64_t shot_at;
   uint64_t replay_at, info_at, total;
   size_t pos, len;
@@ -350,6 +350,11 @@ static int pump(struct stream *w, struct shared *s, const struct link_state *u,
       if (n < 0 || (size_t)n >= sizeof w->data)
         return -1;
       n += stats(w->data + n, sizeof(w->data) - n, s, count);
+      unsigned last=s->fault31?s->fault31:s->latest31;
+      if(last&&n>0&&(size_t)n+330<sizeof w->data)
+        n+=snprintf(w->data+n,sizeof w->data-n,"%s\n",s->events31[last-1].text);
+    } else if(w->live_seq<EVENTS31&&s->events31[w->live_seq].ready){
+      n=snprintf(w->data,sizeof w->data,"\n%s\n",s->events31[w->live_seq++].text);
     } else if (s->l.g.log.out!=s->l.g.log.in || s->l.p.log.out!=s->l.p.log.in) {
       struct events02 *q=s->l.g.log.out!=s->l.g.log.in?&s->l.g.log:&s->l.p.log;
       unsigned index=q->out;
