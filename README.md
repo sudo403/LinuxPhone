@@ -6,6 +6,91 @@ LinuxPhone is an experimental port of Nura / postmarketOS to the Google Pixel 6 
 
 **Do not use this repository as an installation guide for your daily phone.** Historical scripts can erase data. You can run the checks below without connecting a phone, unlocking its bootloader or flashing partitions.
 
+## Does my Pixel match the test phone?
+
+**Start with the device codename and firmware.** This project targets the standard Pixel 6 (`oriole`). The Pixel 6 Pro (`raven`) and Pixel 6a (`bluejay`) use different device trees. Do not use the Oriole images on either device.
+
+| Reference phone | Value during the RAM experiment |
+| --- | --- |
+| Model and capacity | Google Pixel 6, 8 GB RAM, 128 GB storage (owner-reported capacities) |
+| Android | 17 · build `CP3A.261005.002.A2` · incremental `16701390` · security patch `2026-10-05` |
+| Bootloader | `slider-17.0-15681480` |
+| Baseband | `g5123b-145971-260721-B-15910359` |
+| Stock device tree overlay | `ro.boot.dtbo_idx=0` on this unit. The [probe](oriole-safe-a2/safe/first_probe.py) recognizes indices 0–5 and requires the same index before and after unlocking. |
+| Partition scheme | Dynamic partitions, Virtual A/B, two slots, active slot `_a`, OTA idle |
+| Boot state | Already unlocked, Verified Boot `orange`. The [earlier stock audit](AUDIT_REPORT.md) recorded locked / green. |
+| Boot partitions per slot | `boot` and `vendor_boot` 64 MiB each, `dtbo` 16 MiB, `pvmfw` 1 MiB, `vbmeta`, `vbmeta_system` and `vbmeta_vendor` 64 KiB each |
+| Bootloader download limit | 261,095,424 bytes (249 MiB) |
+
+Slot B was marked unbootable on the reference phone. **Do not copy that state or rely on B for recovery.** Slot flags describe this experiment only. The regional SKU, panel revision and individual memory chip vendors were not recorded.
+
+### Read-only comparison from Android
+
+First check **Settings → About phone** and **Settings → Storage**. For a closer comparison, use Bash and [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools) on a trusted computer with one authorized USB debugging device. Keep Android running. This snippet only reads selected properties. It never requests the serial number, IMEI or a full property dump.
+
+```bash
+(
+  set -eu
+  differences=0
+  check() {
+    actual=$(adb -d shell getprop "$1") || exit 1
+    actual=${actual%$'\r'}
+    if [[ $actual == "$2" || ( $1 == gsm.version.baseband && $actual == "$2,$2" ) ]]; then
+      printf 'MATCH   %s\n' "$1"
+    else
+      printf 'REVIEW  %s  expected %s  got %s\n' "$1" "$2" "${actual:-<missing>}"
+      differences=1
+    fi
+  }
+  check ro.product.device oriole
+  check ro.build.version.release 17
+  check ro.build.id CP3A.261005.002.A2
+  check ro.build.version.incremental 16701390
+  check ro.build.version.security_patch 2026-10-05
+  check ro.bootloader slider-17.0-15681480
+  check gsm.version.baseband g5123b-145971-260721-B-15910359
+  check ro.boot.dtbo_idx 0
+  check ro.virtual_ab.enabled true
+  check ro.boot.dynamic_partitions true
+  check ro.boot.slot_suffix _a
+  check ro.boot.flash.locked 0
+  check ro.boot.vbmeta.device_state unlocked
+  check ro.boot.verifiedbootstate orange
+  exit "$differences"
+)
+```
+
+**REVIEW** means a field differs or is unavailable. Stop and investigate before considering a device trial. Do not downgrade, unlock or change slots to make the output match. **MATCH** on every line only confirms those Android properties. It cannot verify storage capacity, USB reliability, partition sizes, recovery readiness or a successful Linux boot.
+
+### What can I run?
+
+- **On a computer:** run the [local checks](#run-the-local-checks) below. For a source build, follow the [lab notes](oriole-safe-a2/LAB_BUILD.md) and [QEMU results](oriole-safe-a2/BUILD_RESULT.md). The build requires additional inputs outside this repository.
+- **On a phone:** there is no ready-to-boot image in this checkout. The [seven-second RAM trial](oriole-safe-a2/lab/timer7/TRIAL_7.md) tests early startup and restart timing. It has no desktop or interactive shell. Its commands depend on local lab files, including a matching set of `boot.img`, `vendor_boot.img` and `ram-overlays.img`, trusted checksums and the phone's own locked-state baseline. Never substitute another phone's records.
+- **Before any physical experiment:** the [preflight checks](oriole-safe-a2/safe/ram_preflight.py) require independent verification of backups, recovery and USB stability. The trial assumes a previously unlocked test device, a cool battery at 70% or more and working buttons. If any prerequisite is missing, stay with the host tests.
+
+<details>
+<summary><strong>Pixel 6 hardware specifications and regional variants</strong></summary>
+
+These are model specifications. For Linux driver status, see the [hardware matrix](HARDWARE_SUPPORT.md).
+
+| Component | Specification |
+| --- | --- |
+| SoC and CPU | Google Tensor GS101, ARM64, 2 × Cortex-X1, 2 × Cortex-A76, 4 × Cortex-A55 |
+| Graphics and security | Arm Mali-G78 GPU, Titan M2 security coprocessor |
+| Memory and storage | 8 GB LPDDR5, 128 or 256 GB UFS 3.1 depending on market. The 256 GB version was not tested here. |
+| Display | 6.4-inch OLED, 1080 × 2400, 20:9, 411 ppi, up to 90 Hz, always-on mode |
+| Cameras | Rear 50 MP wide ƒ/1.85 with OIS and 12 MP ultrawide ƒ/2.2 (114°), front 8 MP ƒ/2.0. Rear video up to 4K at 60 fps. |
+| Cellular and SIM | LTE and 5G, nano-SIM plus eSIM. GB7N6 and Japanese GR1YH support sub-6 GHz. G9S9B adds mmWave. |
+| Wireless and location | Wi-Fi 6/6E (6 GHz availability varies by region), Bluetooth 5.2, NFC, dual-band GNSS with GPS, GLONASS, Galileo and QZSS |
+| Audio and input | Stereo speakers, three microphones, under-display fingerprint reader, power and volume buttons |
+| Sensors | Accelerometer, gyroscope, magnetometer, barometer, proximity and ambient light sensors |
+| Battery and charging | 4,614 mAh typical, 4,524 mAh minimum, USB PD 3.0 PPS, Qi wireless charging and Battery Share |
+| USB and enclosure | USB-C 3.1 Gen 1, 158.6 × 74.8 × 8.9 mm, 207 g |
+
+Sources include [Google's Pixel 6 specifications](https://support.google.com/pixelphone/answer/7158570?hl=en), the [pinned GS101 device tree](https://github.com/Rocho-EL-Locho/linux-gs101/blob/0c13bcfaec931291f93dabf37da330ce8deed539/arch/arm64/boot/dts/exynos/google/gs101.dtsi) and the [project hardware notes](oriole-safe-a2/HARDWARE_SUPPORT.md).
+
+</details>
+
 ## Where to start
 
 | Question | Read first |
