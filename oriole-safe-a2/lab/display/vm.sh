@@ -37,7 +37,7 @@ if [[ $expected = reboot ]]; then
 import sys,re
 s=open(sys.argv[1]).read()
 a,b=[int(re.search('TIMER '+key+'_ns ([0-9]+)',s)[1]) for key in ('entry','request')]
-beats=[int(t) for t in re.findall(r'NURA ND45-A1 PID=1 beat=\d+ uptime_ms=(\d+)',s)]
+beats=[int(t) for t in re.findall(r'NURA ND45-A2 PID=1 beat=\d+ uptime_ms=(\d+)',s)]
 assert 45*10**9<=b-a<47*10**9 and s.count('Restarting system')==1 and s.count('TIMER request_ns')==1
 assert 'TIMER guards OK' in s and 'TIMER STOP' not in s and 40<=len(beats)<=46 and beats==sorted(set(beats))
 print('PID 1 delta_ns',b-a,'beats',len(beats))

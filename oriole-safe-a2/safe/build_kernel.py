@@ -6,7 +6,13 @@ ROOT=Path(__file__).resolve().parents[1]
 PKG=ROOT/'components/pmaports-oriole/device/linux-postmarketos-gs101'
 SOURCE=Path(os.environ.get('ORIOLE_INPUTS',Path.home()/'Apps/LinuxPhone'))/'linux-gs101'
 NDK=Path('/opt/android-sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64')
-def check(config,objects,out):
+def patches(nd45):
+    series=sorted(PKG.glob('*.patch'))
+    if nd45:
+        series.append(ROOT/'lab/display/0008-nd45-handoff.patch')
+    return series
+
+def check(config,objects,out,*,nd45=False):
     pin='1916756d14ca0433edbd45919662d26247eba5d9'
     diff=subprocess.check_output(['git','diff','--name-only',pin,'HEAD'],cwd=SOURCE,text=True)
     require(diff in ('','CHANGELOG.md\n'),'kernel revision')
@@ -49,7 +55,8 @@ def check(config,objects,out):
             args+=['--ro-bind',tmp/'CHANGELOG.md','/linux/CHANGELOG.md']
         args+=['--ro-bind','/etc/ssl/openssl.cnf','/etc/ssl/openssl.cnf','--setenv','KBUILD_BUILD_VERSION','1']
         targets=[]
-        for patch in sorted(PKG.glob('*.patch')):
+        require(not nd45 or profile=='diagnostic','ND45 requires diagnostic profile')
+        for patch in patches(nd45):
             for line in patch.read_text().splitlines():
                 if not line.startswith('--- a/'):
                     continue
@@ -87,4 +94,5 @@ def check(config,objects,out):
         if profile=='development':
             subprocess.run(args+opts+ins,check=True)
 if __name__=='__main__':
-    check(Path(sys.argv[1]),True,Path(sys.argv[2]))
+    require(sys.argv[3:] in ([],['--nd45-a2']), 'unknown kernel option')
+    check(Path(sys.argv[1]),True,Path(sys.argv[2]),nd45=bool(sys.argv[3:]))

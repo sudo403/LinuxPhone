@@ -25,9 +25,9 @@ from safe.prepare import audit_config
 
 P = Path(os.environ.get("ORIOLE_INPUTS", Path.home() / "Apps/LinuxPhone"))
 L = P / "linux-gs101"
-X = P / "work/display-usb"
+X = P / "work/display-fix"
 K = Path(os.environ.get("K", X / "kbuild"))
-V = Path(os.environ.get("V", P / "outputs/oriole-display-usb"))
+V = Path(os.environ.get("V", P / "outputs/oriole-display-fix"))
 T = P / "outputs/oriole-pid1-timer7"
 PKG = F / "components/pmaports-oriole/device/linux-postmarketos-gs101"
 REL = "7.3.10-gs101-a2-diagnostic"
@@ -299,7 +299,7 @@ def images(out):
     elf=ELFFile(io.BytesIO(init))
     require(elf['e_machine']=='EM_AARCH64' and elf['e_type']=='ET_EXEC' and
             not any(h['p_type'] in ('PT_INTERP','PT_DYNAMIC') for h in elf.iter_segments()),'static ELF')
-    for tag in (b'ND45-A1',b'oriole-20304-10000',b'/proc/sys/kernel/modules_disabled',b'first.vendor'):
+    for tag in (b'ND45-A2',b'oriole-20304-10000',b'/proc/sys/kernel/modules_disabled',b'first.vendor'):
         require(tag in init,'missing PID1 marker '+str(tag))
     print('init',len(init),digest(init),'static ARM64; exact one-file generic initramfs')
     require(struct.unpack_from('>4sIIQQQ',boot,-64)==(b'AVBf',1,0,end,end,2112),'AVBf')

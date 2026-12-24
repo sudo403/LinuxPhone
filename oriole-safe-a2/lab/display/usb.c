@@ -224,17 +224,32 @@ static int pump(struct stream *w,struct shared *s,const struct link_state *u,int
         int n;
         if(count>w->sent_heartbeat){
             w->sent_heartbeat=count;
+            uint64_t token=s->frame_token;
             n=snprintf(w->data,sizeof(w->data),
                 "\nORIOLE HEARTBEAT %s %u\n%.*s"
                 "ORIOLE RAM ONLY " BUILD_ID " kernel=" KRELEASE " compatible=google,gs101-oriole "
                 "vendor=match dtbo=" BOARD_ID " ufs=disabled modules=locked\n"
                 "ORIOLE STATUS fb_state=%d fb_index=%d fb_driver=%d drm_cards=%d connectors=%d "
                 "fb_errno=%d fb_exit=%d udc=%s state=%s tty=%s usb_errno=%d "
-                "queued_bytes=%llu logger_exit=%d kmsg_len=%u kmsg_errno=%d\n",
+                "queued_bytes=%llu logger_exit=%d kmsg_len=%u kmsg_errno=%d\n"
+                "ORIOLE RENDER seq=%u driver=%u minor=%u crc32=%08x\n",
                 u->id,count,(int)sizeof(s->hb[0]),s->hb[count-1],
                 s->screen,s->fb_index_plus1-1,s->fb_driver,s->drm_cards,s->kms_connectors,
                 s->screen_error,s->screen_dead,u->udc,u->state,u->tty,s->usb_error,
-                (unsigned long long)w->total,s->logger_dead,limit,s->kmsg_error);
+                (unsigned long long)w->total,s->logger_dead,limit,s->kmsg_error,
+                (unsigned)(token>>40),(unsigned)(token>>36)&15,(unsigned)(token>>32)&15,
+                (unsigned)token);
+            // One immutable 180x400 sample. Rotate ten bounded chunks so a
+            // late reader can recover it, without delaying the next KMSG block.
+            unsigned seq=s->preview_frame;
+            if(seq && n>0 && (size_t)n<sizeof(w->data)){
+                unsigned part=(count-1)%10;
+                int extra=snprintf(w->data+n,sizeof(w->data)-(size_t)n,
+                    "ORIOLE PREVIEW seq=%u part=%u crc32=%08x data=%.*s\n",
+                    seq,part,s->preview_crc,1800,s->preview+part*1800);
+                if(extra<0)return -1;
+                n+=extra;
+            }
         }else if(now>=w->info_at){
             n=snprintf(w->data,sizeof(w->data),"ORIOLE SNAPSHOT " BUILD_ID "\n%s\nORIOLE END SNAPSHOT\n",u->info);
             w->info_at=now+4000*MS;

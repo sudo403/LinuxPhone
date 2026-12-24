@@ -27,13 +27,15 @@ static void receiver(void){
             if(strstr(start,"Linux version " KRELEASE))seen|=1;
             if(strstr(start,"ORIOLE RAM ONLY " BUILD_ID))seen|=2;
             if(strstr(start,"ORIOLE SNAPSHOT " BUILD_ID))seen|=4;
+            if(strstr(start,"ORIOLE RENDER seq=") && strstr(start,"driver=1"))seen|=8;
+            if(strstr(start,"ORIOLE PREVIEW seq="))seen|=16;
             start=p+1;
         }
         len-=(unsigned)(start-text);
         memmove(text,start,len);
         if(len==sizeof(text)-1)len=0;
-        if(beats>=3 && seen==7){
-            dprintf(1,"LOOPBACK PASS late reader, Linux version, snapshot, RAM identity, three PID 1 beats\n");
+        if(beats>=3 && seen==31){
+            dprintf(1,"LOOPBACK PASS late reader, Linux version, snapshot, RAM identity, three PID 1 beats, render and preview\n");
             _exit(0);
         }
     }

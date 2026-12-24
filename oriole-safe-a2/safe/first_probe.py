@@ -51,10 +51,12 @@ def compare(records, serial, largest):
     return records['stock']['dtbo_idx']
 
 
-def files(kit, second=False, *, avb_probe=False, timer=None, display_usb=False):
-    require(timer in (None, 7, 27, 43) and sum(map(bool,(second,avb_probe,timer,display_usb)))<=1, "ambiguous kit")
+def files(kit, second=False, *, avb_probe=False, timer=None, display_usb=False, display_fix=False):
+    require(timer in (None, 7, 27, 43) and sum(map(bool,(second,avb_probe,timer,display_usb,display_fix)))<=1, "ambiguous kit")
     manifest = 'lab/second/images.json' if second else 'lab/first/images.json'
-    if display_usb:
+    if display_fix:
+        manifest = "lab/display/images-a2.json"
+    elif display_usb:
         manifest = "lab/display/images.json"
     if avb_probe:
         manifest = "lab/avb/images.json"
@@ -79,6 +81,7 @@ def main():
     check.add_argument('kit',type=Path)
     check.add_argument('run',type=Path)
     kits=check.add_mutually_exclusive_group()
+    kits.add_argument('--display-fix',action='store_true',help='pinned ND45-A2 only, A2 board 0')
     kits.add_argument('--display-usb',action='store_true',help='pinned ND45 kit, A2 board 0 only')
     kits.add_argument('--timer',type=int,choices=(7,27,43),help='require the pinned timer and board 0')
     kits.add_argument('--avb-probe',action='store_true',help='require the first payload with its development AVB footer')
@@ -97,9 +100,9 @@ def main():
             return
         records={k:json.loads((a.run/(k+'.json')).read_text(),object_pairs_hook=unique)
                  for k in ('stock','baseline','android','before','now')}
-        n=files(a.kit,a.second,avb_probe=a.avb_probe,timer=a.timer,display_usb=a.display_usb)
+        n=files(a.kit,a.second,avb_probe=a.avb_probe,timer=a.timer,display_usb=a.display_usb,display_fix=a.display_fix)
         idx=compare(records,a.serial,n)
-        if a.display_usb:
+        if a.display_usb or a.display_fix:
             require(idx=='0','ND45 requires A2 board overlay 0')
         if a.timer is not None:
             require(idx=='0','timer requires A2 board overlay 0')

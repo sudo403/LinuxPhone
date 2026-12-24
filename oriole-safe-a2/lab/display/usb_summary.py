@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline only. Validate ND45-A1 telemetry from one private monitor session."""
+"""Offline only. Validate ND45-A2 telemetry from one private monitor session."""
 import argparse
 import json
 import os
@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import sys
 
-BUILD=b'ND45-A1'
+BUILD=b'ND45-A2'
 LIMIT=4*1024*1024
 UUID=rb'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
 HEAD=rb'^ORIOLE HEARTBEAT ('+UUID+rb') ([0-9]{1,2})\r?\n'
@@ -90,6 +90,69 @@ def analyze(path):
                 chunks.append(f'\n[missing phone kmsg {m.start()}..{m.end()-1}]\n'.encode())
     return beats,b''.join(chunks),present.count(1),size,errors,bad
 
+RENDER=re.compile(rb'^ORIOLE RENDER seq=([1-9]\d{0,4}) driver=([12]) minor=([0-7]) crc32=([0-9a-f]{8})\r?$',re.M)
+PREVIEW=re.compile(rb'^ORIOLE PREVIEW seq=([1-9]\d{0,4}) part=([0-9]) crc32=([0-9a-f]{8}) data=([0-9a-f]{1800})\r?$',re.M)
+STAGES='DECON_ADOPTED DSIM_PROBE DSIM_ADOPTED DSI_HOST_REGISTERED PANEL_BOUND DRM_BOUND FIRST_COMMIT FIRST_FRAME_START FIRST_FRAME_DONE'.split()
+
+def preview_image(stream):
+    import zlib
+    parts={}
+    key=None
+    for seq,index,crc,chunk in PREVIEW.findall(stream):
+        if key and key!=(seq,crc) or index in parts and parts[index]!=chunk:
+            return None
+        key=seq,crc
+        parts[index]=chunk
+    if len(parts)!=10:
+        return None
+    data=b''.join(parts[str(i).encode()] for i in range(10))
+    if zlib.crc32(data)!=int(key[1],16):
+        return None
+    # One byte per pixel. Black is 0 in a binary portable graymap.
+    pixels=bytes(255 if x&(1<<bit) else 0 for x in bytes.fromhex(data.decode()) for bit in range(7,-1,-1))
+    return int(key[0]), b'P5\n180 400\n255\n'+pixels
+
+def display(path,kmsg,run):
+    seen=set()
+    renders={}
+    sample=None
+    for stream in streams(path):
+        if not BEAT.search(stream):
+            continue
+        for seq,driver,minor,crc in RENDER.findall(stream):
+            renders[int(seq)]=(int(driver),int(minor),crc.decode())
+        for state,index,driver in re.findall(rb'^ORIOLE STATUS fb_state=(\d) fb_index=([0-7]) fb_driver=([12]) ',stream,re.M):
+            seen.add('FRAMEBUFFER_FOUND')
+        if sample is None:
+            sample=preview_image(stream)
+    for seq,(driver,minor,crc) in sorted(renders.items()):
+        seen.update(('FRAMEBUFFER_FOUND','FRAMEBUFFER_WRITE_OK','SIMPLEDRM_ACTIVE' if driver==1 else 'GS101_DRM_ACTIVE'))
+        print(f'RENDER seq={seq} driver={driver} minor={minor} crc32={crc}')
+    for name in STAGES:
+        pattern=rb'NURA-DISPLAY '+name.encode()+rb'\b'
+        if name=='FIRST_COMMIT':
+            pattern+=rb' rc=0\b'
+        if re.search(pattern,kmsg):
+            seen.add(name)
+    for name in ['FRAMEBUFFER_FOUND','FRAMEBUFFER_WRITE_OK','SIMPLEDRM_ACTIVE','GS101_DRM_ACTIVE',*STAGES]:
+        print(name, 'observed' if name in seen else 'unknown')
+    print('Successful write samples',len(renders),'distinct CRC32',len({v[2] for v in renders.values()}))
+    if sample:
+        seq,pixels=sample
+        try:
+            fd=os.open(run/'render.pgm',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        except FileExistsError:
+            print('render.pgm exists, unchanged')
+        else:
+            with os.fdopen(fd,'wb') as out:
+                out.write(pixels)
+                out.flush()
+                os.fsync(fd)
+            print('Software render.pgm frame',seq,'not panel readback')
+    else:
+        print('No complete software preview')
+
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('run',type=Path)
@@ -105,6 +168,7 @@ def main():
     for b,up,left,screen,usb,dead in beats:
         print(f'beat={b} uptime_ms={up} remaining_ms={left} screen={screen} usb={usb} dead={dead}')
     print(f'KMSG available={n} observed_extent={size} capture_errno={err} bad_frames={bad}')
+    display(logs[0],data,args.run)
     if data:
         dest=args.run/'phone-kmsg.txt'
         try:

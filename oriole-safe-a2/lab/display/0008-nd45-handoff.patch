@@ -1,0 +1,754 @@
+--- a/drivers/gpu/drm/gs101/gs101_hw.h
++++ b/drivers/gpu/drm/gs101/gs101_hw.h
+@@ -169,7 +169,14 @@
+ bool gs101_dpp_addr_in_frame(u64 addr, u32 base, u32 src_size);
+ int gs101_decon_check_boot(const struct gs101_decon_boot *b, const char **why);
+ int gs101_dpp_check_boot(u32 img_size, u32 base, const char **why);
+-int gs101_dsim_check_boot(u32 link_status1, const char **why);
++struct gs101_dsim_boot {
++	u32 version, swrst, sfr, config, clk, resol, cprs, slices, te0, te1;
++	u32 link0, link1, mipi, lanes;
++};
++
++int gs101_dsim_check_boot(const struct gs101_dsim_boot *b, const char **why);
++bool gs101_phy_accessible(u32 pmu, u32 sysreg);
++bool gs101_phy_locked(u32 con, u32 stat);
+ u32 gs101_dsi_hdr_word(const u8 *hdr, bool bta);
+ u32 gs101_dsi_payload_word(const u8 *buf, size_t len, size_t off);
+ int gs101_dsi_rx_header(u32 word, u8 *buf, size_t rx_len, size_t *long_len);
+--- a/drivers/gpu/drm/gs101/gs101_hw.c
++++ b/drivers/gpu/drm/gs101/gs101_hw.c
+@@ -420,13 +420,44 @@
+ 	return 0;
+ }
+ 
+-int gs101_dsim_check_boot(u32 link_status1, const char **why)
+-{
+-	if (!(link_status1 & LINK_STATUS1_CMD_MODE)) {
++/*
++ * ND45-A2, oriole only. Google cal_9845 CONFIG selects video mode.
++ * CMD_MODE_STATUS is a live indication, not that selector. Match the
++ * quiescent 60 Hz DSC profile (regdump-2 and r19/r20-an, 2026-10-13).
++ * In particular, VIDEO_MODE=0, version and stopped lanes also match
++ * r20-aus. Never infer adoption from these alone.
++ */
++int gs101_dsim_check_boot(const struct gs101_dsim_boot *b, const char **why)
++{
++	if (b->version != 0x02060000 || b->swrst)
++		*why = "DSIM0 Version oder Reset";
++	else if (b->config & DSIM_CFG_VIDEO_MODE)
+ 		*why = "DSIM0 nicht im Command-Mode";
+-		return -ENODEV;
+-	}
+-	return 0;
++	else if (b->sfr != 3 || b->config != 0x04887cff || b->clk != 0x06131f04)
++		*why = "DSIM0 SFR_CTRL, CONFIG oder CLK_CTRL";
++	else if (b->resol != 0x09600168 || b->cprs != 0xa ||
++		 b->slices != 0x021c021c)
++		*why = "DSIM0 DSC oder Auflösung";
++	else if (b->te0 != 0x40 || b->te1 != 0x2b343138)
++		*why = "DSIM0 TE-Profil";
++	else if (b->link0 || b->mipi || b->lanes != 0x10f ||
++		 (b->link1 && b->link1 != LINK_STATUS1_CMD_MODE))
++		*why = "DSIM0 aktiv, gesperrt oder Lanes nicht in Stop";
++	else
++		return 0;
++	return -ENODEV;
++}
++
++bool gs101_phy_accessible(u32 pmu, u32 sysreg)
++{
++	return (pmu & MIPI_PHY_ISO_BYPASS) &&
++		(sysreg & (MIPI_PHY_CON_SEL_RESET_DPHY0 | MIPI_PHY_CON_M_RESETN_M0)) ==
++		MIPI_PHY_CON_M_RESETN_M0;
++}
++
++bool gs101_phy_locked(u32 con, u32 stat)
++{
++	return con == 0x1202 && stat == PLL_STAT0_LOCK;
+ }
+ 
+ /* DSIM_PKTHDR: Datentyp | Daten0 << 8 | Daten1 << 16 | BTA; ECC rechnet der DSIM */
+--- a/drivers/gpu/drm/gs101/gs101_hw_test.c
++++ b/drivers/gpu/drm/gs101/gs101_hw_test.c
+@@ -449,8 +449,57 @@
+ {
+ 	const char *why = NULL;
+ 
+-	KUNIT_EXPECT_EQ(test, gs101_dsim_check_boot(0x06000351, &why), 0);
+-	KUNIT_EXPECT_EQ(test, gs101_dsim_check_boot(0x02000351, &why), -ENODEV);
++	struct gs101_dsim_boot on = {
++		.version = 0x02060000, .sfr = 3, .config = 0x04887cff, .clk = 0x06131f04,
++		.resol = 0x09600168, .cprs = 10, .slices = 0x021c021c,
++		.te0 = 0x40, .te1 = 0x2b343138, .lanes = 0x10f,
++	};
++	struct gs101_dsim_boot off = {
++		.version = 0x02060000, .config = 0x04807d00, .clk = 0x200ff,
++		.resol = 0x03000400, .slices = 0x00180018, .lanes = 0x10f,
++	};
++	struct gs101_dsim_boot b = { };
++	unsigned int i;
++
++	KUNIT_EXPECT_EQ(test, gs101_dsim_check_boot(&b, &why), -ENODEV);
++	KUNIT_EXPECT_EQ(test, gs101_dsim_check_boot(&off, &why), -ENODEV);
++	off.clk = 0xff;
++	KUNIT_EXPECT_EQ(test, gs101_dsim_check_boot(&off, &why), -ENODEV);
++	for (i = 0; i < 2; i++) {
++		on.link1 = i ? BIT(26) : 0;
++		KUNIT_EXPECT_EQ(test, gs101_dsim_check_boot(&on, &why), 0);
++#define REJECT(member, value) do { \
++	b = on; b.member = (value); \
++	KUNIT_EXPECT_EQ(test, gs101_dsim_check_boot(&b, &why), -ENODEV); \
++} while (0)
++		REJECT(version, ~0U);
++		REJECT(config, on.config | BIT(18));
++		REJECT(config, on.config & ~BIT(19));
++		REJECT(config, on.config & ~1U);
++		REJECT(swrst, 1);
++		REJECT(sfr, 0);
++		REJECT(clk, 0x200ff);
++		REJECT(resol, off.resol);
++		REJECT(cprs, 0);
++		REJECT(slices, 0);
++		REJECT(te0, 0);
++		REJECT(te1, 0);
++		REJECT(lanes, 0x20f);
++		REJECT(lanes, 0x7fc00);
++		REJECT(link0, BIT(24));
++		REJECT(link1, BIT(25) | on.link1);
++		REJECT(link1, 0x06000351);
++		REJECT(link1, 0x02000351);
++		REJECT(mipi, BIT(29));
++#undef REJECT
++	}
++	KUNIT_EXPECT_TRUE(test, gs101_phy_accessible(1, 1));
++	KUNIT_EXPECT_FALSE(test, gs101_phy_accessible(0, 1));
++	KUNIT_EXPECT_FALSE(test, gs101_phy_accessible(1, 0));
++	KUNIT_EXPECT_FALSE(test, gs101_phy_accessible(1, 17));
++	KUNIT_EXPECT_TRUE(test, gs101_phy_locked(0x1202, 1));
++	KUNIT_EXPECT_FALSE(test, gs101_phy_locked(0x1202, 0));
++	KUNIT_EXPECT_FALSE(test, gs101_phy_locked(0x202, 1));
+ }
+ 
+ static void gs101_test_dsi_hdr(struct kunit *test)
+--- a/drivers/gpu/drm/gs101/gs101_dsim.c
++++ b/drivers/gpu/drm/gs101/gs101_dsim.c
+@@ -1694,12 +1694,103 @@
+ 	return 0;
+ }
+ 
+-static int gs101_dsim_probe(struct platform_device *pdev)
++/*
++ * One oriole pipeline. platform_find_device_by_driver() matches DT even
++ * before binding. Require both suppliers to have completed probe, with
++ * their initial clock references still held. No resume, no gate reads.
++ */
++static int nd45_supplier(struct platform_driver *drv)
++{
++	struct device *dev = platform_find_device_by_driver(NULL, &drv->driver);
++	int ret = -ENODEV;
++
++	if (!dev)
++		return ret;
++	if (!device_trylock(dev)) {
++		ret = -EBUSY;
++	} else {
++		if (device_is_bound(dev) && dev->driver == &drv->driver &&
++		    dev->pm_domain && pm_runtime_enabled(dev) &&
++		    pm_runtime_active(dev) && atomic_read(&dev->power.usage_count) > 0)
++			ret = 0;
++		device_unlock(dev);
++	}
++	put_device(dev);
++	return ret;
++}
++
++static int nd45_handoff(struct gs101_dsim *dsim)
++{
++	struct device *dev = dsim->dev;
++	void __iomem *r = dsim->regs;
++	struct gs101_dsim_boot b;
++	const char *why;
++	u32 pmu, reset, con, stat;
++	int ret, i, dpp, decon;
++
++	dpp = nd45_supplier(&gs101_dpp_driver);
++	decon = nd45_supplier(&gs101_decon_driver);
++	dev_info(dev, "NURA-DISPLAY SUPPLIERS dpp=%d decon=%d pmu=%d sysreg=%d te=%d\n",
++		 dpp, decon, !!dsim->pmu, !!dsim->sysreg, !!dsim->pins);
++	if (dpp || decon || !dsim->pmu || !dsim->sysreg || !dsim->pins ||
++	    !dsim->pd.held || !dev->pm_domain || !pm_runtime_enabled(dev) ||
++	    !pm_runtime_active(dev))
++		return dev_err_probe(dev, -ENODEV, "NURA-DISPLAY suppliers or PM unavailable\n");
++
++	/* Only the documented link bank. No FIFO, interrupt or CMU access. */
++	for (i = 0; i < 2; i++) {
++		b.version = readl(r + DSIM_VERSION);
++		if (b.version != 0x02060000)
++			return dev_err_probe(dev, -ENODEV, "NURA-DISPLAY VERSION=%08x\n",
++					     b.version);
++		b.swrst = readl(r + DSIM_SWRST);
++		b.sfr = readl(r + DSIM_SFR_CTRL);
++		b.config = readl(r + DSIM_CONFIG);
++		b.clk = readl(r + DSIM_CLK_CTRL);
++		b.resol = readl(r + DSIM_RESOL);
++		b.cprs = readl(r + DSIM_CPRS_CTRL);
++		b.slices = readl(r + DSIM_SLICE01);
++		b.te0 = readl(r + DSIM_CMD_TE_CTRL0);
++		b.te1 = readl(r + DSIM_CMD_TE_CTRL1);
++		b.link0 = readl(r + DSIM_LINK_STATUS0);
++		b.link1 = readl(r + DSIM_LINK_STATUS1);
++		b.mipi = readl(r + DSIM_MIPI_STATUS);
++		b.lanes = readl(r + DSIM_DPHY_STATUS);
++		dev_info(dev, "NURA-DISPLAY DSIM%d ver=%08x reset=%08x sfr=%08x cfg=%08x video=%d clk=%08x res=%08x cprs=%08x slices=%08x te=%08x/%08x\n",
++			 i, b.version, b.swrst, b.sfr, b.config, !!(b.config & DSIM_CFG_VIDEO_MODE),
++			 b.clk, b.resol, b.cprs, b.slices, b.te0, b.te1);
++		dev_info(dev, "NURA-DISPLAY STATUS%d link0=%08x link1=%08x mipi=%08x dphy=%08x\n",
++			 i, b.link0, b.link1, b.mipi, b.lanes);
++		ret = gs101_dsim_check_boot(&b, &why);
++		if (ret)
++			return dev_err_probe(dev, ret,
++				"NURA-DISPLAY Bootzustand passt nicht: %s (LINK_STATUS1 0x%08x) - simpledrm bleibt\n",
++				why, b.link1);
++	}
++
++	/* Oriole: logbuch L280, L2144, L2508. Do not power up an isolated PHY. */
++	ret = regmap_read(dsim->pmu, GS101_PHY_CTRL_MIPI_DCPHY_M4M4, &pmu);
++	if (ret)
++		return dev_err_probe(dev, ret, "NURA-DISPLAY PMU read\n");
++	ret = regmap_read(dsim->sysreg, SYSREG_DISP_MIPI_PHY_CON, &reset);
++	if (ret)
++		return dev_err_probe(dev, ret, "NURA-DISPLAY SYSREG read\n");
++	dev_info(dev, "NURA-DISPLAY PHY pmu=%08x reset=%08x\n", pmu, reset);
++	if (!gs101_phy_accessible(pmu, reset))
++		return dev_err_probe(dev, -ENODEV, "NURA-DISPLAY PHY isolated/reset\n");
++
++	con = readl(dsim->dphy + DPHY_PLL_CON(0));
++	stat = readl(dsim->dphy + DPHY_PLL_STAT0);
++	dev_info(dev, "NURA-DISPLAY PLL con0=%08x stat0=%08x\n", con, stat);
++	if (!gs101_phy_locked(con, stat))
++		return dev_err_probe(dev, -ENODEV, "NURA-DISPLAY PLL mismatch\n");
++	return 0;
++}
++
++static int gs101_dsim_probe_inner(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+ 	struct gs101_dsim *dsim;
+-	const char *why;
+-	u32 status1;
+ 	int ret;
+ 
+ 	dsim = devm_kzalloc(dev, sizeof(*dsim), GFP_KERNEL);
+@@ -1787,16 +1878,11 @@
+ 	 * if the boot check fails and simpledrm keeps transferring.
+ 	 */
+ 	dsim->idle_ip = exynos_get_idle_ip_index(dev_name(dev));
+-	status1 = readl(dsim->regs + DSIM_LINK_STATUS1);
+-	ret = gs101_dsim_check_boot(status1, &why);
+-	if (ret)
+-		return dev_err_probe(dev, ret,
+-			"Bootzustand passt nicht: %s (LINK_STATUS1 0x%08x) - simpledrm bleibt\n",
+-			why, status1);
+-
++	ret = nd45_handoff(dsim);
++	if (ret)
++		return ret;
+ 	dsim->state = GS101_DSIM_ADOPTED;
+-	/* Check the SMC path: the PHY is on (bootloader), bit 0 stays 1 */
+-	gs101_dsim_phy_power(dsim, true);
++	dev_info(dev, "NURA-DISPLAY DSIM_ADOPTED\n");
+ 
+ 	dev_info(dev, "DSIM0 Version 0x%08x übernommen (Command-Mode), D-PHY %pa, PMU %s, SYSREG %s, TE-pinctrl %s, Init %d/Stopp %d Schritte\n",
+ 		 readl(dsim->regs + DSIM_VERSION), &dsim->dphy_phys,
+@@ -1816,6 +1902,7 @@
+ 	ret = mipi_dsi_host_register(&dsim->host);
+ 	if (ret)
+ 		return dev_err_probe(dev, ret, "DSI-Host nicht angemeldet\n");
++	dev_info(dev, "NURA-DISPLAY DSI_HOST_REGISTERED\n");
+ 	/* only now: a recovery needs the registered host (review 5b) */
+ 	dsim->recover_file = debugfs_create_file("recover", 0200, gs101_debugfs_root,
+ 						 dsim, &gs101_dsim_recover_fops);
+@@ -1824,6 +1911,16 @@
+ 	dsim->hz_file = debugfs_create_file("hz", 0600, gs101_debugfs_root, dsim,
+ 					    &gs101_dsim_hz_fops);
+ 	return 0;
++}
++
++static int gs101_dsim_probe(struct platform_device *pdev)
++{
++	int ret;
++
++	dev_info(&pdev->dev, "NURA-DISPLAY DSIM_PROBE\n");
++	ret = gs101_dsim_probe_inner(pdev);
++	dev_info(&pdev->dev, "NURA-DISPLAY DSIM_RESULT rc=%d\n", ret);
++	return ret;
+ }
+ 
+ static const struct of_device_id gs101_dsim_of_match[] = {
+--- a/drivers/gpu/drm/gs101/gs101_drm_drv.c
++++ b/drivers/gpu/drm/gs101/gs101_drm_drv.c
+@@ -95,7 +95,14 @@
+ 	ret = devm_add_action_or_reset(dev, gs101_pd_release, pd);
+ 	if (ret)
+ 		return ret;
+-	return devm_pm_runtime_enable(dev);
++	ret = devm_pm_runtime_enable(dev);
++	dev_info(dev, "NURA-DISPLAY PM rc=%d domain=%d active=%d held=%d clocks=%d\n",
++		 ret, !!dev->pm_domain, pm_runtime_active(dev), pd->held, pd->nclks);
++	if (!ret && pm_runtime_active(dev))
++		for (int i = 0; i < pd->nclks; i++)
++			dev_info(dev, "NURA-DISPLAY CCF %s rate=%lu bulk_enabled=1\n",
++				 pd->clks[i].id, clk_get_rate(pd->clks[i].clk));
++	return ret;
+ }
+ 
+ /*
+@@ -331,7 +338,7 @@
+  * system_dfl_wq as before). Otherwise line by line like the DRM helper,
+  * so that nothing changes with hibernation off.
+  */
+-static int gs101_drm_atomic_commit(struct drm_device *dev,
++static int gs101_drm_atomic_commit_inner(struct drm_device *dev,
+ 				   struct drm_atomic_commit *state, bool nonblock)
+ {
+ 	struct drm_crtc_state *old_cs;
+@@ -386,6 +393,18 @@
+ 
+ err:
+ 	drm_atomic_helper_unprepare_planes(dev, state);
++	return ret;
++}
++
++static int gs101_drm_atomic_commit(struct drm_device *dev,
++				   struct drm_atomic_commit *state, bool nonblock)
++{
++	int ret = gs101_drm_atomic_commit_inner(dev, state, nonblock);
++
++	dev_info_once(dev->dev, "NURA-DISPLAY FIRST_COMMIT rc=%d async=%d\n",
++		      ret, nonblock);
++	if (ret)
++		dev_warn_ratelimited(dev->dev, "NURA-DISPLAY commit failed rc=%d\n", ret);
+ 	return ret;
+ }
+ 
+@@ -431,7 +450,7 @@
+ 	of_node_put(chosen);
+ }
+ 
+-static int gs101_drm_bind(struct device *dev)
++static int gs101_drm_bind_inner(struct device *dev)
+ {
+ 	struct drm_device *drm;
+ 	int ret;
+@@ -471,6 +490,7 @@
+ 	 * must then not find a stale pointer (review S.1).
+ 	 */
+ 	dev_set_drvdata(dev, drm);
++	dev_info(dev, "NURA-DISPLAY DRM_BOUND\n");
+ 	/* Hibernation (step 4): only now may the controller commit */
+ 	gs101_hiber_start(gs101_decon_hiber(drm_crtc_from_index(drm, 0)));
+ 
+@@ -480,6 +500,16 @@
+ 
+ err_unbind:
+ 	component_unbind_all(dev, drm);
++	return ret;
++}
++
++static int gs101_drm_bind(struct device *dev)
++{
++	int ret;
++
++	dev_info(dev, "NURA-DISPLAY BIND_PROBE\n");
++	ret = gs101_drm_bind_inner(dev);
++	dev_info(dev, "NURA-DISPLAY BIND_RESULT rc=%d\n", ret);
+ 	return ret;
+ }
+ 
+@@ -499,7 +529,7 @@
+ 	.unbind = gs101_drm_unbind,
+ };
+ 
+-static int gs101_drm_probe(struct platform_device *pdev)
++static int gs101_drm_probe_inner(struct platform_device *pdev)
+ {
+ 	struct component_match *match = NULL;
+ 	unsigned int i;
+@@ -521,6 +551,16 @@
+ 
+ 	return component_master_add_with_match(&pdev->dev,
+ 					       &gs101_drm_master_ops, match);
++}
++
++static int gs101_drm_probe(struct platform_device *pdev)
++{
++	int ret;
++
++	dev_info(&pdev->dev, "NURA-DISPLAY MASTER_PROBE\n");
++	ret = gs101_drm_probe_inner(pdev);
++	dev_info(&pdev->dev, "NURA-DISPLAY MASTER_RESULT rc=%d\n", ret);
++	return ret;
+ }
+ 
+ static void gs101_drm_remove(struct platform_device *pdev)
+--- a/drivers/gpu/drm/gs101/gs101_dpp.c
++++ b/drivers/gpu/drm/gs101/gs101_dpp.c
+@@ -445,7 +445,7 @@
+ 	.bind = gs101_dpp_bind,
+ };
+ 
+-static int gs101_dpp_probe(struct platform_device *pdev)
++static int gs101_dpp_probe_inner(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+ 	struct gs101_dpp *dpp;
+@@ -495,6 +495,8 @@
+ 			"Bootzustand passt nicht: %s (IMG_SIZE 0x%08x BASEADDR 0x%08x) - simpledrm bleibt\n",
+ 			why, size, base);
+ 	dpp->state = GS101_DPP_ADOPTED;
++	dev_info(dev, "NURA-DISPLAY DPP_ADOPTED size=%08x splash=%d\n",
++		 size, base == 0xfac00000);
+ 
+ 	dev_info(dev, "DPP L0 Version 0x%08x/0x%08x übernommen, Bild bei 0x%08x\n",
+ 		 readl(dpp->dpp + DPP_COM_VERSION),
+@@ -508,6 +510,16 @@
+ 	return component_add(dev, &gs101_dpp_component_ops);
+ }
+ 
++static int gs101_dpp_probe(struct platform_device *pdev)
++{
++	int ret;
++
++	dev_info(&pdev->dev, "NURA-DISPLAY DPP_PROBE\n");
++	ret = gs101_dpp_probe_inner(pdev);
++	dev_info(&pdev->dev, "NURA-DISPLAY DPP_RESULT rc=%d\n", ret);
++	return ret;
++}
++
+ static const struct of_device_id gs101_dpp_of_match[] = {
+ 	{ .compatible = "google,gs101-dpp" },
+ 	{ }
+--- a/drivers/gpu/drm/gs101/gs101_regs.h
++++ b/drivers/gpu/drm/gs101/gs101_regs.h
+@@ -17,6 +17,7 @@
+ #define  GLOBAL_CON_OPERATION_MODE_CMD	BIT(8)
+ #define  GLOBAL_CON_DECON_EN		BIT(1)
+ #define  GLOBAL_CON_DECON_EN_F		BIT(0)
++#define DECON_HW_TE_CNT			0x0038
+ #define DECON_TRIG_CON			0x0030
+ #define  TRIG_CON_HW_TRIG_MASK_DECON	BIT(4)
+ #define  TRIG_CON_HW_TRIG_EN		BIT(0)
+--- a/drivers/gpu/drm/gs101/gs101_decon.c
++++ b/drivers/gpu/drm/gs101/gs101_decon.c
+@@ -140,6 +140,8 @@
+ 	int irqs[3];
+ 	unsigned int frame_starts;
+ 	unsigned int frame_dones;
++	bool nd45_started;
++	unsigned int nd45_done;
+ 	unsigned int timeouts;
+ 	/*
+ 	 * 5e.1 step 1, measuring aid (under stat_lock, IRQ): interval between
+@@ -495,6 +497,9 @@
+ 	gs101_decon_set_trigger(decon, false);
+ 	if (gs101_decon_finish(decon, GS101_FLIP_WD)) {
+ 		decon->timeouts++;
++		if (decon->pd.held && decon->dev->pm_domain && pm_runtime_active(decon->dev))
++			dev_info_once(decon->dev, "NURA-DISPLAY TIMEOUT te=%08x\n",
++				      readl(decon->main + DECON_HW_TE_CNT));
+ 		dev_warn_ratelimited(decon->dev,
+ 			"kein %s nach %u ms (TRIG_CON 0x%08x INT_PEND 0x%08x Bildzähler %u)\n",
+ 			READ_ONCE(decon->flip_start) && !READ_ONCE(decon->frame_active) ?
+@@ -517,6 +522,7 @@
+ {
+ 	struct gs101_decon *decon = data;
+ 	bool start, done, own = false;
++	unsigned int completed = 0;
+ 	u32 pend, extra;
+ 
+ 	/*
+@@ -556,9 +562,15 @@
+ 	}
+ 	if (done) {
+ 		decon->frame_dones++;
++		/* Never infer a transfer from a timeout or a stale/unowned DONE. */
++		if (decon->nd45_started)
++			completed = ++decon->nd45_done;
++		decon->nd45_started = false;
+ 		gs101_decon_note_done(decon);
+ 		WRITE_ONCE(decon->frame_active, false);
+ 	}
++	if (start)
++		decon->nd45_started = own && !done;
+ 	if (gs101_flip_now(decon->flip_start, start && own, done, decon->started))
+ 		gs101_decon_finish_locked(decon, decon->flip_start ? GS101_FLIP_START :
+ 					  GS101_FLIP_DONE);
+@@ -569,6 +581,13 @@
+ 	if (done && gs101_done_stops_watchdog(decon->event))
+ 		cancel_delayed_work(&decon->watchdog);
+ 	spin_unlock(&decon->reg_lock);
++
++	if (own)
++		dev_info_once(decon->dev, "NURA-DISPLAY FIRST_FRAME_START\n");
++	if (completed == 1)
++		dev_info(decon->dev, "NURA-DISPLAY FIRST_FRAME_DONE\n");
++	else if (completed && !(completed % 16))
++		dev_info(decon->dev, "NURA-DISPLAY IRQ_FRAMES=%u\n", completed);
+ 
+ 	if (extra) {
+ 		WRITE_ONCE(decon->extra_irqs, decon->extra_irqs + 1);
+@@ -1045,6 +1064,9 @@
+ 	 * the previous frame is still running, this one starts with the next TE after it -
+ 	 * the registers above are shadow registers.
+ 	 */
++	if (decon->pd.held && decon->dev->pm_domain && pm_runtime_active(decon->dev))
++		dev_info_once(decon->dev, "NURA-DISPLAY FIRST_ARM te=%08x\n",
++			      readl(decon->main + DECON_HW_TE_CNT));
+ 	decon->wd_retries = 0;
+ 	spin_lock_irqsave(&decon->reg_lock, flags);
+ 	writel(INT_PEND_FRAME_START, decon->main + DECON_INT_PEND);
+@@ -1258,7 +1280,7 @@
+ 			      gs101_decon_reset_seq(d->reset_seq.ops, GS101_SEQ_MAX_OPS));
+ }
+ 
+-static int gs101_decon_probe(struct platform_device *pdev)
++static int gs101_decon_probe_inner(struct platform_device *pdev)
+ {
+ 	static const char * const irq_names[] = {
+ 		"frame_start", "frame_done", "extra",
+@@ -1360,6 +1382,11 @@
+ 			why, boot.global_con, boot.data_path, boot.wincon,
+ 			boot.win_end);
+ 	decon->state = GS101_DECON_ADOPTED;
++	dev_info(dev, "NURA-DISPLAY DECON_ADOPTED global=%08x path=%08x win=%08x end=%08x\n",
++		 boot.global_con, boot.data_path, boot.wincon, boot.win_end);
++	if (decon->pd.held && dev->pm_domain && pm_runtime_active(dev))
++		dev_info(dev, "NURA-DISPLAY TE_BOOT count=%08x\n",
++			 readl(decon->main + DECON_HW_TE_CNT));
+ 
+ 	/* INT_EN master switch is off (bootloader) - IRQs come only after atomic_enable */
+ 	BUILD_BUG_ON(ARRAY_SIZE(irq_names) != ARRAY_SIZE(decon->irqs));
+@@ -1390,6 +1417,16 @@
+ 	return component_add(dev, &gs101_decon_component_ops);
+ }
+ 
++static int gs101_decon_probe(struct platform_device *pdev)
++{
++	int ret;
++
++	dev_info(&pdev->dev, "NURA-DISPLAY DECON_PROBE\n");
++	ret = gs101_decon_probe_inner(pdev);
++	dev_info(&pdev->dev, "NURA-DISPLAY DECON_RESULT rc=%d\n", ret);
++	return ret;
++}
++
+ static const struct of_device_id gs101_decon_of_match[] = {
+ 	{ .compatible = "google,gs101-decon" },
+ 	{ }
+--- a/drivers/gpu/drm/drm_fb_helper.c
++++ b/drivers/gpu/drm/drm_fb_helper.c
+@@ -1744,6 +1744,10 @@
+ 	mutex_unlock(&fb_helper->lock);
+ 
+ 	ret = register_framebuffer(info);
++	if (!strcmp(dev->driver->name, "gs101-drm") ||
++	    !strcmp(dev->driver->name, "simpledrm"))
++		drm_info(dev, "NURA-DISPLAY FBDEV driver=%s rc=%d\n",
++			 dev->driver->name, ret);
+ 	if (ret < 0)
+ 		return ret;
+ 
+--- a/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c
++++ b/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c
+@@ -319,35 +319,7 @@
+ 			  div_s64(s6e3fc3_hbm_rest(ctx, s6e3fc3_jetzt()), 1000));
+ }
+ 
+-static ssize_t sonne_store(struct device *dev, struct device_attribute *attr,
+-			   const char *buf, size_t count)
+-{
+-	struct s6e3fc3 *ctx = dev_get_drvdata(dev);
+-	unsigned int stufe;
+-	int ret;
+-
+-	ret = kstrtouint(buf, 0, &stufe);
+-	if (ret)
+-		return ret;
+-	if (stufe && (stufe < S6E3FC3_HBM_MIN || stufe > S6E3FC3_HBM_MAX))
+-		return -EINVAL;
+-
+-	guard(mutex)(&ctx->lock);
+-	if (!stufe) {
+-		ctx->sonne = 0;
+-		if (!ctx->on)
+-			return count;
+-	} else {
+-		if (!ctx->on || ctx->adopted)
+-			return -EAGAIN;
+-		if (!ctx->hbm && s6e3fc3_hbm_rest(ctx, s6e3fc3_jetzt()) < S6E3FC3_HBM_REST_MS)
+-			return -EBUSY;
+-		ctx->sonne = stufe;
+-	}
+-	ret = s6e3fc3_send_level(ctx, s6e3fc3_user_level(ctx));
+-	return ret ? ret : count;
+-}
+-static DEVICE_ATTR_RW(sonne);
++static DEVICE_ATTR_RO(sonne);
+ 
+ static void s6e3fc3_send_refresh(struct mipi_dsi_multi_context *dsi, unsigned int hz);
+ 
+@@ -416,61 +388,9 @@
+ 	return sysfs_emit(buf, "%d\n", ctx->lhbm);
+ }
+ 
+-static ssize_t lhbm_store(struct device *dev, struct device_attribute *attr,
+-			  const char *buf, size_t count)
+-{
+-	struct s6e3fc3 *ctx = dev_get_drvdata(dev);
+-	bool an;
+-	int ret;
+-
+-	ret = kstrtobool(buf, &an);
+-	if (ret)
+-		return ret;
+-	guard(mutex)(&ctx->lock);
+-	ret = s6e3fc3_lhbm_setzen(ctx, an);
+-	return ret ? ret : count;
+-}
+-static DEVICE_ATTR_RW(lhbm);
+-
+-/*
+- * Read the gamma of the spot once from 0xd8 and write it to 0x65 after every
+- * power-on (Android's s6e3fc3_lhbm_gamma_read/_write, byte for byte).
+- */
+-static void s6e3fc3_lhbm_gamma_lesen(struct s6e3fc3 *ctx)
+-{
+-	struct mipi_dsi_multi_context dsi = { .dsi = ctx->dsi };
+-	ssize_t n = -EIO;
+-
+-	mipi_dsi_dcs_write_seq_multi(&dsi, 0xf0, 0x5a, 0x5a);
+-	mipi_dsi_dcs_write_seq_multi(&dsi, 0xb0, 0x28, 0xf2);
+-	mipi_dsi_dcs_write_seq_multi(&dsi, 0xf2, 0xcc);		/* 10 Bit */
+-	mipi_dsi_dcs_write_seq_multi(&dsi, 0xb0, 0x00, 0x22, 0xd8);
+-	if (!dsi.accum_err)
+-		n = mipi_dsi_dcs_read(ctx->dsi, 0xd8, ctx->lhbm_gamma, sizeof(ctx->lhbm_gamma));
+-	mipi_dsi_dcs_write_seq_multi(&dsi, 0xb0, 0x00, 0x28, 0xf2);
+-	mipi_dsi_dcs_write_seq_multi(&dsi, 0xf2, 0xc4);		/* 8 Bit */
+-	mipi_dsi_dcs_write_seq_multi(&dsi, 0xf0, 0xa5, 0xa5);
+-	ctx->lhbm_gamma_da = !dsi.accum_err && n == sizeof(ctx->lhbm_gamma);
+-	if (!ctx->lhbm_gamma_da)
+-		dev_warn(&ctx->dsi->dev, "Gamma des hellen Flecks nicht lesbar (%zd)\n", n);
+-}
+-
+-static void s6e3fc3_lhbm_gamma_schreiben(struct s6e3fc3 *ctx, struct mipi_dsi_multi_context *dsi)
+-{
+-	const u8 *g = ctx->lhbm_gamma;
+-
+-	if (!ctx->lhbm_gamma_da)
+-		return;
+-	mipi_dsi_dcs_write_seq_multi(dsi, 0xf0, 0x5a, 0x5a);
+-	mipi_dsi_dcs_write_seq_multi(dsi, 0xb0, 0x28, 0xf2);
+-	mipi_dsi_dcs_write_seq_multi(dsi, 0xf2, 0xcc);
+-	mipi_dsi_dcs_write_seq_multi(dsi, 0xb0, 0x03, 0xcd, 0x65);
+-	mipi_dsi_dcs_write_var_seq_multi(dsi, 0x65, g[0], g[1], g[2], g[3], g[4]);
+-	mipi_dsi_dcs_write_seq_multi(dsi, 0xb0, 0x00, 0x28, 0xf2);
+-	mipi_dsi_dcs_write_seq_multi(dsi, 0xf2, 0xc4);
+-	mipi_dsi_dcs_write_seq_multi(dsi, 0xf0, 0xa5, 0xa5);
+-}
+-
++static DEVICE_ATTR_RO(lhbm);
++
++/* ND45: no high brightness requests or local-HBM gamma transactions. */
+ static struct attribute *s6e3fc3_attrs[] = {
+ 	&dev_attr_sonne.attr,
+ 	&dev_attr_lhbm.attr,
+@@ -534,7 +454,6 @@
+ 	 * the panel keeps its refresh rate across display off/on, sleep and recovery.
+ 	 */
+ 	s6e3fc3_send_refresh(&dsi, ctx->hz);
+-	s6e3fc3_lhbm_gamma_schreiben(ctx, &dsi);
+ 	/* DSC */
+ 	mipi_dsi_compression_mode_multi(&dsi, true);
+ 	mipi_dsi_picture_parameter_set_multi(&dsi, &s6e3fc3_pps.pps);
+@@ -551,10 +470,6 @@
+ 	ctx->bl_sent = level;
+ 	ctx->hz_sent = ctx->hz;
+ 	s6e3fc3_log_state(ctx, "an");
+-	if (!ctx->lhbm_gamma_da) {
+-		s6e3fc3_lhbm_gamma_lesen(ctx);
+-		s6e3fc3_lhbm_gamma_schreiben(ctx, &dsi);
+-	}
+ 
+ 	/*
+ 	 * TE last: as soon as TE runs, the DSIM blocks commands until the first
+@@ -604,22 +519,10 @@
+ 		return -EINVAL;
+ 	}
+ 	if (ctx->adopted) {
+-		struct mipi_dsi_multi_context dsi = { .dsi = ctx->dsi };
+-		u16 level = s6e3fc3_user_level(ctx);
+-
+-		/* panel already running (bootloader): only take over brightness control */
+-		mipi_dsi_dcs_write_seq_multi(&dsi, MIPI_DCS_WRITE_CONTROL_DISPLAY, 0x20);
+-		mipi_dsi_dcs_write_var_seq_multi(&dsi, MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
+-						 level >> 8, level & 0xff);
+-		ret = dsi.accum_err;
+-		if (!ret)
+-			ctx->bl_sent = level;
++		/* Preserve ABL brightness. Do not queue DCS before the first frame. */
+ 		ctx->adopted = false;
+-		/* frames were running until just now (bootloader): reading is safe here */
+-		s6e3fc3_log_state(ctx, "an");
+-		if (!ctx->lhbm_gamma_da)
+-			s6e3fc3_lhbm_gamma_lesen(ctx);
+-		s6e3fc3_lhbm_gamma_schreiben(ctx, &dsi);
++		ret = 0;
++		dev_info(&ctx->dsi->dev, "NURA-DISPLAY PANEL_ADOPTED\n");
+ 	} else {
+ 		s6e3fc3_reset(ctx);
+ 		ret = s6e3fc3_init(ctx);
+@@ -884,7 +787,7 @@
+ 	.update_status = s6e3fc3_bl_update_status,
+ };
+ 
+-static int s6e3fc3_probe(struct mipi_dsi_device *dsi)
++static int s6e3fc3_probe_inner(struct mipi_dsi_device *dsi)
+ {
+ 	const struct backlight_properties props = {
+ 		.type = BACKLIGHT_RAW,
+@@ -937,6 +840,8 @@
+ 		goto err_vddi;
+ 	ctx->powered = true;
+ 	ctx->on = true;
++	dev_info(dev, "NURA-DISPLAY SUPPLIES vddi_enabled=%d vci_enabled=%d\n",
++		 regulator_is_enabled(ctx->vddi), regulator_is_enabled(ctx->vci));
+ 	ctx->adopted = true;
+ 	ctx->bl_sent = -1;
+ 	/*
+@@ -976,14 +881,23 @@
+ 		goto err_vci;
+ 	}
+ 
+-	scoped_guard(mutex, &ctx->lock)
+-		s6e3fc3_log_state(ctx, "Übernahme");
++	dev_info(dev, "NURA-DISPLAY PANEL_BOUND\n");
+ 	return 0;
+ 
+ err_vci:
+ 	regulator_disable(ctx->vci);
+ err_vddi:
+ 	regulator_disable(ctx->vddi);
++	return ret;
++}
++
++static int s6e3fc3_probe(struct mipi_dsi_device *dsi)
++{
++	int ret;
++
++	dev_info(&dsi->dev, "NURA-DISPLAY PANEL_PROBE\n");
++	ret = s6e3fc3_probe_inner(dsi);
++	dev_info(&dsi->dev, "NURA-DISPLAY PANEL_RESULT rc=%d\n", ret);
+ 	return ret;
+ }
+ 

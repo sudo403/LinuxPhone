@@ -297,7 +297,45 @@ static bool submit(int fd,const struct frame *f) {
     return true;
 }
 
+// Only private render data. Row padding and invisible pages are excluded.
+static uint32_t crc32_rows(const unsigned char *p,size_t n,unsigned rows,size_t pitch) {
+    static uint32_t table[256];
+    if (!table[1]) {
+        for (uint32_t i=0;i<256;i++) {
+            uint32_t x=i;
+            for (int j=0;j<8;j++) x=(x>>1)^((x&1)?0xedb88320u:0);
+            table[i]=x;
+        }
+    }
+    uint32_t crc=~0u;
+    for (unsigned y=0;y<rows;y++)
+        for (size_t x=0;x<n;x++)
+            crc=(crc>>8)^table[(crc^p[y*pitch+x])&255u];
+    return ~crc;
+}
+
+static void preview(struct shared *s,const struct frame *f,unsigned seq) {
+    if (!seq || s->preview_frame || !bounds(f,0,0,f->w,f->h)) return;
+    unsigned nibble=0;
+    for (unsigned i=0;i<GRIDX*GRIDY;i++) {
+        unsigned x=f->x0+(i%GRIDX)*f->zoom+f->zoom/2;
+        unsigned y=f->y0+(i/GRIDX)*f->zoom+f->zoom/2;
+        if (!bounds(f,x,y,1,1)) return;
+        uint32_t v=0;
+        memcpy(&v,f->pixels+f->offset+y*f->pitch+x*f->step,f->step);
+        unsigned bit=(v>>(f->g.offset+f->g.length-1))&1;
+        nibble=(nibble<<1)|bit;
+        if ((i&3)==3) {
+            s->preview[i/4]="0123456789abcdef"[nibble];
+            nibble=0;
+        }
+    }
+    s->preview_crc=crc32_rows((unsigned char *)s->preview,sizeof s->preview,1,0);
+    s->preview_frame=seq;
+}
+
 void screen_worker(struct shared *s) {
+    unsigned seq=0;
     uint64_t first=0,next=mono_ns(),inventory=next;
     int previous=0;
     unsigned char *buf=NULL;
@@ -336,6 +374,11 @@ void screen_worker(struct shared *s) {
             s->fb_index_plus1=num+1;
             render(&frame,s,now,first);
             if (submit(fd,&frame)) {
+                uint32_t crc=crc32_rows(frame.pixels+frame.offset,(size_t)frame.w*frame.step,
+                                        frame.h,frame.pitch);
+                seq++;
+                s->frame_token=((uint64_t)seq<<40)|((uint64_t)driver<<36)|((uint64_t)num<<32)|crc;
+                if (now-first>=5*NS) preview(s,&frame,seq);
                 s->screen=READY;
                 previous=driver;
             } else {

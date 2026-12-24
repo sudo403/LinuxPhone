@@ -7,8 +7,8 @@ X,T,B,K,W,V,F,P=[Path(os.environ[k]) for k in ('X','T','B','K','W','V','F','P')]
 S=P/'work/ram-review'
 os.environ.update(OLD=str(P/'outputs/oriole-no-ufs'),S=str(S))
 from lab.avb.pack import pins,pub
-require(files(V,display_usb=True)==67108864,'display manifest')
-for opts in ({},{'timer':7},{'second':True},{'avb_probe':True},{'display_usb':True,'timer':7}):
+require(files(V,display_fix=True)==67108864,'display manifest')
+for opts in ({},{'display_usb':True},{'display_fix':True,'display_usb':True},{'timer':7},{'second':True},{'avb_probe':True},{'display_usb':True,'timer':7}):
     try:files(V,**opts)
     except Stop:continue
     raise RuntimeError('wrong kit accepted')
@@ -52,13 +52,13 @@ with tempfile.TemporaryDirectory(dir=X) as td:
         print(args, q.returncode,(q.stdout+q.stderr).splitlines()[-1])
         require(q.returncode==expected,'preflight fixture')
     print('Offline replay: simulated identity and return equal to before')
-    run(0,'--display-usb')
-    run(0,'--display-usb','--returning')
+    run(0,'--display-fix')
+    run(0,'--display-fix','--returning')
     run(2,'--timer','7')
     for f in ('stock','android'):
         x=d/(f+'.json')
         x.write_text(json.dumps(dict(json.loads(x.read_text()),dtbo_idx='1')))
-    run(2,'--display-usb')
+    run(2,'--display-fix')
     # Corrupt only a temporary copy. Refuse both key check and manifest.
     target=d/'boot.img'
     image=bytearray((V/'boot.img').read_bytes())

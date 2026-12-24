@@ -48,6 +48,18 @@ static void test(unsigned depth,unsigned width,unsigned height,unsigned dx,unsig
     assert(fd>=0 && write(fd,f.pixels,f.bytes)==(ssize_t)f.bytes);
     render(&f,&sample,17*NS,4*NS);
     assert(submit(fd,&f));
+    assert(crc32_rows((const unsigned char *)"123456789",9,1,0)==0xcbf43926u);
+    uint32_t before=crc32_rows(f.pixels+f.offset,width*f.step,height,f.pitch);
+    if (pad) {
+        f.pixels[f.offset+width*f.step]^=1;
+        assert(before==crc32_rows(f.pixels+f.offset,width*f.step,height,f.pitch));
+        f.pixels[f.offset+width*f.step]^=1;
+    }
+    sample.preview_frame=0;
+    preview(&sample,&f,51);
+    assert(sample.preview_frame==51 && memchr(sample.preview,'f',sizeof sample.preview));
+    preview(&sample,&f,52);
+    assert(sample.preview_frame==51);
     unsigned char *out=malloc(f.bytes);
     assert(out && pread(fd,out,f.bytes,0)==(ssize_t)f.bytes);
     assert(!memcmp(out,f.pixels,f.bytes));free(out);close(fd);
