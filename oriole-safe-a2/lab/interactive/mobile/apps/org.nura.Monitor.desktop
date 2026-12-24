@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Nura Monitor
+Exec=/usr/local/bin/nura-monitor
+Icon=org.gnome.SystemMonitor
+Categories=System;Monitor;
+X-Purism-FormFactor=Workstation;Mobile;

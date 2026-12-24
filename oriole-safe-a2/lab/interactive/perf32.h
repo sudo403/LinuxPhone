@@ -1,0 +1,36 @@
+#pragma once
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <stdlib.h>
+#define UX32 "/newroot/run/nura/ux/"
+// Never forward arbitrary desktop messages or strings to the diagnostic port.
+static inline int sample32(const char*path,long long*out,int count){
+ int fd=open(path,O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);
+ if(fd<0)return 0;
+ char buf[640];struct stat st;
+ ssize_t n=(!fstat(fd,&st)&&S_ISREG(st.st_mode))?read(fd,buf,sizeof buf-1):-1;
+ close(fd);if(n<=0||buf[n-1]!='\n')return 0;
+ buf[n]=0;char*p=buf;
+ for(int i=0;i<count;i++){
+  char*next;errno=0;long long v=strtoll(p,&next,10);
+  if(next==p||errno)return 0;
+  out[i]=v;p=next;
+ }
+ return *p=='\n'&&!p[1];
+}
+static inline int data32(char*buf,size_t cap,struct shared*s){
+ if(s->handoff!=2||cap<3200)return 0;
+ long long fields[32],rc=-1;
+ sample32(UX32 "status",&rc,1);
+ int n=snprintf(buf,cap,"N32 state %d %lld %lld %d %d %d %d %d\n",s->gpu32,rc,s->l.p.jobs,s->l.gfreq,s->l.p.busy,s->l.peak,s->l.avail,s->l.limited);
+ const char*paths[]={UX32 "frame",UX32 "lat",UX32 "tasks",UX32 "proof",UX32 "layer",UX32 "sched",UX32 "worst",UX32 "pending"};
+ const char*names[]={"frame","lat","tasks","proof","layer","sched","worst","pending"};
+ int sizes[]={20,8,12,3,6,10,6,16};
+ for(int i=0;i<8;i++)if(sample32(paths[i],fields,sizes[i])){
+  n+=snprintf(buf+n,cap-n,"N32 %s",names[i]);
+  for(int j=0;j<sizes[i];j++)n+=snprintf(buf+n,cap-n," %lld",fields[j]);
+  n+=snprintf(buf+n,cap-n,"\n");
+ }
+ return n;
+}

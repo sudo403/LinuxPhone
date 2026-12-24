@@ -466,6 +466,65 @@ th{color:var(--mint)}td{max-width:320px}label{display:block}meter{width:40%}
 figure{text-align:center;padding:8px}img{max-width:100%}figcaption{font-size:14px;padding:6px}
 """
 
+SCHEMA32={
+ 'frame':'us renderer flips samples fps10 p50 p95 p99 missed60 submit_flip_us dispatch_lag_us configure ack prime_ok prime_fail fourcc modified seq touch_flip_us period_us',
+ 'lat':'seq event libinput wl_touch press commit submit flip',
+ 'state':'gpu_mode status jobs MHz busy peak_mC available_KiB limited',
+ 'tasks':' '.join(p+'_'+s for p in ('phoc','phosh','firefox','kgx') for s in ('permille','rss_KiB','thread_permille')),
+ 'proof':'jobs_before jobs_after frames',
+ 'sched':'iowait_ticks context_switches phoc_cpu phoc_vol phoc_invol phoc_io_ticks phosh_cpu phosh_vol phosh_invol phosh_io_ticks',
+ 'worst':'pid layer serial sent ack commit',
+ 'pending':' '.join(k+str(n) for n in range(3) for k in ('pid','layer','serial','sent','ack'))+' us',
+ 'layer':'pid layer serial sent ack commit'
+}
+RENDER32={0:'N/A',1:'Pixman',2:'GLES Panfrost G78',3:'GL без подтверждения G78'}
+STATUS32={-1:'—',0:'проба GLES пройдена',10:'тест GLES',21:'нет доступного Panfrost 0x9202',22:'нет счётчика jobs',23:'ошибка EGL/GLES, jobs или readback',24:'software GL',25:'GBM LINEAR',26:'импорт DMA-BUF',27:'повтор Phoc в Pixman',28:'нет файла результата',77:'нет допуска по датчикам'}
+def perf32(event):
+    if event.get('source')!='performance':return
+    p=event.get('text','').split()
+    if len(p)<3 or p[0]!='N32' or p[1] not in SCHEMA32:return
+    keys=SCHEMA32[p[1]].split()
+    if len(p)!=2+len(keys) or not all(re.fullmatch(r'-?[0-9]{1,20}',x) for x in p[2:]):return
+    return dict(kind=p[1],utc=event.get('utc'),**dict(zip(keys,map(int,p[2:]))))
+def performance32(path,write):
+    rows=[];last={}
+    if path.exists():
+        with path.open('rb') as fp:
+            for raw in fp:
+                if b'"performance"' not in raw:continue
+                try:r=perf32(json.loads(raw))
+                except (ValueError,UnicodeError):continue
+                if not r:continue
+                k=r['kind']
+                vals=list(r.values())[2:]
+                if k!='state' and last.get(k)==vals:continue
+                last[k]=vals
+                rows.append(r)
+    write('performance.json',json.dumps(rows,indent=1)+'\n')
+    def group(k):return [r for r in rows if r['kind']==k]
+    frames=group('frame')
+    def span(values,scale=1):
+        v=[x/scale for x in values if x>=0]
+        return f'{min(v):g}…{max(v):g}' if v else 'N/A'
+    active=[r for r in frames if r['samples']]
+    lines=['Данные ACM 00 · performance.json · интервалы по CLOCK_MONOTONIC',
+           'Renderer: '+(' → '.join(dict.fromkeys(RENDER32.get(r['renderer'],'?') for r in frames)) or 'N/A'),
+           'GPU: '+(' → '.join(dict.fromkeys(STATUS32.get(r['status'],str(r['status'])) for r in group('state'))) or 'N/A'),
+           f'Активных окон {len(active)} из {len(frames)}. Интервалы ≥500 мс исключены из FPS.',
+           'Диапазон FPS '+span([r['fps10'] for r in active],10),
+           'Время кадра по окнам, мс  '+ '   '.join(k+' '+span([r[k] for r in active],1000) for k in ('p50','p95','p99')),
+           'Пропуски относительно 60 Гц (оценка) '+(str(sum(r['missed60'] for r in active)) if active else 'N/A'),
+           'Submit → flip, мс '+span([r['submit_flip_us'] for r in frames if r['submit_flip_us']],1000),
+           'Тест evdev → flip, мс '+span([r['flip']-r['event'] for r in group('lat') if r['event']],1000),
+           'Задержка libinput, мс '+span([r['dispatch_lag_us'] for r in frames if r['dispatch_lag_us']],1000),
+           'Максимальные configure → commit, мс '+span([r['commit']-r['sent'] for r in group('worst')],1000),
+           'Интервал таймера Phoc, мс '+span([r['period_us'] for r in frames],1000),
+           'GPU jobs '+span([r['jobs'] for r in group('state')]),
+           'PRIME ok / ошибки '+ ' / '.join(span([r[k] for r in frames]) for k in ('prime_ok','prime_fail'))]
+    for p in ('phoc','phosh','firefox','kgx'):
+        lines.append(p+' CPU % одного ядра '+span([r[p+'_permille'] for r in group('tasks')],10))
+    return '<h2>Рабочий стол · DRM flip</h2><pre>'+html.escape('\n'.join(lines))+'</pre>'
+
 def one(path,out):
     if path.is_symlink() or path.parent.is_symlink() or out.is_symlink():
         raise ValueError('symlink refused')
@@ -538,6 +597,7 @@ def one(path,out):
 <h1>{title}</h1><pre>{escape(summary+extra)}</pre>
 <h2>Что зафиксировано</h2>{evidence_section(observed)}
 <h2>Сравнение Android</h2>{compare_android(root)}
+{performance32(path,write)}
 <h2>Телеметрия</h2>
 <p>Выберите время ползунком или проведите по графику. Ось X показывает секунды работы Linux.
 Ток и мощность со знаком датчика. Мощность рассчитана по напряжению и току АКБ.

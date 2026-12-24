@@ -77,12 +77,12 @@ class Network(unittest.TestCase):
         self.s.mode='offline'
         tty=mock_open()
         from lab.interactive.delivery import Journal
-        with patch('lab.interactive.delivery.send') as send,patch.object(net,'routes') as routes,patch.object(Journal,'poll',side_effect=['VERIFYING','READY']):
+        with patch('lab.interactive.delivery.send') as send,patch.object(net,'routes') as routes,patch.object(Journal,'poll',side_effect=['VERIFYING','READY']+['READY']*20):
             self.s.prepare()
             with patch('builtins.open',tty):
                 self.s.start()
                 self.s.start()
-                self.s.worker.join(2)
+                self.s.worker.join(1)
             send.assert_called_once()
             args=send.call_args.args
             self.assertEqual(args[:5],(self.port,self.d/'nura.sqfs','offline','',self.s.cancel))
@@ -90,6 +90,7 @@ class Network(unittest.TestCase):
             self.assertIsInstance(args[6],Journal)
             self.assertTrue(self.s.sent)
             self.assertIn('READY',(self.d/'desktop.log').read_text())
+            self.assertNotIn('ERROR',(self.d/'desktop.log').read_text())
             routes.assert_not_called()
             self.assertRegex(self.s.pin,r'^[1-9][0-9]{5}$')
             self.s.close()
@@ -110,7 +111,7 @@ class Network(unittest.TestCase):
         count=iter([('enmock',20),None,('enmock',21),None])
         self.s.cancel.wait=Mock(side_effect=[False,False,False,False,True])
         with patch('dbus.SystemBus') as bus,patch.object(net,'interface',side_effect=count),patch.object(net,'activate') as activate:
-            self.s.network()
+            self.s.network(Mock())
             self.assertEqual(activate.call_count,2)
             self.assertEqual(bus.return_value.close.call_count,2)
 
@@ -127,7 +128,7 @@ class Network(unittest.TestCase):
         self.s.pin='not-a-real-pin'
         with patch('builtins.open',mock_open()):
             self.s.start()
-            self.s.worker.join(2)
+            self.s.worker.join(1)
             self.s.start()
             self.s.close()
         self.s.send.assert_called_once()
@@ -137,6 +138,7 @@ class Network(unittest.TestCase):
     def test_mode_mapping(self):
         for flag,value in [([], 'software'),(['--desktop-software'],'software'),
                            (['--desktop-gpu'],'gpu'),(['--desktop-offline'],'offline'),
+                           (['--desktop-gpu-offline'],'goff'),(['--desktop-safe'],'safe'),(['--gpu-probe'],'probe'),
                            (['--diagnostics'],'diagnostics')]:
             with patch.object(launcher.sys,'argv',['nura-run','boot',*flag]),patch.object(launcher,'trial') as trial:
                 launcher.main()

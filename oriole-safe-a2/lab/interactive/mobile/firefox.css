@@ -1,0 +1,9 @@
+@media (max-width: 600px) {
+  #main-window, #browser, #appcontent, #navigator-toolbox, #nav-bar, #nav-bar-customization-target, #urlbar-container, #urlbar { min-width: 0 !important; }
+  #urlbar-container { flex: 1 1 auto !important; }
+  #urlbar { font-size: 15px !important; }
+  #nav-bar .toolbarbutton-1 { min-height: 42px !important; padding-inline: 2px !important; }
+  #PanelUI-multiView, panelview, .panel-subview-body, .urlbarView { max-width: calc(100vw - 16px) !important; min-width: 0 !important; }
+  .subviewbutton > .toolbarbutton-text { white-space: normal !important; }
+  #PersonalToolbar, #sidebar-main, #sidebar-splitter { display:none !important; }
+}

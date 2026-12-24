@@ -50,6 +50,16 @@ class Journal:
                 if not row.endswith(b'\n'):break
                 self.offset+=len(row)
                 event=json.loads(row)
+                if event['source']=='performance':
+                    from lab.interactive.report import perf32,RENDER32,STATUS32
+                    r=perf32(event)
+                    if r and r['kind']=='state' and r['status']!=getattr(self,'gpu_status',-1):
+                        self.gpu_status=r['status']
+                        self.record('GPU · '+STATUS32.get(self.gpu_status,'сбой '+str(self.gpu_status)))
+                    if r and r['kind']=='frame' and (now>=getattr(self,'due',0) or r['renderer']!=self.renderer):
+                        self.due=now+10
+                        self.renderer=r['renderer']
+                        self.record('Phoc · '+RENDER32.get(self.renderer,'?')+' · '+(str(r['fps10']/10)+' FPS' if r['samples'] else 'нет серии кадров'))
                 if event['source']!='desktop':continue
                 line=event['text']
                 parts=line.split()
@@ -65,7 +75,8 @@ class Journal:
         return self.state
 
 def send(port,path,mode,public_key,cancel,pin,journal=None):
-    if mode not in ('software','offline','gpu') or not re.fullmatch('[0-9]{6}',pin):raise ValueError('mode/pin')
+    if mode not in ('software','offline','gpu','goff','probe','safe') or not re.fullmatch('[0-9]{6}',pin):raise ValueError('mode/pin')
+    if public_key and mode not in ("software","gpu"):raise ValueError("offline key")
     if public_key and not re.fullmatch(r'ssh-ed25519 [a-zA-Z0-9+/]{68}',public_key):raise ValueError('public key')
     with path.open('rb') as f:
         digest=hashlib.file_digest(f,'sha256').hexdigest()

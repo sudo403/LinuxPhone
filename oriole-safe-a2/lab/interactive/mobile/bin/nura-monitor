@@ -1,0 +1,132 @@
+#!/usr/bin/python3
+import os,signal,time,gi,collections,subprocess
+from pathlib import Path
+gi.require_version('Gtk','4.0')
+from gi.repository import Gtk,GLib,Gio,Pango
+ux=Path('/run/nura/ux')
+def read(p):
+ try:return Path(p).read_text().strip()
+ except (OSError,UnicodeError):return ''
+def nums(p):
+ try:return list(map(int,read(p).split()))
+ except ValueError:return []
+def process(p):
+ raw=read(p/'stat')
+ name,_,fields=raw.rpartition(') ')
+ t=fields.split()
+ if len(t)<22:return
+ return name.partition('(')[2],int(t[11])+int(t[12]),int(t[19]),int(t[21])*os.sysconf('SC_PAGE_SIZE')//1048576
+def label(text=''):
+ return Gtk.Label(label=text,xalign=0,wrap=True,max_width_chars=28)
+def box():
+ return Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=10,margin_top=10,margin_bottom=10,margin_start=10,margin_end=10)
+def button(parent,text,cb):
+ b=Gtk.Button(height_request=46)
+ b.set_child(Gtk.Label(label=text,ellipsize=Pango.EllipsizeMode.END,max_width_chars=24))
+ b.connect('clicked',cb);parent.append(b);return b
+def page(stack,title):
+ p=box();scroll=Gtk.ScrolledWindow();scroll.set_policy(Gtk.PolicyType.EXTERNAL,Gtk.PolicyType.AUTOMATIC);scroll.set_child(p)
+ stack.add_titled(scroll,title,title);return p
+def plot(values):
+ return ''.join('▁▂▃▄▅▆▇█'[max(0,min(7,int(x*7/100)))] for x in values)
+def activate(app):
+ w=Gtk.ApplicationWindow(application=app,title='Nura Monitor',default_width=328,default_height=610)
+ head=Gtk.HeaderBar();w.set_titlebar(head)
+ stack=Gtk.Stack(vexpand=True,hhomogeneous=False);tabs=Gtk.StackSwitcher(stack=stack);head.set_title_widget(tabs)
+ frame=Gtk.Overlay();frame.set_child(stack);w.set_child(frame)
+ main=page(stack,'Система');tasks=page(stack,'Задачи');lab=page(stack,'Тест')
+ hud=Gtk.Label(halign=Gtk.Align.CENTER,valign=Gtk.Align.END,margin_bottom=12,can_target=False)
+ hud.add_css_class('osd');frame.add_overlay(hud);hud.set_visible(False)
+ summary=label();summary.add_css_class('title-2');main.append(summary)
+ stats=label();main.append(stats)
+ overlay=Gtk.CheckButton(label='Показатели поверх окна');overlay.connect('toggled',lambda b:hud.set_visible(b.get_active()));main.append(overlay)
+ animations=Gtk.CheckButton(label='Анимации GTK');settings=Gio.Settings.new('org.gnome.desktop.interface')
+ settings.bind('enable-animations',animations,'active',Gio.SettingsBindFlags.DEFAULT);main.append(animations)
+ sort=Gtk.ToggleButton(label='Сортировать по памяти',height_request=46);tasks.append(sort)
+ offset=0
+ nav=Gtk.Box(spacing=5,homogeneous=True);tasks.append(nav)
+ def turn(step):
+  nonlocal offset
+  offset=max(0,offset+step)
+ back=button(nav,'Назад',lambda b:turn(-25));more=button(nav,'Далее',lambda b:turn(25))
+ listing=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=4);tasks.append(listing)
+ def details(b,p,entry):
+  try:own=p.stat().st_uid==os.getuid() and int(p.name)!=os.getpid()
+  except OSError:return
+  d=Gtk.Dialog(title='Процесс',transient_for=w,modal=True,default_width=290)
+  d.get_content_area().append(label(f'{entry[0]}  ·  PID {p.name}\n{entry[3]} МиБ RSS\nОтправить SIGTERM?' if own else f'{entry[0]}  ·  PID {p.name}\nТолько просмотр'))
+  d.add_button('Закрыть',0)
+  if own:d.add_button('Завершить',1)
+  def reply(d,r):
+   if own and r==1:
+    try:
+     fd=os.pidfd_open(int(p.name))
+     try:
+      check=process(p)
+      if check and check[2]==entry[2] and p.stat().st_uid==os.getuid():signal.pidfd_send_signal(fd,signal.SIGTERM)
+     finally:os.close(fd)
+    except OSError:pass
+   d.destroy()
+  d.connect('response',reply);d.present()
+ lab.append(label('Касайтесь мишени. Измеряется время до следующего flip DRM. Координаты не сохраняются.'))
+ hit=Gtk.Button(label='Коснуться',height_request=155);hit.add_css_class('suggested-action');lab.append(hit)
+ count=0
+ def press(*args):
+  nonlocal count
+  (ux/'tap').write_text(str(time.monotonic_ns()//1000))
+  count+=1;hit.set_label('Отклик  ·  '+str(count))
+ gesture=Gtk.GestureClick();gesture.set_propagation_phase(Gtk.PropagationPhase.CAPTURE);gesture.connect('pressed',press);hit.add_controller(gesture)
+ result=label();lab.append(result)
+ def change(*args):
+  if stack.get_visible_child_name()=='Тест' and w.is_active():(ux/'test').write_text(str(os.getpid()))
+  else:(ux/'test').unlink(missing_ok=True)
+ stack.connect('notify::visible-child',change);w.connect('notify::is-active',change)
+ w.connect('close-request',lambda *_:(ux/'test').unlink(missing_ok=True))
+ hist=collections.deque(maxlen=23);ft=collections.deque(maxlen=23);prev={};ticks=os.sysconf('SC_CLK_TCK')
+ def update():
+  nonlocal prev,offset
+  cpu=[];freq=[]
+  for line in read('/proc/stat').splitlines():
+   if not line.startswith('cpu'):continue
+   k,*v=line.split();v=list(map(int,v));total=sum(v[:8]);idle=sum(v[3:5])
+   a,b=prev.get(k,(total,idle));prev[k]=(total,idle)
+   busy=100*(1-(idle-b)/max(1,total-a)) if total>a else 0
+   if k=='cpu': hist.append(busy);continue
+   mhz=nums('/sys/devices/system/cpu/'+k+'/cpufreq/scaling_cur_freq')
+   cpu.append(f'{k}   {busy:.0f}%    {mhz[0]//1000 if mhz else "—"} МГц')
+  mem={s.split(':')[0]:int(s.split()[1])//1024 for s in read('/proc/meminfo').splitlines()}
+  f=nums(ux/'frame');m=nums('/run/nura/metrics')
+  if len(f)!=20 or time.monotonic_ns()//1000-f[0]>4000000:f=[0]*20
+  renderer=['N/A','Pixman','GLES · Panfrost G78','GL · не проверен'][min(3,f[1])]
+  state=nums(ux/'status')
+  if state and state[0] not in (0,10):
+   renderer+=' · '+{21:'нет G78',22:'нет jobs',23:'сбой GLES',24:'software GL',25:'GBM',26:'DMA-BUF',27:'перезапуск',28:'нет результата'}.get(state[0],'GPU '+str(state[0]))
+  fps=f'{f[4]/10:.1f}' if f[3] else '—'
+  if f[3]:ft.append(f[6]/1000)
+  busy=str(m[4])+'%' if len(m)>4 and m[4]>=0 else 'N/A'
+  gpu=next((nums(p) for p in Path('/sys/class/devfreq').glob('*gpu*/cur_freq')),[])
+  therm=[int(read(z/'temp')) for z in Path('/sys/class/thermal').glob('thermal_zone*') if read(z/'temp').isdigit()]
+  power=next((read(z) for z in Path('/sys/class/power_supply').glob('*/capacity')),None)
+  ram=mem.get('MemAvailable',0)
+  temp=f'{max(therm)/1000:.0f} °C' if therm else 'N/A'
+  summary.set_text(f'{renderer}\n{fps} FPS   ·   {temp}')
+  hud.set_text(f' {fps} FPS   CPU {hist[-1]:.0f}%   GPU {busy}   {temp} ')
+  stats.set_text('\n'.join([f'CPU  {plot(hist)}',*cpu,f'RAM свободно  {ram} МиБ',f'GPU  {busy}   {gpu[0]//1000000 if gpu else "—"} МГц',f'АКБ  {power or "—"} %',f'P95 мс  {plot(ft)}',f'Нагрузка разрешена  {("да" if m[1] else "нет") if len(m)>1 else "N/A"}']))
+  v=nums(ux/'lat')
+  result.set_text(f'До flip  {(v[7]-(v[1] or v[3]))/1000:.1f} мс\nОбработка до commit  {(v[5]-v[4])/1000:.1f} мс' if len(v)==8 else 'Ожидание данных')
+  if stack.get_visible_child_name()=='Задачи':
+   rows=[];t=time.monotonic()
+   for p in Path('/proc').glob('[0-9]*'):
+    e=process(p)
+    if not e:continue
+    a,b=prev.get((p,e[2]),(e[1],t));prev[p,e[2]]=(e[1],t)
+    percent=(e[1]-a)*100/ticks/max(.01,t-b)
+    rows.append((percent,e[3],p,e))
+   offset=min(offset,max(0,(len(rows)-1)//25*25))
+   back.set_sensitive(offset>0);more.set_sensitive(offset+25<len(rows))
+   while listing.get_first_child():listing.remove(listing.get_first_child())
+   for c,r,p,e in sorted(rows,key=lambda row:row[int(sort.get_active())],reverse=True)[offset:offset+25]:
+    button(listing,f'{e[0][:13]}   {c:.0f}%   {r} МБ',lambda b,p=p,e=e:details(b,p,e))
+  return True
+ w.present();update();GLib.timeout_add_seconds(2,update)
+app=Gtk.Application(application_id='org.nura.Monitor');app.connect('activate',activate);app.run()

@@ -1,0 +1,4 @@
+[Unit]
+Description=Nura graphical session for Wayland portals
+BindsTo=graphical-session.target
+Before=graphical-session.target

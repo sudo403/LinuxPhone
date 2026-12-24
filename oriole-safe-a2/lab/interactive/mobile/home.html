@@ -1,0 +1,5 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nura · Mobile</title><style>body{background:#091721;color:#ecf4ef;font:18px/1.5 sans-serif;padding:5%}a,small{color:#64e9bd}input,a{box-sizing:border-box;display:block;padding:14px;width:100%;background:#21323b;color:#86f2cd;border:0;border-radius:14px;margin:12px 0;font-size:16px}</style>
+<small>NURA  /  WEB</small><h1>На этом экране</h1><p id="width"></p><input placeholder="Проверить клавиатуру"><a href="wide.html">Широкая страница →</a>
+<p>Проведите вверх для проверки прокрутки.</p><div style="height:65vh;background:linear-gradient(#2d8a79,#112632);border-radius:14px"></div><p>Конец страницы</p>
+<script>onresize=()=>document.querySelector('#width').textContent=innerWidth+' × '+innerHeight+' CSS px · '+(document.documentElement.scrollWidth<=innerWidth?'по ширине':'есть прокрутка по горизонтали');onresize()</script></html>

@@ -7,7 +7,7 @@ static void sample_guest(void) {
 #ifdef VM_FALLBACK_TEST
  const int first=90, limit=2;
 #else
- const int first=300, limit=1;
+ const int first=300, limit=0;
 #endif
  int elapsed=0,killed=0,last=-1;
  while(1) {
@@ -20,6 +20,7 @@ static void sample_guest(void) {
     }
   }
   if(f)fclose(f);
+  const char *paths[]={"status","frame","tasks","lat"};for(int i=0;i<4;i++){snprintf(line,sizeof line,RUN03 "/ux/%s",paths[i]);f=fopen(line,"r");if(f){if(fgets(line,sizeof line,f))printf(" %s=%s",paths[i],line);fclose(f);}}
   DIR*d=opendir("/proc");
   struct dirent*e;
   while(d&&(e=readdir(d))){

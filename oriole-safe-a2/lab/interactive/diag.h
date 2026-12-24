@@ -14,6 +14,7 @@ struct shared {
   _Atomic unsigned latest31,count31,fault31,received31,rate31;
   struct event31 events31[EVENTS31];
   struct live l;
+  _Atomic int gpu32;
   _Atomic int delivery, progress, handoff;
   uint64_t start_ns, deadline_ns;
   // One writer, no locks or waits. Top 24 bits count accepted writes.

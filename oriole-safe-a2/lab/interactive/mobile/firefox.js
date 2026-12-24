@@ -1,0 +1,14 @@
+pref("browser.shell.checkDefaultBrowser", false);
+pref("browser.aboutwelcome.enabled", false);
+pref("browser.uidensity", 2);
+pref("browser.tabs.inTitlebar", 1);
+pref("browser.compactmode.show", true);
+pref("apz.allow_zooming", true);
+pref("apz.allow_double_tap_zooming", true);
+pref("browser.display.osk.enabled", true);
+pref("browser.display.osk.require_tablet_mode", false);
+pref("browser.startup.page", 1);
+pref("browser.startup.homepage", "file:///usr/share/nura/index.html");
+pref("dom.meta-viewport.enabled", true);
+pref("browser.viewport.desktopWidth", 980);
+pref("apz.allow_zooming_out", true);

@@ -1,0 +1,53 @@
+#!/bin/bash
+set -eu
+unset LIBGL_ALWAYS_SOFTWARE WLR_RENDERER WLR_DRM_DEVICES WLR_RENDER_DRM_DEVICE GALLIUM_DRIVER MESA_LOADER_DRIVER_OVERRIDE GSK_RENDERER EGL_PLATFORM WLR_RENDERER_FORCE_SOFTWARE LD_PRELOAD LD_LIBRARY_PATH
+export XDG_CURRENT_DESKTOP=Phosh:GNOME XDG_SESSION_DESKTOP=phosh
+export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+export GDK_BACKEND=wayland MOZ_ENABLE_WAYLAND=1 LANG=ru_RU.UTF-8 LANGUAGE=ru:en LC_ALL=ru_RU.UTF-8
+export WLR_BACKENDS=drm,libinput LIBSEAT_BACKEND=logind
+export WLR_DRM_NO_MODIFIERS=1 WLR_EGL_NO_MODIFIERS=1 WLR_NO_HARDWARE_CURSORS=1
+rm -f "$XDG_RUNTIME_DIR/desktop-up"
+mode=$(cat /run/nura/mode)
+ux=/run/nura/ux
+for i in {1..30}; do
+    for c in /sys/class/drm/card[0-9]*; do
+        [[ -e "$c/dev" && -d "$c-DSI-1" ]] || continue
+        export WLR_DRM_DEVICES=/dev/dri/${c##*/}
+    done
+    if [[ -n "${WLR_DRM_DEVICES:-}" || -d /sys/class/drm/card0-Virtual-1 ]]; then break; fi
+    sleep .25
+done
+if [[ "$mode" != offline ]];then
+ export GDK_DISABLE=vulkan GSK_RENDERER=cairo VK_LOADER_DRIVERS_DISABLE='*panfrost*'
+ gsettings set sm.puri.phoc.application:/sm/puri/phoc/application/firefox/ scale-to-fit true || :
+fi
+if [[ $mode == gpu || $mode == goff || $mode == probe ]];then
+ rc=27
+ if [[ ! -e $ux/tried ]];then
+  touch "$ux/tried"
+  echo 10 >"$ux/status"
+  rc=0
+  LD_LIBRARY_PATH=/opt/ni03-gbm MESA_SHADER_CACHE_DISABLE=true timeout -k 1 10 /opt/ni03-gbm/nura-probe >"$ux/probe" 2>&1 || rc=$?
+  cat "$ux/probe"
+  grep -E "GL_VENDOR=|^G78 |^FAIL " "$ux/probe" | head -c 512 | systemd-cat -p warning -t nura-gles || :
+ fi
+ echo "$rc" >"$ux/status"
+ if [[ $mode == probe || $rc -ge 124 || $rc == 77 ]];then exec sleep infinity;fi
+ if [[ $rc == 0 ]];then
+  for d in /sys/class/drm/renderD*/device/driver;do
+   [[ -L "$d" && $(basename "$(readlink "$d")") == panfrost ]] || continue
+   node=/dev/dri/$(basename "$(dirname "$(dirname "$d")")")
+   [[ -r "$node" && -w "$node" ]] || continue
+   export WLR_RENDER_DRM_DEVICE=$node WLR_RENDERER=gles2 LD_LIBRARY_PATH=/opt/ni03-gbm
+   break
+  done
+  [[ -n ${WLR_RENDERER:-} ]] || echo 21 >"$ux/status"
+ fi
+fi
+if [[ -z ${WLR_RENDERER:-} ]]; then
+ export WLR_RENDERER=pixman GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1
+fi
+echo "NURA Phoc renderer=$WLR_RENDERER KMS=${WLR_DRM_DEVICES:-auto} render=${WLR_RENDER_DRM_DEVICE:-default}"
+verbose=()
+if [[ $mode == offline ]];then verbose=(-v);fi
+exec /lib/ld-musl-aarch64.so.1 --preload /usr/lib/nura-trace.so /usr/bin/phoc "${verbose[@]}" -S -C /etc/phosh/phoc.ini -E /usr/local/bin/nura-shell

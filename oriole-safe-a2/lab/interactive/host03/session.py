@@ -187,7 +187,7 @@ class Session:
         from lab.interactive.delivery import send
         self.send = send
         self.pin = str(100000 + secrets.randbelow(900000))
-        if self.mode == 'offline':
+        if self.mode in ('offline','goff','probe','safe'):
             return
         import dbus
         require(shutil.which('dnsmasq', path='/usr/bin') and shutil.which('ssh', path='/usr/bin'),
@@ -209,7 +209,7 @@ class Session:
         # Avoid leaking a session credential into redirected console logs.
         with open('/dev/tty', 'w') as terminal:
             print('Временный PIN lab ·', self.pin, '· не записывайте экран ноутбука', file=terminal, flush=True)
-        self.record("PROGRESS · ожидание приёмника NI-03.1")
+        self.record("PROGRESS · ожидание приёмника NI-03.2")
         self.worker = threading.Thread(target=self.work, daemon=True)
         self.worker.start()
 
@@ -220,6 +220,10 @@ class Session:
             self.send(self.port, self.image, self.mode, self.public, self.cancel, self.pin,journal)
             end=time.monotonic()+425
             while not self.cancel.is_set() and journal.poll()!='READY':
+                if self.mode=='probe' and getattr(journal,'gpu_status',-1) not in (-1,10):
+                    self.sent=True
+                    self.record('Проба завершена · ожидание возврата')
+                    return
                 if time.monotonic()>=end:raise RuntimeError('desktop deadline')
                 self.cancel.wait(.2)
             if self.cancel.is_set():
@@ -227,7 +231,9 @@ class Session:
             self.sent = True
             self.record('READY · Phosh подтвердил запуск через ACM 00.')
             if self.public:
-                self.network()
+                self.network(journal)
+            while not self.cancel.wait(.5):
+                journal.poll()
         except Exception as e:
             if not self.cancel.is_set():
                 # Never print potentially sensitive wire data from exceptions.
@@ -236,7 +242,7 @@ class Session:
                 self.record('ERROR · сбой ' + ('USB-сети' if self.sent else 'доставки rootfs') +
                             ' (' + type(e).__name__ + '). Журнал и контроль возврата продолжаются.')
 
-    def network(self):
+    def network(self, journal):
         import dbus
         events, = self.run.glob('*/events.jsonl')
         while not self.cancel.wait(.8):
@@ -250,6 +256,7 @@ class Session:
                 tests = False
                 start = time.monotonic()
                 while not self.cancel.wait(1) and interface(self.port) == dev:
+                    journal.poll()
                     if tests:
                         continue
                     if not ready(dev[0]):

@@ -1,4 +1,4 @@
-"""Local release checks, one attended NI-03.1 boot, or offline reports."""
+"""Local release checks, one attended NI-03.2 boot, or offline reports."""
 import argparse, errno, fcntl, hashlib, json, os, re, shutil, signal, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 F=Path(__file__).resolve().parents[2]
@@ -9,7 +9,7 @@ from safe.ram_preflight import VBMETA
 from lab.interactive.report import report
 from lab.interactive.host03 import session
 P=F.parents[3]
-V=P/'outputs/oriole-interactive-03.1'
+V=P/'outputs/oriole-interactive-03.2'
 BASE=P/'logs/first.atvDR5eW'
 FB='/usr/bin/fastboot'
 ADB='/usr/bin/adb'
@@ -35,7 +35,7 @@ def check():
     verify_file(V/'nura.sqfs',digest,int(size))
     require(files(V,interactive=True)==67108864,'images')
     require(read(BASE/'stock.json')['id']==read(BASE/'baseline.json')['id'],'baseline')
-    print('NI-03.1 · offline OK',rev)
+    print('NI-03.2 · offline OK',rev)
 
 USB = Path('/sys/bus/usb/devices')
 CLIENT_ENV = {'PATH': '/usr/bin', 'LC_ALL': 'C'}
@@ -389,7 +389,7 @@ class Attempt:
         return 'STOP до передачи образов · образы не отправлены'+detail+' · '+reason
 
 def transmit(r,s,gate,attempt):
-    save(r/'attempt','NI-03.1\n')
+    save(r/'attempt','NI-03.2\n')
     pipe=os.open(r/'fb.pipe',os.O_WRONLY|os.O_NONBLOCK|os.O_NOFOLLOW)
     try:
         for op,name,sec in [('stage','ram-overlays.img',15),('stage','vendor_boot.img',15),('boot','boot.img',45)]:
@@ -502,7 +502,8 @@ def locked_trial(attempt, manual, mode):
             gate()
             return records
         records=preflight()
-        yes(f'NI-03.1 · {mode}, одна временная загрузка. Нет таймера возврата. Разрешаете?','RAM NI-03.1')
+        timing='Автовозврат после пробы, возможен отказ.' if mode=='probe' else 'Нет таймера возврата.'
+        yes(f'NI-03.2 · {mode}, одна временная загрузка. {timing} Разрешаете?','RAM NI-03.2')
         sp.run(['bash',V/'host-check.sh'],check=True)
         print('Повторно проверяю Fastboot перед передачей',flush=True)
         records=preflight()
@@ -562,7 +563,7 @@ def compare_return(android,after):
 def latest():
     paths=[x for x in (P/'logs').glob('ni.*') if x.is_dir() and not x.is_symlink() and
            (x/'ni03.json').is_file() and not (x/'ni03.json').is_symlink()]
-    require(paths,'нет локального сеанса NI-03.1')
+    require(paths,'нет локального сеанса NI-03.2')
     return max(paths,key=lambda x:(x/'ni03.json').stat().st_mtime_ns)
 
 
@@ -572,7 +573,7 @@ def verify_return():
     with (P/'logs/.ni-lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         r=latest()
-        require((r/'attempt').read_text().strip()=='NI-03.1','не было передачи')
+        require((r/'attempt').read_text().strip()=='NI-03.2','не было передачи')
         identity=read(BASE/'baseline.json')['id']
         before=read(r/'android.json')
         config=read(r/'ni03.json')
@@ -624,7 +625,7 @@ def main():
                     help='только для boot — войти вручную без команды перезагрузки ADB')
     modes=ap.add_mutually_exclusive_group()
     for flag,mode in [('diagnostics','diagnostics'),('desktop-software','software'),
-                      ('desktop-gpu','gpu'),('desktop-offline','offline')]:
+                      ('desktop-gpu-offline','goff'),('gpu-probe','probe'),('desktop-safe','safe'),('desktop-gpu','gpu'),('desktop-offline','offline')]:
         modes.add_argument('--'+flag,dest='mode',action='store_const',const=mode)
     ap.add_argument('--speed', action='store_true', help='только status — короткий ограниченный iperf3')
     ap.add_argument('op',choices=['check','prepare','boot','report','logs','status','ssh','push','pull','verify-return'])

@@ -317,6 +317,7 @@ struct stream {
   char data[18432];
 };
 #include "stats.h"
+#include "perf32.h"
 static int pump(struct stream *w, struct shared *s, const struct link_state *u,
                 int fd, uint64_t now) {
   if (w->pos == w->len) {
@@ -350,6 +351,7 @@ static int pump(struct stream *w, struct shared *s, const struct link_state *u,
       if (n < 0 || (size_t)n >= sizeof w->data)
         return -1;
       n += stats(w->data + n, sizeof(w->data) - n, s, count);
+      if(n>0&&(size_t)n<sizeof w->data)n+=data32(w->data+n,sizeof(w->data)-n,s);
       unsigned last=s->fault31?s->fault31:s->latest31;
       if(last&&n>0&&(size_t)n+330<sizeof w->data)
         n+=snprintf(w->data+n,sizeof w->data-n,"%s\n",s->events31[last-1].text);

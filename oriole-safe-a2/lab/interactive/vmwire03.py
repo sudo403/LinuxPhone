@@ -9,10 +9,11 @@ from safe.build_kernel import NDK
 here=Path(__file__).resolve().parent
 p=Path.home()/'Apps/LinuxPhone'
 w=p/'work/ni03'
-if sys.argv[3:] not in ([],['--fallback']):raise SystemExit("VM-NAME SQUASHFS [--fallback]")
-fallback=bool(sys.argv[3:])
+if sys.argv[3:] not in ([],["--fallback"],["--probe"]):raise SystemExit("VM-NAME SQUASHFS [--fallback or --probe]")
+fallback=sys.argv[3:]==["--fallback"]
+probe=sys.argv[3:]==["--probe"]
 image=Path(sys.argv[2]).resolve()
-q=p/'work/ni031/vm'/sys.argv[1]
+q=p/'work/ni032/vm'/sys.argv[1]
 q.mkdir(mode=0o700,exist_ok=False,parents=True)
 a=p/'work/no-ufs-avb/avb/libavb'
 with image.open('rb') as f:digest=hashlib.file_digest(f,'sha256').hexdigest()
@@ -37,6 +38,10 @@ src=src.replace('#include "root03.h"','#include "root03.h"'+chr(10)+'#include "v
 sp.run([NDK/'bin/aarch64-linux-android34-clang','-static','-Wall','-Werror','-O2','-DAVB_COMPILATION','-I',here,'-I',a,'-I',a/'crypto',q/'guest.c',a/'crypto/sha256_impl.c','-o',q/'init'],check=True)
 (q/'initrd').write_bytes(cpio({'init':(q/'init').read_bytes()}))
 cmd=(here/'vm03.sh').read_text().split('exec bwrap ',1)[1].replace('-drive file=/tmp/root.sqfs,if=virtio,format=raw,readonly=on','-device virtio-serial-pci -chardev socket,id=transfer,path=/tmp/q/link,server=on,wait=off -device virtserialport,nr=1,chardev=transfer,name=nura')
+if os.getenv("NI_MTT"):
+    cmd=cmd.replace('-kernel /tmp/Image','-device virtio-multitouch-pci -kernel /tmp/Image')
+if os.getenv("NI_WIDTH")=="432":
+    cmd=cmd.replace('720,yres=1600','864,yres=1920')
 vm=sp.Popen(['bash','-c','exec bwrap '+cmd,'vm','-',str(image)],env=dict(os.environ,Q=str(q),W=str(w),P=str(p)))
 def connect(_):
     if vm.poll()!=None:raise ValueError('QEMU exit')
@@ -47,8 +52,30 @@ def connect(_):
 try:
     delivery.connect=connect
     time.sleep(6)
-    delivery.send('virtual',image,'gpu' if fallback else 'offline','',threading.Event(),str(100000+secrets.randbelow(900000)))
+    code=str(100000+secrets.randbelow(900000))
+    delivery.send('virtual',image,'goff' if fallback else "probe" if probe else "safe",'',threading.Event(),code)
+    if os.getenv('NI_VM_AUTO') and not (probe or fallback):
+        for i in range(200):
+            if vm.poll()!=None:break
+            if 'NURA_PHOSH_UP' in (q/'serial').read_text(errors='replace'):break
+            time.sleep(1)
+        time.sleep(6)
+        saved=sys.argv
+        sys.argv=['touch',saved[1],'up','wait=2','auth','wait=9','home']
+        if os.getenv('NI_VM_UI')=='firefox':
+            sys.argv.extend(['click=.625,.145','wait=24','browser','wait=24','browser2'])
+        if os.getenv('NI_VM_UI')=='monitor':
+            sys.argv.extend(['click=.375,.145','wait=10','system','click=.05,.34','wait=3','hud','click=.49,.06','wait=4','tasks','click=.8,.06','wait=2','click=.4,.2','wait=2','test','edge','wait=3','chooser','click=.125,.584','wait=10','term','text=uname -a','key=ret','wait=3','terminal'])
+        exec((here/'touch32.py').read_text(),dict(code=code))
+        sys.argv=saved
     print('RAM QEMU waiting',flush=True)
-    vm.wait()
+    while vm.poll() is None:
+        if (q/'retry').exists() and not (probe or fallback):
+            (q/'retry').unlink()
+            saved=sys.argv
+            sys.argv=['touch',saved[1],'auth']
+            exec((here/'touch32.py').read_text(),dict(code=code))
+            sys.argv=saved
+        time.sleep(.5)
 finally:
     if vm.poll() is None:vm.terminate()

@@ -17,7 +17,7 @@ static int stats(char *p, size_t size, struct shared *s, unsigned beat) {
       beat, (unsigned long long)(mono_ns() / 1000000), l->app, l->fps10,
       l->cost, l->frames, l->respawns, l->reason, l->limited, l->touch, l->keys,
       l->events, l->contacts, l->drops, l->errors, l->active, l->rate,
-      l->last_x, l->last_y, l->x0, l->x1, l->y0, l->y1, l->battery, l->mv,
+      s->handoff?NA:l->last_x, s->handoff?NA:l->last_y, l->x0, l->x1, l->y0, l->y1, l->battery, l->mv,
       l->ma, l->temp, l->peak, l->online, l->charging, l->avail, l->total,
       l->gpu, l->node, l->gfreq, (unsigned long long)l->bytes, l->tx_errors,
       l->zone[0], l->zone[1], l->zone[2], l->zone[3], l->zone[4], l->zone[5],

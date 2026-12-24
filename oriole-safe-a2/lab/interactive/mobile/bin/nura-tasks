@@ -1,0 +1,45 @@
+#!/usr/bin/python3
+"""Sample named process leaders and busiest thread. Never read argv."""
+import os,time
+from pathlib import Path
+path=Path('/run/nura/ux/tasks')
+hz=os.sysconf('SC_CLK_TCK')
+groups=('phoc','phosh','firefox','kgx')
+prev={}
+while True:
+    start=time.monotonic()
+    data=[[-1,-1,-1] for _ in groups]
+    current={}
+    sched=[-1]*10
+    for line in Path('/proc/stat').read_text().splitlines():
+        if line.startswith('cpu '):sched[0]=int(line.split()[5])
+        if line.startswith('ctxt '):sched[1]=int(line.split()[1])
+    for p in Path('/proc').glob('[0-9]*'):
+        try:
+            name=(p/'comm').read_text().strip()
+            if name not in groups:continue
+            row=data[groups.index(name)]
+            for d in [p,*list((p/'task').iterdir())]:
+                vals=(d/'stat').read_text().rpartition(') ')[2].split()
+                ticks=int(vals[11])+int(vals[12])
+                k=(d,vals[19])
+                current[k]=(ticks,start)
+                if d==p and name in groups[:2]:
+                    i=2+groups.index(name)*4
+                    sched[i]=int(vals[36])
+                    for line in (d/'status').read_text().splitlines():
+                        if line.startswith('voluntary_ctxt_switches:'):sched[i+1]=int(line.split()[1])
+                        if line.startswith('nonvoluntary_ctxt_switches:'):sched[i+2]=int(line.split()[1])
+                    sched[i+3]=int(vals[39])
+                if d==p:row[1]=max(row[1],0)+int(vals[21])*os.sysconf('SC_PAGE_SIZE')//1024
+                if k not in prev:continue
+                old,t=prev[k]
+                cpu=round((ticks-old)*1000/hz/(start-t))
+                if d==p:row[0]=max(row[0],0)+cpu
+                else:row[2]=max(row[2],cpu)
+        except (OSError,ValueError,IndexError):pass
+    path.with_name('sched').write_text(' '.join(map(str,sched))+'\n')
+    prev=current
+    path.with_suffix('.new').write_text(' '.join(str(n) for row in data for n in row)+'\n')
+    path.with_suffix('.new').replace(path)
+    time.sleep(2)

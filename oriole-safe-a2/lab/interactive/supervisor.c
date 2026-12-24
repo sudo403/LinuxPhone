@@ -1,6 +1,7 @@
 // One authoritative clock. No display, tty, kmsg or gadget I/O in PID 1.
 #include "handoff.h"
 #include "diag.h"
+#include "perf32.h"
 extern void receive03(struct shared*);
 #include <errno.h>
 #include <dirent.h>
@@ -33,15 +34,16 @@ static void capture(struct shared *s) {
   while (mono_ns() < s->deadline_ns) {
     ssize_t r = read(fd, b, sizeof b - 1);
     if (r > 0) {
-      if ((size_t)r > KMSG_SIZE - n) {
-        s->kmsg_error = ENOSPC;
-        break;
-      }
       b[r] = 0;
       if ((strstr(b, "panfrost") || strstr(b, "1c500000.gpu")) &&
           (strstr(b, "fault") || strstr(b, "Fault") || strstr(b, "FAULT") ||
            strstr(b, "timeout") || strstr(b, "hang")))
         s->l.g.fault = 1;
+      // Keep monitoring the GPU even when the bounded raw-log store fills.
+      if (s->kmsg_error == ENOSPC || (size_t)r > KMSG_SIZE - n) {
+        s->kmsg_error = ENOSPC;
+        continue;
+      }
       memcpy(s->kmsg + n, b, (size_t)r);
       n += (unsigned)r;
       s->kmsg_len = n; // publish complete records, oldest messages first
@@ -220,6 +222,28 @@ int main(void) {
     }
     if(s->handoff==2) {
       l->out=l->in;
+      if(s->gpu32&&now>=next){
+        static uint64_t since,last;
+        long long state=-1,frame[20];
+        sample32(UX32 "status",&state,1);
+        if(s->logger_dead||s->kmsg_error||s->l.g.fault||state==77||state>=124){
+          FAIL31(s,COMP31,"GpuStop",0);request(l,GUI);
+        }
+        if(state==10||state==0){
+          if(!since)since=now;
+          if(state==10&&now>since+14*SEC)request(l,GUI);
+          if(state==10&&l->limited)request(l,SENSOR);
+          if(sample32(UX32 "frame",frame,20)&&frame[0]>0&&(uint64_t)frame[0]<=now/1000)last=frame[0]*1000ULL;
+          if((last&&now>last+20*SEC)||(!last&&now>since+65*SEC)){
+            FAIL31(s,COMP31,"Stalled",ETIMEDOUT);request(l,GUI);
+          }
+        }
+        if(s->gpu32==2&&state>=0&&state!=10){
+          static uint64_t completed;
+          if(!completed)completed=now;
+          if(now>completed+5*SEC)request(l,CONFIRM);
+        }
+      }
       if(!ready&&now>=next){
         if(!comp31&&running31("phoc\n")){EMIT31(s,COMP31);comp31=1;}
         if(!phosh31&&running31("phosh\n")){EMIT31(s,PHOSH31);phosh31=1;}
@@ -249,7 +273,7 @@ int main(void) {
     }
     usleep(50000);
   }
-  if(!s->fault31&&s->latest31&&!ready)FAIL31(s,s->events31[s->latest31-1].stage,"SafetyStop",0);
+  if(!s->fault31&&s->latest31&&!ready&&l->reason!=CONFIRM)FAIL31(s,s->events31[s->latest31-1].stage,"SafetyStop",0);
   beat(s, mono_ns());
   usleep(250000); // bounded opportunity for a final ACM record
   finish_timer(start);
