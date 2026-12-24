@@ -335,6 +335,11 @@ static int pump(struct stream *w, struct shared *s, const struct link_state *u,
       if (n < 0 || (size_t)n >= sizeof w->data)
         return -1;
       n += stats(w->data + n, sizeof(w->data) - n, s, count);
+    } else if (s->l.g.log.out!=s->l.g.log.in || s->l.p.log.out!=s->l.p.log.in) {
+      struct events02 *q=s->l.g.log.out!=s->l.g.log.in?&s->l.g.log:&s->l.p.log;
+      unsigned index=q->out;
+      n=snprintf(w->data,sizeof w->data,"NURA DETAIL %s\n",q->line[index%DIAG_LINES]);
+      q->out=index+1;
     } else if (s->l.shot != s->l.acked && now >= w->shot_at) {
       struct live *l = &s->l;
       n = snprintf(w->data, sizeof w->data, "\nORIOLE SHOT %u %u %08x ",

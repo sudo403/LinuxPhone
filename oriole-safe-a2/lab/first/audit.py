@@ -10,7 +10,7 @@ REL='7.3.10-gs101-a2-diagnostic'
 def audit():
     cfg=(K/'.config').read_text()
     require((K/'include/config/kernel.release').read_text().strip()==REL,'release')
-    audit_config(cfg,json.loads((F/'profiles/diagnostic.json').read_text())['config'])
+    audit_config(cfg,json.loads((F/('profiles/ni02.json' if os.environ.get('NI02')=='1' else 'profiles/diagnostic.json')).read_text())['config'])
     require(not re.search(r'^CONFIG_\w*UFS\w*=[my]$',cfg,re.M),'UFS option')
     for opt in ('USB_DWC3_EXYNOS','PHY_EXYNOS5_USBDRD','USB_DWC3_DUAL_ROLE',
                 'USB_ROLE_SWITCH','USB_CONFIGFS','USB_F_ACM','USB_U_SERIAL',

@@ -1,0 +1,22 @@
+--- a/drivers/power/supply/max77759_fg_model_test.c
++++ b/drivers/power/supply/max77759_fg_model_test.c
+@@ -1115,11 +1115,18 @@
+ 			/* der Schreibweg selbst weist alles andere ab */
+ 			if (len != 1 && len != 2 && len != 23 && len != 24)
+ 				continue;
+-			if (m5_eeprom_schreiben(t.m, adr, buf, len) != -EPERM)
++			if (m5_eeprom_schreiben(t.m, adr, buf, len) != -EROFS)
+ 				KUNIT_FAIL(test, "geschrieben 0x%x/%d", adr, len);
+ 		}
+ 	}
+ 	KUNIT_EXPECT_EQ(test, erlaubt, 2);
++	KUNIT_EXPECT_EQ(test, t.m->ee_test_n, 0);
++	KUNIT_EXPECT_MEMEQ(test, t.a->ee, vorher, sizeof(vorher));
++
++	/* Without a KUnit image, even the two mock-permitted cells are immutable. */
++	t.m->ee_test = NULL;
++	KUNIT_EXPECT_EQ(test, m5_eeprom_schreiben(t.m, 0x42, buf, 23), -EROFS);
++	KUNIT_EXPECT_EQ(test, m5_eeprom_schreiben(t.m, 0x5a, buf, 2), -EROFS);
+ 	KUNIT_EXPECT_EQ(test, t.m->ee_test_n, 0);
+ 	KUNIT_EXPECT_MEMEQ(test, t.a->ee, vorher, sizeof(vorher));
+ 

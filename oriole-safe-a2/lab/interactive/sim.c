@@ -36,8 +36,20 @@ static void key(int code) {
 }
 static void snap(int id) {
   assert(u.app == id);
-  paint(&s);
+  static struct layer layer;
   char path[80];
+  layer.count = 0;
+  recording = layer_page(id) ? &layer : NULL;
+  paint(&s);
+  if (layer_page(id)) {
+    assert(recording && layer.count > 0);
+    memcpy(layer.atlas, atlas, ATLAS_BYTES);
+    snprintf(path, sizeof path, "%02d.scene", id);
+    FILE *file = fopen(path, "wb");
+    assert(file && fwrite(&layer, 1, sizeof layer, file) == sizeof layer);
+    fclose(file);
+    recording = NULL;
+  }
   snprintf(path, sizeof path, "%02d.raw", id);
   FILE *f = fopen(path, "wb");
   assert(f && fwrite(canvas, 1, sizeof canvas, f) == sizeof canvas);
@@ -101,7 +113,32 @@ int main(void) {
     history(l);
   }
   u.time = mono_ns();
+  l->p.mw = -975;
+  l->p.avg[0] = -1012;
+  l->p.avg[1] = -1037;
+  l->p.avg[2] = -1035;
+  l->p.fg[0] = -19;
+  l->p.fg[1] = l->p.fg[2] = l->p.fg[3] = l->p.fg[4] = l->p.fg[6] = NA;
+  l->p.loss10 = NA;
+  l->p.aafv = 90;
+  l->p.rem = l->p.full = NA;
+  l->p.jobs = -1;
+  l->g.target = 30;
   snap(0);
+  tap(302, 2240);
+  snap(10);
+  for (int i = 0; i < 8; i++) {
+    tap(143, 410 + i * 207);
+    snap(11 + i);
+    if (!i) {
+      tap(200, 1580);
+      assert(!lab.pid && l->g.state == 3);
+    }
+    tap(220, 2200);
+    assert(u.app == 10);
+  }
+  tap(220, 2200);
+  assert(u.app == 0);
   for (int i = 1; i <= 8; i++) {
     tap(188 + ((i - 1) % 2) * 500, 1050 + (i - 1) / 2 * 290);
     if (i == 2) {
@@ -154,6 +191,68 @@ int main(void) {
   syncpt();
   assert(u.highlight && u.app == 0);
   l->touch = 0;
+  // Exercise the public UI actions without creating a helper or using DRM.
+  go(0);
+  key(KEY_RIGHT);
+  key(KEY_ENTER);
+  assert(u.app == 10);
+  key(KEY_DOWN);
+  key(KEY_SPACE);
+  assert(u.app == 11);
+  assert(hit(328, 1940) == 2 && hit(785, 1940) == 3 && hit(538, 1940) == -1);
+  act(l, 1);
+  act(l, 3);
+  assert(l->g.mode == 0 && !lab.pid);
+  l->sensors = mono_ns();
+  l->p.jobs = 0;
+  assert(!l->limited && permitted(l, CHECK_G78));
+  assert(!permitted(l, RUN_GLES) && !permitted(l, PLAY_GLES));
+  l->g.verified = 1;
+  act(l, 1);
+  assert(l->g.mode == 1 && permitted(l, RUN_GLES) && permitted(l, PLAY_GLES));
+  act(l, 1);
+  assert(l->g.mode == 2);
+  l->temp = 400;
+  assert(!permitted(l, RUN_GLES) && !permitted(l, RUN_CPU));
+  l->temp = 399;
+  l->peak = 65000;
+  assert(!permitted(l, PLAY_GLES));
+  l->peak = 64999;
+  l->battery = 20;
+  assert(!permitted(l, CHECK_G78));
+  l->battery = 21;
+  l->avail = 524287;
+  assert(!permitted(l, RUN_CPU));
+  l->avail = 524288;
+  assert(permitted(l, RUN_GLES));
+  l->sensors = mono_ns() - 4 * SEC;
+  assert(!permitted(l, CHECK_G78));
+  l->sensors = mono_ns();
+  l->p.jobs = -1;
+  assert(!permitted(l, CHECK_G78));
+  l->p.jobs = 12;
+  l->g.fault = 1;
+  collect02(l, mono_ns());
+  assert(!permitted(l, CHECK_G78) && !l->g.mode && !l->g.verified &&
+         !l->g.backend);
+  key(KEY_ESC);
+  assert(u.app == 10);
+  key(KEY_BACK);
+  assert(!u.app);
+  // Exact tolerance and an old tile at the last pixel.
+  static struct layer frame;
+  memset(canvas, 0, sizeof canvas);
+  frame.pixels[UI_H - 1][UI_W - 1] = 0x040404;
+  assert(match02(&frame));
+  frame.pixels[UI_H - 1][UI_W - 1] = 0x040504;
+  assert(!match02(&frame));
+  assert(!layer_page(9) && !layer_page(8) && !layer_page(6) && !layer_page(2));
+  frame.count = UI_MAX;
+  recording = &frame;
+  piece02(1, 1, 1, 1, 1, 1, 1);
+  assert(!recording);
+  puts("PASS keyboard, GPU admission, stale telemetry, fault lockout, pixel "
+       "limits, scene overflow");
   go(0);
   key(KEY_VOLUMEUP);
   key(KEY_POWER);

@@ -2,11 +2,13 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/futex.h>
 #include <linux/input.h>
 #include <poll.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 struct reader {
@@ -34,6 +36,7 @@ static void publish(struct live *l, struct reader *r, int key, int cancel) {
   r->pending = 0;
   l->queue[i % QUEUE] = r->e;
   l->in = i + 1;
+  syscall(__NR_futex, &l->in, FUTEX_WAKE, 1, NULL, NULL, 0);
 }
 static int norm(int x, int lo, int hi, int size) {
   if (x < lo)
@@ -101,6 +104,13 @@ static void feed(struct live *l, struct reader *r, struct input_event ev) {
   if (!r->n) {
     if (ev.type != EV_KEY || v == 2)
       return;
+    if (v == 1 &&
+        (ev.code == KEY_ESC || ev.code == KEY_BACK || ev.code == KEY_UP ||
+         ev.code == KEY_DOWN || ev.code == KEY_LEFT || ev.code == KEY_RIGHT ||
+         ev.code == KEY_ENTER || ev.code == KEY_SPACE)) {
+      publish(l, r, ev.code, 0);
+      return;
+    }
     int k = ev.code == KEY_VOLUMEUP     ? 1
             : ev.code == KEY_VOLUMEDOWN ? 2
             : ev.code == KEY_POWER      ? 4

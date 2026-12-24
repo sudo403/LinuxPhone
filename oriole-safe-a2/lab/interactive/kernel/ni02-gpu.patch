@@ -1,0 +1,98 @@
+--- a/drivers/gpu/drm/panfrost/panfrost_device.h
++++ b/drivers/gpu/drm/panfrost/panfrost_device.h
+@@ -129,6 +129,7 @@
+ };
+ 
+ struct panfrost_device {
+ 	struct drm_device base;
++	atomic64_t nura_done;
+ 	int gpu_irq;
+ 	int mmu_irq;
+--- a/drivers/gpu/drm/panfrost/panfrost_devfreq.h
++++ b/drivers/gpu/drm/panfrost/panfrost_devfreq.h
+@@ -32,6 +32,7 @@
+ 	/* Systemschlaf seit dem letzten Einschalten: Stufe neu anwenden lassen */
+ 	bool gs101_nach_schlaf;
+ 
++	atomic64_t nura_busy_ns;
+ 	ktime_t busy_time;
+ 	ktime_t idle_time;
+ 	ktime_t time_last_update;
+--- a/drivers/gpu/drm/panfrost/panfrost_devfreq.c
++++ b/drivers/gpu/drm/panfrost/panfrost_devfreq.c
+@@ -22,9 +22,10 @@
+ 	now = ktime_get();
+ 	last = pfdevfreq->time_last_update;
+ 
+-	if (pfdevfreq->busy_count > 0)
++	if (pfdevfreq->busy_count > 0) {
++		atomic64_add(ktime_to_ns(ktime_sub(now, last)), &pfdevfreq->nura_busy_ns);
+ 		pfdevfreq->busy_time += ktime_sub(now, last);
+-	else
++	} else
+ 		pfdevfreq->idle_time += ktime_sub(now, last);
+ 
+ 	pfdevfreq->time_last_update = now;
+--- a/drivers/gpu/drm/panfrost/panfrost_job.c
++++ b/drivers/gpu/drm/panfrost/panfrost_job.c
+@@ -509,6 +509,8 @@
+ 	/* Set ->jc to 0 to avoid re-submitting an already finished job (can
+ 	 * happen when we receive the DONE interrupt while doing a GPU reset).
+ 	 */
++	if (!job->done_fence->error)
++		atomic64_inc(&pfdev->nura_done);
+ 	job->jc = 0;
+ 	panfrost_mmu_as_put(pfdev, job->mmu);
+ 	panfrost_devfreq_record_idle(&pfdev->pfdevfreq);
+--- a/drivers/gpu/drm/panfrost/panfrost_drv.c
++++ b/drivers/gpu/drm/panfrost/panfrost_drv.c
+@@ -1058,8 +1058,21 @@
+ 
+ static DEVICE_ATTR_RW(profiling);
+ 
++/* Cached counts only. No runtime resume, clock reads or profiling writes. */
++static ssize_t nura_jobs_show(struct device *dev,
++			      struct device_attribute *attr, char *buf)
++{
++	struct panfrost_device *pfdev = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%lld %lld\n", atomic64_read(&pfdev->nura_done),
++			  pfdev->pfdevfreq.devfreq ?
++			  atomic64_read(&pfdev->pfdevfreq.nura_busy_ns) : -1LL);
++}
++static DEVICE_ATTR_RO(nura_jobs);
++
+ static struct attribute *panfrost_attrs[] = {
+ 	&dev_attr_profiling.attr,
++	&dev_attr_nura_jobs.attr,
+ 	NULL,
+ };
+ 
+--- a/drivers/input/touchscreen/fts_spi/fts.c
++++ b/drivers/input/touchscreen/fts_spi/fts.c
+@@ -5395,6 +5395,7 @@
+ };
+ #else
+ static const struct spi_device_id fts_device_id[] = {
++	{ "spi", 0 }, /* SPI core removes the OF vendor prefix */
+ 	{
+ 		"st,spi", 0
+ 	},
+--- a/drivers/input/touchscreen/fts_spi/fts_lib/ftsCore.c
++++ b/drivers/input/touchscreen/fts_spi/fts_lib/ftsCore.c
+@@ -628,12 +628,14 @@
+ 	index += 2;
+ 	u8ToU16(&data[index], &systemInfo.u16_scrResY);
+ 	index += 2;
+-	logError(0, "%s Screen Resolution = %d x %d \n", tag,
++	logError(0, "%s SystemInfo raw (unverified) = %d x %d \n", tag,
+ 		 systemInfo.u16_scrResX, systemInfo.u16_scrResY);
+ 	systemInfo.u8_scrTxLen = data[index++];
+ 	logError(0, "%s TX Len = %d \n", tag, systemInfo.u8_scrTxLen);
+ 	systemInfo.u8_scrRxLen = data[index++];
+ 	logError(0, "%s RX Len = %d \n", tag, systemInfo.u8_scrRxLen);
++	if (!systemInfo.u8_scrTxLen || !systemInfo.u8_scrRxLen)
++		logError(1, "%s invalid SystemInfo geometry, use input ABS ranges\n", tag);
+ 	systemInfo.u8_keyLen = data[index++];
+ 	logError(0, "%s Key Len = %d \n", tag, systemInfo.u8_keyLen);
+ 	systemInfo.u8_forceLen = data[index++];

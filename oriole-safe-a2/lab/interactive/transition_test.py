@@ -1,4 +1,4 @@
-"""NI-01 host-only integration. Fake USB sysfs, transport clients, monitor and time."""
+"""NI-02 host-only integration. Fake USB sysfs, transport clients, monitor and time."""
 import contextlib
 import io
 import json
@@ -41,7 +41,7 @@ class Trial(unittest.TestCase):
         self.reboots = 0
         self.checks = 0
         self.now = 100.
-        self.tick = 0
+        self.tick = self.step = 0
         self.proc = Mock(pid=123456)
         self.proc.poll.return_value = None
         self.r = None
@@ -49,10 +49,10 @@ class Trial(unittest.TestCase):
         self.out = io.StringIO()
         self.manual = False
 
-    def device(self, serial=SERIAL, port=PORT, pid='4ee7'):
+    def device(self, serial=SERIAL, port=PORT, pid='4ee7', num=1):
         d = self.usb/port
         d.mkdir(exist_ok=True)
-        for key,value in [('idVendor','18d1'),('idProduct',pid),('serial',serial)]:
+        for key,value in [('devnum',str(num)),('idVendor','18d1'),('idProduct',pid),('serial',serial)]:
             (d/key).write_text(value+'\n')
 
     def log(self, src, msg):
@@ -78,9 +78,42 @@ class Trial(unittest.TestCase):
         return self.proc
 
     def sleep(self, seconds):
-        self.assertLessEqual(seconds,.15)
+        self.assertLessEqual(seconds,.5)
         self.now += seconds
         self.tick += 1
+        if len(self.transfers)==3:
+            self.step += 1
+            if self.failure=='return_interrupt':
+                raise KeyboardInterrupt
+            d=self.usb/PORT
+            if self.failure=='stuck_fb':
+                return
+            if self.step==1:
+                d.rename(self.root/'fb-gone')
+            if self.step==2 and not self.failure.startswith('early_fb'):
+                d.mkdir()
+                for key,value in {'idVendor':'1d6b','idProduct':'0104','devnum':'3',
+                                  'manufacturer':'Oriole Linux lab','product':'RAM status only'}.items():
+                    (d/key).write_text(value+'\n')
+                if self.failure=='return_gadget':
+                    (d/'product').write_text('Unknown')
+                self.log('event','connected PTY')
+            if self.step==3 and d.exists():
+                if self.long_linux:
+                    self.now+=7200
+                d.rename(self.root/'acm-gone')
+                self.log('event','disconnected tty EOF')
+            if self.step==4 and self.failure not in ('return_cable','return_monitor'):
+                self.device('wrong' if self.failure=='return_serial' else SERIAL,
+                            '2-3' if self.failure=='return_port' else PORT,
+                            'ffff' if self.failure=='return_mode' else
+                            '4ee0' if self.fastboot or self.failure.startswith('early_fb') else '4ee7',4)
+            if self.step==5 and self.fastboot:
+                self.assertTrue((self.r/'return.json').exists())
+                self.device(num=5)
+            if self.step==4 and self.failure=='return_monitor':
+                self.proc.poll.return_value=1
+            return
         if self.failure=='interrupt':
             raise KeyboardInterrupt
         if self.failure in ('timeout','stale'):
@@ -91,7 +124,7 @@ class Trial(unittest.TestCase):
                 self.log('host-usb',f'KERNEL[{self.now}] remove /usb2/{PORT} (usb)\n')
         if self.tick==2 and self.failure!='cable':
             self.device('different' if self.failure=='other' else SERIAL,
-                        '2-3' if self.failure=='port' else PORT,'4ee0')
+                        '2-3' if self.failure=='port' else PORT,'4ee0',2)
             # Delivery can split a udev line. The journal timestamp precedes add.
             self.log('host-usb',f'KERNEL[{self.now}] add /usb2/')
             self.log('host-usb',f'{PORT} (usb)\n')
@@ -111,6 +144,8 @@ class Trial(unittest.TestCase):
         key=argv[4]
         val={'enter-reason':'vol down pressed' if self.manual or self.failure=='reason' else 'reboot bootloader',
              'is-ramdump-mode':'yes' if self.failure=='ramdump' else 'no'}[key]
+        if self.step and self.failure=='early_fb_reason' and key=='enter-reason':
+            val='watchdog'
         return f'{key}: {val}\nFinished. Total time: 0.01s\n'
 
     def run_client(self, argv, **kw):
@@ -126,6 +161,14 @@ class Trial(unittest.TestCase):
                 self.checks+=1
                 if self.failure=='unauthorized' or self.failure=='expired' and self.checks==2:
                     return reply('','unauthorized',1)
+                if self.step and self.failure=='return_auth':
+                    return reply('','unauthorized',1)
+                if self.step and self.failure=='return_recovery':
+                    return reply('recovery\n')
+                if self.step and self.failure=='return_slow':
+                    raise subprocess.TimeoutExpired(argv,3)
+                if self.step==4:
+                    return reply('offline\n')
                 return reply('device\n')
             if q=='get-serialno':
                 return reply(SERIAL+'\n')
@@ -142,13 +185,30 @@ class Trial(unittest.TestCase):
                 return reply(b'',b'')
             if q=='battery':
                 return reply('level: 90\nscale: 100\n')
+            if q=='android.os.UpdateEngineService':
+                self.assertEqual(argv[3:],['shell','dumpsys','-t','2',q])
+                if self.failure=='return_ambiguous' and self.step:
+                    return reply('CURRENT_OP=UPDATE_STATUS_IDLE\nCURRENT_OP=UPDATE_STATUS_DOWNLOADING\n')
+                if self.failure=='ota_before' or self.failure=='return_ota' and self.step:
+                    return reply('CURRENT_OP=UPDATE_STATUS_DOWNLOADING\n')
+                return reply('','permission denied',1) if self.no_ota else reply('CURRENT_OP=UPDATE_STATUS_IDLE\n')
             self.assertEqual(argv[3:5],['shell','getprop'])
+            if q=='ro.build.fingerprint':
+                if self.failure=='return_vanish' and self.step:
+                    (self.usb/PORT/'devnum').write_text('9')
+                if self.failure=='initial_interrupt':
+                    raise KeyboardInterrupt
+                return reply('altered' if self.step and self.failure=='return_build' else 'test-fingerprint')
+            if q in ('ro.boot.bootreason','sys.boot.reason'):
+                return reply('reboot')
+            if q=='sys.boot_completed' and self.step and (self.step<7 or self.failure=='return_timeout'):
+                return reply('0')
             props={v:self.android[k] for k,v in {**PROP,**PROBE_PROPS}.items()}
             props.update({'ro.boot.flash.locked':'0','ro.boot.slot_suffix':'_a'})
             return reply(props[q]+'\n')
         self.assertEqual(argv[0],app.FB)
         if argv[3]!='getvar':
-            self.assertIn('RAM NI-01',self.answers)
+            self.assertIn('RAM NI-02',self.answers)
             self.assertIn(argv[3],('stage','boot'))
             self.transfers.append((argv[3],Path(q).name))
             if self.failure=='during_stage':
@@ -158,7 +218,7 @@ class Trial(unittest.TestCase):
             return reply(b'OKAY\n'+(b'Booting  OKAY\n' if argv[3]=='boot' else b''),b'')
         self.assertGreaterEqual(self.tick,3)
         values={'serialno':'foreign' if self.failure=='fb_serial' else SERIAL,
-                'is-userspace':'yes' if self.failure=='fastbootd' else 'no',
+                'is-userspace':'yes' if self.failure=='fastbootd' or self.failure=='early_fb_userspace' and self.step else 'no',
                 'product':'oriole','version-bootloader':app.BL,'version-baseband':app.RADIO,
                 'current-slot':'a','unlocked':'yes','slot-count':'2',
                 'snapshot-update-status':'none','max-download-size':'261095424'}
@@ -166,23 +226,20 @@ class Trial(unittest.TestCase):
             value='0x10000000'
         elif q.startswith('slot-') and ':' in q:
             value=self.fb[q[5:].replace(':','')]
-            if self.failure=='baseline' and q=='slot-retry-count:a':
+            if (self.failure=='baseline' or self.step and self.failure=='early_fb_baseline') and q=='slot-retry-count:a':
                 value='1'
         else:
             value=values[q]
         return reply('',f'{q}: {value}\nFinished. Total time: 0.01s\n')
 
     def answer(self, prompt):
-        if 'Следите' in prompt:
-            self.device()
-            return 'A'
         if 'Оставьте монитор' in prompt:
             return ''
         if '[ДА]' in prompt:
             self.assertEqual(self.checks,1)
             self.answers.append('ДА')
             return 'ДА'
-        if '[RAM NI-01]' in prompt:
+        if '[RAM NI-02]' in prompt:
             self.assertTrue((self.r/'reason-before.log').exists())
             if self.failure=='before_stage':
                 raise KeyboardInterrupt
@@ -190,12 +247,14 @@ class Trial(unittest.TestCase):
                 return ''
             if self.failure=='changed_after':
                 self.log('host-usb',f'KERNEL[{self.now}] remove /usb2/{PORT} (usb)\n')
-            self.answers.append('RAM NI-01')
-            return 'RAM NI-01'
-        self.assertIn('[ANDROID]',prompt)
-        return 'ANDROID'
+            self.answers.append('RAM NI-02')
+            return 'RAM NI-02'
+        self.fail('unexpected prompt '+prompt)
 
-    def exercise(self, failure='', manual=False):
+    def exercise(self, failure='', manual=False, fastboot=False, long_linux=False, no_ota=False):
+        self.fastboot=fastboot
+        self.long_linux=long_linux
+        self.no_ota=no_ota
         self.failure=failure
         self.manual=manual
         clock=Mock(monotonic=lambda:self.now,sleep=self.sleep)
@@ -213,21 +272,32 @@ class Trial(unittest.TestCase):
             if failure:
                 with self.assertRaises(SystemExit) as error:
                     app.main()
-                after=failure in ('during_stage','stage_failure')
+                returned=failure.startswith(('early_fb','return_')) or failure=='stuck_fb'
+                after=returned or failure in ('during_stage','stage_failure')
                 self.assertIn('после начала' if after else 'до передачи',str(error.exception))
                 if failure in ('interrupt','during_stage','before_stage'):
                     self.assertIn('Ctrl+C',str(error.exception))
-                self.assertEqual(len(self.transfers),int(after))
+                self.assertEqual(len(self.transfers),3 if returned else int(after))
             else:
                 app.main()
-                self.assertEqual(self.answers,['ДА','RAM NI-01'])
+                self.assertEqual(self.answers,['ДА','RAM NI-02'])
                 self.assertEqual(self.transfers,[('stage','ram-overlays.img'),
                     ('stage','vendor_boot.img'),('boot','boot.img')])
                 self.assertTrue((self.r/'after.json').exists())
-        expected=0 if manual or failure in ('unauthorized','changed_before','expired') else 1
+                self.assertTrue((self.r/'result.txt').exists())
+                self.assertTrue((self.r/'reasons-complete.log').exists())
+                self.assertEqual((self.r/'return.json').exists(),fastboot)
+                self.assertTrue('Linux USB отключён' in (self.r/'return.log').read_text())
+                self.assertGreaterEqual(self.step,7)
+                self.assertEqual(json.loads((self.r/'after.json').read_text())['ota'],None if no_ota else 'idle')
+        expected=0 if manual or failure in ('unauthorized','changed_before','expired','ota_before','initial_interrupt') else 1
         self.assertEqual(self.reboots,expected)
+        if failure in ('initial_interrupt','ota_before'):
+            directory,=(self.root/'logs').glob('ni.*')
+            self.assertIn('STOP',(directory/'session-report.html').read_text())
         if self.r:
-            self.proc.wait.assert_called_once()
+            if failure!='return_monitor':
+                self.proc.wait.assert_called_once()
             html=(self.r/'session-report.html').read_text()
             if failure:
                 self.assertIn('STOP',html)
@@ -238,6 +308,30 @@ class Trial(unittest.TestCase):
             self.assertAlmostEqual(self.now,130.)
 
     def test_normal(self):self.exercise()
+    def test_return_via_fastboot(self):self.exercise(fastboot=True)
+    def test_no_linux_timeout(self):self.exercise(long_linux=True)
+    def test_no_ota_observation(self):self.exercise(no_ota=True)
+    def test_ota_before(self):self.exercise('ota_before')
+    def test_initial_interrupt(self):self.exercise('initial_interrupt')
+    def test_return_interrupt(self):self.exercise('return_interrupt')
+    def test_unknown_return(self):self.exercise('return_mode')
+    def test_stuck_fastboot(self):self.exercise('stuck_fb')
+    def test_return_fastbootd(self):self.exercise('early_fb_userspace')
+    def test_return_reason(self):self.exercise('early_fb_reason')
+    def test_return_slot_change(self):self.exercise('early_fb_baseline')
+    def test_return_lost_cable(self):self.exercise('return_cable')
+    def test_return_port(self):self.exercise('return_port')
+    def test_return_serial(self):self.exercise('return_serial')
+    def test_return_recovery(self):self.exercise('return_recovery')
+    def test_return_timeout(self):self.exercise('return_timeout')
+    def test_return_authorization(self):self.exercise('return_auth')
+    def test_return_changed_build(self):self.exercise('return_build')
+    def test_return_ambiguous_ota(self):self.exercise('return_ambiguous')
+    def test_return_changed_devnum(self):self.exercise('return_vanish')
+    def test_return_wrong_gadget(self):self.exercise('return_gadget')
+    def test_return_slow(self):self.exercise('return_slow')
+    def test_return_ota(self):self.exercise('return_ota')
+    def test_return_monitor(self):self.exercise('return_monitor')
     def test_manual_no_reboot(self):self.exercise(manual=True)
     def test_unauthorized(self):self.exercise('unauthorized')
     def test_lost_authorization(self):self.exercise('expired')

@@ -2,7 +2,7 @@
 #include <stdatomic.h>
 #include <stdint.h>
 #include <time.h>
-#define BUILD_ID "NI-01"
+#define BUILD_ID "NI-02"
 #define KRELEASE "7.3.10-gs101-a2-diagnostic"
 #define BOARD_ID "oriole-20304-10000"
 #define KMSG_SIZE (4u * 1024 * 1024)

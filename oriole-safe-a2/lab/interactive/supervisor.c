@@ -28,12 +28,17 @@ static void capture(struct shared *s) {
   }
   unsigned n = 0;
   while (mono_ns() < s->deadline_ns) {
-    ssize_t r = read(fd, b, sizeof b);
+    ssize_t r = read(fd, b, sizeof b - 1);
     if (r > 0) {
       if ((size_t)r > KMSG_SIZE - n) {
         s->kmsg_error = ENOSPC;
         break;
       }
+      b[r] = 0;
+      if ((strstr(b, "panfrost") || strstr(b, "1c500000.gpu")) &&
+          (strstr(b, "fault") || strstr(b, "Fault") || strstr(b, "FAULT") ||
+           strstr(b, "timeout") || strstr(b, "hang")))
+        s->l.g.fault = 1;
       memcpy(s->kmsg + n, b, (size_t)r);
       n += (unsigned)r;
       s->kmsg_len = n; // publish complete records, oldest messages first
@@ -80,7 +85,7 @@ static pid_t spawn(struct shared *s, void (*work)(struct shared *),
 static void beat(struct shared *s, uint64_t now) {
   char b[256];
   snprintf(b, sizeof b,
-           "NURA NI-01 PID=1 beat=%u uptime_ms=%llu free_kb=%d screen=%d "
+           "NURA NI-02 PID=1 beat=%u uptime_ms=%llu free_kb=%d screen=%d "
            "respawns=%d reason=%d\n",
            ++s->heartbeat, (unsigned long long)(now / 1000000), s->l.avail,
            s->screen, s->l.respawns, s->l.reason);
@@ -99,6 +104,15 @@ int main(void) {
   struct live *l = &s->l;
   l->gui = l->input = l->sensors = start;
   l->limited = 1;
+  l->g.target = 30;
+  for (int i = 0; i < 8; i++)
+    l->p.fg[i] = l->p.idle[i] = NA;
+  l->p.loss10 = NA;
+  l->p.jobs = -1;
+  l->p.rem = l->p.full = l->p.design = l->p.counter = l->p.input_limit =
+      l->p.target_ma = l->p.target_mv = NA;
+  l->p.cooling = l->p.busy = l->p.mw = l->p.aafv = l->p.avg[0] = l->p.avg[1] =
+      l->p.avg[2] = NA;
   l->temp = l->peak = l->mv = l->ma = l->battery = l->online = l->charging = NA;
   for (int i = 0; i < 6; i++)
     l->zone[i] = NA;
@@ -134,6 +148,8 @@ int main(void) {
           break;
         }
         l->respawns++;
+        l->g.backend = l->g.mode = l->g.verified = l->g.bench = 0;
+        l->g.state = 3;
         l->gui = now;
         l->out = l->in;
         s->screen_dead = 0;

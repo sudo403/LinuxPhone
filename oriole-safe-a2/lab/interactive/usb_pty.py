@@ -11,7 +11,7 @@ import time
 import tty
 
 here=Path(__file__).resolve().parent
-monitor=Path(sys.argv[1]) if len(sys.argv)>1 else here.parent/'live/monitor.py'
+monitor=Path(sys.argv[1]) if len(sys.argv)>1 else here/'monitor.py'
 with tempfile.TemporaryDirectory() as temp:
     d=Path(temp)
     writer=d/'writer'
@@ -78,3 +78,25 @@ with tempfile.TemporaryDirectory() as temp:
     a=parse(q)
     assert a[1]==b'cdef' and 'bad=1' in a[-1]
     print('PASS screenshot CRC, extraction, idempotence, torn JSON, conflicting replay and loss boundary')
+    with tempfile.TemporaryDirectory() as test:
+        root=Path(test)
+        # No real USB enumeration or kernel access in vm-stdin mode.
+        proc=sp.Popen([sys.executable,'-B',monitor,'--logs',root,'--vm-stdin'],
+                      stdin=sp.PIPE,stdout=sp.PIPE)
+        try:
+            assert proc.stdout.readline()
+            proc.stdin.write(b'partial-data\n')
+            proc.stdin.flush()
+            until=time.monotonic()+3
+            path,=root.glob('*/events.jsonl')
+            while 'partial-data' not in path.read_text() and time.monotonic()<until:
+                time.sleep(.02)
+            proc.terminate()
+            assert proc.wait(timeout=4)==0
+            rows=[json.loads(line) for line in path.read_text().splitlines()]
+            assert rows[-1]['text']=='session-stop' and rows[-2]['text']=='partial-data\n'
+        finally:
+            if proc.poll() is None:proc.kill();proc.wait()
+            proc.stdin.close()
+            proc.stdout.close()
+    print('PASS orderly SIGTERM, final JSONL record and session-stop')

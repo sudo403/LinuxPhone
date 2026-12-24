@@ -83,7 +83,7 @@ def main():
     check.add_argument('kit',type=Path)
     check.add_argument('run',type=Path)
     kits=check.add_mutually_exclusive_group()
-    kits.add_argument('--interactive',action='store_true',help='pinned NI-01, board 0 only')
+    kits.add_argument('--interactive',action='store_true',help='pinned NI-02, board 0 only')
     kits.add_argument('--display-fix',action='store_true',help='pinned ND45-A2 only, A2 board 0')
     kits.add_argument('--display-usb',action='store_true',help='pinned ND45 kit, A2 board 0 only')
     kits.add_argument('--timer',type=int,choices=(7,27,43),help='require the pinned timer and board 0')

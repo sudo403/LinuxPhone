@@ -1,0 +1,650 @@
+--- a/drivers/mfd/max77759.c
++++ b/drivers/mfd/max77759.c
+@@ -429,6 +429,8 @@
+ 		return -EINVAL;
+ 
+ 	guard(mutex)(&max77759->maxq_lock);
++	/* Identify the first local transaction without logging payload data. */
++	dev_info_once(dev, "NI02-MaxQ first Linux opcode=%#x\n", cmd->cmd[0]);
+ 
+ 	reinit_completion(&max77759->cmd_done);
+ 
+--- a/drivers/nvmem/Kconfig
++++ b/drivers/nvmem/Kconfig
+@@ -27,8 +27,6 @@
+ source "drivers/nvmem/layouts/Kconfig"
+ 
+ # Devices
+-
+-if NVMEM_SYSFS
+ 
+ config EEPROM_AT24
+ 	tristate "I2C EEPROMs / RAMs / ROMs from most vendors"
+@@ -58,6 +56,8 @@
+ 
+ 	  This driver can also be built as a module.  If so, the module
+ 	  will be called at24.
++
++if NVMEM_SYSFS
+ 
+ config EEPROM_AT25
+ 	tristate "SPI EEPROMs (FRAMs) from most vendors"
+--- a/drivers/nvmem/at24.c
++++ b/drivers/nvmem/at24.c
+@@ -15,6 +15,7 @@
+ #include <linux/jiffies.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/mutex.h>
+ #include <linux/nvmem-provider.h>
+ #include <linux/pm_runtime.h>
+@@ -456,6 +457,11 @@
+ 	if (unlikely(!count))
+ 		return count;
+ 
++	/* NI-02: BRID, GMSR and CNHS only. Reject any broader request. */
++	if (!((off == 0x17 && count == 1) || (off == 0x42 && count == 23) ||
++	      (off == 0x5a && count == 2)))
++		return -EPERM;
++
+ 	if (off + count > at24->byte_len)
+ 		return -EINVAL;
+ 
+@@ -507,7 +513,7 @@
+ 	return false;
+ }
+ 
+-static int at24_write(void *priv, unsigned int off, void *val, size_t count)
++static int __maybe_unused at24_write(void *priv, unsigned int off, void *val, size_t count)
+ {
+ 	struct at24_data *at24;
+ 	struct device *dev;
+@@ -712,6 +718,15 @@
+ 		return dev_err_probe(dev, -EINVAL,
+ 				     "invalid device data - cannot have both AT24_FLAG_SERIAL & AT24_FLAG_MAC.");
+ 
++	/* NI-02: no unverified address width, writable fallback or raw sysfs. */
++	if (IS_ENABLED(CONFIG_NVMEM_SYSFS) || !i2c_fn_i2c ||
++	    client->addr != 0x50 || cdata != &at24_data_24c08 ||
++	    !of_device_is_compatible(dev->of_node, "atmel,24c08") ||
++	    !(flags & AT24_FLAG_READONLY) || (flags & AT24_FLAG_ADDR16) ||
++	    byte_len != 1024 || num_addresses != 4 ||
++	    device_property_present(dev, "lokal,schreibbereiche"))
++		return -EPERM;
++
+ 	regmap_config.val_bits = 8;
+ 	regmap_config.reg_bits = (flags & AT24_FLAG_ADDR16) ? 16 : 8;
+ 	regmap_config.disable_locking = true;
+@@ -789,13 +804,13 @@
+ 
+ 	nvmem_config.type = NVMEM_TYPE_EEPROM;
+ 	nvmem_config.dev = dev;
+-	nvmem_config.read_only = !writable;
++	nvmem_config.read_only = true;
+ 	nvmem_config.root_only = !(flags & AT24_FLAG_IRUGO);
+ 	nvmem_config.owner = THIS_MODULE;
+-	nvmem_config.compat = true;
++	nvmem_config.compat = false;
+ 	nvmem_config.base_dev = dev;
+ 	nvmem_config.reg_read = at24_read;
+-	nvmem_config.reg_write = writable ? at24_write : NULL;
++	nvmem_config.reg_write = NULL;
+ 	nvmem_config.priv = at24;
+ 	nvmem_config.stride = 1;
+ 	nvmem_config.word_size = 1;
+@@ -819,7 +834,7 @@
+ 	 * it's powered off right now).
+ 	 */
+ 	if (full_power) {
+-		err = at24_read(at24, 0, &test_byte, 1);
++		err = at24_read(at24, 0x17, &test_byte, 1);
+ 		if (err) {
+ 			pm_runtime_disable(dev);
+ 			if (!pm_runtime_status_suspended(dev))
+--- a/drivers/nvmem/max77759-nvmem.c
++++ b/drivers/nvmem/max77759-nvmem.c
+@@ -58,35 +58,6 @@
+ 	return 0;
+ }
+ 
+-static int max77759_nvmem_reg_write(void *priv, unsigned int offset,
+-				    void *val, size_t bytes)
+-{
+-	struct max77759_nvmem *nvmem = priv;
+-	DEFINE_FLEX(struct max77759_maxq_command, cmd, cmd, length,
+-		    MAX77759_MAXQ_OPCODE_MAXLENGTH);
+-	DEFINE_FLEX(struct max77759_maxq_response, rsp, rsp, length,
+-		    MAX77759_MAXQ_OPCODE_MAXLENGTH);
+-	int ret;
+-
+-	cmd->cmd[0] = MAX77759_MAXQ_OPCODE_USER_SPACE_WRITE;
+-	cmd->cmd[1] = offset;
+-	cmd->cmd[2] = bytes;
+-	memcpy(&cmd->cmd[MAX77759_NVMEM_OPCODE_HEADER_LEN], val, bytes);
+-	cmd->length = bytes + MAX77759_NVMEM_OPCODE_HEADER_LEN;
+-	rsp->length = cmd->length;
+-
+-	ret = max77759_maxq_command(nvmem->max77759, cmd, rsp);
+-	if (ret < 0)
+-		return ret;
+-
+-	if (memcmp(cmd->cmd, rsp->rsp, cmd->length)) {
+-		dev_warn(nvmem->dev, "protocol error (write)\n");
+-		return -EIO;
+-	}
+-
+-	return 0;
+-}
+-
+ static int max77759_nvmem_probe(struct platform_device *pdev)
+ {
+ 	struct nvmem_config config = {
+@@ -99,7 +70,7 @@
+ 		.word_size = sizeof(u8),
+ 		.stride = sizeof(u8),
+ 		.reg_read = max77759_nvmem_reg_read,
+-		.reg_write = max77759_nvmem_reg_write,
++		.read_only = true, /* NI-02: no MaxQ user-storage writes. */
+ 	};
+ 	struct max77759_nvmem *nvmem;
+ 
+--- a/drivers/power/supply/max17042_battery.c
++++ b/drivers/power/supply/max17042_battery.c
+@@ -325,6 +325,10 @@
+ 		val->intval = POWER_SUPPLY_TECHNOLOGY_LION;
+ 		break;
+ 	case POWER_SUPPLY_PROP_CYCLE_COUNT:
++		/* No validated restore/offset in observation mode. Never export
++		 * raw hundredths as whole cycles, even before model probe. */
++		if (chip->chip_type == MAXIM_DEVICE_TYPE_MAX77759)
++			return -ENODATA;
+ 		/*
+ 		 * MAX77759 with battery model: whole cycles as on Android
+ 		 * (register / 100, plus 655 per overflow) instead of the raw
+@@ -563,33 +567,9 @@
+ 	return ret;
+ }
+ 
+-/*
+- * Local (Pixel 6): battery model of the MAX77759 gauge as on Android
+- * (max77759_fg_model.c).
+- *
+- * gs101_modell: 0 = off (as r296), 1 = detection and debugfs, loading only
+- * manually (as r298), 2 = automatic as on Android (default): load at start
+- * and after POR, chip reset on wrong model version, dSOCi instead of SALRT,
+- * FilterCfg by temperature, cycles from the pack EEPROM.
+- * gs101_batt_id >= 0 forces the battery ID (Android's maxim,force-batt-id).
+- * gs101_speichern: writing to the pack EEPROM (GMSR, CNHS): 0 = never, 1 =
+- * only manually via debugfs max77759-fg/speichern (default until
+- * acceptance), 2 = automatic as on Android; changeable at runtime.
+- *
+- * The model changes TaskPeriod from 0x1680 to 0x2D00, a capacity step then
+- * counts double: max17042_modell_chip_neu re-reads chip->task_period.
+- * max17042_apply_battery_capacity (DesignCap 4524 from monitored-battery)
+- * only runs at level 2 as a fallback if there is no model.
+- */
+-static int gs101_modell = MAX77759_FG_MODELL_LADEN;
+-module_param(gs101_modell, int, 0444);
+-MODULE_PARM_DESC(gs101_modell,
+-		 "MAX77759-Akkumodell: 0 aus, 1 lesen und von Hand laden, 2 selbsttätig wie Android (Vorgabe)");
+-
+-static int gs101_batt_id = -1;
+-module_param(gs101_batt_id, int, 0444);
+-MODULE_PARM_DESC(gs101_batt_id,
+-		 "MAX77759-Akkumodell: Akku-ID erzwingen (-1 = aus dem Pack-EEPROM)");
++/* NI-02: read-only detection. No command line can enable writes or fake ID. */
++static const int gs101_modell = MAX77759_FG_MODELL_LESEN;
++static const int gs101_batt_id = -1;
+ 
+ /* No module parameter: neither bootargs nor runtime can opt in. */
+ static int gs101_speichern = MAX77759_FG_SPEICHERN_NIE;
+@@ -1561,17 +1541,17 @@
+ 	regmap_reg_range(MAX17042_VFSOC, MAX17042_VFSOC),
+ };
+ 
+-static const struct regmap_range max77759_fg_ro_registers[] = {
+-	regmap_reg_range(MAX17042_FSTAT, MAX17042_FSTAT),
+-	regmap_reg_range(MAX17042_OCVInternal, MAX17042_OCVInternal),
+-	regmap_reg_range(MAX17042_VFSOC, MAX17042_VFSOC),
++/* NI-02: permit only the existing alert acknowledgement and setup.
++ * Block reset, model, learned state, TALRT, TaskPeriod and FilterCfg. */
++static const struct regmap_range max77759_fg_alerts[] = {
++	regmap_reg_range(MAX17042_STATUS, MAX17042_STATUS),
++	regmap_reg_range(MAX17042_SALRT_Th, MAX17042_SALRT_Th),
++	regmap_reg_range(MAX17042_CONFIG, MAX17042_CONFIG),
+ };
+ 
+ static const struct regmap_access_table max77759_fg_write_table = {
+-	.yes_ranges = max77759_fg_registers,
+-	.n_yes_ranges = ARRAY_SIZE(max77759_fg_registers),
+-	.no_ranges = max77759_fg_ro_registers,
+-	.n_no_ranges = ARRAY_SIZE(max77759_fg_ro_registers),
++	.yes_ranges = max77759_fg_alerts,
++	.n_yes_ranges = ARRAY_SIZE(max77759_fg_alerts),
+ };
+ 
+ static const struct regmap_access_table max77759_fg_rd_table = {
+@@ -1628,15 +1608,9 @@
+ 	unsigned int design, vfsoc, rep;
+ 	u64 raw;
+ 
+-	/*
+-	 * If Android's battery model is in the chip, capacity and charge level
+-	 * belong to the model (DesignCap 0x08D6 at TaskPeriod 0x2D00 = 4524 mAh).
+-	 */
+-	if (chip->chip_type == MAXIM_DEVICE_TYPE_MAX77759 &&
+-	    max77759_fg_model_im_chip(map)) {
+-		dev_info(dev, "Akkumodell im Chip, Kapazität bleibt beim Modell\n");
++	/* Even absent/invalid model data never authorizes a capacity rewrite. */
++	if (chip->chip_type == MAXIM_DEVICE_TYPE_MAX77759)
+ 		return;
+-	}
+ 
+ 	if (power_supply_get_battery_info(chip->battery, &info) ||
+ 	    info->charge_full_design_uah <= 0)
+@@ -1770,6 +1744,9 @@
+ 	if (chip->r_sns == 0)
+ 		chip->r_sns = MAX17042_DEFAULT_SNS_RESISTOR;
+ 
++	if (!chip->enable_current_sense && chip->chip_type == MAXIM_DEVICE_TYPE_MAX77759)
++		return dev_err_probe(dev, -EINVAL, "NI02-FG shunt missing\n");
++
+ 	if (!chip->enable_current_sense) {
+ 		regmap_write(chip->regmap, MAX17042_CGAIN, 0x0000);
+ 		regmap_write(chip->regmap, MAX17042_MiscCFG, 0x0003);
+@@ -1782,6 +1759,8 @@
+ 		if (ret)
+ 			return dev_err_probe(dev, ret,
+ 					     "failed to read task period\n");
++		if (val != 0x1680 && val != 0x2d00)
++			return dev_err_probe(dev, -EINVAL, "NI02-FG TaskPeriod %#x invalid\n", val);
+ 		chip->task_period = val;
+ 	}
+ 	dev_dbg(dev, "task period: %#.4x (%d)\n", chip->task_period,
+--- a/drivers/power/supply/max77759_charger.c
++++ b/drivers/power/supply/max77759_charger.c
+@@ -42,13 +42,8 @@
+  * age. Only with "google,chg-temp-limits" in the device tree; otherwise fixed
+  * 4.30 V/2.27 A as upstream.
+  */
+-static bool msc = true;
+-module_param(msc, bool, 0444);
+-MODULE_PARM_DESC(msc, "Laden wie Android in Stufen (0 = fest 4,30 V/2,27 A wie upstream)");
+-
+-static bool aafv = true;
+-module_param(aafv, bool, 0644);
+-MODULE_PARM_DESC(aafv, "Endspannung mit den Ladezyklen senken (Androids Akkuschonung)");
++/* NI-02: no runtime or boot-time opt-out of MSC or aging limits. */
++#define NURA_MAX_FV_UV 4360000
+ 
+ #define MSC_NACHLADEN_SOC	95	/* DEFAULT_BATT_DRV_RL_SOC_THRESHOLD */
+ #define MSC_VOLL_ABSTAND_UV	50000
+@@ -686,30 +681,10 @@
+ 	if (ret)
+ 		return ret;
+ 
+-	if (chg->msc_an) {
+-		/*
+-		 * As on Android: no safety timer (on weak supplies it aborts
+-		 * charging after hours) and no THM2 monitoring (b/193355117,
+-		 * the pin is not connected on the Pixel 6).
+-		 */
+-		ret = regmap_update_bits(chg->regmap, MAX77759_CHGR_REG_CHG_CNFG_01,
+-					 MAX77759_CHGR_REG_CHG_CNFG_01_FCHGTIME, 0);
+-		if (!ret)
+-			ret = regmap_update_bits(chg->regmap, MAX77759_CHGR_REG_CHG_CNFG_13,
+-						 MAX77759_CHGR_REG_CHG_CNFG_13_THM2_HW_CTRL |
+-						 MAX77759_CHGR_REG_CHG_CNFG_13_USB_TEMP, 0);
+-		if (ret)
+-			goto relock;
+-	}
+-
++	/* NI-02: preserve the existing FCHGTIME, THM2, USB_TEMP and WDTEN. */
+ 	/* Disable wireless charging input */
+ 	ret = regmap_update_bits(chg->regmap, MAX77759_CHGR_REG_CHG_CNFG_12,
+ 				 MAX77759_CHGR_REG_CHG_CNFG_12_WCINSEL, 0);
+-	if (ret)
+-		goto relock;
+-
+-	ret = regmap_update_bits(chg->regmap, MAX77759_CHGR_REG_CHG_CNFG_18,
+-				 MAX77759_CHGR_REG_CHG_CNFG_18_WDTEN, 0);
+ 	if (ret)
+ 		goto relock;
+ 
+@@ -844,17 +819,22 @@
+ 		 * as a module, ~15 s). Until then the largest aging deduction applies.
+ 		 */
+ 		ret = msc_fg(chg, POWER_SUPPLY_PROP_CYCLE_COUNT, &chg->zyklen);
+-		if (aafv)
+-			abzug = max77759_msc_aafv(&m->p, ret ? INT_MAX : chg->zyklen);
++		/* Observer has no validated cycle offset. Use the existing
++		 * conservative last bin even if a provider reports raw data. */
++		abzug = max77759_msc_aafv(&m->p, INT_MAX);
+ 		max77759_msc_neu(m, abzug);
+ 		WRITE_ONCE(chg->voll, false);
+ 		chg->neu = ret == -EAGAIN;
++		dev_info(chg->dev, "NI02-MSC cycles_rc=%d age=unknown aafv_mv=%d limit_mv=%d\n",
++			 ret, abzug / 1000, NURA_MAX_FV_UV / 1000);
+ 		dev_info(chg->dev, "Laden: Eingang %d mA, %d Zyklen, Endspannung -%d mV\n",
+ 			 chg->eingang_ua / 1000, ret ? -1 : chg->zyklen, abzug / 1000);
+ 	}
+ 
+ 	vi_alt = m->vbatt_idx;
+ 	max77759_msc_schritt(m, chg->temp, chg->vbatt, -chg->ibatt, msc_art(chg->dtls));
++	/* Also bound the IR compensation path by NI-01's observed ceiling. */
++	m->fv_uv = min_t(int, m->fv_uv, NURA_MAX_FV_UV);
+ 	warte = m->warte_ms;
+ 
+ 	/* done: let the battery rest until it is noticeably emptier again */
+@@ -981,6 +961,22 @@
+ 		power_supply_put(chg->fg);
+ }
+ 
++static ssize_t nura_aafv_mv_show(struct device *dev, struct device_attribute *a,
++				 char *buf)
++{
++	struct max77759_charger *chg = dev_get_drvdata(dev);
++
++	guard(mutex)(&chg->msc_lock);
++	return sysfs_emit(buf, "%d\n", chg->eingang_ua && !chg->neu && !chg->fehler ?
++			  chg->msc.aafv_uv / 1000 : -1);
++}
++static DEVICE_ATTR_RO(nura_aafv_mv);
++
++static struct attribute *nura_msc_attrs[] = {
++	&dev_attr_nura_aafv_mv.attr, NULL,
++};
++static const struct attribute_group nura_msc_group = { .attrs = nura_msc_attrs };
++
+ static int msc_probe(struct max77759_charger *chg)
+ {
+ 	struct device *dev = chg->dev;
+@@ -998,16 +994,19 @@
+ 	if (ret)
+ 		return ret;
+ 
+-	if (!msc || !device_property_present(dev, "google,chg-temp-limits"))
+-		return 0;
++	if (!device_property_present(dev, "google,chg-temp-limits"))
++		return -EINVAL;
+ 
+ 	ret = max77759_msc_profil_lesen(dev, &chg->msc.p);
+-	if (ret) {
+-		dev_err(dev, "Laden: Tabelle im Gerätebaum unbrauchbar (%d), fest 4,30 V\n", ret);
+-		return 0;
+-	}
++	if (ret)
++		return ret;
++	if (max77759_msc_aafv(&chg->msc.p, INT_MAX) != 90000)
++		return -EINVAL;
+ 	max77759_msc_neu(&chg->msc, 0);
+ 	chg->msc_an = true;
++	ret = devm_device_add_group(dev, &nura_msc_group);
++	if (ret)
++		dev_warn(dev, "NI02-MSC diagnostic attribute unavailable (%d)\n", ret);
+ 
+ 	ret = devm_device_init_wakeup(dev);
+ 	if (ret)
+--- a/drivers/power/supply/max77759_fg_model.c
++++ b/drivers/power/supply/max77759_fg_model.c
+@@ -325,6 +325,11 @@
+ };
+ 
+ struct max77759_fg_model {
++	/* Cached one-shot measurements, no userspace-triggered I2C. */
++	struct device_attribute summary;
++	struct attribute *attrs[2];
++	struct attribute_group group;
++	int pack_rc, chip_version, chip_status, cycles_raw, gmsr_valid, period;
+ 	struct device *dev;
+ 	struct regmap *map;
+ 	unsigned int r_sns;
+@@ -928,7 +933,7 @@
+ 
+ static int m5_start(struct max77759_fg_model *m);
+ 
+-static void m5_erkennen(struct work_struct *work)
++static void __maybe_unused m5_erkennen(struct work_struct *work)
+ {
+ 	struct max77759_fg_model *m =
+ 		container_of(to_delayed_work(work), struct max77759_fg_model,
+@@ -2692,7 +2697,7 @@
+  * max1720x_model_work: loads as long as a request is pending; if it fails,
+  * again after 60 s.
+  */
+-static void m5_modell_arbeit(struct work_struct *work)
++static void __maybe_unused m5_modell_arbeit(struct work_struct *work)
+ {
+ 	struct max77759_fg_model *m =
+ 		container_of(to_delayed_work(work), struct max77759_fg_model,
+@@ -2725,7 +2730,7 @@
+ 	__pm_relax(m->ws);
+ }
+ 
+-static void m5_status_arbeit(struct work_struct *work)
++static void __maybe_unused m5_status_arbeit(struct work_struct *work)
+ {
+ 	struct max77759_fg_model *m =
+ 		container_of(work, struct max77759_fg_model, status_work);
+@@ -2756,6 +2761,10 @@
+ {
+ 	bool por, dsoci;
+ 
++	/* No status work or FilterCfg writes on physical hardware. */
++	if (!IS_ENABLED(CONFIG_BATTERY_MAX77759_FG_MODEL_KUNIT_TEST))
++		return;
++
+ 	if (!m || !READ_ONCE(m->selbst))
+ 		return;
+ 
+@@ -2785,6 +2794,10 @@
+ {
+ 	u16 neu;
+ 	int ret;
++
++	/* No status work or FilterCfg writes on physical hardware. */
++	if (!IS_ENABLED(CONFIG_BATTERY_MAX77759_FG_MODEL_KUNIT_TEST))
++		return;
+ 
+ 	if (!m || !READ_ONCE(m->selbst) || !m->filtercfg_ok ||
+ 	    READ_ONCE(m->por))
+@@ -3202,9 +3215,83 @@
+ 	wakeup_source_unregister(data);
+ }
+ 
+-static void m5_debugfs_weg(void *data)
+-{
+-	debugfs_remove_recursive(data);
++static int nura_read(struct max77759_fg_model *m, unsigned int reg)
++{
++	u16 v;
++	int ret = m5_reg(m, reg, &v);
++
++	if (ret) {
++		dev_warn(m->dev, "NI02-FG register=%#x read=%d\n", reg, ret);
++		return -1;
++	}
++	return v;
++}
++
++static void nura_observe(struct work_struct *work)
++{
++	struct max77759_fg_model *m = container_of(to_delayed_work(work),
++						  struct max77759_fg_model, work);
++	const struct m5_zelle *z;
++	int ret, talrt;
++
++	guard(mutex)(&m->lock);
++	ret = m5_eeprom_lesen(m->dev, &m->eeprom);
++	if (ret == -EPROBE_DEFER && ++m->versuche < 10) {
++		queue_delayed_work(system_freezable_wq, &m->work, HZ);
++		return;
++	}
++	m->pack_rc = ret ?: 1;
++	if (!ret) {
++		m->batt_id = m->eeprom.brid;
++		if (m->batt_id == 2 || m->batt_id == 3) {
++			m->zelle = m5_zelle_waehlen(m->zellen, m->n_zellen,
++						    m->batt_id, 0);
++			if (m->zelle < 0)
++				m->zelle = -1;
++		}
++	}
++	z = m5_zelle(m);
++	if (z && z->modell_ok && z->params_ok)
++		m->gmsr_valid = m5_gmsr_pruefen(m->eeprom.gmsr,
++				    z->params[M5_P_DESIGNCAP]) == M5_GMSR_GUELTIG;
++	m->chip_status = nura_read(m, M5_STATUS);
++	talrt = nura_read(m, M5_TALRTTH);
++	if (talrt >= 0)
++		m->chip_version = m5_version_aus_talrt(talrt);
++	m->cycles_raw = nura_read(m, M5_CYCLES);
++	m->period = nura_read(m, M5_TASKPERIOD);
++	dev_info(m->dev, "NI02-FG observe pack_rc=%d brid=%d cell=%s dt_v=%d chip_v=%d status=%d cycles_raw=%d gmsr_ok=%d period=%d cnhs_present=%d load=off offset=unknown\n",
++		 m->pack_rc, m->batt_id, z ? z->name : "unknown",
++		 z ? z->version : -1, m->chip_version, m->chip_status,
++		 m->cycles_raw, m->gmsr_valid, m->period,
++		 ret ? -1 : m->eeprom.cnhs != M5_CNHS_LEER);
++}
++
++static ssize_t nura_fg_show(struct device *dev, struct device_attribute *attr,
++			    char *buf)
++{
++	struct max77759_fg_model *m = container_of(attr, struct max77759_fg_model,
++						  summary);
++	const struct m5_zelle *z;
++
++	guard(mutex)(&m->lock);
++	z = m5_zelle(m);
++	return sysfs_emit(buf, "%d %d %d %d %d %d %d %d\n", m->pack_rc,
++			  m->batt_id, z ? z->version : -1, m->chip_version,
++			  m->chip_status, m->cycles_raw, m->gmsr_valid, m->period);
++}
++
++static int nura_ws(struct device *dev, struct wakeup_source **ws, const char *name)
++{
++	int ret;
++
++	*ws = wakeup_source_register(dev, name);
++	if (!*ws)
++		return dev_err_probe(dev, -ENOMEM, "NI02-FG register %s\n", name);
++	ret = devm_add_action_or_reset(dev, m5_ws_weg, *ws);
++	if (ret)
++		return dev_err_probe(dev, ret, "NI02-FG cleanup %s\n", name);
++	return 0;
+ }
+ 
+ /* ---- Anbindung --------------------------------------------------------- */
+@@ -3218,10 +3305,7 @@
+  * @batt_id_zwang: switch gs101_batt_id, < 0 = from the EEPROM
+  * @wirt: lock, callbacks and switches of the driver, NULL = none
+  *
+- * Detection runs from a work item as soon as the pack EEPROM is readable;
+- * from level 2 on the start follows as on Android. In level 2 the model
+- * reports exactly one state to the driver via chip_neu, even if there is no
+- * model (MAX77759_FG_CHIP_RESET).
++ * NI-02 only permits read-only detection on the physical pack.
+  *
+  * Return: the battery model, NULL at level 0, ERR_PTR on an error. Errors
+  * must not hold up the gauge.
+@@ -3232,15 +3316,19 @@
+ 			const struct max77759_fg_model_wirt *wirt)
+ {
+ 	struct max77759_fg_model *m;
+-	struct dentry *dir;
+ 	int ret;
+ 
+ 	if (stufe <= MAX77759_FG_MODELL_AUS || !dev->of_node)
+ 		return NULL;
+ 
++	if (stufe != MAX77759_FG_MODELL_LESEN || batt_id_zwang != -1)
++		return ERR_PTR(dev_err_probe(dev, -EPERM, "NI02-FG observe only\n"));
++
+ 	m = devm_kzalloc(dev, sizeof(*m), GFP_KERNEL);
+ 	if (!m)
+-		return ERR_PTR(-ENOMEM);
++		return ERR_PTR(dev_err_probe(dev, -ENOMEM, "NI02-FG allocate\n"));
++	m->chip_version = m->chip_status = m->cycles_raw = -1;
++	m->gmsr_valid = m->period = -1;
+ 
+ 	m->dev = dev;
+ 	m->map = map;
+@@ -3252,52 +3340,39 @@
+ 	if (wirt)
+ 		m->wirt = *wirt;
+ 
+-	m->ws = wakeup_source_register(dev, "max77759-fg-modell");
+-	if (!m->ws)
+-		return ERR_PTR(-ENOMEM);
+-	ret = devm_add_action_or_reset(dev, m5_ws_weg, m->ws);
+-	if (ret)
+-		return ERR_PTR(ret);
+-
+-	m->ws_status = wakeup_source_register(dev, "max77759-fg-status");
+-	if (!m->ws_status)
+-		return ERR_PTR(-ENOMEM);
+-	ret = devm_add_action_or_reset(dev, m5_ws_weg, m->ws_status);
+-	if (ret)
+-		return ERR_PTR(ret);
+-
++	if (IS_ENABLED(CONFIG_PM_SLEEP)) {
++		ret = nura_ws(dev, &m->ws, "max77759-fg-modell");
++		if (ret)
++			return ERR_PTR(ret);
++		ret = nura_ws(dev, &m->ws_status, "max77759-fg-status");
++		if (ret)
++			return ERR_PTR(ret);
++	}
++	dev_info(dev, "NI02-FG observe PM_SLEEP=%d ws=%d ws_status=%d\n",
++		 IS_ENABLED(CONFIG_PM_SLEEP), !!m->ws, !!m->ws_status);
+ 	ret = devm_mutex_init(dev, &m->lock);
+ 	if (ret)
+-		return ERR_PTR(ret);
++		return ERR_PTR(dev_err_probe(dev, ret, "NI02-FG mutex\n"));
+ 
+ 	crc8_populate_msb(m5_crc8_tab, M5_CRC8_POLYNOM);
+-
+ 	ret = m5_dt_einlesen(m);
+ 	if (ret)
+-		return ERR_PTR(ret);
+-
+-	ret = devm_delayed_work_autocancel(dev, &m->model_work,
+-					   m5_modell_arbeit);
++		return ERR_PTR(dev_err_probe(dev, ret, "NI02-FG DT cells\n"));
++
++	/* No debugfs, load/status workers, POR handling or writes. */
++	ret = devm_delayed_work_autocancel(dev, &m->work, nura_observe);
+ 	if (ret)
+-		return ERR_PTR(ret);
+-	ret = devm_work_autocancel(dev, &m->status_work, m5_status_arbeit);
++		return ERR_PTR(dev_err_probe(dev, ret, "NI02-FG observer\n"));
++
++	sysfs_attr_init(&m->summary.attr);
++	m->summary.attr.name = "nura_fg";
++	m->summary.attr.mode = 0444;
++	m->summary.show = nura_fg_show;
++	m->attrs[0] = &m->summary.attr;
++	m->group.attrs = m->attrs;
++	ret = devm_device_add_group(dev, &m->group);
+ 	if (ret)
+-		return ERR_PTR(ret);
+-	ret = devm_delayed_work_autocancel(dev, &m->work, m5_erkennen);
+-	if (ret)
+-		return ERR_PTR(ret);
+-
+-	dir = debugfs_create_dir("max77759-fg", NULL);
+-	debugfs_create_file("modell", 0400, dir, m, &m5_modell_fops);
+-	debugfs_create_file("gmsr", 0400, dir, m, &m5_gmsr_fops);
+-	debugfs_create_file("vergleich", 0400, dir, m, &m5_vergleich_fops);
+-	debugfs_create_file("laden", 0600, dir, m, &m5_laden_fops);
+-	debugfs_create_file("zuruecksetzen", 0600, dir, m,
+-			    &m5_zuruecksetzen_fops);
+-	debugfs_create_file("speichern", 0600, dir, m, &m5_speichern_fops);
+-	ret = devm_add_action_or_reset(dev, m5_debugfs_weg, dir);
+-	if (ret)
+-		return ERR_PTR(ret);
++		return ERR_PTR(dev_err_probe(dev, ret, "NI02-FG sysfs\n"));
+ 
+ 	queue_delayed_work(system_freezable_wq, &m->work, 0);
+ 

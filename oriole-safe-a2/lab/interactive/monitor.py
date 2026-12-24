@@ -26,6 +26,8 @@ class Log:
         self.run=self.base/(stamp+'-'+uuid.uuid4().hex[:8])
         self.run.mkdir(mode=0o700)
         self.fd=os.open(self.run/'events.jsonl',os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_APPEND,0o600)
+        # Parent waits for this lock, including when the shell exits before us.
+        fcntl.flock(self.fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         syncdir(self.run);syncdir(self.base);syncdir(self.base.parent)
         print(self.run,flush=True)
         self.write('event','session-start')
@@ -163,8 +165,10 @@ class Wire:
     def watch(self):
         now=time.monotonic()
         if now-self.last>20 and not self.warn:
+            print('USB · нет данных 20 с, проверьте экран и кабель. Причина неизвестна.',flush=True)
             self.log.write('event','silent-20s: connection or stall, cause unknown');self.warn=True
         if self.heartbeat and now-self.heartbeat>15 and not self.stale:
+            print('USB · нет heartbeat 15 с. Возможна остановка Linux.',flush=True)
             self.log.write('event','heartbeat-missing: possible stall');self.stale=True
 
 class KernelStream:
@@ -206,7 +210,7 @@ def main():
     ap.add_argument('--kernel-stdin',action='store_true',help='require kernel JSON from separate journalctl')
     ap.add_argument('--fastboot-fd',type=int,help='independent Fastboot log pipe, fd >= 3')
     a=ap.parse_args()
-    if a.image:ap.error("NI-01 receive only")
+    if a.image:ap.error("NI-02 receive only")
     if os.geteuid()==0:ap.error('run the monitor as an ordinary user')
     if a.kernel_stdin and (a.fastboot_stdin or a.vm_stdin):ap.error('stdin conflict')
     if a.fastboot_fd is not None:
@@ -218,7 +222,11 @@ def main():
     log=Log(a.logs)
     wire=Wire(log,img)
     sources={};jobs=[];fd=None;lastscan=0;status=None;allow=False
-    def stop(*_):raise KeyboardInterrupt
+    stopping=False
+    def stop(*_):
+        # Finish the current fdatasynced JSON record before writing session-stop.
+        nonlocal stopping
+        stopping=True
     signal.signal(signal.SIGTERM,stop)
     try:
         kernel=KernelStream(log) if a.kernel_stdin else None
@@ -233,7 +241,7 @@ def main():
                     proc=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL)
                     jobs.append(proc); sources[proc.stdout.fileno()]=tag
                 except OSError as exc: log.write('event',tag+' unavailable '+str(exc))
-        while True:
+        while not stopping:
             if kernel:
                 try:kernel.check()
                 except TimeoutError:

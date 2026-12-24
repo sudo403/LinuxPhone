@@ -11,15 +11,17 @@ REL='7.3.10-gs101-a2-development'
 DM='3e6231f019a6a5c64a688d14070e9aeecde11780e61fe83013f5c5f6f6466df1'
 NEED={'ram':['usb_f_acm'],'external':['uas','dm_verity','overlay']}
 
-def cpio(files):
+def cpio(files,*,graphics=False):
     buf=bytearray()
     def pad(n):
         buf.extend(bytes(-len(buf)%n))
     entries=[(s,0o40755,b'',0,0) for s in ('dev','bin','sys','proc','run','modules','tmp')]
     entries.append(('dev/console',0o20600,b'',5,1))
+    if graphics:
+        entries.extend((s,0o40755,b'',0,0) for s in ('lib','usr','usr/lib','usr/lib/gbm'))
     for name,data in files.items():
-        require(re.fullmatch(r'[A-Za-z0-9_./-]+',name) and '..' not in name and not name.startswith('/'),'path')
-        mode=0o100755 if name.startswith('bin/') or name in ('init','external') else 0o100444
+        require((re.fullmatch(r'[A-Za-z0-9_./-]+',name) or (graphics and name=='usr/lib/libstdc++.so.6')) and '..' not in name and not name.startswith('/'),'path')
+        mode=0o100755 if name.startswith('bin/') or name in ('init','external') or (graphics and name=='lib/ld-musl-aarch64.so.1') else 0o100444
         entries.append((name,mode,data,0,0))
     entries.append(('TRAILER!!!',0,b'',0,0))
     for i,(name,mode,data,major,minor) in enumerate(entries,1):

@@ -14,6 +14,15 @@ def prepare(dest):
         if (previous==0 && now>s->start_ns+12*SEC) request(&s->l,GUI);
         next=now+interval(s);''')
     worker=worker.replace('uint64_t first=0,next','uint64_t next').replace('if (!first) first=now;', '')
+    worker=worker[:worker.index("        struct timespec delay=")]+"        wait_frame(s,next);\n"+worker[worker.index("    }\n    free(buf);"):]
+    worker=worker.replace('s->screen=READY;', 'if(s->screen_error) s->l.g.last_errno=s->screen_error; s->screen_error=0; s->screen=READY;')
+    backend=backend.replace('struct drm_mode_card_res r={0};', """char name[32]={0};
+        struct drm_version ver={.name_len=sizeof(name)-1,.name=name};
+        if (!ioctl(fd,DRM_IOCTL_VERSION,&ver) && !strcmp(name,"panfrost")) {
+            close(fd);
+            continue;
+        }
+        struct drm_mode_card_res r={0};""")
     (dest/'backend.h').write_text(backend)
     (dest/'worker.h').write_text(worker)
     font=Path('/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf')
@@ -32,5 +41,7 @@ def prepare(dest):
                 data.extend(bytes(mask))
             print('},',file=out)
         print('};',file=out)
+        assert len(data)<=1024*1024
+        print('#define ATLAS_BYTES',len(data),file=out)
     (dest/'atlas.bin').write_bytes(data)
     (dest/'atlas.S').write_text('.section .rodata\n.global atlas\natlas:\n.incbin "'+str(dest/'atlas.bin')+'"\n.section .note.GNU-stack,"",%progbits\n')

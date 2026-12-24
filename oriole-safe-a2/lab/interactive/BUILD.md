@@ -1,49 +1,64 @@
-# Сборка NI-01 в отдельном каталоге
+# Сборка Nura Interactive NI-02
 
-Рабочая ветка codex/nura-interactive от 1bd9fa6c31e110e80b7b9aaa5a89d70ba9e4da66. REVISION фиксирует итоговое дерево. Свободно до начала 71 ГиБ. Ядро не перекомпилировалось. Использованы опубликованные ранее объекты ND45-A2 и конфигурация Linux 7.3.10-gs101-a2-diagnostic, linux-gs101 0c13bcfaec931291f93dabf37da330ce8deed539. Путь к исходникам приложения внутри дерева oriole-safe-a2/lab/interactive. В выдаче также есть отдельная копия src. Полное дерево проекта восстанавливается из bundle. Локальные входы и ключи туда не помещены.
+Ветка codex/nura-interactive-02 создана от b7f236cc08729a3e652d41fe885323041a422e66 с автоматическим переходом в Fastboot. Сборка расположена отдельно от NI-01. Итоговая версия указана в REVISION. В src включены исходники проекта для диагностики, в bundle хранится полная история ветки. Это локальный комплект разработки. Независимому получателю потребуются перечисленные внешние исходники, инструменты, лицензии и собственная схема доверия. Закрытые ключи, заводские образы и журналы телефона не входят в комплект.
 
-На этом ноутбуке использовать Bash с Python 3, Pillow 12.3, pyelftools, AdwaitaSans-Regular.ttf (отпечаток проверяется prepare.py), cpio, lz4, clang, gcc, NDK 29 для android34, локальный AOSP avbtool 1.4.0 на 0008bdd99e5fb385dfdc1d94c84e065eed271fc9, OpenSSL, unpack_bootimg, bwrap и прежние hostdb. Нужны также неизменённые приватные входы recovery, no-ufs-avb, контрольные комплекты, рабочее дерево объектов и исходные DT-фикстуры. Соль AVB этого образа зафиксирована для повторяемости. Закрытый ключ разработки остаётся вне Git и выдачи. Повторная сборка с теми же входами сверена побайтово.
+## Входы
 
-```bash
+Проверено на Arch x86_64. Перед крупными сборками проверялось место на томе LinuxPhone. В начале было около 71 ГиБ, перед повторной проверкой около 67 ГиБ. На этом хосте под новый каталог ядра требуется более 3 ГиБ свободного места на старте по условию скрипта. Установленные объекты с модулями занимают около 1 ГиБ, отдельный повтор Mesa требует ещё не менее 2 ГиБ, временные каталоги тестов и кэш учитываются отдельно. Не очищать предыдущие комплекты ради повторения.
+
+Используются Bash, Python 3, Pillow, pyelftools, AdwaitaSans-Regular.ttf с проверкой хеша, cpio, lz4, zstd, gcc, clang, OpenSSL, unpack_bootimg, bwrap, AOSP avbtool 1.4.0 ревизии 0008bdd99e5fb385dfdc1d94c84e065eed271fc9, NDK 29.0.14206865, локальные hostdb и QEMU. Для сравнения CPU/GLES в симуляторе нужны libdrm, EGL, GBM, GLES, pkg-config и системная Mesa с llvmpipe. Для регрессии используются локальные distfiles, подписанные APK, диагностические входы, предыдущие эталоны, архив recovery и снимки Android. Инструкция получения userspace ARM64 в MESA_BUILD.md. Пересборка библиотеки должна воспроизводить mesa/mesa-runtime.sha256.
+
+Ядро [linux-gs101](https://github.com/Rocho-EL-Locho/linux-gs101/tree/0c13bcfaec931291f93dabf37da330ce8deed539) расположено в ~/Apps/LinuxPhone/linux-gs101. Проверяется чистота дерева. Допустимое отличие от пина 1916756d14ca0433edbd45919662d26247eba5d9 касается только CHANGELOG.md. Сначала применяются 0001–0007 из components/pmaports-oriole/device/linux-postmarketos-gs101, затем lab/display/0008-nd45-handoff.patch, kernel/ni02-gpu.patch и kernel/ni02-power.patch из lab/interactive. KUnit-патч предназначен только для стенда UML. Для профиля используется profiles/ni02.json. Загрузочная строка сохраняет суффикс версии 7.3.10-gs101-a2-diagnostic. Конкретную ревизию отличают хеш Image и маркеры NI02-FG, nura_jobs и nura_aafv_mv.
+
+## Проверка существующих входов и полный повтор
+
+Команды ниже предназначены для Bash на сборочном ноутбуке. Не запускать от root. Никогда не задавать рабочим каталогом сборки уже выпущенный комплект.
+
+~~~bash
 set -euo pipefail
 umask 077
-export P="$HOME/Apps/LinuxPhone"
-export H="$P/work/display-fix" Z="$P/outputs/oriole-display-fix" T="$P/outputs/oriole-pid1-timer7"
-export K="$H/kbuild" W="$P/work/no-ufs" B="$P/work/no-ufs-avb"
-export F="$P/work/interactive/src/oriole-safe-a2" ORIOLE_INPUTS="$P" PYTHONPATH=.
-export X=$(mktemp -d "$P/work/interactive/rebuild.XXXXXXXX")
-export V="$X/oriole-interactive"
-mkdir -p "$V/checks" "$X/vm"
-cd "$F"
-python3 -m lab.interactive.pack
-cmp "$P/outputs/oriole-interactive/boot.img" "$V/boot.img"
-python3 -c "from lab.display.audit import kernel,images,V;kernel();images(V,b'NI-01')"
-O="$V" python3 lab/first/audit.py
-python3 lab/interactive/verify.py
-python3 lab/display/handoff_replay.py
-python3 lab/interactive/simulate.py "$V/screenshots"
-python3 lab/interactive/sample.py "$V"
-python3 lab/interactive/host_test.py
-python3 lab/interactive/transition_test.py
-python3 lab/interactive/usb_pty.py "$V/monitor.py"
-bash lab/first/client_check.sh "$V"
-cp "$H/vm/"{Image,cmd} "$X/vm/"
-cmp "$K/arch/arm64/boot/Image" "$X/vm/Image"
-bash lab/display/vm.sh init
-bash lab/display/vm.sh combine "$V" "$V" "$X/vm/ni"
-python3 lab/interactive/qemu.py Image ni "$V/checks/soak"
-bash lab/interactive/fault.sh
-bash lab/interactive/loop.sh
-ORIOLE_TEST_LUKS=1 ORIOLE_FACTORY="$P/recovery/oriole-cp3a.261005.002.a2-factory-3213dfd8.zip" python3 -m unittest discover -v
-```
+source "$HOME/Apps/LinuxPhone/work/ni02/src/oriole-safe-a2/lab/interactive/env.sh"
+df -h "$X"
+git -C "$P/linux-gs101" rev-parse HEAD
+python3 lab/interactive/release_check.py "$V"
+sha256sum "$V/SHA256SUMS"
+(cd "$V" && sha256sum --quiet --strict -c SHA256SUMS)
+~~~
 
-Это повторная сборка и офлайн-проверка. Никакого автоматического утверждения новых хешей или запуска. Контрольный launcher привязан к исходному каталогу релиза. Снимки зависят от часов, /proc и тестовых значений. Полная регистрация времени, журналы и архив Git не обязаны быть побайтно одинаковыми. Для проверки выданного комплекта использовать nura-run check по FIRST_TRIAL.md. Сохранённое дерево ND45-A2 по-прежнему используется для безопасного повторного запуска его собственных тестов.
+Для повторной линковки создать пустой каталог. --reference-cert подключает три входных файла локальной системы подписи модулей из kbuild-reference только для чтения внутри bwrap. Закрытый ключ в новом каталоге не сохраняется. Скрипт не обновляет пин автоматически. Без этого параметра Kbuild создаёт новый локальный ключ, изменятся подписи, сертификат внутри Image и GNU Build ID. Такое ядро не будет автоматически принято упаковщиком.
 
-## Только хостовый launcher
+~~~bash
+repro=$(mktemp -d "$X/rebuild.XXXXXXXX")
+K="$repro/objects" python3 -m lab.interactive.build02 --reference-cert
+python3 lab/interactive/kernel/compare_builds.py "$K" "$repro/objects"
+~~~
 
-Для проверки изменения после 7104bebe не нужны пересборка или операции с устройством. Из корня oriole-safe-a2 запустить обе программы проверки ниже. Подмена клиентов, USB sysfs, процессов и времени в transition_test.py оставляет в работе штатные разбор ответов, сравнение с baseline и генерацию отчёта.
+Чтобы собрать без повторной компиляции ядра, использовать исходный K из env.sh. Для испытания только что проверенного полного повтора в следующем блоке можно предварительно указать export K="$repro/objects". Выпуск фиксирует один конкретный открытый ключ AVB и один Image. Тестовый ключ AVB отличается от ключа подписи модулей и не имеет доверия Google.
 
-```bash
-python3 -B lab/interactive/host_test.py
-python3 -B lab/interactive/transition_test.py
-```
+~~~bash
+(
+  expected="$V"
+  export X=$(mktemp -d "$P/work/ni02/repack.XXXXXXXX")
+  export V="$X/oriole-interactive-02" O="$X/oriole-interactive-02"
+  mkdir -p "$V/checks"
+  python3 -m lab.interactive.pack
+  python3 lab/interactive/release_check.py "$V"
+  for f in boot.img vendor_boot.img ram-overlays.img initramfs init Image.lz4 kernel.config; do
+    cmp "$expected/$f" "$V/$f"
+  done
+  diff -qr "$expected/runtime" "$V/runtime"
+)
+~~~
+
+## Тесты и выпуск
+
+Для автономного прогона на данном хосте запустить следующий сценарий. Он использует отдельный временный каталог, проверяет файлы Fastboot по SHA-256, а транспорт внутри изолированной среды с частным /dev и сетевым пространством. Клиенты управления физическим телефоном не вызываются. Без NI_SOAK=1 выполняются короткие тесты QEMU. Длительный режим дополнительно требует более 30 минут. Для тестов модели используется локальная копия исходников с применёнными патчами в work/ni02/linux. Запуск KUnit UML описан отдельно в EEPROM_AUDIT.md.
+
+~~~bash
+cd "$HOME/Apps/LinuxPhone/work/ni02/src/oriole-safe-a2"
+NI_SOAK=1 bash lab/interactive/check02.sh
+~~~
+
+Оригинальная сборка использовала отдельную копию ранее проверенных объектов ND45-A2 с повторным olddefconfig, компиляцией, линковкой и установкой модулей. Независимые проверки проводились в других каталогах. Двоичная воспроизводимость относится к Image при тех же входах, загрузочным образам и runtime. Логи, абсолютные пути, временные метки, HTML с демонстрацией и Git bundle не обязаны быть воспроизводимыми между машинами.
+
+Для проверки комплекта сверить отдельно опубликованный SHA-256 файла SHA256SUMS. SHA256SUMS покрывает все обычные файлы выпуска, кроме самого себя. images.json задаёт размеры и контрольные суммы трёх передаваемых образов. Манифест Mesa проверяется из каталога runtime путями из mesa-runtime.sha256 в корне выпуска. REVISION сверяется с рабочим деревом при каждом запуске. Нельзя обходить несовпадение редактированием REVISION или контрольных сумм.

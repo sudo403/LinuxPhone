@@ -1,4 +1,4 @@
-"""Package exactly the linked no-UFS diagnostic kernel and the NI-01 workers."""
+"""Package exactly the linked no-UFS diagnostic kernel and the NI-02 workers."""
 import json,os,re,shutil,struct,subprocess as sp,sys
 from pathlib import Path
 from safe.installer import require,digest
@@ -13,7 +13,7 @@ def put(file,data):
 def item(file):return [digest(file.read_bytes()),file.stat().st_size]
 def avb(*args):return run(sys.executable,B/'avb/avbtool.py',*args)
 def main():
-    require(V.name=='oriole-interactive' and files(Path(os.environ['Z']),display_fix=True)==67108864,'output or kernel')
+    require(V.name=='oriole-interactive-02' and files(Path(os.environ['Z']),display_fix=True)==67108864,'output or kernel')
     require(files(T,timer=7)==67108864,'reference timer')
     require(run('git','-C',B/'avb','rev-parse','HEAD').strip()==b'0008bdd99e5fb385dfdc1d94c84e065eed271fc9','AVB rev')
     sp.run(['git','-C',B/'avb','diff','--quiet','HEAD','--','avbtool.py','libavb'],check=True)
@@ -23,7 +23,7 @@ def main():
     require(item(T/'test.avbpubkey')[0]=='8f6b3babe486297b9892d55aea258542df8ebfcbd8c5e028c9c5c60026fb60f7','key pin')
     require(run('openssl','pkey','-in',key,'-pubout')==(T/'test-public.pem').read_bytes(),'same key')
     cfg=(K/'.config').read_text()
-    audit_config(cfg,json.loads((F/'profiles/diagnostic.json').read_text())['config'])
+    audit_config(cfg,json.loads((F/'profiles/ni02.json').read_text())['config'])
     require(not re.search(r'^CONFIG_(?:.*UFS.*|USB_DUMMY_HCD)=[my]$',cfg,re.M),'storage or virtual kernel')
     require((K/'include/config/kernel.release').read_text().strip()=='7.3.10-gs101-a2-diagnostic','release')
     dt=K/'arch/arm64/boot/dts/exynos/google/gs101-oriole.dtb'
@@ -34,7 +34,9 @@ def main():
     temp.mkdir()
     build(temp,T/'vendor.cpio.lz4',[src/'ui.c',src/'input.c',src/'power.c',src/'usb.c'])
     kernel=run('lz4','-q','-l','-9','-c',K/'arch/arm64/boot/Image')
-    require(kernel==(Path(os.environ['Z'])/'Image.lz4').read_bytes(),'ND45-A2 kernel')
+    plain=run('lz4','-qdc',data=kernel)
+    require(digest(plain)==(src/'kernel/image.sha256').read_text().strip(),'NI-02 kernel pin')
+    require(all(t in plain for t in (b'NI02-FG observe',b'nura_jobs',b'nura_aafv_mv')),'observer markers')
     ram=(temp/'generic.cpio.lz4').read_bytes()
     header=bytearray(old[:4096])
     struct.pack_into('<II',header,8,len(kernel),len(ram))
@@ -78,6 +80,12 @@ def main():
     for k in (*NAMES,'Image.lz4','kernel.config','initramfs','init','generic.cpio.lz4','gs101-oriole.dtb',
               'vendor.cpio.lz4','bootconfig','test-public.pem','test.avbpubkey','host-log.sh','monitor.py','timing.py','images.json'):
         put(V/k,(temp/k).read_bytes())
+    from .runtime02 import runtime
+    for name,data in runtime((temp/'nura-graphics').read_bytes()).items():
+        target=V/'runtime'/name
+        target.parent.mkdir(parents=True,exist_ok=True)
+        put(target,data)
+        if name.startswith('bin/') or name.startswith('lib/'):target.chmod(0o755)
     print('Image',len(plain),digest(plain),'packed',len(kernel),'cmdline',cmd.decode())
     print(pins)
 if __name__=='__main__':main()

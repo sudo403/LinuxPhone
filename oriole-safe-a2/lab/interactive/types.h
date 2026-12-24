@@ -24,7 +24,10 @@ struct event {
   int key, cancel;
   struct point pts[SLOTS];
 };
+#include "extra.h"
 struct live {
+  struct power02 p;
+  struct graphics02 g;
   _Atomic uint64_t gui, input, sensors, bytes;
   _Atomic int reason, app, fps10, cost, rate, frames, respawns, limited;
   _Atomic int touch, keys, x0, x1, y0, y1, active, last_x, last_y, contacts;

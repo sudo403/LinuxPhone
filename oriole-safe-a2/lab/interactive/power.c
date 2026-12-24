@@ -1,6 +1,7 @@
 // Read only the attributes exported by the tested GS101 kernel.
 #include "diag.h"
 #include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +25,7 @@ static int number(const char *p, long min, long max, int scale) {
   long n = strtol(b, &end, 10);
   return !*b || *end || n < min || n > max ? NA : n / scale;
 }
+#include "pm.h"
 static void system_stats(struct live *l) {
   static unsigned long long total[8], idle[8];
   char b[512], path[256];
@@ -61,20 +63,20 @@ static void system_stats(struct live *l) {
     }
     fclose(f);
   }
-  l->node = -1;
-  l->gpu = 0;
+  int node = -1;
   for (int i = 128; i < 136; i++) {
     snprintf(path, sizeof path, "/sys/class/drm/renderD%d/device/driver", i);
     ssize_t n = readlink(path, b, sizeof b - 1);
     if (n > 0) {
       b[n] = 0;
       if (strstr(b, "/panfrost")) {
-        l->node = i;
-        l->gpu = 1;
+        node = i;
         break;
       }
     }
   }
+  l->node = node;
+  l->gpu = node >= 128;
   l->gfreq = number("/sys/class/devfreq/1c500000.gpu/cur_freq", 1, 3000000000L,
                     1000000);
 }
@@ -138,6 +140,7 @@ void power_worker(struct shared *s) {
   struct live *l = &s->l;
   unsigned known = 0, miss = 0;
   for (;;) {
+    uint64_t next = mono_ns() + SEC;
     sample(l);
     int reason = policy(l);
     if (reason)
@@ -152,7 +155,11 @@ void power_worker(struct shared *s) {
     } else
       miss = 0;
     system_stats(l);
+    extra_power(l);
     l->sensors = mono_ns();
-    sleep(1);
+    struct timespec until = {next / SEC, next % SEC};
+    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &until, NULL) ==
+           EINTR) {
+    }
   }
 }

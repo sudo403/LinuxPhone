@@ -1,5 +1,5 @@
-"""Local release checks, one attended NI-01 boot, or offline reports."""
-import argparse, fcntl, hashlib, json, os, re, shutil, signal, subprocess as sp, sys, tempfile, time
+"""Local release checks, one attended NI-02 boot, or offline reports."""
+import argparse, errno, fcntl, hashlib, json, os, re, shutil, signal, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 F=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(F))
@@ -8,7 +8,7 @@ from safe.installer import verify_file, read_command, BL, RADIO, BUILD
 from safe.ram_preflight import VBMETA
 from lab.interactive.report import report
 P=F.parents[3]
-V=P/'outputs/oriole-interactive'
+V=P/'outputs/oriole-interactive-02'
 BASE=P/'logs/first.atvDR5eW'
 FB='/usr/bin/fastboot'
 ADB='/usr/bin/adb'
@@ -32,7 +32,7 @@ def check():
     sp.run(['avbtool','verify_image','--image',V/'boot.img','--key',V/'test-public.pem'],check=True)
     require(files(V,interactive=True)==67108864,'images')
     require(read(BASE/'stock.json')['id']==read(BASE/'baseline.json')['id'],'baseline')
-    print('NI-01 · offline OK',rev)
+    print('NI-02 · offline OK',rev)
 
 USB = Path('/sys/bus/usb/devices')
 CLIENT_ENV = {'PATH': '/usr/bin', 'LC_ALL': 'C'}
@@ -187,6 +187,163 @@ def wait_bootloader(proc, r, s, port, identity, manual, attempt):
     return start
 
 
+# Return monitoring is read-only. USB loss alone never proves a phone restart.
+RETURN_WAIT = 120
+ANDROID_WAIT = 180
+
+def android_extra(s, run):
+    def get(*args):
+        result = run([ADB, '-s', s, 'shell', *args], capture_output=True, text=True,
+                     timeout=6, stdin=sp.DEVNULL, env=CLIENT_ENV)
+        if result.returncode or result.stderr.strip():
+            return ''
+        return result.stdout.strip()
+
+    fields = {}
+    for name in ('ro.boot.bootreason', 'sys.boot.reason', 'ro.build.fingerprint'):
+        value = get('getprop', name)
+        require(len(value.splitlines())<=1 and len(value)<512,'неоднозначный ответ '+name)
+        fields[name] = value or None
+    require(fields['ro.build.fingerprint'], 'нет fingerprint Android')
+    # Keep only specific fields, never copy the entire dumpsys output into the report.
+    batt = get('dumpsys', 'battery')
+    for name in ('level','scale','status','health','voltage','temperature','Charge counter','USB powered'):
+        values = re.findall(r'(?mi)^\s*'+name+r':\s*(-?\d+|true|false)\s*$',batt)
+        if len(values)==1:
+            fields['battery.'+name] = values[0]
+    # Pixel user builds may deny DUMP or expose no authoritative current status.
+    try:
+        status = get('dumpsys', '-t', '2', 'android.os.UpdateEngineService')
+    except sp.TimeoutExpired:
+        status = ''
+    ops = re.findall(r'(?im)^\s*(?:CURRENT_OP|current status|status)\s*[:=]\s*(UPDATE_STATUS_[A-Z_]+)\s*$',status)
+    if len(ops)>1:
+        fields['update_engine']='ambiguous'
+    else:
+        fields['update_engine']=ops[0].upper() if ops else None
+    return fields
+
+
+def usb_mode(port, s, identity, android_pid):
+    # Never open a client on the anonymous Linux gadget. Match both strings and
+    # the exact path used by monitor.py, then wait for a serial-bearing device.
+    devices = candidates(identity, USB)
+    require(len(devices)<=1 and all(d[:2]==(s,port) for d in devices),
+            'несколько устройств или смена порта при возврате')
+    node = USB/port
+    def attr(name):
+        return (node/name).read_text().strip()
+    try:
+        vendor, pid, number = attr('idVendor'), attr('idProduct'), attr('devnum')
+        if (vendor,pid)==('1d6b','0104'):
+            require((attr('manufacturer'),attr('product'))==('Oriole Linux lab','RAM status only'),
+                    'неожиданный USB gadget')
+            mode='linux'
+        else:
+            require(vendor=='18d1', 'чужое USB-устройство при возврате')
+            require(attr('serial')==s, 'другой serial при возврате')
+            require(pid in (FB_PID,android_pid,'4ee7'), 'неожиданный режим Google USB '+pid)
+            if devices!=[(s,port,pid)]:
+                return None,None
+            mode='fastboot' if pid==FB_PID else 'android'
+        require(number.isdecimal(), 'неверный USB devnum')
+        if attr('devnum')==number:
+            return mode,number
+    except OSError as exc:
+        if exc.errno not in (errno.ENOENT,errno.ENOTDIR,errno.ENODEV,errno.ENXIO):
+            raise
+    return None,None
+
+
+def watch_return(proc, r, s, port, identity, android_pid, boot_number, records, snap):
+    start=time.monotonic()
+    deadline=start+RETURN_WAIT
+    android_deadline=None
+    fb_return=None
+    last=None
+    linux=False
+    def trace(text):
+        from datetime import datetime, timezone
+        stamp=datetime.now(timezone.utc).isoformat(timespec='microseconds')
+        with (r/'return.log').open('a') as f:
+            print(stamp,f'+{time.monotonic()-start:.3f}s',text,file=f,flush=True)
+            os.fsync(f.fileno())
+        print(text,flush=True)
+
+    trace('Booting OKAY получен. Ожидаю Linux или возврат телефона.')
+    while True:
+        require(proc.poll() is None, 'сборщик завершился во время возврата')
+        now=time.monotonic()
+        require(deadline is None or now<deadline, 'тайм-аут USB при возврате, результат неизвестен')
+        require(android_deadline is None or now<android_deadline, 'тайм-аут ожидания sys.boot_completed=1')
+        mode,number=usb_mode(port,s,identity,android_pid)
+        if mode=='linux':
+            require(fb_return is None and android_deadline is None, 'повторное появление Linux после возврата')
+            if not linux:
+                trace('Linux USB на исходном порту. Завершите пробу вручную через меню Nura.')
+                linux=True
+            # No session timeout for Linux. The observer logs loss of heartbeat separately.
+            deadline=None
+        elif linux:
+            trace('Linux USB отключён. Причина пока неизвестна.')
+            linux=False
+            deadline=now+RETURN_WAIT
+
+        if mode=='fastboot' and number!=boot_number:
+            require(android_deadline is None, 'Fastboot после появления Android')
+            if fb_return is None:
+                trace('Fastboot вернулся. Не выбирайте Start до окончания сверки.')
+                records['now']=snap('fastboot','return')
+                require(records['now']['userspace']=='no','fastbootd при возврате')
+                require(usb_mode(port,s,identity,android_pid)==('fastboot',number),'смена Fastboot до проверки причин')
+                reasons(r,s,'return')
+                require(compare(records,s,files(V,interactive=True))=='0','return')
+                require(usb_mode(port,s,identity,android_pid)==('fastboot',number),'смена Fastboot')
+                fb_return=number
+                trace('Fastboot сверён. Только при штатном меню без ошибок выберите Start вручную.')
+                deadline=time.monotonic()+RETURN_WAIT
+            require(number==fb_return,'повторный вход в Fastboot')
+        elif mode=='android':
+            if android_deadline is None:
+                trace('USB Android на исходном порту. Ожидаю ADB и sys.boot_completed=1.')
+                android_deadline=now+ANDROID_WAIT
+                deadline=None
+
+            def probe(*args):
+                require(usb_mode(port,s,identity,android_pid)==('android',number),'смена устройства при проверке Android')
+                left=android_deadline-time.monotonic()
+                require(left>0,'тайм-аут запуска Android')
+                result=sp.run([ADB,'-s',s,*args],capture_output=True,text=True,timeout=min(3,left),
+                              stdin=sp.DEVNULL,env=CLIENT_ENV)
+                value=result.stdout.strip()
+                require('unauthorized' not in (value+result.stderr).lower(),'ADB не авторизован после возврата')
+                if not result.returncode and not result.stderr.strip():
+                    return value
+                return None
+            try:
+                state=probe('get-state')
+                require(state in (None,'offline','device'),'неожиданный режим ADB')
+                if state=='device':
+                    require(probe('get-serialno')==s, 'другой serial после возврата')
+                    completed=probe('shell','getprop','sys.boot_completed')
+                    require(completed in (None,'','0','1'),'неожиданное значение sys.boot_completed')
+                    if completed=='1':
+                        require(time.monotonic()<android_deadline,'тайм-аут запуска Android')
+                        trace('Android полностью загружен. Сравниваю состояние до и после.')
+                        return
+            except sp.TimeoutExpired:
+                pass  # transient ADB startup; bounded by android_deadline
+        elif mode is None and last and last[0]=='fastboot' and fb_return:
+            trace('Загрузчик отключился. Ожидаю Android.')
+        if deadline is not None or android_deadline is not None:
+            key=(mode,int(now-start))
+            if key!=last:
+                end=android_deadline if android_deadline is not None else deadline
+                print(f'Ожидание возврата · осталось до {max(0,int(end-now))} с',flush=True)
+                last=key
+        time.sleep(.5 if mode in ('linux','android') else .2)
+
+
 class Attempt:
     started = False
     requested = False
@@ -208,7 +365,7 @@ class Attempt:
         return 'STOP до передачи образов · образы не отправлены'+detail+' · '+reason
 
 def transmit(r,s,gate,attempt):
-    save(r/'attempt','NI-01\n')
+    save(r/'attempt','NI-02\n')
     pipe=os.open(r/'fb.pipe',os.O_WRONLY|os.O_NONBLOCK|os.O_NOFOLLOW)
     try:
         for op,name,sec in [('stage','ram-overlays.img',15),('stage','vendor_boot.img',15),('boot','boot.img',45)]:
@@ -241,6 +398,7 @@ def locked_trial(attempt, manual):
     require(shutil.disk_usage(P).free>1024**3,'мало места под журналы')
     identity=read(BASE/'baseline.json')['id']
     s,port=detect('adb',identity)
+    android_pid=(USB/port/'idProduct').read_text().strip()
     print('Проверяю ADB на порту',port,flush=True)
     authorized(s)
     action = 'ручной вход в Fastboot' if manual else 'автоматический переход в Fastboot через ADB'
@@ -248,28 +406,45 @@ def locked_trial(attempt, manual):
         'Включите видео. Разрешаете '+action+'?', 'ДА')
     r=Path(tempfile.mkdtemp(prefix='ni.',dir=P/'logs'))
     print('Сеанс',r,flush=True)
-    for n in ('stock.json','baseline.json'):shutil.copyfile(BASE/n,r/n)
-    require(read(r/'baseline.json')['id']==identity, 'смена baseline')
-    print('Сохраняю состояние Android', flush=True)
-    def same(mode):require(detect(mode,identity)==(s,port),'смена порта или устройства')
-    def snap(mode,name):
-        same(mode)
-        d=capture(mode,s,sp.run)
-        if mode=='adb':d['ota']='idle'
-        save(r/(name+'.json'),json.dumps(d,sort_keys=True))
-        return d
-    android=snap('adb','android')
-    require(70<=android['battery']<=100 and android['boot_completed']=='1' and android['slot']=='a'
-        and android['id']==identity and android['verified']=='orange' and android['vbstate']=='unlocked'
-        and android['virtual_ab']=='true' and android['dynamic']=='true'
-        and android['product']=='oriole' and android['dtbo_idx']=='0' and not android['locked']
-        and android['bootloader']==BL and android['radio']==RADIO and android['vbmeta_digest']==VBMETA
-        and android['build']==BUILD,'Android A2')
-    os.mkfifo(r/'fb.pipe',0o600)
-    sp.run(['/usr/bin/sudo','-v'],check=True)
-    print("Запускаю журналирование", flush=True)
-    proc=sp.Popen(['bash',V/'host-log.sh',r],process_group=0,env=dict(os.environ,NURA_PORT=port))
+    proc=None
     try:
+        for n in ('stock.json','baseline.json'):shutil.copyfile(BASE/n,r/n)
+        require(read(r/'baseline.json')['id']==identity, 'смена baseline')
+        print('Сохраняю состояние Android', flush=True)
+        def same(mode):require(detect(mode,identity)==(s,port),'смена порта или устройства')
+        def snap(mode,name):
+            same(mode)
+            expected='android' if mode=='adb' else 'fastboot'
+            initial=usb_mode(port,s,identity,android_pid)
+            require(initial[0]==expected,'неожиданный режим при получении снимка')
+            def checked(*args,**kwargs):
+                require(usb_mode(port,s,identity,android_pid)==initial,'смена USB при получении снимка')
+                return sp.run(*args,**kwargs)
+            d=capture(mode,s,checked)
+            if mode=='adb':
+                extra=android_extra(s,checked)
+                save(r/(name+'-details.json'),json.dumps(extra,sort_keys=True))
+                d['fingerprint']=extra['ro.build.fingerprint']
+                if name=='android':
+                    # The preflight requires an independent owner attestation at ДА.
+                    require(extra['update_engine'] in (None,'UPDATE_STATUS_IDLE'),'активное обновление Android')
+                    d['ota']='idle'
+                else:
+                    d['ota']='idle' if extra['update_engine']=='UPDATE_STATUS_IDLE' else extra['update_engine']
+            require(usb_mode(port,s,identity,android_pid)==initial,'смена USB после снимка')
+            save(r/(name+'.json'),json.dumps(d,sort_keys=True))
+            return d
+        android=snap('adb','android')
+        require(70<=android['battery']<=100 and android['boot_completed']=='1' and android['slot']=='a'
+            and android['id']==identity and android['verified']=='orange' and android['vbstate']=='unlocked'
+            and android['virtual_ab']=='true' and android['dynamic']=='true'
+            and android['product']=='oriole' and android['dtbo_idx']=='0' and not android['locked']
+            and android['bootloader']==BL and android['radio']==RADIO and android['vbmeta_digest']==VBMETA
+            and android['build']==BUILD,'Android A2')
+        os.mkfifo(r/'fb.pipe',0o600)
+        sp.run(['/usr/bin/sudo','-v'],check=True)
+        print("Запускаю журналирование", flush=True)
+        proc=sp.Popen(['bash',V/'host-log.sh',r],process_group=0,env=dict(os.environ,NURA_PORT=port))
         waiting=time.monotonic()
         shown=-1
         while not monitor_state(proc,r)[0]:
@@ -294,11 +469,12 @@ def locked_trial(attempt, manual):
             gate()
             return records
         records=preflight()
-        yes('NI-01, одна временная загрузка. Нет таймера возврата. Разрешаете?','RAM NI-01')
+        yes('NI-02, одна временная загрузка. Нет таймера возврата. Разрешаете?','RAM NI-02')
         sp.run(['bash',V/'host-check.sh'],check=True)
         print('Повторно проверяю Fastboot перед передачей',flush=True)
         records=preflight()
         save(r/'now.json',json.dumps(records['now']))
+        boot_number=(USB/port/'devnum').read_text().strip()
         try:
             transmit(r,s,gate,attempt)
         except (Stop,OSError,sp.SubprocessError):
@@ -307,36 +483,42 @@ def locked_trial(attempt, manual):
             print('Передача прервана. Не повторять. Действуйте по RECOVERY.md.')
             input('Оставьте монитор до завершения возврата. Затем Enter для сохранения отчёта. ')
             raise
-        answer=input('Следите за телефоном. После возврата введите A для Android или F для Fastboot. Иначе STOP. ')
-        require(answer in ('A','F'),'неопределённый исход')
-        if answer=='F':
-            records['now']=snap('fastboot','return')
-            reasons(r,s,'return')
-            require(compare(records,s,files(V,interactive=True))=='0','return')
-            yes('При штатном меню выберите Start. Дождитесь Android и проверьте отсутствие OTA.','ANDROID')
-        else:yes('Android загрузился, OTA простаивает?','ANDROID')
-        same('adb')
-        reason=''
-        for k in ('ro.boot.bootreason','sys.boot.reason','sys.boot_completed'):
-            reason+=k+'='+sp.check_output([ADB,'-s',s,'shell','getprop',k],timeout=6,
-                                          text=True,env=CLIENT_ENV,stdin=sp.DEVNULL).strip()+'\n'
-        save(r/'reasons-complete.log',reason)
+        watch_return(proc,r,s,port,identity,android_pid,boot_number,records,snap)
         after=snap('adb','after')
-        changed=[k for k in android.keys()|after.keys() if k!='battery' and android.get(k)!=after.get(k)]
-        save(r/'result.txt','Android changed except battery: '+str(changed))
+        info=read(r/'after-details.json')
+        save(r/'reasons-complete.log',''.join(k+'='+(info[k] or 'N/A')+'\n'
+            for k in ('ro.boot.bootreason','sys.boot.reason'))+'sys.boot_completed='+after['boot_completed']+'\n')
+        changed=sorted(k for k in android.keys()|after.keys() if k not in ('battery','ota')
+                       and android.get(k)!=after.get(k))
         require(not changed,'Android changed '+str(changed))
-        print('Поля Android совпали, кроме отдельно учитываемого заряда.')
+        require(after['ota'] in (None,'idle'),'активное обновление при возврате')
+        result='Идентификатор и параметры Android совпали. Заряд учитывается отдельно. '
+        result+='OTA недоступно, проверьте обновления вручную.' if after['ota'] is None else 'Update Engine IDLE.'
+        save(r/'result.txt',result)
+        print(result)
     except (Exception, KeyboardInterrupt) as error:
-        if isinstance(error,(KeyboardInterrupt,Stop,sp.SubprocessError,EOFError)):
-            save(r/'stop.txt',attempt.stop(error))
+        save(r/'stop.txt',attempt.stop(error))
         raise
     finally:
-        if proc.poll() is None:
-            try:os.killpg(proc.pid,signal.SIGTERM)
-            except (ProcessLookupError,PermissionError):pass
-            try:proc.wait(timeout=8)
-            except sp.TimeoutExpired:print('STOP · проверьте остановку monitor')
-        if list(r.glob('*/events.jsonl')):report(r)
+        # Finish flushing even when the operator presses Ctrl+C twice.
+        old=signal.signal(signal.SIGINT,signal.SIG_IGN)
+        try:
+            finish(proc,r)
+        finally:
+            signal.signal(signal.SIGINT,old)
+
+
+def finish(proc,r):
+    if proc is not None and proc.poll() is None:
+        try:
+            os.killpg(proc.pid,signal.SIGTERM)
+        except (ProcessLookupError,PermissionError):
+            pass
+        try:
+            proc.wait(timeout=8)
+        except sp.TimeoutExpired:
+            print('STOP · проверьте остановку monitor')
+    report(r)
 
 def main():
     os.umask(0o077)

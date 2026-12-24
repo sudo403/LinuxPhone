@@ -31,6 +31,9 @@ __attribute__((noreturn)) void finish_timer(U deadline) {
     require(b'AArch64' in elf and b'EXEC' in elf and b'INTERP' not in elf and b'DYNAMIC' not in elf,'static ELF')
     (dest/'elf.txt').write_bytes(elf)
     raw=gzip.decompress(cpio({'init':(dest/'init').read_bytes()}))
+    if any(w.name=='usb.c' for w in workers) and any(w.name=='ui.c' for w in workers):
+        from .runtime02 import archive,build_app
+        raw=archive((dest/'init').read_bytes(),build_app(dest))
     ram=sp.check_output(['lz4','-q','-l','-9','-c'],input=raw)
     (dest/'generic.cpio.lz4').write_bytes(ram)
     print('init',len((dest/'init').read_bytes()),'ramdisk',len(ram))

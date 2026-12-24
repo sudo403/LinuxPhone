@@ -1,21 +1,35 @@
 """Offline, per-boot extraction. The raw, fdatasynced event stream remains authoritative."""
-import base64,html,io,json,os,re,zlib
+import base64,fcntl,hashlib,html,io,json,os,re,time,zlib
 from pathlib import Path
 from PIL import Image
 
 LIMIT=4194304
 UUID=rb'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}'
 GROUPS={
-'display':'app frames respawns reason limited fps10 render_us usb_bytes tx_errors',
+'display':'app frames respawns reason limited eco fps10 render_us usb_bytes tx_errors',
 'touch':'touch keys events contacts dropped errors active hz x y xmin xmax ymin ymax',
-'power':'battery mV mA dC peak_mC online charging big mid little g3d isp tpu available_kB total_kB cpu MHz',
-'graphics':'gpu node gpu_MHz frames fps10 render_us'}
+'power':'battery mV mA dC peak_mC online charging big mid little g3d isp tpu available_kB total_kB cpu MHz idle cooling mW avg10 avg30 avg60 fg brid raw aafv',
+'graphics':'gpu node gpu_MHz gpu_busy backend gpu_state bench frames fps10 render_us'}
 REASONS=['нет запроса','подтверждение','обе кнопки громкости','нагрев АКБ','нагрев SoC','заряд','датчик','GUI','ввод','память']
 def parse(path):
     with path.open('rb') as stream:
+        # Bash may have exited before the monitor finished fdatasync/session-stop.
+        # Never materialize an immutable report over an active NI-02 journal.
+        until=time.monotonic()+5
+        while True:
+            try:
+                fcntl.flock(stream,fcntl.LOCK_SH|fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic()>=until:
+                    raise ValueError('monitor still writing, run report after stop') from None
+                time.sleep(.05)
         return parse_events(stream)
 
 def parse_events(stream):
+    kind='NI-02'
+    thermal_keys=set()
+    snapshot=None
     ring=bytearray(LIMIT)
     seen=bytearray(LIMIT)
     stats=[];shots=[];events=[];fb='';usb=''
@@ -28,7 +42,7 @@ def parse_events(stream):
         if src=='event':
             events.append(x['utc']+' '+text[:220])
             if text.startswith(('connected ','disconnected ')):
-                buf=b'';parts={};current=None
+                buf=b'';parts={};current=None;snapshot=None
         if src!='phone':continue
         buf+=base64.b64decode(x['raw'],validate=True) if 'raw' in x else text.encode()
         while b'\n' in buf:
@@ -53,7 +67,31 @@ def parse_events(stream):
                 status=row.decode(errors='replace')[:1024]
                 m=re.search(r' kmsg_len=(\d{1,7}) ',status)
                 if m and int(m[1])<=LIMIT:high=max(high,int(m[1]))
-            if current and row.startswith(b'NURA NI-01 PID=1 ') and row[-1:].isdigit():
+            if row.startswith(b'ORIOLE SNAPSHOT '):
+                snapshot=[]
+            elif row==b'ORIOLE END SNAPSHOT':
+                if snapshot and stats:
+                    stats[-1]['drivers']=snapshot
+                snapshot=None
+            elif snapshot is not None and row.startswith((b'BUS ',b'ATTR ',b'CLASS ')) and len(snapshot)<256:
+                snapshot.append(row[:512].decode(errors='replace'))
+            if row.startswith(b'NURA DETAIL ') and len(row)<=1024:
+                detail=row[12:].decode(errors='replace')
+                events.append(x['utc']+' '+detail)
+                # Detail records are asynchronous. The authoritative timestamp is
+                # the host receive time in events, not the nearest heartbeat.
+                m=re.fullmatch(r'THERMAL thermal_zone(\d{1,4}) type=(.{1,64}) mC=(-?\d{1,9})',detail)
+                if m and stats:
+                    key=m[1]+' · '+m[2]
+                    value=int(m[3])
+                    if (key in thermal_keys or len(thermal_keys)<64) and -40000<=value<=200000:
+                        thermal_keys.add(key)
+                        stats[-1].setdefault('thermal_detail',{})[key]=value
+                if detail.startswith('PM fg=') and stats:
+                    values=re.findall(r'(\w+)=(-?\d{1,19})(?: |$)',detail)
+                    stats[-1]['pm_detail']={k:int(v) if v!='-99999999' else None for k,v in values}
+            if current and row.startswith((b'NURA NI-01 PID=1 ',b'NURA NI-02 PID=1 ')) and row[-1:].isdigit():
+                kind=row[5:10].decode()
                 a=dict(re.findall(r'(\w+)=([-0-9,]+)',row.decode(errors='replace')))
                 def val(s):
                     if ',' in s:return [val(v) for v in s.split(',')]
@@ -82,19 +120,308 @@ def parse_events(stream):
     kmsg=b''.join(ring[m.start():m.end()] if m[0][0] else
         f'\n[missing phone kmsg {m.start()}..{m.end()-1}]\n'.encode() for m in re.finditer(rb'\x01+|\x00+',seen[:high]))
     times=re.findall(r'KERNEL\[\s*([0-9.]+)\]\s+(remove|add)\s+\S+/([0-9]+-[0-9.]+) \(usb\)',usb)
-    summary=f'NI-01 beats={len(stats)} kmsg={seen.count(1)}/{high} bad={bad} shots={len(shots)}\n{status}\n'
+    summary=f'{kind} beats={len(stats)} kmsg={seen.count(1)}/{high} bad={bad} shots={len(shots)}\n{status}\n'
     return stats,kmsg,shots,events,fb,times,summary
 
-def graph(data,key,name,scale):
-    pts=[(row['uptime_ms'],row[key]/scale) for row in data if isinstance(row.get(key),int)]
-    if not pts:return '<article>'+name+' · N/A</article>'
-    t=pts[0][0];dt=max(1,pts[-1][0]-t);lo=min(v for _,v in pts);hi=max(v for _,v in pts)
-    step=max(1,len(pts)//900)
-    xy=' '.join(f'{(x-t)*500/dt:.1f},{92-83*(y-lo)/max(hi-lo,0.001):.1f}' for x,y in pts[::step])
-    return f'<article>{name} · {lo:g} … {hi:g}<svg viewBox="0 0 500 100"><polyline fill="none" stroke="#60e6d2" stroke-width="2" points="{xy}"/></svg></article>'
+
+escape=html.escape
+
+def table(head, rows):
+    def cells(tag,values):
+        return '<tr>'+''.join(f'<{tag}>{escape(str(v)) if v is not None else "—"}</{tag}>' for v in values)+'</tr>'
+    return '<div class="scroll"><table><thead>'+cells('th',head)+'</thead><tbody>'+''.join(
+        cells('td',row) for row in rows)+'</tbody></table></div>'
+
+def compare_android(root):
+    def load(name):
+        p=root/(name+'.json')
+        if not p.is_file() or p.is_symlink():
+            return {}
+        try:
+            obj=json.loads(p.read_text())
+            return obj if isinstance(obj,dict) else {}
+        except ValueError:
+            return {}
+    def merged(key):
+        return {**load(key),**load(key+'-details')}
+    a,b=merged('android'),merged('after')
+    observed=bool(b.get('boot_completed')=='1')
+    note=('Android загрузился. Сравнение полей приведено ниже.' if observed else
+          'Полный снимок после возврата отсутствует. Отключение USB само по себе не подтверждает перезагрузку.')
+    fields=['product','build','fingerprint','boot_completed','slot','locked','verified','vbstate',
+        'vbmeta_digest','dtbo_idx','bootloader','radio','dynamic','virtual_ab','ro.boot.bootreason',
+        'sys.boot.reason','update_engine','battery','battery.Charge counter','battery.voltage',
+        'battery.temperature','battery.health','battery.status','battery.USB powered']
+    def rows():
+        for k in fields:
+            x,y=a.get(k),b.get(k)
+            if x is None and y is None and k not in ('update_engine','sys.boot.reason'):
+                continue
+            result='нет данных' if None in (x,y) else ('совпало' if x==y else 'изменилось')
+            yield k,x,y,result
+    return '<p>'+note+'</p>'+table(['Поле','До','После','Сравнение'],rows())+(
+        '<p>До запуска простой OTA подтверждает владелец. Значение update_engine берётся только из доступного '
+        'показания службы. Заряд, причина загрузки и телеметрия могут измениться.</p>' if a else '')
+
+def evidence(data,events,kernel):
+    """Describe observations, never infer a physical pass or combine separate GPU calls."""
+    drops=sum(b['beat']-a['beat']-1 for a,b in zip(data,data[1:]))
+    fgs=[d['pm_detail'] for d in data if 'pm_detail' in d]
+    last=fgs[-1] if fgs else {}
+    cell={2:'Coslight',3:'Lishen'}.get(last.get('brid')) if last.get('fg')==1 else None
+    faults=[row[:400] for row in kernel if re.search(r'panfrost|1c500000\.gpu|\b(?:gpu|mmu|iommu)\b',row,re.I)
+            and re.search(r'\b(?:faults?|hang|timed? out|timeout|failed|reset|oops|error)\b',row,re.I)]
+    attempts=[]
+    current=None
+    for line in events:
+        if ' GPU ' not in line:
+            continue
+        utc,detail=line.split(' GPU ',1)
+        begin=re.fullmatch(r'begin cmd=([1-4]) target=(30|60)',detail)
+        if begin:
+            current=dict(utc=utc,command=int(begin[1]),target=int(begin[2]),state=None)
+            attempts.append(current)
+            continue
+        if not current:
+            continue
+        if detail.startswith('GL_VENDOR='):
+            current['gl']=detail[:300]
+        if detail.startswith('id='):
+            current['id']=detail[:128]
+        jobs=re.fullmatch(r'completed_before=(\d{1,19}) completed_after=(\d{1,19}) frames=12',detail)
+        if jobs:
+            current['jobs']=int(jobs[2])-int(jobs[1])
+        if detail in ('readback=PASS frames=12 renderer=HARDWARE','readback=PASS frames=12 renderer=SOFTWARE'):
+            current['readback']=detail.split('=')[-1]
+        if detail.startswith(('FAIL ', 'UI fallback ', 'SOFTWARE')):
+            current['issue']=detail[:140]
+        end=re.fullmatch(r'end cmd=([1-4]) state=([2-5]) stage=(\d{1,3}) displayed=([01]) stop=([0-9]) fault=([01]) backend=CPU',detail)
+        if end:
+            if current['command']==int(end[1]):
+                current.update(state=int(end[2]),displayed=int(end[4]),fault=int(end[6]))
+            current=None
+    return dict(beats=len(data),first=data[0]['beat'] if data else None,last=data[-1]['beat'] if data else None,
+                missing_between=drops if data else None,
+                respawns=max((d['respawns'] for d in data if isinstance(d.get('respawns'),int)),default=None),
+                limited=sum(d.get('limited')==1 for d in data) if any(d.get('limited') in (0,1) for d in data) else None,
+                fg=last.get('fg'),cell=cell,raw=last.get('raw'),aafv_mv=last.get('aafv_mv'),
+                attempts=attempts,possible_graphics_errors=faults)
+
+
+def evidence_section(d):
+    rows=[('Получено отчётов',d['beats']),('Пропущено между первым и последним',d['missing_between']),
+          ('Перезапуски GUI, максимум',d['respawns']),('Отчёты с ограничением UI',d['limited']),
+          ('Последний статус чтения АКБ',d['fg']),('Ячейка по BRID',d['cell']),('Сырой Cycles, возраст неизвестен',d['raw']),
+          ('Вычет AAFV, мВ',d['aafv_mv']),('Строки для проверки GPU и MMU',len(d['possible_graphics_errors']))]
+    result=table(['Наблюдение','Значение'],rows)
+    result+='<p>Статус АКБ 1 означает чтение полей EEPROM, 0 означает ожидание, отрицательное число обозначает ошибку. Пропуски по краям сеанса неизвестны. Ноль найденных строк не исключает аппаратной ошибки.</p>'
+    if d['possible_graphics_errors']:
+        result+='<pre>'+escape(chr(10).join(d['possible_graphics_errors']))+'</pre>'
+    if d['attempts']:
+        labels={1:'Диагностика',2:'CPU',3:'GLES',4:'UI'}
+        states={2:'Завершено',3:'Ошибка',4:'SOFTWARE',5:'Отмена'}
+        result+=table(['UTC','Запрос','Исход','Δ заданий','12 кадров','Показ','Fault','Причина'],(
+            (r['utc'],labels[r['command']],states.get(r['state'],'Нет конца'),r.get('jobs'),r.get('readback'),
+             r.get('displayed'),r.get('fault'),r.get('issue')) for r in d['attempts']))
+        result+='<p>«Показ» означает программную отправку превью или кадра. Для проверки Mali нужны полный журнал, рост числа завершений минимум на 12, корректный readback, ожидаемые ID и renderer, проверка ошибок и видео панели.</p>'
+    else:
+        result+='<p>Начало испытания графического процесса не зарегистрировано.</p>'
+    return result
+
+
+def scene_table(events):
+    names=('Домой','Список','График','Пять касаний','Куб','Текстура','Альфа','Градиент','Текст','Частицы')
+    rows=[]
+    for line in events:
+        m=re.search(r' GPU scene=([0-9]) backend=(CPU|GLES) target=(30|60) frame_us=([0-9,]{47,287})$',line)
+        if not m:
+            continue
+        times=m[4].split(',')
+        if len(times)!=24 or not all(v and len(v)<=9 and int(v)>0 for v in times):
+            continue
+        t=sorted(map(int,times))
+        target=int(m[3])
+        rows.append((line[:19],names[int(m[1])],m[2],target,round(sum(t)/24000,2),
+                     round(t[11]/1000,2),round(t[22]/1000,2),round(t[-1]/1000,2),
+                     round(1e6/t[-1],2),sum(us*target>1000000 for us in t)))
+    if not rows:
+        return ''
+    return '<h3>Сцены по 24 кадра</h3><p>Время работы над кадром в мс, включая чтение результата. Пропуск означает превышение бюджета цели. Сравнивайте строки при одной цели.</p>'+table(
+        ['UTC','Сцена','Путь','Цель','Среднее','P50','P95','Max','Min FPS по работе','Пропуски'],rows)
+
+def paced_table(events):
+    rows=[]
+    for line in events:
+        m=re.search(r' GPU paced backend=(CPU|GLES) duration_us=([0-9]{1,12}) frames=240 fps10=([0-9]{1,9})$',line)
+        if m and int(m[2])>0:
+            rows.append((line[:19],m[1],round(int(m[2])/1e6,3),round(240e6/int(m[2]),2)))
+    if not rows:
+        return ''
+    return '<h3>Темп с паузами</h3><p>240 кадров вне экрана. Частота обновления самой панели не измеряется.</p>'+table(
+        ['UTC','Путь','Длительность, с','Кадров/с'],rows)
+
+def benchmarks(events):
+    fields='backend frames avg_us min_us p50_us p95_us p99_us max_us low1_fps10 missed prep_us draw_us copy_us cpu_pct rss_kb'.split()
+    rows=[]
+    for e in events:
+        if ' BENCH backend=' not in e:
+            continue
+        values=dict(re.findall(r'([a-z0-9_]+)=([^ ]+)',e))
+        if values.get('backend') not in ('CPU','GLES'):
+            continue
+        def num(k):
+            v=values.get(k,'')
+            return int(v) if re.fullmatch(r'\d{1,12}',v) else None
+        avg=num('avg_us')
+        low=num('low1_fps10')
+        rows.append([e[:19],values['backend'],num('frames'),round(1e6/avg,2) if avg else None,
+                     low/10 if low is not None else None]+[num(k) for k in fields[2:] if k!='low1_fps10'])
+    if not rows:
+        return '<p>Итоговых записей BENCH нет. Регистрация GPU не подтверждает выполнение команд GLES.</p>'
+    metrics=['UTC','Кадры','FPS по работе','1% low по работе','Среднее, мкс','Min','P50','P95','P99','Max',
+             'Пропуски','Подготовка, мкс','Отрисовка, мкс','Копия, мкс','CPU %','RSS КиБ']
+    columns=[[row[0],*row[2:]] for row in rows]
+    return table(['Показатель',*[r[1] for r in rows]],zip(metrics,*columns))+(
+        '<p>Кадровые времена указаны в микросекундах. BENCH объединяет десять сцен без пауз ограничения частоты. Столбец «Копия» включает синхронизацию и чтение. '
+        'Наличие GLES само по себе не устанавливает тип рендерера.</p>')
+
+def chart_data(data):
+    labels={
+        'Температура, °C':(['big','mid','little','g3d','isp','tpu'],1000),
+        'Аккумулятор, °C':(['dC'],10),
+        'Заряд, %':(['battery'],1),
+        'Напряжение, мВ':(['mV'],1),
+        'Ток, мА':(['mA'],1),
+        'Расчётная мощность АКБ, мВт':(['mW','avg10','avg30','avg60'],1),
+        'Частота GPU, МГц':(['gpu_MHz'],1),
+        'Загрузка GPU, %':(['gpu_busy'],1),
+        'CPU, %':(['cpu'],1),
+        'Частоты CPU, МГц':(['MHz'],1),
+        'Простой CPU, %':(['idle'],1),
+        'FPS интерфейса':(['fps10'],10),
+        'Время кадра интерфейса, мс':(['render_us'],1000),
+        'Частота ввода, Гц':(['hz'],1),
+        'Доступно, МиБ':(['available_kB'],1024),
+        'Активность ограничений':(['eco','limited','cooling'],1),
+    }
+    def series(name):
+        for d in data:
+            v=d.get(name)
+            if name=='mW' and name not in d and all(isinstance(d.get(k),int) for k in ['mV','mA']):
+                v=round(d['mV']*d['mA']/1000)
+            yield v
+    def channel(v,scale):
+        return round(v/scale,3) if isinstance(v,int) and abs(v)<2**52 else None
+    charts={}
+    for title,(keys,scale) in labels.items():
+        channels={}
+        for name in keys:
+            values=list(series(name))
+            if name in ('cpu','MHz','idle'):
+                for i in range(8):
+                    channels[name+str(i)]=[channel(v[i],scale) if isinstance(v,list) and i<len(v)
+                                          else None for v in values]
+            else:
+                channels[name]=[channel(v,scale) for v in values]
+        charts[title]={k:v for k,v in channels.items() if any(x is not None for x in v)}
+    zones=sorted({k for d in data for k in d.get('thermal_detail',{})})
+    for i in range(0,len(zones),8):
+        charts['Зоны thermal_zone · °C · группа '+str(i//8+1)]={
+            key:[channel(d.get('thermal_detail',{}).get(key),1000) for d in data]
+            for key in zones[i:i+8]}
+    return {'t':[d['uptime_ms'] for d in data],'charts':charts}
+
+def histogram(data):
+    # These are last-frame samples carried by heartbeats, not all frame submissions.
+    times=[d['render_us']/1000 for d in data if isinstance(d.get('render_us'),int) and d['render_us']>0]
+    if not times:
+        return '<p>Нет данных.</p>'
+    bounds=[0,16.67,33.33,50,67,100,float('inf')]
+    rows=[]
+    for lo,hi in zip(bounds,bounds[1:]):
+        count=sum(lo<=t<hi for t in times)
+        label=f'{lo:g}…{hi:g}' if hi<float('inf') else f'≥ {lo:g}'
+        rows.append(f'<label>{label} мс <meter min="0" max="{len(times)}" value="{count}"></meter> {count}</label>')
+    return '<p>Выборка последнего кадра из каждого отчёта. Одинаковые кадры могут повторяться.</p>'+''.join(rows)
+
+# Only this fixed script is allowed by CSP. Device strings are escaped HTML.
+JS="""
+const {t,charts}=JSON.parse(document.getElementById('stats').textContent);
+const section=document.querySelector('#graphs'), range=document.querySelector('#pos');
+function add(tag,p,text){const n=document.createElement(tag);n.textContent=text;p.append(n);return n}
+const palette=['#72eddd','#fdbd57','#ad9eff','#f77e8a','#8fcaff','#d2f675','#ffc6fb','#8ce29b'];
+const panels=[];
+for(const [title,channels] of Object.entries(charts)){
+ const a=add('article',section,'');
+ add('h3',a,title);
+ const names=Object.keys(channels);
+ if(!names.length){add('p',a,'Нет данных');continue}
+ const c=add('canvas',a,'');c.width=640;c.height=200;
+ const g=c.getContext('2d'), labels=[];
+ let min=Infinity,max=-Infinity;
+ names.forEach((k,j)=>{
+   for(const v of channels[k])if(v!=null){min=Math.min(min,v);max=Math.max(max,v)}
+   const label=add('span',a,k);label.style.color=palette[j];labels.push(label);
+ });
+ add('small',a,'Мин. '+min+' · макс. '+max);
+ const width=Math.max(1,t.at(-1)-t[0]), x=i=>4+631*(t[i]-t[0])/width;
+ const y=v=>min===max?100:190-180*(v-min)/(max-min);
+ g.strokeStyle='#395569';g.lineWidth=1;
+ for(let i=0;i<5;i++){g.beginPath();g.moveTo(4,10+i*45);g.lineTo(636,10+i*45);g.stroke()}
+ names.forEach((k,j)=>{
+   g.strokeStyle=palette[j];g.lineWidth=2;
+   g.beginPath();
+   let drawing=false;
+   channels[k].forEach((v,i)=>{
+     if(v==null){drawing=false;return}
+     if(!drawing||t[i]-t[i-1]>2500){g.moveTo(x(i),y(v));g.lineTo(x(i)+1,y(v))}
+     else g.lineTo(x(i),y(v));
+     drawing=true;
+   });
+   g.stroke();
+ });
+ const cache=g.getImageData(0,0,640,200);
+ panels.push(i=>{
+   g.putImageData(cache,0,0);
+   g.strokeStyle='#eee';g.lineWidth=1;g.beginPath();g.moveTo(x(i),0);g.lineTo(x(i),200);g.stroke();
+   names.forEach((k,j)=>labels[j].textContent=k+' '+(channels[k][i]??'—'));
+ });
+ c.onpointermove=e=>{
+   const rect=c.getBoundingClientRect(),target=t[0]+width*((e.clientX-rect.left)*640/rect.width-4)/631;
+   let l=0,h=t.length-1;
+   while(l<h){const m=(l+h)>>1;if(t[m]<target)l=m+1;else h=m}
+   show(l&&target-t[l-1]<t[l]-target?l-1:l);
+ };
+}
+function show(i){
+ range.value=i;document.querySelector('#clock').textContent=(t[i]/1000).toFixed(3)+' с';
+ panels.forEach(p=>p(i));
+}
+if(t.length){range.max=t.length-1;range.oninput=()=>show(+range.value);show(t.length-1)}
+else range.disabled=true;
+"""
+
+CSS="""
+:root{color-scheme:dark;--mint:#71e6d4}
+body{max-width:1180px;margin:32px auto;background:#090f15;color:#e1f1fa;font:16px/1.5 system-ui;padding:16px}
+h1,h2,output{color:var(--mint)}h1{letter-spacing:-.035em}h2{margin-top:2em}h3{font-size:1em;margin:0}
+section{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr))}
+article,pre,figure,nav,.scroll{background:#14222e;padding:16px;border-radius:16px;overflow-wrap:anywhere;margin:0}
+canvas{display:block;width:100%;margin:12px 0;cursor:crosshair;touch-action:pan-y}
+span,small{font:14px monospace;display:inline-block;margin-right:12px}small{color:#c1d2df;display:block;margin-top:10px}
+pre,.scroll{white-space:pre-wrap;max-height:480px;overflow:auto}pre{font-size:14px}
+nav{display:flex;position:sticky;top:0;gap:14px;z-index:1}input{flex:1;min-width:60px;accent-color:var(--mint)}
+table{border-collapse:collapse;width:100%;text-align:left}td,th{border-bottom:1px solid #374f61;padding:8px;min-width:65px}
+th{color:var(--mint)}td{max-width:320px}label{display:block}meter{width:40%}
+.gallery{grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
+figure{text-align:center;padding:8px}img{max-width:100%}figcaption{font-size:14px;padding:6px}
+"""
 
 def one(path,out):
-    data,kmsg,shots,events,fb,times,summary=parse(path)
+    if path.is_symlink() or path.parent.is_symlink() or out.is_symlink():
+        raise ValueError('symlink refused')
+    root=path.parent.parent
+    data,kmsg,shots,events,fb,times,summary=parse(path) if path.is_file() else parse_events([])
     out.mkdir(exist_ok=True)
     def write(name,b):
         f=out/name
@@ -110,34 +437,87 @@ def one(path,out):
     for group,fields in GROUPS.items():
         keys=('utc beat uptime_ms status '+fields).split()
         write(group+'-report.json',json.dumps([{k:r.get(k) for k in keys} for r in data],indent=2)+'\n')
+    write('driver-report.json',json.dumps([{k:d[k] for k in
+        ('beat','utc','thermal_detail','drivers','pm_detail') if k in d} for d in data],indent=2)+'\n')
     (out/'screenshots').mkdir(exist_ok=True)
     if (out/'screenshots').is_symlink():raise ValueError('symlink refused')
     gallery=''
     for i,(ts,b) in enumerate(shots):
         write(f'screenshots/{i:05}.png',b)
-        gallery+=f'<figure><img alt="RAM" src="data:image/png;base64,{base64.b64encode(b).decode()}"><figcaption>{html.escape(ts[11:19])} UTC</figcaption></figure>'
+        gallery+=f'<figure><img loading="lazy" width="180" height="400" alt="RAM" src="data:image/png;base64,{base64.b64encode(b).decode()}"><figcaption>{escape(ts[11:19])} UTC</figcaption></figure>'
     last=None
     for d in data:
-        state=tuple(d.get(k) for k in 'app respawns limited errors dropped tx_errors reason'.split())
+        keys='app respawns limited errors dropped tx_errors reason eco cooling backend gpu_state bench fg aafv'
+        state=tuple(d.get(k) for k in keys.split())
         if state!=last:
-            r=state[-1]
-            events.append(d['utc']+f' app={state[0]} GUI restarts={state[1]} limited={state[2]} input errors/drop={state[3:5]} USB errors={state[5]} · '+(REASONS[r] if 0<=r<len(REASONS) else '?'))
+            reason=d['reason']
+            event=' '.join(f'{k}={v}' for k,v in zip(keys.split(),state) if v is not None)
+            events.append(d['utc']+' '+event+' · '+(REASONS[reason] if 0<=reason<len(REASONS) else '?'))
             last=state
-    errors='\n'.join(t[:300] for t in kmsg.decode(errors='replace').splitlines() if re.match('^[0-4],',t))
-    charts=''.join(graph(data,*g) for g in [('fps10','FPS',10),('dC','Батарея °C',10),('peak_mC','ACPM °C',1000),('battery','Заряд %',1),('hz','Ввод Гц',1),('available_kB','Доступно МиБ',1024)])
+    kernel=kmsg.decode(errors='replace').splitlines()
+    errors='\n'.join(t[:500] for t in kernel if re.match('^[0-4],',t))
+    driver=re.compile(r'panfrost|gpu|mmu|drm|decon|dsi|fbdev|fts|wakeup|thermal|battery|max17|max77|nura|gs101|fault|hang|pm:',re.I)
+    diagnostics='\n'.join(line for line in kernel if driver.search(line))
+    pm=next((d['pm_detail'] for d in reversed(data) if 'pm_detail' in d),{})
+    devices=next((d['drivers'] for d in reversed(data) if 'drivers' in d),[])
+    observed=evidence(data,events,kernel)
+    write('observations.json',json.dumps(observed,ensure_ascii=False,indent=2)+'\n')
+    gpu_events=[line for line in events if ' GPU ' in line or ' BENCH ' in line]
+    gauge=table(['Поле PM','Последнее значение'],pm.items()) if pm else '<p>Нет данных</p>'
     extra=''
-    for name in ['transition.log','stop.txt','reason-before.log','reason-return.log','reasons-complete.log','result.txt']:
-        p=path.parent.parent/name
-        if p.is_file() and not p.is_symlink():extra+=p.read_text()[:2000]+'\n'
-    esc=html.escape
-    write('session-report.html','''<!doctype html><html lang="ru"><meta charset=utf-8><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"><title>Nura · NI-01</title>
-<style>body{max-width:1120px;margin:4vw auto;background:#090f15;color:#e1f1fa;font:17px system-ui;padding:16px}h1,h2{color:#60e6d2}section{display:flex;flex-wrap:wrap;gap:14px}article,pre,figure{background:#14222e;padding:16px;border-radius:20px;overflow-wrap:anywhere;margin:0}article{flex:1 1 290px}svg{display:block;width:100%;margin-top:14px}pre{white-space:pre-wrap;max-height:480px;overflow:auto}figcaption{padding:8px}</style>
-<h1>Nura / Сеанс NI-01</h1>''' +f'<pre>{esc(summary+extra)}</pre><h2>Телеметрия · время с запуска</h2><section>{charts}</section><h2>События UTC</h2><pre>{esc(chr(10).join(sorted(events)))}</pre><h2>Кадры из RAM</h2><section>{gallery or "Полных кадров нет"}</section><h2>Предупреждения и ошибки ядра</h2><pre>{esc(errors or "Нет данных")}</pre><h2>Fastboot</h2><pre>{esc(fb)}</pre></html>')
+    for name in ['transition.log','stop.txt','reason-before.log','reason-return.log','reasons-complete.log','result.txt','return.log']:
+        p=root/name
+        if p.is_file() and not p.is_symlink():
+            text=p.read_text(errors='replace')
+            if name=='return.log':
+                events.extend(text.splitlines())
+            else:
+                extra+=text[:2000]+'\n'
+    digest=base64.b64encode(hashlib.sha256(JS.encode()).digest()).decode()
+    payload=escape(json.dumps(chart_data(data),separators=(',',':')))
+    title='Nura / '+summary.split()[0]
+    write('session-report.html',f"""<!doctype html><html lang="ru"><meta charset=utf-8>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-{digest}'; base-uri 'none'">
+<title>{title}</title><style>{CSS}</style>
+<h1>{title}</h1><pre>{escape(summary+extra)}</pre>
+<h2>Что зафиксировано</h2>{evidence_section(observed)}
+<h2>Сравнение Android</h2>{compare_android(root)}
+<h2>Телеметрия</h2>
+<p>Выберите время ползунком или проведите по графику. Ось X показывает секунды работы Linux.
+Ток и мощность со знаком датчика. Мощность рассчитана по напряжению и току АКБ.
+Отсутствующие показания не заменяются нулём. Дополнительные асинхронные показания thermal_zone
+привязаны к последнему принятому отчёту. Точное время приёма смотрите в разделе событий.</p>
+<nav><label for="pos">Linux</label><input id="pos" type="range" min="0" step="1"><output id="clock">—</output></nav>
+<section id="graphs"></section><noscript>Для графиков нужен JavaScript в локальном браузере.</noscript>
+<h2>Распределение времени кадра</h2>{histogram(data)}
+<h2>Сравнение CPU и GLES</h2>{paced_table(events)}{benchmarks(events)}{scene_table(events)}
+<h2>GPU и графический backend</h2><pre>{escape(chr(10).join(gpu_events) or "Нет данных")}</pre>
+<h2>Контроллер питания</h2><p>Поле raw содержит сырое значение регистра. Реальный возраст аккумулятора неизвестен.
+Величины с суффиксом _mah, _ma и _mv указаны в мА·ч, мА и мВ. Пределы и целевые значения не показывают фактический ток заряда.</p>{gauge}
+<h2>Хронология · UTC</h2><p>backend 0 — CPU, 1 — GLES. gpu_state 0 — ожидание, 1 — работа, 2 — успешно, 3 — ошибка, 4 — программный рендерер, 5 — отмена.</p>
+<pre>{escape(chr(10).join(sorted(events)))}</pre>
+<h2>Кадры из RAM</h2><section class="gallery">{gallery or "Полных кадров нет"}</section>
+<h2>Предупреждения и ошибки ядра</h2><pre>{escape(errors or "Нет данных")}</pre>
+<h2>Последний снимок состояния шин</h2><pre>{escape(chr(10).join(devices) or "Нет данных")}</pre>
+<h2>Драйверы и питание</h2><pre>{escape(diagnostics or "Нет данных")}</pre>
+<h2>Fastboot</h2><pre>{escape(fb)}</pre>
+<div id="stats" hidden>{payload}</div><script>{JS}</script></html>""")
     print(summary,out/'session-report.html')
+
 def report(run):
     paths=sorted(run.glob('*/events.jsonl'))
-    if not paths:raise ValueError('no sessions')
-    for path in paths:one(path,run if len(paths)==1 else path.parent)
+    if not paths:
+        if not (run/'stop.txt').is_file():raise ValueError('no sessions')
+        paths=[run/'partial/events.jsonl']
+    for path in paths:
+        out=run if len(paths)==1 else path.parent
+        # Keep earlier NI-01 extracts untouched. Reading a legacy run writes into
+        # a separate sibling subdirectory inside the specified working copy.
+        old=out/'session-report.html'
+        if old.is_file() and not old.is_symlink() and 'Сеанс NI-01' in old.read_text()[:2000]:
+            out=out/'analysis-ni02'
+        one(path,out)
 if __name__=='__main__':
     import sys
     os.umask(0o077);report(Path(sys.argv[1]))

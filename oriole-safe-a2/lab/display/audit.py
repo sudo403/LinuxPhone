@@ -168,7 +168,7 @@ def overlays(out):
 
 def config():
     text = blob(K/'.config').decode()
-    audit_config(text, json.loads((F/'profiles/diagnostic.json').read_text())['config'])
+    audit_config(text, json.loads((F/('profiles/ni02.json' if os.environ.get('NI02')=='1' else 'profiles/diagnostic.json')).read_text())['config'])
     changes = set('EXYNOS_MBOX DRM_GEM_DMA_HELPER DRM_GS101 DRM_PANEL_SAMSUNG_S6E3FC3'.split())
     old = blob(T/'kernel.config').decode()
     require(digest(old.encode())=='a1a6beac2eee979ba6ded6e3a63e2a70747ff45bfda1a57f738d5632788465f9','old config')
@@ -177,6 +177,11 @@ def config():
         require(key+'m\n' in old and key+'y\n' in text, name)
         old = old.replace(key+'m\n',key+'y\n')
         print(name,'m -> y')
+    if os.environ.get('NI02')=='1':
+        require(digest(text.encode())=='cadc92c65f2eec19379a6b1f57ac61a18cf28c99db2075d63868bb458cb83b9e','NI-02 resolved config')
+        old=old.replace('CONFIG_NVMEM_SYSFS=y','# CONFIG_NVMEM_SYSFS is not set').replace('# CONFIG_EEPROM_AT24 is not set','CONFIG_EEPROM_AT24=y')
+        for opt in ('# CONFIG_GP_PCI1XXXX is not set','CONFIG_EEPROM_AT25=m','# CONFIG_EEPROM_93XX46 is not set','# CONFIG_EEPROM_EE1004 is not set','# CONFIG_EEPROM_M24LR is not set'):
+            old=old.replace(opt+'\n','')
     require(old==text, 'other Kconfig difference from timer7')
     require(not re.search(r'^CONFIG_\w*UFS\w*=[ym]$',text,re.M), 'UFS')
     for opt in """MAILBOX EXYNOS_MBOX EXYNOS_ACPM_PROTOCOL EXYNOS_ACPM_CLK MFD_SEC_ACPM
@@ -294,14 +299,21 @@ def images(out, marker=b'ND45-A2'):
     require(boot[pos:pos+rs]==blob(out/'generic.cpio.lz4')==blob(out/'initramfs'),'ramdisk copies')
     ram=run('lz4','-qdc',data=boot[pos:pos+rs])
     init=run('cpio','--quiet','-i','--to-stdout','init',data=ram)
-    require(ram==gzip.decompress(cpio({'init':init})) and not any(boot[pos+rs:end]), 'initramfs allowlist')
+    expected=gzip.decompress(cpio({'init':init}))
+    if marker==b'NI-02':
+        from lab.interactive.runtime02 import archive,runtime
+        app=blob(out/'runtime/bin/nura-graphics')
+        for name,data in runtime(app).items():
+            require(blob(out/'runtime'/name)==data,name)
+        expected=archive(init,app)
+    require(ram==expected and not any(boot[pos+rs:end]), 'initramfs allowlist')
     require(init==blob(out/'init'),'ELF copy')
     elf=ELFFile(io.BytesIO(init))
     require(elf['e_machine']=='EM_AARCH64' and elf['e_type']=='ET_EXEC' and
             not any(h['p_type'] in ('PT_INTERP','PT_DYNAMIC') for h in elf.iter_segments()),'static ELF')
     for tag in (marker,b'oriole-20304-10000',b'/proc/sys/kernel/modules_disabled',b'first.vendor'):
         require(tag in init,'missing PID1 marker '+str(tag))
-    print('init',len(init),digest(init),'static ARM64; exact one-file generic initramfs')
+    print('init',len(init),digest(init),'static ARM64; exact generic initramfs allowlist')
     require(struct.unpack_from('>4sIIQQQ',boot,-64)==(b'AVBf',1,0,end,end,2112),'AVBf')
     meta=boot[end:end+2112]
     require(meta[:4]==b'AVB0' and struct.unpack_from('>QII',meta,112)==(1791158400,0,0),'flags / rollback')

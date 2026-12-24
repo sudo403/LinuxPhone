@@ -17,10 +17,14 @@
 #define EDGE 0x223541
 static unsigned canvas[H][W], ink[H][W];
 static const char *titles[] = {
-    "Nura", "Система", "Сенсор",       "Питание",   "Графика",
-    "USB",  "Журналы", "Оборудование", "Настройки", "Возврат"};
-static const unsigned tint[] = {CY,  SKY, CY,   GOLD, PLUM,
-                                SKY, CY,  PLUM, GOLD, RED};
+    "Nura",           "Система",       "Сенсор",       "Питание",
+    "Графика",        "USB",           "Журналы",      "Оборудование",
+    "Настройки",      "Возврат",       "Панель NI-02", "Проверка GPU",
+    "Сравнение",      "Поток энергии", "Модель АКБ",   "Температуры",
+    "Быстродействие", "Драйверы",      "Экран"};
+static const unsigned tint[] = {CY,   SKY,  CY,  GOLD, PLUM, SKY, CY,
+                                PLUM, GOLD, RED, CY,   PLUM, SKY, GOLD,
+                                GOLD, CY,   SKY, CY,   PLUM};
 static struct ui {
   int app, focus, highlight, dim, still, slow, filter, paused, skip, offset,
       edges;
@@ -28,8 +32,12 @@ static struct ui {
   int x, y, down, owner, multi, count;
   uint64_t press, confirm, time, sample, lastshot;
   struct point prev[SLOTS], last;
-  int cpu[60], bat[60], heat[60], samples;
+  int cpu[60], bat[60], heat[60], watts[60], samples;
+  uint64_t active_at, entered;
+  int prev_app;
 } u = {.last = {.id = -1, .p = NA, .z = NA}};
+#include "client.h"
+#include "record.h"
 static unsigned mix(unsigned a, unsigned b, unsigned k) {
   unsigned j = 256 - k;
   return ((((a & 0xff00ff) * j + (b & 0xff00ff) * k) >> 8) & 0xff00ff) |
@@ -40,6 +48,8 @@ static void span(int x, int y, int w, unsigned c) {
   if (y < 0 || y >= H)
     return;
   int end = clamp(x + w, 0, W);
+  int left = clamp(x, 0, W);
+  piece02(left, y, end - left, 1, c, -1, 0);
   for (int i = clamp(x, 0, W); i < end; i++)
     canvas[y][i] = c;
 }
@@ -115,6 +125,7 @@ static void txt(int x, int base, int width, int sz, unsigned col,
     const struct glyph *g = next(&p, sz);
     if (x + g->adv > end)
       break;
+    piece02(x + g->x, base + g->y, g->w, g->h, col, g->off, 0);
     for (int j = 0; j < g->h; j++)
       for (int i = 0; i < g->w; i++) {
         int a = x + g->x + i, b = base + g->y + j;
@@ -236,9 +247,9 @@ static void history(struct live *l) {
   if (u.time < u.sample)
     return;
   u.sample = u.time + (u.slow ? 3 : 1) * SEC;
-  int *lists[] = {u.cpu, u.bat, u.heat};
-  int v[] = {average(l), l->battery, l->temp};
-  for (int i = 0; i < 3; i++) {
+  int *lists[] = {u.cpu, u.bat, u.heat, u.watts};
+  int v[] = {average(l), l->battery, l->temp, l->p.mw};
+  for (int i = 0; i < 4; i++) {
     memmove(lists[i], lists[i] + 1, 59 * sizeof(int));
     lists[i][59] = v[i];
   }
@@ -259,6 +270,7 @@ static void plot(int y, int h, int *a, unsigned c, int min, int max) {
     if (last >= 0) {
       for (int k = 0; k < 15; k++) {
         int top = last + (b - last) * k / 15;
+        piece02(x - 15 + k, top, 1, y + h - top, c, -2, y);
         for (int z = top; z < y + h; z++)
           canvas[z][x - 15 + k] =
               mix(canvas[z][x - 15 + k], c, 55 * (y + h - z) / h);
@@ -296,20 +308,30 @@ static void row(int y, const char *name, const char *value, unsigned c) {
 }
 static void card(int y, int h) { rect(54, y, 972, h, 44, CARD); }
 static void focus(int id, int x, int y, int w, int h, unsigned c) {
-  int sel = u.highlight && id == u.focus;
+  int sel = (u.highlight && id == u.focus) ||
+            (u.down && u.x >= x && u.y >= y && u.x < x + w && u.y < y + h);
   rect(x, y, w, h, 38, sel ? c : CARD);
   if (sel)
     rect(x + 5, y + 5, w - 10, h - 10, 34, CARD);
 }
 static int actions(void) {
-  return u.app == 0   ? 8
-         : u.app == 8 ? 5
-         : u.app == 9 ? 2
-         : u.app == 6 ? 5
-         : u.app == 2 ? 2
-                      : 1;
+  return u.app == 0 || u.app == 10 ? 9
+         : u.app == 11             ? 5
+         : u.app == 12             ? 5
+         : u.app == 18             ? 3
+         : u.app == 8              ? 5
+         : u.app == 9              ? 2
+         : u.app == 6              ? 5
+         : u.app == 2              ? 2
+                                   : 1;
 }
 static void go(int a) {
+  if (a != u.app) {
+    if (lab.cmd != PLAY_GLES || a == 8 || a == 9 || a == 12)
+      cancel02();
+    u.entered = u.time;
+    u.prev_app = u.app;
+  }
   u.app = a;
   u.focus = 0;
   u.highlight = 0;
@@ -319,15 +341,57 @@ static void go(int a) {
 }
 static void act(struct live *l, int id) {
   if (!u.app) {
-    if (id >= 0 && id < 8)
-      go(id + 1);
+    if (id == 0)
+      go(10);
+    else if (id > 0 && id <= 8)
+      go(id);
     return;
   }
   if (id == actions() - 1 && u.app != 9) {
-    go(0);
+    go(u.app > 10 ? 10 : 0);
     return;
   }
   switch (u.app) {
+  case 10:
+    go(11 + id);
+    break;
+  case 11:
+    if (id == 0) {
+      if (lab.pid)
+        cancel02();
+      else
+        launch(l, CHECK_G78);
+    }
+    if (id == 1 && !lab.pid && l->g.verified) {
+      l->g.mode = (l->g.mode + 1) % 3;
+      emit02(&l->g.log, "GPU mode=%d", l->g.mode);
+    }
+    if (id == 2)
+      go(12);
+    if (id == 3 && !lab.pid && l->g.mode && l->g.verified) {
+      launch(l, PLAY_GLES);
+      if (lab.pid)
+        go(10);
+    }
+    break;
+  case 12:
+    if (id == 2)
+      cancel02();
+    else if (id == 3 && !lab.pid)
+      l->g.target = l->g.target == 60 ? 30 : 60;
+    else if (!lab.pid) {
+      int cmd = id == 0 ? RUN_CPU : RUN_GLES;
+      if (cmd == RUN_GLES && l->g.mode == 2 && !permitted(l, cmd))
+        cmd = RUN_CPU;
+      launch(l, cmd);
+    }
+    break;
+  case 18:
+    if (id == 0)
+      u.dim = (u.dim + 1) % 3;
+    else
+      u.still ^= 1;
+    break;
   case 2:
     memset(ink, 0, sizeof ink);
     u.edges = 0;
@@ -372,7 +436,22 @@ static int hit(int x, int y) {
     return actions() - 1;
   if (!u.app && y >= 960 && y < 2120 && (y - 960) % 290 < 258 &&
       (x < 526 || x >= 554))
-    return (y - 960) / 290 * 2 + (x >= 554);
+    return 1 + (y - 960) / 290 * 2 + (x >= 554);
+  if (!u.app && y >= 2140 && y < 2335)
+    return 0;
+  if (u.app == 10 && y >= 360 && y < 360 + 8 * 207 && (y - 360) % 207 < 178)
+    return (y - 360) / 207;
+  if ((u.app == 11 || u.app == 12) && y >= 1530 && y < 2070 &&
+      (y - 1530) % 180 < 155) {
+    int r = (y - 1530) / 180;
+    if (u.app == 11)
+      return r == 2 ? (x < 524 ? 2 : x >= 556 ? 3 : -1) : r;
+    return r ? r + 1 : x < 524 ? 0 : x >= 556 ? 1 : -1;
+  }
+  if (u.app == 18 && y >= 1510 && y < 1682)
+    return 0;
+  if (u.app == 18 && y >= 1750 && y < 1922)
+    return 1;
   if (u.app == 2 && y >= 1870 && y < 2070)
     return 0;
   if (u.app == 6 && y >= 340 && y < 492)
@@ -412,6 +491,7 @@ static void stroke(struct point p, struct point q, int i) {
   }
 }
 static void handle(struct live *l, const struct event *e) {
+  u.active_at = u.time;
   if (e->cancel) {
     u.down = u.count = 0;
     u.multi = 1;
@@ -422,15 +502,20 @@ static void handle(struct live *l, const struct event *e) {
   if (e->key) {
     u.down = 0;
     u.multi = 1;
-    if (e->key == KEY_POWER) {
+    if (e->key == KEY_POWER || e->key == KEY_ENTER || e->key == KEY_SPACE) {
       if (u.highlight)
         act(l, u.focus);
       else if (u.app)
         go(0);
       else
         u.highlight = 1;
-    } else {
-      int n = actions(), dir = e->key == KEY_VOLUMEUP ? -1 : 1;
+    } else if (e->key == KEY_ESC || e->key == KEY_BACK)
+      go(u.app > 10 ? 10 : 0);
+    else {
+      int n = actions(), dir = (e->key == KEY_VOLUMEUP || e->key == KEY_UP ||
+                                e->key == KEY_LEFT)
+                                   ? -1
+                                   : 1;
       u.focus = u.highlight ? (u.focus + n + dir) % n : (dir > 0 ? 0 : n - 1);
       u.highlight = 1;
     }
@@ -494,7 +579,7 @@ static void home(struct shared *s, const char *clock) {
   struct live *l = &s->l;
   icon(0, 97, 211, CY);
   txt(165, 235, 440, 3, FG, "Nura");
-  txt(1020, 226, -460, 1, DIM, "Interactive   /   NI-01");
+  txt(1020, 226, -460, 1, DIM, "Interactive   /   NI-02");
   for (int i = 0; i < 550; i++) {
     int d = i < 54 ? 54 - i : i >= 496 ? i - 495 : 0, k = 0;
     while ((54 - k) * (54 - k) + d * d > 54 * 54)
@@ -513,20 +598,18 @@ static void home(struct shared *s, const char *clock) {
                        "Устройства",    "Параметры"};
   for (int i = 0; i < 8; i++) {
     int x = 54 + (i % 2) * 500, y = 960 + i / 2 * 290;
-    focus(i, x, y, 472, 258, tint[i + 1]);
+    focus(i + 1, x, y, 472, 258, tint[i + 1]);
     icon(i + 1, x + 72, y + 67, tint[i + 1]);
     txt(x + 37, y + 161, 414, i == 6 ? 1 : 2, FG, "%s", titles[i + 1]);
     txt(x + 37, y + 219, 410, 0, DIM, "%s", sub[i]);
   }
-  dot(81, 2218, 11, l->limited ? GOLD : CY);
-  txt(114, 2231, 890, 1, l->limited ? GOLD : CY, "%s",
-      l->limited ? "Щадящий режим · см. Питание" : "RAM   /   Linux 7.3.10");
-  txt(64, 2310, 960, 0, DIM, "Громкость — выбор     ·     Питание — открыть");
+  button(0, 54, 2140, 972, 195, "Панель NI-02", CY);
+  txt(973, 2250, -465, 0, DIM, "Питание  /  GPU   →");
 }
 static void system_view(struct live *l) {
   card(338, 340);
   row(416, "Google Pixel 6", "Tensor GS101", FG);
-  row(486, "Nura RAM  NI-01", "Linux 7.3.10", FG);
+  row(486, "Nura RAM  NI-02", "Linux 7.3.10", FG);
   row(556, "В работе", val(u.time / SEC, " с"), CY);
   row(626, "Процессоры", val(sysconf(_SC_NPROCESSORS_ONLN), ""), FG);
   card(708, 735);
@@ -800,13 +883,14 @@ static void settings(void) {
   }
   card(1120, 440);
   row(1216, "Язык", "Русский", FG);
-  row(1316, "Сборка", "NI-01", FG);
+  row(1316, "Сборка", "NI-02", FG);
   row(1416, "Хранение", "Только RAM", CY);
   row(1516, "Остановка", "Громкость ±", GOLD);
   button(3, 54, 1610, 972, 210, "Перезагрузить в Android", RED);
   txt(60, 1948, 960, 1, DIM, "Обе кнопки громкости вместе 3 с");
   txt(60, 2020, 960, 0, DIM, "Аварийный выход без подтверждения");
 }
+#include "panels.h"
 static void paint(struct shared *s) {
   struct live *l = &s->l;
   history(l);
@@ -820,15 +904,21 @@ static void paint(struct shared *s) {
   txt(64, 90, 430, 0, FG, "%s UTC", clock);
   txt(1016, 90, -426, 0, FG, "%s     %s", s->usb[9] == READY ? "USB" : "RAM",
       val(l->battery, " %"));
+  txt(249, 90, 236, 0, l->g.eco ? CY : SKY, "%s %s",
+      l->g.backend ? "GLES" : "CPU", l->g.eco ? "ECO" : "");
+  txt(604, 90, 197, 0, l->limited ? GOLD : DIM, "%s", temp(l->temp));
   if (u.app == 9 && u.time > u.confirm + 15 * SEC)
     go(8);
   l->app = u.app;
   if (!u.app)
     home(s, clock);
   else {
-    icon(u.app, 103, 226, tint[u.app]);
+    icon(u.app >= 10 ? 4 : u.app, 103, 226, tint[u.app]);
     txt(176, 250, 850, 3, FG, "%s", titles[u.app]);
     switch (u.app) {
+    default:
+      view02(s);
+      break;
     case 1:
       system_view(l);
       break;
@@ -865,7 +955,8 @@ static void paint(struct shared *s) {
       break;
     }
     if (u.app != 9) {
-      button(actions() - 1, 54, 2130, 972, 200, "←   Домой", CY);
+      button(actions() - 1, 54, 2130, 972, 200,
+             u.app > 10 ? "←   Панель" : "←   Домой", CY);
       txt(976, 2247, -565, 0, l->limited ? GOLD : DIM, "%s",
           l->limited ? "Щадящий режим" : "Nura    /    RAM");
     }
@@ -879,6 +970,8 @@ static void paint(struct shared *s) {
 static void update(struct shared *s, uint64_t now) {
   struct live *l = &s->l;
   u.time = now;
+  if (!u.active_at)
+    u.active_at = now;
   for (unsigned i = 0; i < QUEUE && l->out != l->in; i++) {
     unsigned n = l->out;
     struct event e = l->queue[n % QUEUE];
@@ -894,7 +987,19 @@ static bool draw(struct frame *f, struct shared *s, uint64_t now) {
   if (f->w != W || f->h != H || !bounds(f, 0, 0, W, H))
     return false;
   update(s, now);
+  collect02(&s->l, now);
+  s->l.g.eco = !lab.pid && !u.down && now >= u.active_at + 5 * SEC;
+  record02(&s->l);
   paint(s);
+  adopt02(&s->l);
+  if (!u.still && u.entered && now >= u.entered &&
+      now - u.entered < 140000000) {
+    unsigned shift = 48 - (now - u.entered) * 48 / 140000000;
+    for (int y = 310; y < 2338; y++) {
+      memmove(&canvas[y][shift], canvas[y], (W - shift) * 4);
+      span(0, y, shift, BG);
+    }
+  }
   for (int y = 0; y < H; y++) {
     unsigned char *row = f->pixels + f->offset + y * f->pitch;
     if (f->step == 4 && f->r.offset == 16 && f->g.offset == 8 && !f->b.offset &&
@@ -917,6 +1022,15 @@ static void present(struct shared *s, uint64_t now, unsigned seq) {
   static unsigned frames;
   struct live *l = &s->l;
   l->frames++;
+
+  if (layer_used) {
+    lab.shown = 1;
+    l->g.backend = 1;
+  }
+  if (lab.pid && lab.cmd != PLAY_GLES && lab.app == u.app && lab.got) {
+    lab.shown = 1;
+    l->g.backend = lab.cmd != RUN_CPU && !lab.stopping;
+  }
   frames++;
   uint64_t end = mono_ns();
   l->cost = (end - now) / 1000;
@@ -948,10 +1062,46 @@ static void present(struct shared *s, uint64_t now, unsigned seq) {
   }
 }
 static uint64_t interval(struct shared *s) {
+  if (s->l.g.eco)
+    return u.slow || u.app == 8 || u.app == 10 || u.app == 18 ? 3 * SEC : SEC;
   if (s->l.limited)
     return SEC / 4;
+  if (lab.pid) {
+    if (lab.cmd == PLAY_GLES)
+      return SEC / (s->l.g.target == 60 ? 60 : 30);
+    return SEC / 20;
+  }
+  if (!u.still && u.entered && u.time < u.entered + 140000000)
+    return SEC / 20;
+  if (!u.down && u.time > u.active_at + SEC && u.app != 4 && u.app != 9)
+    return SEC / 3;
   if (u.app == 2 || (!u.still && u.app == 4))
     return SEC / 20;
   return SEC / 9;
+}
+static void wait_frame(struct shared *s, uint64_t next) {
+  struct live *l = &s->l;
+  // Never let high-rate evdev bypass the active frame ceiling. In eco
+  // mode wait only for that floor, then wake on input until the next sample.
+  {
+    uint64_t floor =
+        u.time + SEC / (l->limited ? 4
+                        : lab.pid && lab.cmd == PLAY_GLES && l->g.target == 60
+                            ? 60
+                            : 30);
+    if (floor > next)
+      floor = next;
+    struct timespec end = {floor / SEC, floor % SEC};
+    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &end, NULL) ==
+           EINTR) {
+    }
+  }
+  unsigned expected = l->out;
+  uint64_t now = mono_ns();
+  if (next > now && expected == l->in) {
+    uint64_t delta = next - now;
+    struct timespec rel = {delta / SEC, delta % SEC};
+    syscall(__NR_futex, &l->in, FUTEX_WAIT, expected, &rel, NULL, 0);
+  }
 }
 #include "worker.h"
