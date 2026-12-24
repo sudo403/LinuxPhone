@@ -5,7 +5,7 @@ struct events02 {
   char line[DIAG_LINES][896];
 };
 struct power02 {
-  _Atomic int idle[8], fg[8], aafv, cooling, busy, mw, avg[3], rem, full,
+  _Atomic int idle[8], fg[16], aafv, cooling, busy, mw, avg[3], rem, full,
       design, counter, input_limit, target_ma, target_mv, loss10;
   _Atomic long long jobs;
   struct events02 log;

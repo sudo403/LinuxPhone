@@ -1,4 +1,4 @@
-"""Local release checks, one attended NI-02 boot, or offline reports."""
+"""Local release checks, one attended NI-03 boot, or offline reports."""
 import argparse, errno, fcntl, hashlib, json, os, re, shutil, signal, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 F=Path(__file__).resolve().parents[2]
@@ -7,8 +7,9 @@ from safe.first_probe import files, compare, capture, unique, require, Stop
 from safe.installer import verify_file, read_command, BL, RADIO, BUILD
 from safe.ram_preflight import VBMETA
 from lab.interactive.report import report
+from lab.interactive.host03 import session
 P=F.parents[3]
-V=P/'outputs/oriole-interactive-02'
+V=P/'outputs/oriole-interactive-03'
 BASE=P/'logs/first.atvDR5eW'
 FB='/usr/bin/fastboot'
 ADB='/usr/bin/adb'
@@ -30,9 +31,11 @@ def check():
         '3213dfd84c0a555fed72bc46d1bb1f276076210815b16316be1083c097b807e8',3759378442)
     sp.run(['sha256sum','-c',V/'checks/client.sha256'],check=True)
     sp.run(['avbtool','verify_image','--image',V/'boot.img','--key',V/'test-public.pem'],check=True)
+    size,digest=(F/'lab/interactive/root03.digest').read_text().split()
+    verify_file(V/'nura.sqfs',digest,int(size))
     require(files(V,interactive=True)==67108864,'images')
     require(read(BASE/'stock.json')['id']==read(BASE/'baseline.json')['id'],'baseline')
-    print('NI-02 · offline OK',rev)
+    print('NI-03 · offline OK',rev)
 
 USB = Path('/sys/bus/usb/devices')
 CLIENT_ENV = {'PATH': '/usr/bin', 'LC_ALL': 'C'}
@@ -190,6 +193,10 @@ def wait_bootloader(proc, r, s, port, identity, manual, attempt):
 # Return monitoring is read-only. USB loss alone never proves a phone restart.
 RETURN_WAIT = 120
 ANDROID_WAIT = 180
+AUTH_WAIT = 120
+
+class PendingAuthorization(Exception):
+    pass
 
 def android_extra(s, run):
     def get(*args):
@@ -255,10 +262,12 @@ def usb_mode(port, s, identity, android_pid):
     return None,None
 
 
-def watch_return(proc, r, s, port, identity, android_pid, boot_number, records, snap):
+def watch_return(proc, r, s, port, identity, android_pid, boot_number, records, snap, desktop):
     start=time.monotonic()
     deadline=start+RETURN_WAIT
     android_deadline=None
+    authorized_once=False
+    noted=False
     fb_return=None
     last=None
     linux=False
@@ -282,6 +291,7 @@ def watch_return(proc, r, s, port, identity, android_pid, boot_number, records, 
             if not linux:
                 trace('Linux USB на исходном порту. Завершите пробу вручную через меню Nura.')
                 linux=True
+                desktop.start()
             # No session timeout for Linux. The observer logs loss of heartbeat separately.
             deadline=None
         elif linux:
@@ -290,6 +300,7 @@ def watch_return(proc, r, s, port, identity, android_pid, boot_number, records, 
             deadline=now+RETURN_WAIT
 
         if mode=='fastboot' and number!=boot_number:
+            desktop.cancel.set()
             require(android_deadline is None, 'Fastboot после появления Android')
             if fb_return is None:
                 trace('Fastboot вернулся. Не выбирайте Start до окончания сверки.')
@@ -307,16 +318,21 @@ def watch_return(proc, r, s, port, identity, android_pid, boot_number, records, 
             if android_deadline is None:
                 trace('USB Android на исходном порту. Ожидаю ADB и sys.boot_completed=1.')
                 android_deadline=now+ANDROID_WAIT
+                auth_deadline=now+AUTH_WAIT
+                desktop.cancel.set()
                 deadline=None
 
+            require(authorized_once or now < auth_deadline,'нет авторизации ADB за 120 с')
             def probe(*args):
                 require(usb_mode(port,s,identity,android_pid)==('android',number),'смена устройства при проверке Android')
-                left=android_deadline-time.monotonic()
+                left=(android_deadline if authorized_once else auth_deadline)-time.monotonic()
                 require(left>0,'тайм-аут запуска Android')
                 result=sp.run([ADB,'-s',s,*args],capture_output=True,text=True,timeout=min(3,left),
                               stdin=sp.DEVNULL,env=CLIENT_ENV)
                 value=result.stdout.strip()
-                require('unauthorized' not in (value+result.stderr).lower(),'ADB не авторизован после возврата')
+                require(usb_mode(port,s,identity,android_pid)==('android',number),'смена устройства при проверке Android')
+                if 'unauthorized' in (value+result.stderr).lower():
+                    raise PendingAuthorization
                 if not result.returncode and not result.stderr.strip():
                     return value
                 return None
@@ -325,12 +341,20 @@ def watch_return(proc, r, s, port, identity, android_pid, boot_number, records, 
                 require(state in (None,'offline','device'),'неожиданный режим ADB')
                 if state=='device':
                     require(probe('get-serialno')==s, 'другой serial после возврата')
+                    require(authorized_once or time.monotonic()<auth_deadline,'авторизация позже 120 с')
+                    authorized_once=True
                     completed=probe('shell','getprop','sys.boot_completed')
                     require(completed in (None,'','0','1'),'неожиданное значение sys.boot_completed')
                     if completed=='1':
                         require(time.monotonic()<android_deadline,'тайм-аут запуска Android')
                         trace('Android полностью загружен. Сравниваю состояние до и после.')
                         return
+            except PendingAuthorization:
+                require(time.monotonic()<auth_deadline,'ADB не авторизован за 120 с')
+                authorized_once=False
+                if not noted:
+                    trace('Временное unauthorized. Ожидаю восстановления ADB без изменения ключей до 120 с от USB.')
+                    noted=True
             except sp.TimeoutExpired:
                 pass  # transient ADB startup; bounded by android_deadline
         elif mode is None and last and last[0]=='fastboot' and fb_return:
@@ -365,7 +389,7 @@ class Attempt:
         return 'STOP до передачи образов · образы не отправлены'+detail+' · '+reason
 
 def transmit(r,s,gate,attempt):
-    save(r/'attempt','NI-02\n')
+    save(r/'attempt','NI-03\n')
     pipe=os.open(r/'fb.pipe',os.O_WRONLY|os.O_NONBLOCK|os.O_NOFOLLOW)
     try:
         for op,name,sec in [('stage','ram-overlays.img',15),('stage','vendor_boot.img',15),('boot','boot.img',45)]:
@@ -386,28 +410,37 @@ def transmit(r,s,gate,attempt):
                     and b'FAILED' not in data and (op!='boot' or re.search(rb'Booting\s+OKAY',data)),'STOP '+op)
     finally:os.close(pipe)
 
-def trial(attempt, manual=False):
+def trial(attempt, manual=False, mode='software'):
     print('Проверяю релиз, резервный образ и доступ к USB', flush=True)
     check()
     sp.run(['bash',V/'host-check.sh'],check=True)
     with (P/'logs/.ni-lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        locked_trial(attempt, manual)
+        locked_trial(attempt, manual, mode)
 
-def locked_trial(attempt, manual):
+def locked_trial(attempt, manual, mode):
     require(shutil.disk_usage(P).free>1024**3,'мало места под журналы')
     identity=read(BASE/'baseline.json')['id']
     s,port=detect('adb',identity)
     android_pid=(USB/port/'idProduct').read_text().strip()
     print('Проверяю ADB на порту',port,flush=True)
     authorized(s)
+    print('Режим',mode,flush=True)
+    if mode in ('software','gpu'):
+        print('После доставки будет временный общий доступ через NetworkManager на USB, SSH по ключу и проверка HTTPS.',flush=True)
+    if mode!='diagnostics':
+        with open('/dev/tty','w'):pass
+        print('Терминал покажет одноразовый PIN. Не записывайте экран ноутбука.',flush=True)
     action = 'ручной вход в Fastboot' if manual else 'автоматический переход в Fastboot через ADB'
     yes('Копия и возврат проверены, Pixel холодный, один кабель, нет других клиентов и OTA? '
         'Включите видео. Разрешаете '+action+'?', 'ДА')
     r=Path(tempfile.mkdtemp(prefix='ni.',dir=P/'logs'))
     print('Сеанс',r,flush=True)
     proc=None
+    desktop=session.Session(r,port,mode,V/'nura.sqfs')
     try:
+        save(r/'ni03.json',json.dumps(dict(mode=mode,port=port,pid=android_pid)))
+        desktop.prepare()
         for n in ('stock.json','baseline.json'):shutil.copyfile(BASE/n,r/n)
         require(read(r/'baseline.json')['id']==identity, 'смена baseline')
         print('Сохраняю состояние Android', flush=True)
@@ -469,7 +502,7 @@ def locked_trial(attempt, manual):
             gate()
             return records
         records=preflight()
-        yes('NI-02, одна временная загрузка. Нет таймера возврата. Разрешаете?','RAM NI-02')
+        yes(f'NI-03 · {mode}, одна временная загрузка. Нет таймера возврата. Разрешаете?','RAM NI-03')
         sp.run(['bash',V/'host-check.sh'],check=True)
         print('Повторно проверяю Fastboot перед передачей',flush=True)
         records=preflight()
@@ -483,17 +516,12 @@ def locked_trial(attempt, manual):
             print('Передача прервана. Не повторять. Действуйте по RECOVERY.md.')
             input('Оставьте монитор до завершения возврата. Затем Enter для сохранения отчёта. ')
             raise
-        watch_return(proc,r,s,port,identity,android_pid,boot_number,records,snap)
+        watch_return(proc,r,s,port,identity,android_pid,boot_number,records,snap,desktop)
         after=snap('adb','after')
         info=read(r/'after-details.json')
         save(r/'reasons-complete.log',''.join(k+'='+(info[k] or 'N/A')+'\n'
             for k in ('ro.boot.bootreason','sys.boot.reason'))+'sys.boot_completed='+after['boot_completed']+'\n')
-        changed=sorted(k for k in android.keys()|after.keys() if k not in ('battery','ota')
-                       and android.get(k)!=after.get(k))
-        require(not changed,'Android changed '+str(changed))
-        require(after['ota'] in (None,'idle'),'активное обновление при возврате')
-        result='Идентификатор и параметры Android совпали. Заряд учитывается отдельно. '
-        result+='OTA недоступно, проверьте обновления вручную.' if after['ota'] is None else 'Update Engine IDLE.'
+        result=compare_return(android,after)
         save(r/'result.txt',result)
         print(result)
     except (Exception, KeyboardInterrupt) as error:
@@ -503,7 +531,8 @@ def locked_trial(attempt, manual):
         # Finish flushing even when the operator presses Ctrl+C twice.
         old=signal.signal(signal.SIGINT,signal.SIG_IGN)
         try:
-            finish(proc,r)
+            try:desktop.close()
+            finally:finish(proc,r)
         finally:
             signal.signal(signal.SIGINT,old)
 
@@ -520,27 +549,130 @@ def finish(proc,r):
             print('STOP · проверьте остановку monitor')
     report(r)
 
+def compare_return(android,after):
+    changed=sorted(k for k in android.keys()|after.keys() if k not in ('battery','ota')
+                   and android.get(k)!=after.get(k))
+    require(not changed,'Android changed '+str(changed))
+    require(after['ota'] in (None,'idle'),'активное обновление при возврате')
+    result='Идентификатор и параметры Android совпали. Заряд учитывается отдельно. '
+    result+='OTA недоступно, проверьте обновления вручную.' if after['ota'] is None else 'Update Engine IDLE.'
+    return result
+
+
+def latest():
+    paths=[x for x in (P/'logs').glob('ni.*') if x.is_dir() and not x.is_symlink() and
+           (x/'ni03.json').is_file() and not (x/'ni03.json').is_symlink()]
+    require(paths,'нет локального сеанса NI-03')
+    return max(paths,key=lambda x:(x/'ni03.json').stat().st_mtime_ns)
+
+
+def verify_return():
+    # Explicit, read-only recovery after monitor interruption. No new reboot,
+    # no attempt to fill gaps in the original host log, no overwrite.
+    with (P/'logs/.ni-lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        r=latest()
+        require((r/'attempt').read_text().strip()=='NI-03','не было передачи')
+        identity=read(BASE/'baseline.json')['id']
+        before=read(r/'android.json')
+        config=read(r/'ni03.json')
+        s,port=detect('adb',identity)
+        require(identity==before['id'] and config['port']==port,'другой порт или телефон')
+        expected=usb_mode(port,s,identity,config['pid'])
+        require(expected[0]=='android','Android не обнаружен')
+
+        def checked(*args,**kwargs):
+            require(usb_mode(port,s,identity,config['pid'])==expected,'смена Android')
+            proc=sp.run(*args,**kwargs)
+            require(usb_mode(port,s,identity,config['pid'])==expected,'смена Android')
+            return proc
+
+        authorized(s)
+        after=capture('adb',s,checked)
+        extra=android_extra(s,checked)
+        after['fingerprint']=extra['ro.build.fingerprint']
+        after['ota']='idle' if extra['update_engine']=='UPDATE_STATUS_IDLE' else extra['update_engine']
+        evidence=Path(tempfile.mkdtemp(prefix='verify.',dir=r))
+        save(evidence/'after.json',json.dumps(after,sort_keys=True))
+        save(evidence/'after-details.json',json.dumps(extra,sort_keys=True))
+        print('Сопоставляю с',r)
+        result=compare_return(before,after)
+        save(evidence/'result.txt',result)
+        print(result,evidence)
+
+
+def prepare_usb():
+    # uaccess rule only. Never trigger re-enumeration on a running device.
+    name='70-nura-pixel6.rules'
+    data=(V/name).read_bytes()
+    require(hashlib.sha256(data).hexdigest()=='9fabf2475b8deb3164743ba112b27c7b8184fd26f53dc778ac165f64e3cec29a','правило udev')
+    rule=Path('/run/udev/rules.d')/name
+    if not rule.exists() and not rule.is_symlink():
+        require(not os.path.lexists('/etc/udev/rules.d/'+name),'конфликт правила в /etc')
+        sp.run(['/usr/bin/udevadm','verify',V/name],check=True)
+        sp.run(['/usr/bin/sudo','/usr/bin/install','-D','-o','root','-g','root','-m','0644','/dev/stdin',rule],
+               input=data,check=True)
+        sp.run(['/usr/bin/sudo','/usr/bin/udevadm','control','--reload-rules'],check=True)
+    sp.run(['bash',V/'host-check.sh'],check=True)
+
+
 def main():
     os.umask(0o077)
     require(os.geteuid()!=0,'не запускайте от root')
     ap=argparse.ArgumentParser(allow_abbrev=False)
     ap.add_argument('--manual-fastboot',action='store_true',
                     help='только для boot — войти вручную без команды перезагрузки ADB')
-    ap.add_argument('op',choices=['check','prepare','boot','report'])
+    modes=ap.add_mutually_exclusive_group()
+    for flag,mode in [('diagnostics','diagnostics'),('desktop-software','software'),
+                      ('desktop-gpu','gpu'),('desktop-offline','offline')]:
+        modes.add_argument('--'+flag,dest='mode',action='store_const',const=mode)
+    ap.add_argument('--speed', action='store_true', help='только status — короткий ограниченный iperf3')
+    ap.add_argument('op',choices=['check','prepare','boot','report','logs','status','ssh','push','pull','verify-return'])
     ap.add_argument('run',nargs='?',type=Path)
     a=ap.parse_args()
-    require(not a.manual_fastboot or a.op=='boot','--manual-fastboot только для boot')
-    require((a.op=='report')==bool(a.run),'укажите каталог только для report')
-    if a.op=='report':report(a.run)
+    require(not (a.manual_fastboot or a.mode) or a.op=='boot','параметры запуска только для boot')
+    require(not a.speed or a.op=='status','--speed только для status')
+    if a.op in ('push','pull'):
+        require(a.run,'укажите файл')
+        session.transfer(a.op,a.run)
+        return
+    require(a.op=='report' or not a.run,'каталог только для report')
+    if a.op=='report':
+        run=a.run or latest()
+        if (run/'session-report.html').exists():
+            print(run/'session-report.html')
+        else:
+            report(run)
+    elif a.op=='verify-return':
+        verify_return()
+    elif a.op=='ssh':
+        sp.run(['/usr/bin/ssh',*session.options(),session.target()],check=True)
+    elif a.op=='logs':
+        run=latest()
+        print(run)
+        for path in run.glob('*/events.jsonl'):print(path)
+    elif a.op=='status':
+        run=latest()
+        print(run,read(run/'ni03.json')['mode'])
+        for item in ('desktop.log','return.log','result.txt','stop.txt'):
+            if (run/item).is_file():
+                for line in (run/item).read_text().splitlines()[-4:]:print(line)
+        if a.speed:session.speed()
     elif a.op=='boot':
         attempt=Attempt()
         try:
-            trial(attempt,a.manual_fastboot)
+            trial(attempt,a.manual_fastboot,a.mode or 'software')
         except (Exception,KeyboardInterrupt) as exc:
             sys.exit(attempt.stop(exc))
     else:
         check()
-        if a.op=='prepare':sp.run(['bash',V/'host-check.sh'],check=True)
+        if a.op=='prepare':prepare_usb()
+
+
 if __name__=='__main__':
+    def stop_gracefully(*_):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM,stop_gracefully)
+    signal.signal(signal.SIGHUP,stop_gracefully)
     try:main()
     except (Exception,KeyboardInterrupt) as e:sys.exit('STOP · '+('Ctrl+C' if isinstance(e,KeyboardInterrupt) else str(e)))

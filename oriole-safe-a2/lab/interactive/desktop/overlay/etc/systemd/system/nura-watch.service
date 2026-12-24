@@ -1,0 +1,12 @@
+[Unit]
+Description=Check Phosh readiness outside the graphical PAM session
+BindsTo=nura-desktop.service
+After=nura-desktop.service
+Conflicts=nura-fallback.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/nura-watch
+ExecStopPost=/usr/bin/rm -f /run/nura/ready
+RemainAfterExit=yes
+TimeoutStartSec=165

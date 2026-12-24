@@ -1,0 +1,48 @@
+#!/usr/bin/python3
+"""Wayland-only viewer. Never opens a DRM node or writes hardware attributes."""
+import gi,subprocess
+from pathlib import Path
+gi.require_version("Gtk","3.0")
+from gi.repository import Gtk,GLib
+w=Gtk.Window(title="Nura Diagnostics")
+w.set_default_size(335,625)
+w.connect('destroy',Gtk.main_quit)
+box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=6,margin=10)
+w.add(box)
+area=Gtk.ScrolledWindow()
+area.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
+label=Gtk.Label(xalign=0,yalign=0,selectable=True,wrap=True,max_width_chars=34)
+area.add(label)
+box.pack_start(area,True,True,0)
+def read(p):
+    try:return p.read_text().strip()
+    except OSError:return "?"
+def update():
+    out=['NURA   /   NI-03   ·   RAM','Профиль  '+read(Path('/run/nura/mode'))]
+    out+=[v for v in read(Path('/proc/meminfo')).splitlines() if v.startswith(('MemAvailable','SwapTotal','Shmem:'))]
+    for p in sorted(Path('/sys/class/thermal').glob('thermal_zone*')):
+        out.append(read(p/'type')+'   '+read(p/'temp')+' м°C')
+    for p in sorted(Path('/sys/class/power_supply').glob('*')):
+        out.append(p.name+'  '+read(p/'status'))
+        for k,u in [('capacity','%'),('voltage_now',' мкВ'),('current_now',' мкА'),('temp',' ×0,1 °C')]:
+            x=read(p/k)
+            if x!='?':out.append('  '+k+'  '+x+u)
+    for p in sorted(Path('/sys/class/drm').glob('*')):
+        if (p/'dev').exists():out.append(p.name+'  '+(p/'device/driver').resolve().name)
+    for p in Path('/sys/class/devfreq').glob('*gpu*'):
+        out.append('GPU  '+read(p/'cur_freq')+' Гц')
+    for p in sorted(Path('/sys/devices/system/cpu').glob('cpu[0-9]')):
+        out.append(p.name+'  '+read(p/'cpufreq/scaling_cur_freq')+' кГц')
+    for p in Path('/sys/class/net').glob('*'):out.append(p.name+'   '+read(p/'operstate'))
+    label.set_text('\n'.join(out))
+    return True
+def call(button,args):
+    subprocess.Popen(args)
+for text,cmd in [('Wayland и EGL',['kgx','--','bash','-c','wayland-info; eglinfo -B; read -r']),('Журнал',['kgx','--','journalctl','--user','-f']),('Перезапуск оболочки',['kgx','--','sudo','systemctl','restart','nura-desktop']),('Вернуться в Android',['/usr/local/bin/nura-return'])]:
+    b=Gtk.Button(label=text)
+    b.connect('clicked',call,cmd)
+    box.add(b)
+update()
+GLib.timeout_add_seconds(2,update)
+w.show_all()
+Gtk.main()

@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+umask 077
+case "$(cat /run/nura/mode)" in software|gpu) ;; *) exit 0 ;; esac
+key=$(cat /run/nura/authorized_keys)
+[ "$(printf '%s' "$key" | wc -c)" -eq 80 ]
+printf '%s\n' "$key" | grep -Eq '^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}$'
+iface=
+for path in /sys/class/net/*; do
+    [ "$(cat "$path/address")" = 02:77:03:00:00:02 ] || continue
+    [ -z "$iface" ]
+    iface=$(basename "$path")
+done
+[ -n "$iface" ]
+# A volatile connection profile, only for the USB peripheral side.
+if ! nmcli -g connection.uuid con show nura03 >/dev/null 2>&1; then
+    nmcli con add save no type ethernet con-name nura03 ifname "$iface" \
+        802-3-ethernet.mac-address 02:77:03:00:00:02 802-3-ethernet.cloned-mac-address preserve \
+        ipv4.method manual ipv4.addresses 10.77.0.2/29 ipv4.gateway 10.77.0.1 \
+        ipv4.dns 10.77.0.1 ipv6.method disabled connection.autoconnect yes
+fi
+nmcli --wait 30 con up nura03 ifname "$iface"
+cd /run
+mkdir -p nura-ssh sshd
+chmod 755 nura-ssh sshd
+cd nura-ssh
+printf '%s\n' "$key" > client.pub
+chmod 644 client.pub
+ssh-keygen -l -f client.pub >/dev/null
+if [ ! -e server ]; then
+    ssh-keygen -q -t ed25519 -C '' -N '' -f server
+fi
+/usr/bin/sshd -t -f /etc/nura-sshd.conf
+# Public key only. The supervisor forwards kmsg over ACM independently of SSH.
+printf '<6>NURA_HOSTKEY %s\n' "$(ssh-keygen -y -f server | cut -d' ' -f1,2)" >/dev/kmsg
+exec /usr/bin/sshd -D -e -f /etc/nura-sshd.conf

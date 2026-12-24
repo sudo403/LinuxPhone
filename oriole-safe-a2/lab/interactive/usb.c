@@ -1,4 +1,4 @@
-// One-way diagnostic ACM. No shell, no USB reads, no role/power controls.
+// First ACM sends telemetry. Second ACM receives the pinned live image.
 #define _GNU_SOURCE 1
 #include "diag.h"
 #include <dirent.h>
@@ -89,7 +89,7 @@ static int fail(struct shared *s, int step) {
   return -1;
 }
 // PID 1 checks all guards and mounts devtmpfs first. Only this private
-// configfs subtree is used. No mass storage, serial console or network.
+// configfs subtree is used. No mass storage or serial console.
 static int gadget(struct shared *s, struct link_state *u) {
   if (mount("none", CFG, "configfs", LOCK_FLAGS, NULL) < 0 ||
       mkdir(GAD, 0700) < 0)
@@ -112,6 +112,15 @@ static int gadget(struct shared *s, struct link_state *u) {
     return fail(s, 6);
   }
   snprintf(u->tty, sizeof(u->tty), "/dev/ttyGS%s", port);
+  if (strcmp(port,"0")) return fail(s,6);
+  if (mkdir(GAD "/functions/acm.live",0700)==0 &&
+      symlink(GAD "/functions/acm.live", GAD "/configs/c.1/acm.live")==0) {
+    s->delivery=1;
+    if (mkdir(GAD "/functions/ncm.usb0",0700)==0 &&
+        put(GAD "/functions/ncm.usb0/host_addr","02:77:03:00:00:01")==0 &&
+        put(GAD "/functions/ncm.usb0/dev_addr","02:77:03:00:00:02")==0)
+      (void)symlink(GAD "/functions/ncm.usb0",GAD "/configs/c.1/ncm.usb0");
+  }
   s->usb[6] = READY;
   return 0;
 }
@@ -146,8 +155,14 @@ static int find_udc(struct shared *s, struct link_state *u) {
 }
 static int bind_acm(struct shared *s, const struct link_state *u) {
   char name[NAME_MAX + 2];
-  if (put(GAD "/UDC", u->udc) < 0)
-    return fail(s, 7);
+  if (put(GAD "/UDC", u->udc)<0) {
+    unlink(GAD "/configs/c.1/ncm.usb0");
+    if(put(GAD "/UDC",u->udc)<0) {
+      unlink(GAD "/configs/c.1/acm.live");
+      s->delivery=0;
+      if(put(GAD "/UDC",u->udc)<0)return fail(s,7);
+    }
+  }
   if (attr(GAD "/UDC", name, sizeof(name)) < 0)
     return fail(s, 7);
   if (strcmp(name, u->udc)) {

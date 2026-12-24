@@ -1,0 +1,14 @@
+[org.gnome.desktop.a11y.applications]
+screen-keyboard-enabled=true
+[org.gnome.desktop.input-sources]
+sources=[('xkb', 'us'), ('xkb', 'ru')]
+[org.gnome.desktop.interface]
+color-scheme='prefer-dark'
+enable-animations=false
+[org.gnome.desktop.session:Phosh]
+idle-delay=0
+[mobi.phosh.shell]
+shell-layout='device'
+favorites=['org.gnome.Console.desktop', 'org.gnome.Nautilus.desktop', 'nura-diagnostics.desktop', 'firefox.desktop']
+[mobi.phosh.shell:Phosh]
+force-adaptive=['firefox.desktop','org.gnome.SystemMonitor.desktop','nura-diagnostics.desktop','nura-return.desktop','org.gnome.Console.desktop','org.gnome.Nautilus.desktop','org.gnome.TextEditor.desktop']

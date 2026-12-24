@@ -1,0 +1,11 @@
+#!/bin/bash
+set -eu
+umask 077
+chmod 644 /run/nura/mode
+test "$(stat -c %u:%a /run/nura/pin)" = 0:600
+pin=$(cat /run/nura/pin)
+rm /run/nura/pin
+[[ "$pin" =~ ^[0-9]{6}$ ]]
+printf 'lab:%s\n' "$pin" | busybox chpasswd -c sha512
+unset pin
+grep -q '^lab:\$6\$' /etc/shadow

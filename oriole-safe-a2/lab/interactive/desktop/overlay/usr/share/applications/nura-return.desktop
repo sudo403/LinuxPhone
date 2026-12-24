@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Return to Android
+Name[ru]=Возврат в Android
+Exec=/usr/local/bin/nura-return
+Type=Application
+Icon=system-reboot
+Categories=System;
+X-Purism-FormFactor=Workstation;Mobile;

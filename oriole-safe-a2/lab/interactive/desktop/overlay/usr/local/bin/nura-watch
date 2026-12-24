@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+for i in $(seq 1 150); do
+    if [ -f /run/user/10000/desktop-up ]; then
+        touch /run/nura/ready
+        exit 0
+    fi
+    sleep 1
+done
+systemctl --no-block start nura-fallback.service
+exit 1

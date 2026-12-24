@@ -1,0 +1,16 @@
+[Unit]
+Description=Nura NCM and SSH (one RAM session)
+After=NetworkManager.service nura-pin.service
+Requires=nura-pin.service
+Wants=NetworkManager.service
+ConditionFileNotEmpty=/run/nura/authorized_keys
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/nura-usb
+Restart=on-failure
+RestartSec=15
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

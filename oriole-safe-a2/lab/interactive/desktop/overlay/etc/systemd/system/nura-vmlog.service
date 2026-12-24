@@ -1,0 +1,12 @@
+[Unit]
+Description=QEMU console journal for NI-03 development
+ConditionVirtualization=qemu
+ConditionPathExists=/dev/ttyAMA0
+After=systemd-journald.service
+DefaultDependencies=no
+Before=sysinit.target
+Conflicts=shutdown.target
+[Service]
+ExecStart=/usr/bin/journalctl -o short-monotonic -f -n 20 --no-pager
+StandardOutput=tty
+TTYPath=/dev/ttyAMA0

@@ -1,4 +1,4 @@
-"""Package exactly the linked no-UFS diagnostic kernel and the NI-02 workers."""
+"""Package exactly the linked no-UFS diagnostic kernel and the NI-03 workers."""
 import json,os,re,shutil,struct,subprocess as sp,sys
 from pathlib import Path
 from safe.installer import require,digest
@@ -13,7 +13,7 @@ def put(file,data):
 def item(file):return [digest(file.read_bytes()),file.stat().st_size]
 def avb(*args):return run(sys.executable,B/'avb/avbtool.py',*args)
 def main():
-    require(V.name=='oriole-interactive-02' and files(Path(os.environ['Z']),display_fix=True)==67108864,'output or kernel')
+    require(V.name=='oriole-interactive-03' and files(Path(os.environ['Z']),display_fix=True)==67108864,'output or kernel')
     require(files(T,timer=7)==67108864,'reference timer')
     require(run('git','-C',B/'avb','rev-parse','HEAD').strip()==b'0008bdd99e5fb385dfdc1d94c84e065eed271fc9','AVB rev')
     sp.run(['git','-C',B/'avb','diff','--quiet','HEAD','--','avbtool.py','libavb'],check=True)
@@ -32,11 +32,11 @@ def main():
     require(struct.unpack_from('<4I',old,8)==(13861099,3561,0,1584) and old[1580:1584]==bytes(4),'header')
     temp=X/'package'
     temp.mkdir()
-    build(temp,T/'vendor.cpio.lz4',[src/'ui.c',src/'input.c',src/'power.c',src/'usb.c'])
+    build(temp,T/'vendor.cpio.lz4',[src/'ui.c',src/'input.c',src/'power.c',src/'usb.c',src/'receive03.c'])
     kernel=run('lz4','-q','-l','-9','-c',K/'arch/arm64/boot/Image')
     plain=run('lz4','-qdc',data=kernel)
-    require(digest(plain)==(src/'kernel/image.sha256').read_text().strip(),'NI-02 kernel pin')
-    require(all(t in plain for t in (b'NI02-FG observe',b'nura_jobs',b'nura_aafv_mv')),'observer markers')
+    require(digest(plain)==(src/'kernel/image.sha256').read_text().strip(),'NI-03 kernel pin')
+    require(all(t in plain for t in (b'NI03-FG observe',b'NI03-ILIM',b'nura_jobs',b'nura_aafv_mv')),'observer markers')
     ram=(temp/'generic.cpio.lz4').read_bytes()
     header=bytearray(old[:4096])
     struct.pack_into('<II',header,8,len(kernel),len(ram))

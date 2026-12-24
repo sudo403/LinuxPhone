@@ -1,0 +1,52 @@
+"""Run the native AArch64 receiver over virtual serial with an isolated QEMU guest.
+Same header, hash, storage and handoff. No USB devices, ADB, Fastboot or network.
+"""
+from pathlib import Path
+import hashlib,subprocess as sp,os,socket,time,threading,sys,secrets
+import delivery
+from safe.lab_images import cpio
+from safe.build_kernel import NDK
+here=Path(__file__).resolve().parent
+p=Path.home()/'Apps/LinuxPhone'
+w=p/'work/ni03'
+if sys.argv[3:] not in ([],['--fallback']):raise SystemExit("VM-NAME SQUASHFS [--fallback]")
+fallback=bool(sys.argv[3:])
+image=Path(sys.argv[2]).resolve()
+q=w/'vm'/sys.argv[1]
+q.mkdir(mode=0o700,exist_ok=False,parents=True)
+a=p/'work/no-ufs-avb/avb/libavb'
+with image.open('rb') as f:digest=hashlib.file_digest(f,'sha256').hexdigest()
+(q/'root03.h').write_text(f'#define ROOT_SIZE {image.stat().st_size}\n#define ROOT_HASH "{digest}"\n')
+src=(here/'receive03.c').read_text()
+src=src[:src.index('  f=open("/dev/ttyGS1"')]+'''  f=open("/dev/vport4p1",O_RDWR|O_CLOEXEC); if(f<0){perror("vport");sleep(2);}else puts("port opened"); fflush(stdout);
+  if(f<0||line03(f,buf,sizeof buf)||strcmp(buf,"HELLO"))continue;
+'''+src[src.index('  snprintf(buf,sizeof buf,"NURA3'):]
+init=(here/'vm03.c').read_text()
+src+='\n'+init[:init.index(' CHECK03(mkdir("/backing"')]+'''
+ CHECK03(mount(NULL,"/proc",NULL,SAFE03|MS_REMOUNT|MS_BIND|MS_RDONLY,NULL));
+ static struct shared s;
+ s.delivery=1;s.l.avail=3000000;s.start_ns=mono_ns();
+ CHECK03(transfer03(&s));
+ sample_guest();
+ puts("NURA VM ARM64 digest + mounts OK");fflush(stdout);
+'''+init[init.index(' return enter03();'):]
+src=src.replace('#include "diag.h"','#include "diag.h"'+chr(10)+'#include "vm-sample.h"')
+(q/'guest.c').write_text(('#define VM_FALLBACK_TEST 1\n' if fallback else '')+src)
+sp.run([NDK/'bin/aarch64-linux-android34-clang','-static','-Wall','-Werror','-O2','-DAVB_COMPILATION','-I',here,'-I',a,'-I',a/'crypto',q/'guest.c',a/'crypto/sha256_impl.c','-o',q/'init'],check=True)
+(q/'initrd').write_bytes(cpio({'init':(q/'init').read_bytes()}))
+cmd=(here/'vm03.sh').read_text().split('exec bwrap ',1)[1].replace('-drive file=/tmp/root.sqfs,if=virtio,format=raw,readonly=on','-device virtio-serial-pci -chardev socket,id=transfer,path=/tmp/q/link,server=on,wait=off -device virtserialport,nr=1,chardev=transfer,name=nura')
+vm=sp.Popen(['bash','-c','exec bwrap '+cmd,'vm','-',str(image)],env=dict(os.environ,Q=str(q),W=str(w),P=str(p)))
+def connect(_):
+    if vm.poll()!=None:raise ValueError('QEMU exit')
+    s=socket.socket(socket.AF_UNIX)
+    s.connect(str(q/'link'))
+    time.sleep(1);s.setblocking(False)
+    return s.detach()
+try:
+    delivery.connect=connect
+    time.sleep(6)
+    delivery.send('virtual',image,'gpu' if fallback else 'offline','',threading.Event(),str(100000+secrets.randbelow(900000)))
+    print('RAM QEMU waiting',flush=True)
+    vm.wait()
+finally:
+    if vm.poll() is None:vm.terminate()

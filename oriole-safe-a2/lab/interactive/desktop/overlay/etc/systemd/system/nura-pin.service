@@ -1,0 +1,10 @@
+[Unit]
+Description=Set one-session local credential for Phosh
+Before=nura-desktop.service
+After=local-fs.target
+OnFailure=nura-fallback.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/nura-pin

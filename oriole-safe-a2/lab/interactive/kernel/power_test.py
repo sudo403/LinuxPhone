@@ -63,6 +63,14 @@ def run(src, out):
 #define dev_info(...)
 #define queue_delayed_work(...) (++requeues)
 #define M5_STATUS 0
+#define M5_STATUS_POR 2
+#define M5_REPSOC 6
+#define M5_FULLCAPREP 0x35
+#define M5_FULLCAPNOM 0x23
+#define M5_CNHS_LEER 0xffff
+#define M5_CNHS_UEBERLAUF 0x8000
+#define M5_CNHS_UEBERLAUF_ZYKLEN 655
+#define DIV_ROUND_CLOSEST(x,b) (((x)+(b)/2)/(b))
 #define M5_TALRTTH 2
 #define M5_CYCLES 0x17
 #define M5_TASKPERIOD 0x3c
@@ -74,7 +82,8 @@ struct max77759_fg_model {
  int chip_status, chip_version, cycles_raw, period, pack_rc, versuche, batt_id,
      zelle, n_zellen, gmsr_valid, lock;
  struct m5_zelle zellen[2];
- struct {int brid,gmsr;} eeprom;
+ int present,overflow,offset,estimate,valid,rep_soc,cap_nom,cap_rep;
+ struct {int brid,gmsr;u16 cnhs;} eeprom;
 };
 static int requeues, ee_rc, fg_rc, gmsr_rc;
 #define m5_eeprom_lesen(...) ee_rc
@@ -83,6 +92,8 @@ static int m5_reg(struct max77759_fg_model *m, unsigned reg, u16 *v) {
  if(fg_rc) return fg_rc;
  switch(reg) {
  case 0:*v=0;break;
+ case 6:*v=0x60aa;break;
+ case 0x35:case 0x23:*v=1714;break;
  case 2:*v=0x0780;break;
  case 0x17:*v=65532;break;
  case 0x3c:*v=0x2d00;break;
@@ -93,7 +104,7 @@ static int m5_reg(struct max77759_fg_model *m, unsigned reg, u16 *v) {
 '''
     for name in ('static int m5_zelle_waehlen(', 'static int m5_version_aus_talrt(',
                  'static const struct m5_zelle *m5_zelle(', 'static int nura_read(',
-                 'static void nura_observe('):
+                 'static int m5_zyklen_ganz(', 'static void nura_cycles(', 'static void nura_observe('):
         code += block(fg, name)
     code += '#include "max77759_msc.h"\n'
     code += block(msc, 'int max77759_msc_aafv(')
@@ -108,7 +119,7 @@ int main(void) {
   assert((!permit(i,j)) == ((i==0x17&&j==1)||(i==0x42&&j==23)||(i==0x5a&&j==2)));
  for(int id=0;id<256;id++)for(int test=0;test<5;test++){
   struct max77759_fg_model m={.zelle=-1,.n_zellen=2,.batt_id=-1,.chip_version=-1,.gmsr_valid=-1,
-     .zellen={{2,7,1,1,{0}},{3,7,1,1,{0}}},.eeprom={id,0}};
+     .zellen={{2,7,1,1,{0}},{3,7,1,1,{0}}},.eeprom={id,0,0xfffe}};
   ee_rc=test==1?-EIO:test==2?-EPROBE_DEFER:0;
   fg_rc=test==3?-EIO:0;gmsr_rc=test==4;
   requeues=0;
@@ -120,6 +131,26 @@ int main(void) {
   assert(m.gmsr_valid==(m.zelle<0?-1:!gmsr_rc));
   assert(m.cycles_raw==(fg_rc?-1:0xfffc));
   assert(m.chip_version==(fg_rc?-1:7));
+  assert(m.estimate==((ee_rc||fg_rc)?-1:1310));
+  assert(m.valid==(test==0 && (id==2||id==3)));
+  if(m.valid) {
+   for(int n=0;n<=65535;n++) {
+    m.eeprom.cnhs=n;
+    nura_cycles(&m,7);
+    assert(m.present==(n!=65535));
+    assert(m.overflow==(n==65535?-1:n>>15));
+    assert(m.offset==(n==65535?-1:(n>>15)*655));
+    assert(m.valid==((n&32767)<=32766));
+   }
+   m.eeprom.cnhs=0xfffe;
+   m.chip_status=2;
+   nura_cycles(&m,7);
+   assert(!m.valid);
+   m.chip_status=0;
+   m.cycles_raw=0xffff;
+   nura_cycles(&m,7);
+   assert(!m.valid && m.estimate==-1);
+  }
  }
  return 0;
 }

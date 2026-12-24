@@ -21,10 +21,18 @@ def build(dest,vendor,workers):
 __attribute__((noreturn)) void finish_timer(U deadline) {
     struct ts end={deadline/1000000000UL, deadline%1000000000UL}, now;
 '''+init.decode()[init.decode().rindex('    storage();'):]
+    # Read-only diagnostic mounts without freezing the superblocks needed by systemd.
+    a=a.replace('"sysfs",SAFE|MS_RDONLY,0)', '"sysfs",SAFE,0)||SC(mount,0,"/sys",0,SAFE|MS_REMOUNT|MS_BIND|MS_RDONLY,0)').replace('"/proc",0,SAFE|MS_REMOUNT|MS_RDONLY','"/proc",0,SAFE|MS_REMOUNT|MS_BIND|MS_RDONLY')
     (dest/'guards.c').write_text(a)
     from lab.interactive.prepare import prepare
     prepare(dest)
     args=[CC,'-std=gnu11','-static','-O2','-I',dest,'-fno-pie','-Wl,--build-id=none','-ffunction-sections','-fdata-sections','-Wl,--gc-sections','-Wall','-Wextra','-Werror','-I',src,'-DPROOF="'+proof.decode().strip()+'"']
+    if any(w.name=='receive03.c' for w in workers):
+        lib=Path(os.environ['B'])/'avb/libavb'
+        size,sha=(src/'root03.digest').read_text().split()
+        require(0<int(size)<2**31 and re.fullmatch('[a-f0-9]{64}',sha),'live pin')
+        (dest/'root03.h').write_text(f'#define ROOT_SIZE {size}\n#define ROOT_HASH "{sha}"\n')
+        args+=['-DAVB_COMPILATION','-I',lib,'-I',lib/'crypto',lib/'crypto/sha256_impl.c']
     sp.run([*args,dest/'guards.c',src/'supervisor.c',*workers,dest/'atlas.S','-o',dest/'init.elf'],check=True)
     sp.run([NDK/'bin/llvm-strip','-o',dest/'init',dest/'init.elf'],check=True)
     elf=sp.check_output([NDK/'bin/llvm-readelf','-hl',dest/'init'])

@@ -26,16 +26,25 @@ static int permitted(struct live *l, int cmd) {
   return l->gpu && l->node >= 128 && l->node <= 135 && l->p.jobs >= 0 &&
          (cmd == CHECK_G78 || (l->g.verified && l->g.mode));
 }
+static const char *blocked03(struct live*l) {
+ if(l->reason||l->limited||mono_ns()>l->sensors+3*SEC)return "Датчики";
+ if(l->g.fault)return "Сбой GPU";
+ if(l->temp==NA||l->peak==NA||l->temp>=400||l->peak>=65000)return "Нагрев";
+ if(l->battery<=20)return "Заряд";
+ if(l->avail<524288)return "Память";
+ if(!l->gpu||l->node<128||l->node>135||l->p.jobs<0)return "Panfrost";
+ if(!l->g.verified)return "Проверить GPU";
+ if(!l->g.mode)return "Режим SOFTWARE";
+ return "Экран";
+}
 static void launch(struct live *l, int cmd) {
   struct graphics02 *g = &l->g;
   if (lab.pid)
     return;
   if (!permitted(l, cmd) || (cmd == PLAY_GLES && u.dim)) {
-    if (cmd != RUN_CPU)
-      g->verified = g->mode = 0;
     g->state = 3;
-    emit02(&g->log, "GPU denied cmd=%d check sensors, node, jobs and mode",
-           cmd);
+    emit02(&g->log,"GPU denied cmd=%d reason=%s",cmd,blocked03(l));
+    if(cmd==CHECK_G78)g->verified=0;
     return;
   }
   int m = syscall(__NR_memfd_create, "nura-preview", MFD_CLOEXEC), fd = -1;
@@ -94,7 +103,7 @@ static void launch(struct live *l, int cmd) {
   lab.ready = lab.stopping = lab.shown = lab.got = lab.logged = 0;
   lab.deadline = mono_ns() + ((cmd == CHECK_G78) ? 10 : 18) * SEC;
   if (cmd == CHECK_G78)
-    g->verified = g->mode = 0;
+    g->verified = 0; // preserve requested mode, block execution until verified
   g->state = 1;
   g->bench = cmd == RUN_CPU ? 1 : cmd == RUN_GLES ? 2 : 0;
   emit02(&g->log, "GPU begin cmd=%d target=%u", cmd, p->target);

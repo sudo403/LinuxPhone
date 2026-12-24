@@ -40,14 +40,14 @@ with tempfile.TemporaryDirectory() as temp:
         path,=logs.glob('*/events.jsonl')
         rows=[json.loads(line) for line in path.read_text().splitlines()]
         data=''.join(x['text'] for x in rows if x['source']=='phone')
-        beats=[int(n) for n in re.findall(r'NURA \S+ PID=1 beat=\d+ uptime_ms=(\d+)',data)]
+        beats=[int(n) for n in re.findall(r'NURA \S+ SUP=1 beat=\d+ uptime_ms=(\d+)',data)]
         assert len(beats)>=3 and beats==sorted(set(beats)),beats
         for key in ('ORIOLE HEARTBEAT','FIRST-BOOT-MARKER','ufs=disabled','tty=PTY',
                     'fb_exit=1','fb_errno=19','dtbo=oriole-20304-10000','ATTR fixture=ok'):
             assert key in data,key
         assert any(x['text'].startswith('disconnected ') for x in rows)
         assert all('monotonic_ns' in r and 'utc' in r for r in rows)
-        print('PASS late open, graphics failure, loss of cable, monotonic PID1',beats,flush=True)
+        print('PASS late open, graphics failure, loss of cable, monotonic supervisor',beats,flush=True)
         print('persisted bytes',len(data),'records',len(rows),flush=True)
         os.close(s);time.sleep(.25)
         again,m,s=make(1700)

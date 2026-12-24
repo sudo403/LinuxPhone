@@ -1,5 +1,7 @@
 // One authoritative clock. No display, tty, kmsg or gadget I/O in PID 1.
+#include "handoff.h"
 #include "diag.h"
+extern void receive03(struct shared*);
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/capability.h>
@@ -85,11 +87,22 @@ static pid_t spawn(struct shared *s, void (*work)(struct shared *),
 static void beat(struct shared *s, uint64_t now) {
   char b[256];
   snprintf(b, sizeof b,
-           "NURA NI-02 PID=1 beat=%u uptime_ms=%llu free_kb=%d screen=%d "
+           "NURA NI-03 SUP=1 beat=%u uptime_ms=%llu free_kb=%d screen=%d "
            "respawns=%d reason=%d\n",
            ++s->heartbeat, (unsigned long long)(now / 1000000), s->l.avail,
            s->screen, s->l.respawns, s->l.reason);
   note(b);
+  if(s->handoff==2){
+    struct live *l=&s->l;
+    int allowed=!l->limited&&!l->reason&&!l->g.fault&&l->battery>20&&l->temp!=NA&&l->temp<400&&
+      l->peak!=NA&&l->peak<65000&&l->avail>=524288&&now<=l->sensors+3*SEC;
+    int fd=open(RUN03 "/.metrics",O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC,0644);
+    if(fd>=0){
+      dprintf(fd,"%llu %d %d %d %d %d\n",(unsigned long long)(now/1000),allowed,l->temp,l->peak,l->p.busy,l->p.mw);
+      close(fd);
+      rename(RUN03 "/.metrics", RUN03 "/metrics");
+    }
+  }
 }
 int main(void) {
   uint64_t start = verify_timer_guards(), next = start;
@@ -117,6 +130,22 @@ int main(void) {
   for (int i = 0; i < 6; i++)
     l->zone[i] = NA;
   _Atomic int failed = 0;
+  // Keep original initramfs, sensors and reboot capability outside systemd's
+  // mount namespace. PID 1 alone will enter the validated desktop root.
+  pid_t supervisor=fork();
+  if(supervisor<0) finish_timer(start);
+  if(supervisor>0) {
+    for(;;) {
+      if(waitpid(supervisor,NULL,WNOHANG)==supervisor)finish_timer(start);
+      if(s->handoff==2) {
+        note("NI03 systemd handoff\n");
+        if(enter03()<0)finish_timer(start);
+      }
+      usleep(50000);
+    }
+  }
+  int oom=open("/proc/self/oom_score_adj",O_WRONLY);
+  if(oom>=0){(void)write(oom,"-1000",5);close(oom);}
   pid_t log = spawn(s, capture, &s->logger_dead);
   pid_t inp = spawn(s, input_worker, &failed),
         power = spawn(s, power_worker, &failed);
@@ -124,7 +153,10 @@ int main(void) {
         usb = spawn(s, usb_worker, &s->usb_dead);
   if (failed || gui <= 0)
     request(l, SENSOR);
-  uint64_t killed = 0;
+  _Atomic int transfer_failed=0;
+  if(spawn(s,receive03,&transfer_failed)<0)s->progress=-1;
+  uint64_t killed = 0, entered=0;
+  int ready=0;
   while (!l->reason) {
     int status;
     pid_t pid;
@@ -141,6 +173,11 @@ int main(void) {
       if (pid == inp)
         request(l, NO_INPUT);
       if (pid == gui) {
+        if(s->handoff==1){
+          gui=-1;killed=0;s->screen=WAITING;
+          l->fps10=l->cost=l->g.backend=0;
+          entered=now;s->handoff=2;continue;
+        }
         s->screen_dead = 1;
         killed = 0;
         if (l->respawns >= 2) {
@@ -158,6 +195,17 @@ int main(void) {
           request(l, GUI);
         note("NURA GUI respawn\n");
       }
+    }
+    if(s->handoff==1 && gui>0 && !killed){kill(gui,SIGKILL);killed=now;}
+    if(s->handoff==2) {
+      l->out=l->in;
+      if(!access(RUN03 "/ready",F_OK))ready=1;
+      if(!access(RUN03 "/fallback",F_OK)) {
+        s->handoff=3;s->progress=-1;l->gui=now;
+        l->g.backend=l->g.mode=l->g.verified=l->g.bench=0;
+        gui=spawn(s,screen_worker,&s->screen_dead);
+        if(gui<=0)request(l,GUI);
+      } else if(!ready && now>entered+420*SEC)request(l,GUI);
     }
     if (now > l->sensors + 8 * SEC)
       request(l, SENSOR);

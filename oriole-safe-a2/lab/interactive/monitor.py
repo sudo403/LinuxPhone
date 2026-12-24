@@ -58,7 +58,9 @@ def devices():
     matches=[]
     for path in Path('/sys/class/tty').glob('ttyACM*'):
         try:
-            for p in (path/'device').resolve(strict=True).parents:
+            interface=(path/'device').resolve(strict=True)
+            if (interface/'bInterfaceNumber').read_text().strip()!='00':continue
+            for p in interface.parents:
                 if not (p/'idVendor').is_file():continue
                 if not os.environ.get("NURA_PORT") or p.name!=os.environ["NURA_PORT"]:break
                 attrs=[(p/x).read_text().strip() for x in ('idVendor','idProduct','manufacturer','product')]
@@ -210,7 +212,7 @@ def main():
     ap.add_argument('--kernel-stdin',action='store_true',help='require kernel JSON from separate journalctl')
     ap.add_argument('--fastboot-fd',type=int,help='independent Fastboot log pipe, fd >= 3')
     a=ap.parse_args()
-    if a.image:ap.error("NI-02 receive only")
+    if a.image:ap.error("NI-03 receive only")
     if os.geteuid()==0:ap.error('run the monitor as an ordinary user')
     if a.kernel_stdin and (a.fastboot_stdin or a.vm_stdin):ap.error('stdin conflict')
     if a.fastboot_fd is not None:

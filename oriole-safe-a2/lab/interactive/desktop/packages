@@ -1,0 +1,3 @@
+squeekboard gnome-console nautilus gnome-text-editor gnome-calculator loupe gnome-system-monitor phosh-mobile-settings firefox mobile-config-firefox
+coreutils findutils grep sed gawk nano vim htop btop fastfetch git curl wget py3-pip py3-virtualenv tmux tar gzip zstd unzip jq usbutils pciutils mesa-utils libdrm-tests iperf3
+py3-gobject3 grim wayland-utils wtype wl-clipboard phosh-lang gnome-console-lang gtk+3.0-lang gtk4.0-lang musl-locales

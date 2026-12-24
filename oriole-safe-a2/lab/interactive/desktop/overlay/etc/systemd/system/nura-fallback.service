@@ -1,0 +1,7 @@
+[Unit]
+Conflicts=nura-desktop.service
+After=nura-desktop.service
+Description=Hand off to diagnostic supervisor
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/touch /run/nura/fallback

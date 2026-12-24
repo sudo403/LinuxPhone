@@ -16,6 +16,7 @@ def prepare(dest):
     worker=worker.replace('uint64_t first=0,next','uint64_t next').replace('if (!first) first=now;', '')
     worker=worker[:worker.index("        struct timespec delay=")]+"        wait_frame(s,next);\n"+worker[worker.index("    }\n    free(buf);"):]
     worker=worker.replace('s->screen=READY;', 'if(s->screen_error) s->l.g.last_errno=s->screen_error; s->screen_error=0; s->screen=READY;')
+    worker=worker.replace("previous==0 && now", "previous==0 && !s->handoff && now")
     backend=backend.replace('struct drm_mode_card_res r={0};', """char name[32]={0};
         struct drm_version ver={.name_len=sizeof(name)-1,.name=name};
         if (!ioctl(fd,DRM_IOCTL_VERSION,&ver) && !strcmp(name,"panfrost")) {

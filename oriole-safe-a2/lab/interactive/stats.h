@@ -2,7 +2,7 @@ static int stats(char *p, size_t size, struct shared *s, unsigned beat) {
   struct live *l = &s->l;
   return snprintf(
       p, size,
-      "NURA NI-02 PID=1 beat=%u uptime_ms=%llu app=%d fps10=%d render_us=%d "
+      "NURA NI-03 SUP=1 beat=%u uptime_ms=%llu app=%d fps10=%d render_us=%d "
       "frames=%d respawns=%d reason=%d limited=%d "
       "touch=%d keys=%d events=%u contacts=%d dropped=%u errors=%u active=%d "
       "hz=%d x=%d y=%d xmin=%d xmax=%d ymin=%d ymax=%d "

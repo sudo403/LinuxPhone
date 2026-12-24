@@ -28,7 +28,7 @@ static void view02(struct shared *s) {
     card(952, 546);
     const char *states[] = {"Ожидание", "В работе", "Готово",
                             "Отказ",    "SOFTWARE", "Остановлено"};
-    row(1041, "Результат", states[g->state], g->state == 3 ? RED : CY);
+    row(1041, "Результат", g->state==3&&!permitted(l,RUN_GLES)?blocked03(l):states[g->state], g->state == 3 ? RED : CY);
     row(1132, "Режим",
         g->mode == 2 ? "AUTO"
         : g->mode    ? "HARDWARE"
@@ -83,20 +83,29 @@ static void view02(struct shared *s) {
     ITEM("EEPROM", p->fg[0] == 1   ? "Прочитана"
                    : p->fg[0] == 0 ? "Ожидание"
                                    : "N/A");
-    ITEM("Статус чтения", val(p->fg[0], ""));
     ITEM("BRID из EEPROM", p->fg[1] == 2   ? "2 · COS"
                            : p->fg[1] == 3 ? "3 · LSN"
                                            : "N/A");
-    ITEM("Профиль DT", val(p->fg[2], ""));
-    ITEM("Версия в чипе", val(p->fg[3], ""));
-    ITEM("Статус FG", val(p->fg[4], ""));
     ITEM("GMSR", p->fg[6] == 1 ? "Проверен" : p->fg[6] == 0 ? "Ошибка" : "N/A");
-    ITEM("Загрузка модели", "Запрещена");
-    ITEM("Циклы · смещение", "Неизвестно");
-    ITEM("Вычет AAFV", val(p->aafv, " мВ"));
-    ITEM("Полная · FG", val(p->full, " мАч"));
-    ITEM("Остаток · FG", val(p->rem, " мАч"));
-    txt(96, 1940, 868, 0, DIM, "Только чтение. Ёмкость требует сверки.");
+    int ready = p->fg[0] == 1;
+    ITEM("CNHS", !ready || p->fg[8] != 1 ? "N/A"
+                 : p->fg[9] == 1         ? "Переполнение"
+                                         : "Без переноса");
+    ITEM("Счётчик · raw", val(p->fg[5], ""));
+    ITEM("Смещение", val(ready ? p->fg[10] : NA, ""));
+    ITEM("Циклы · оценка", val(ready && p->fg[12] == 1 ? p->fg[11] : NA, ""));
+    int full = p->full, design = p->design, soc = p->fg[13];
+    char health[32] = "N/A", raw[32] = "N/A";
+    if (ready && soc >= 0 && soc <= 25600)
+      snprintf(raw, sizeof raw, "%.2f %%", soc / 256.0);
+    if (design > 0 && full > 0)
+      snprintf(health, sizeof health, "%.1f %%", 100.0 * full / design);
+    ITEM("RepSOC · старт", raw);
+    ITEM("Заряд · сейчас", val(l->battery, " %"));
+    ITEM("Полная · FG", val(full, " мАч"));
+    ITEM("Проектная", val(design, " мАч"));
+    ITEM("Ресурс · оценка", health);
+    txt(96, 1940, 868, 0, DIM, "Только чтение. Вычет AAFV %s", val(p->aafv, " мВ"));
   } else if (u.app == 15) {
     const char *n[] = {"Big", "Middle", "Little", "GPU", "ISP", "TPU"};
     for (int i = 0; i < 6; i++) {

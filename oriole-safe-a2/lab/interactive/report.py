@@ -90,7 +90,7 @@ def parse_events(stream):
                 if detail.startswith('PM fg=') and stats:
                     values=re.findall(r'(\w+)=(-?\d{1,19})(?: |$)',detail)
                     stats[-1]['pm_detail']={k:int(v) if v!='-99999999' else None for k,v in values}
-            if current and row.startswith((b'NURA NI-01 PID=1 ',b'NURA NI-02 PID=1 ')) and row[-1:].isdigit():
+            if current and row.startswith((b'NURA NI-01 PID=1 ',b'NURA NI-02 PID=1 ',b'NURA NI-03 SUP=1 ')) and row[-1:].isdigit():
                 kind=row[5:10].decode()
                 a=dict(re.findall(r'(\w+)=([-0-9,]+)',row.decode(errors='replace')))
                 def val(s):
@@ -163,6 +163,38 @@ def compare_android(root):
         '<p>До запуска простой OTA подтверждает владелец. Значение update_engine берётся только из доступного '
         'показания службы. Заряд, причина загрузки и телеметрия могут измениться.</p>' if a else '')
 
+def input_limits(kernel):
+    # Snapshot at setup and after existing writes. The field is a limit, not a measurement.
+    result=[]
+    for row in kernel:
+        m=re.search(r'NI03-ILIM tcpm_ua=(-?\d{1,10}) request_ua=(-?\d{1,10}) rc=(-?\d{1,10}) cached_ua=(-?\d{1,10}) cnfg09=(-?\d{1,5}) chgprot=(-?\d{1,5})$',row)
+        if m:
+            tcpm,req,rc,cache,raw,prot=map(int,m.groups())
+            sel=raw&127 if 0<=raw<=255 else None
+            # Android treats selector 0 as suspended, Linux floors it to 100 mA.
+            hw=100000+25000*max(0,sel-3) if sel else None
+            result.append(dict(tcpm_ua=tcpm,request_ua=req,rc=rc,cached_ua=cache,cnfg09=raw,
+                               chgprot=prot,hw_ua=hw,auto_disabled=raw>>7 if sel is not None else None))
+    return result
+
+
+def observer_snapshot(last):
+    keys=('cnhs_present overflow offset cycles plausible boot_repsoc_q8 '
+          'boot_caprep_raw boot_capnom_raw reported_soc health10 full_mah design_mah')
+    p={k:last.get(k) for k in keys.split()}
+    raw=last.get('raw')
+    valid=(last.get('fg')==p['cnhs_present']==p['plausible']==1 and
+           p['overflow'] in (0,1) and p['offset']==655*p['overflow'] and
+           isinstance(raw,int) and 0<=raw<65535 and p['cycles']==(raw+50)//100+p['offset'])
+    # A2 DT shunt 5000 µΩ and 11520/5760 clock ratio, check profile.
+    nom=p['boot_capnom_raw']
+    p['boot_nominal_mah']=2*nom if (last.get('task')==11520 and last.get('fg')==1 and
+                                    last.get('brid') in (2,3) and isinstance(nom,int) and
+                                    0<nom<65535) else None
+    p['accepted_estimate']=p['cycles'] if valid else None
+    return p
+
+
 def evidence(data,events,kernel):
     """Describe observations, never infer a physical pass or combine separate GPU calls."""
     drops=sum(b['beat']-a['beat']-1 for a,b in zip(data,data[1:]))
@@ -205,7 +237,9 @@ def evidence(data,events,kernel):
                 respawns=max((d['respawns'] for d in data if isinstance(d.get('respawns'),int)),default=None),
                 limited=sum(d.get('limited')==1 for d in data) if any(d.get('limited') in (0,1) for d in data) else None,
                 fg=last.get('fg'),cell=cell,raw=last.get('raw'),aafv_mv=last.get('aafv_mv'),
-                attempts=attempts,possible_graphics_errors=faults)
+                attempts=attempts,possible_graphics_errors=faults,
+                **({'observer':observer_snapshot(last)} if 'cnhs_present' in last else {}),
+                **({'limits':input_limits(kernel)} if any('NI03-ILIM' in k for k in kernel) else {}))
 
 
 def evidence_section(d):
@@ -213,7 +247,22 @@ def evidence_section(d):
           ('Перезапуски GUI, максимум',d['respawns']),('Отчёты с ограничением UI',d['limited']),
           ('Последний статус чтения АКБ',d['fg']),('Ячейка по BRID',d['cell']),('Сырой Cycles, возраст неизвестен',d['raw']),
           ('Вычет AAFV, мВ',d['aafv_mv']),('Строки для проверки GPU и MMU',len(d['possible_graphics_errors']))]
+    if 'observer' in d:
+        p=d['observer']
+        rep=p['boot_repsoc_q8']
+        health=p['health10']
+        rows.extend([('CNHS найден',p['cnhs_present']),('Перенос CNHS',p['overflow']),
+                     ('Смещение',p['offset']),('Циклы по CNHS и регистру, оценка',p['accepted_estimate']),
+                     ('RepSOC при запуске, %',round(rep/256,2) if isinstance(rep,int) and 0<=rep<=25600 else None),
+                     ('Заряд по Linux, %',p['reported_soc']),('Оценка полной ёмкости, мА·ч',p['full_mah']),
+                     ('Проектная ёмкость, мА·ч',p['design_mah']),
+                     ('FullCapNom при запуске, мА·ч',p['boot_nominal_mah']),
+                     ('Полная / проектная, %',health/10 if isinstance(health,int) and health>0 else None)])
     result=table(['Наблюдение','Значение'],rows)
+    if d.get('limits'):
+        result+='<h3>Вход USB · значения лимитов в мкА</h3><p>Запрос −1 отмечает пробу до инициализации зарядки. Отрицательные показания означают отсутствие данных или ошибку. Код возврата 0 при запросе означает успех вызова. Ни одно поле не измеряет ток кабеля.</p>'
+        result+=table(['TCPM','Запрос','Код возврата','Кэш','CNFG09','CHGPROT','Лимит чипа','NO_AUTOIBUS'],
+                      (v.values() for v in d['limits']))
     result+='<p>Статус АКБ 1 означает чтение полей EEPROM, 0 означает ожидание, отрицательное число обозначает ошибку. Пропуски по краям сеанса неизвестны. Ноль найденных строк не исключает аппаратной ошибки.</p>'
     if d['possible_graphics_errors']:
         result+='<pre>'+escape(chr(10).join(d['possible_graphics_errors']))+'</pre>'
@@ -436,6 +485,8 @@ def one(path,out):
     write('usb-summary.txt',summary+fb+'\n'+'\n'.join(events))
     for group,fields in GROUPS.items():
         keys=('utc beat uptime_ms status '+fields).split()
+        if group=='power' and summary.startswith('NI-03 '):
+            keys.append('pm_detail')
         write(group+'-report.json',json.dumps([{k:r.get(k) for k in keys} for r in data],indent=2)+'\n')
     write('driver-report.json',json.dumps([{k:d[k] for k in
         ('beat','utc','thermal_detail','drivers','pm_detail') if k in d} for d in data],indent=2)+'\n')
@@ -465,9 +516,13 @@ def one(path,out):
     gpu_events=[line for line in events if ' GPU ' in line or ' BENCH ' in line]
     gauge=table(['Поле PM','Последнее значение'],pm.items()) if pm else '<p>Нет данных</p>'
     extra=''
-    for name in ['transition.log','stop.txt','reason-before.log','reason-return.log','reasons-complete.log','result.txt','return.log']:
+    for name in ['transition.log','stop.txt','reason-before.log','reason-return.log','reasons-complete.log','result.txt','return.log','desktop.log']:
         p=root/name
         if p.is_file() and not p.is_symlink():
+            if name=='desktop.log':
+                with p.open('rb') as stream:
+                    extra+='\ndesktop.log\n'+stream.read(4096).decode(errors='replace')+'\n'
+                continue
             text=p.read_text(errors='replace')
             if name=='return.log':
                 events.extend(text.splitlines())

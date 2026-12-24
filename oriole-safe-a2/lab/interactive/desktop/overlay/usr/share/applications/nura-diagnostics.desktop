@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Nura Diagnostics
+Exec=/usr/local/bin/nura-diagnostics
+Type=Application
+Icon=utilities-system-monitor
+Categories=System;
+X-Purism-FormFactor=Workstation;Mobile;

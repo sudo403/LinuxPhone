@@ -12,11 +12,13 @@ static int energy_mean(const int *a, unsigned pos, int n) {
 }
 static void fuel(struct power02 *p) {
   char b[192];
-  int f[8];
+  int f[16];
   int ok = get("/sys/bus/i2c/devices/5-0036/nura_fg", b, sizeof b) &&
-           sscanf(b, "%d %d %d %d %d %d %d %d", f, f + 1, f + 2, f + 3, f + 4,
-                  f + 5, f + 6, f + 7) == 8;
-  for (int i = 0; i < 8; i++)
+           sscanf(b, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d",
+                  f, f + 1, f + 2, f + 3, f + 4, f + 5, f + 6, f + 7,
+                  f + 8, f + 9, f + 10, f + 11, f + 12, f + 13, f + 14,
+                  f + 15) == 16;
+  for (int i = 0; i < 16; i++)
     p->fg[i] = !ok || (i && f[i] < 0) ? NA : f[i];
   p->aafv = number(CH "device/nura_aafv_mv", 0, 500, 1);
   p->rem = number(FG "charge_now", 0, 10000000, 1000);
@@ -121,10 +123,16 @@ static void extra_power(struct live *l) {
   emit02(&p->log,
          "PM fg=%d brid=%d dt=%d chip=%d status=%d raw=%d gmsr=%d task=%d "
          "aafv_mv=%d rem_mah=%d full_mah=%d design_mah=%d counter_mah=%d "
-         "input_ma=%d target_ma=%d target_mv=%d jobs=%lld lost=%u",
+         "input_ma=%d target_ma=%d target_mv=%d jobs=%lld lost=%u "
+         "cnhs_present=%d overflow=%d offset=%d cycles=%d plausible=%d "
+         "boot_repsoc_q8=%d boot_caprep_raw=%d boot_capnom_raw=%d "
+         "reported_soc=%d health10=%d",
          p->fg[0], p->fg[1], p->fg[2], p->fg[3], p->fg[4], p->fg[5], p->fg[6],
          p->fg[7], p->aafv, p->rem, p->full, p->design, p->counter,
-         p->input_limit, p->target_ma, p->target_mv, jobs, p->log.lost);
+         p->input_limit, p->target_ma, p->target_mv, jobs, p->log.lost,
+         p->fg[8], p->fg[9], p->fg[10], p->fg[11], p->fg[12], p->fg[13],
+         p->fg[14], p->fg[15], l->battery,
+         p->design > 0 && full > 0 ? (full * 1000 + p->design / 2) / p->design : NA);
   if (detail) {
     const char *paths[] = {
         "/sys/devices/system/cpu/cpuidle/current_governor",

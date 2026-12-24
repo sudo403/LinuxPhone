@@ -1,0 +1,8 @@
+#!/usr/bin/python3
+import subprocess,gi
+gi.require_version('Gtk','3.0')
+from gi.repository import Gtk
+d=Gtk.MessageDialog(message_type=Gtk.MessageType.QUESTION,buttons=Gtk.ButtonsType.OK_CANCEL,text="Вернуться в Android?")
+d.format_secondary_text("Все несохранённые данные в RAM исчезнут.")
+if d.run()==Gtk.ResponseType.OK:
+    subprocess.run(['systemctl','reboot'],check=True)

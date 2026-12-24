@@ -1,0 +1,30 @@
+[Unit]
+Description=Nura Wayland desktop
+After=systemd-user-sessions.service systemd-logind.service dbus.service nura-pin.service
+Requires=nura-pin.service systemd-logind.service
+Conflicts=getty@tty1.service
+Wants=nura-watch.service
+OnFailure=nura-fallback.service
+StartLimitIntervalSec=600
+StartLimitBurst=2
+[Service]
+Type=exec
+User=lab
+WorkingDirectory=/home/lab
+PAMName=login
+Environment=XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user XDG_SESSION_DESKTOP=phosh XDG_VTNR=1 XDG_SEAT=seat0
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+StandardInput=tty-force
+StandardOutput=journal
+StandardError=journal
+ExecStart=/usr/bin/setpriv --inh-caps=-all --ambient-caps=-all /usr/local/bin/nura-session
+ExecStopPost=+/usr/bin/rm -f /run/user/10000/desktop-up /run/nura/ready
+TimeoutStartSec=165
+TimeoutStopSec=8
+Restart=always
+RestartSec=3
+RestartMode=direct
+[Install]
+WantedBy=graphical.target

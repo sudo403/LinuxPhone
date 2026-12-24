@@ -1,4 +1,4 @@
-"""NI-02 host-only integration. Fake USB sysfs, transport clients, monitor and time."""
+"""NI-03 host-only integration. Fake USB sysfs, transport clients, monitor and time."""
 import contextlib
 import io
 import json
@@ -161,7 +161,7 @@ class Trial(unittest.TestCase):
                 self.checks+=1
                 if self.failure=='unauthorized' or self.failure=='expired' and self.checks==2:
                     return reply('','unauthorized',1)
-                if self.step and self.failure=='return_auth':
+                if self.step and (self.failure=='return_auth' or self.step < getattr(self,'auth_at',7)):
                     return reply('','unauthorized',1)
                 if self.step and self.failure=='return_recovery':
                     return reply('recovery\n')
@@ -208,7 +208,7 @@ class Trial(unittest.TestCase):
             return reply(props[q]+'\n')
         self.assertEqual(argv[0],app.FB)
         if argv[3]!='getvar':
-            self.assertIn('RAM NI-02',self.answers)
+            self.assertIn('RAM NI-03',self.answers)
             self.assertIn(argv[3],('stage','boot'))
             self.transfers.append((argv[3],Path(q).name))
             if self.failure=='during_stage':
@@ -239,7 +239,7 @@ class Trial(unittest.TestCase):
             self.assertEqual(self.checks,1)
             self.answers.append('ДА')
             return 'ДА'
-        if '[RAM NI-02]' in prompt:
+        if '[RAM NI-03]' in prompt:
             self.assertTrue((self.r/'reason-before.log').exists())
             if self.failure=='before_stage':
                 raise KeyboardInterrupt
@@ -247,8 +247,8 @@ class Trial(unittest.TestCase):
                 return ''
             if self.failure=='changed_after':
                 self.log('host-usb',f'KERNEL[{self.now}] remove /usb2/{PORT} (usb)\n')
-            self.answers.append('RAM NI-02')
-            return 'RAM NI-02'
+            self.answers.append('RAM NI-03')
+            return 'RAM NI-03'
         self.fail('unexpected prompt '+prompt)
 
     def exercise(self, failure='', manual=False, fastboot=False, long_linux=False, no_ota=False):
@@ -258,7 +258,7 @@ class Trial(unittest.TestCase):
         self.failure=failure
         self.manual=manual
         clock=Mock(monotonic=lambda:self.now,sleep=self.sleep)
-        cli=['nura-run','boot']+(['--manual-fastboot'] if manual else [])
+        cli=["nura-run","boot","--diagnostics"]+(['--manual-fastboot'] if manual else [])
         with contextlib.ExitStack() as stack:
             use=stack.enter_context
             use(patch.multiple(app,P=self.root,BASE=self.base,USB=self.usb,time=clock,
@@ -280,7 +280,7 @@ class Trial(unittest.TestCase):
                 self.assertEqual(len(self.transfers),3 if returned else int(after))
             else:
                 app.main()
-                self.assertEqual(self.answers,['ДА','RAM NI-02'])
+                self.assertEqual(self.answers,['ДА','RAM NI-03'])
                 self.assertEqual(self.transfers,[('stage','ram-overlays.img'),
                     ('stage','vendor_boot.img'),('boot','boot.img')])
                 self.assertTrue((self.r/'after.json').exists())
@@ -324,7 +324,32 @@ class Trial(unittest.TestCase):
     def test_return_serial(self):self.exercise('return_serial')
     def test_return_recovery(self):self.exercise('return_recovery')
     def test_return_timeout(self):self.exercise('return_timeout')
-    def test_return_authorization(self):self.exercise('return_auth')
+    def test_return_authorization(self):
+        self.exercise('return_auth')
+        self.assertIn('120 с',(self.r/'stop.txt').read_text())
+        self.assertLess(self.now,224.)
+
+    def test_authorization_restores_before_limit(self):
+        self.auth_at=242
+        self.exercise()
+        self.assertIn('unauthorized',(self.r/'return.log').read_text())
+
+    def test_verification_after_interrupt(self):
+        self.exercise('return_interrupt')
+        self.step=8
+        self.device(num=6)
+        stop=(self.r/'stop.txt').read_bytes()
+        with patch.multiple(app,P=self.root,BASE=self.base,USB=self.usb), patch.object(app.sp,'run',self.run_client):
+            self.failure=''
+            app.verify_return()
+            self.assertEqual(len(list(self.r.glob('verify.*/result.txt'))),1)
+            self.assertEqual(stop,(self.r/'stop.txt').read_bytes())
+            self.failure='return_build'
+            with self.assertRaises(app.Stop):app.verify_return()
+            self.device('WRONG')
+            with self.assertRaises(app.Stop):app.verify_return()
+        self.assertEqual(self.reboots,1)
+        self.assertEqual(len(self.transfers),3)
     def test_return_changed_build(self):self.exercise('return_build')
     def test_return_ambiguous_ota(self):self.exercise('return_ambiguous')
     def test_return_changed_devnum(self):self.exercise('return_vanish')

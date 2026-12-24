@@ -1,0 +1,117 @@
+--- a/drivers/power/supply/max77759_fg_model.c
++++ b/drivers/power/supply/max77759_fg_model.c
+@@ -332,0 +333,2 @@
++	int present, overflow, offset, estimate, valid;
++	int rep_soc, cap_rep, cap_nom;
+@@ -3229,0 +3232,23 @@
++/* A private observation only. Do not feed this estimate to MSC or restore
++ * counters. CNHS predates the live read and has no independent checksum.
++ */
++static void nura_cycles(struct max77759_fg_model *m, int dt)
++{
++	u16 saved = m->eeprom.cnhs;
++
++	m->present = m->pack_rc == 1 ? (int)(saved != M5_CNHS_LEER) : -1;
++	m->overflow = m->offset = m->estimate = -1;
++	m->valid = 0;
++	if (m->present != 1)
++		return;
++	m->overflow = !!(saved & M5_CNHS_UEBERLAUF);
++	m->offset = m->overflow ? M5_CNHS_UEBERLAUF_ZYKLEN : 0;
++	if (m->cycles_raw < 0 || m->cycles_raw == 0xffff)
++		return;
++	m->estimate = m5_zyklen_ganz(m->cycles_raw, m->offset);
++	m->valid = dt == 7 && m->chip_version == dt && m->gmsr_valid == 1 &&
++		   m->period == 0x2d00 && m->chip_status >= 0 &&
++		   !(m->chip_status & M5_STATUS_POR) &&
++		   (u16)(saved << 1) <= m->cycles_raw;
++}
++
+@@ -3263 +3288,5 @@
+-	dev_info(m->dev, "NI02-FG observe pack_rc=%d brid=%d cell=%s dt_v=%d chip_v=%d status=%d cycles_raw=%d gmsr_ok=%d period=%d cnhs_present=%d load=off offset=unknown\n",
++	m->rep_soc = nura_read(m, M5_REPSOC);
++	m->cap_rep = nura_read(m, M5_FULLCAPREP);
++	m->cap_nom = nura_read(m, M5_FULLCAPNOM);
++	nura_cycles(m, z ? z->version : -1);
++	dev_info(m->dev, "NI03-FG observe pack_rc=%d brid=%d cell=%s dt_v=%d chip_v=%d status=%d cycles_raw=%d gmsr_ok=%d period=%d cnhs_present=%d overflow=%d offset=%d cycles=%d plausible=%d load=off\n",
+@@ -3266,2 +3295,2 @@
+-		 m->cycles_raw, m->gmsr_valid, m->period,
+-		 ret ? -1 : m->eeprom.cnhs != M5_CNHS_LEER);
++		 m->cycles_raw, m->gmsr_valid, m->period, m->present,
++		 m->overflow, m->offset, m->estimate, m->valid);
+@@ -3279 +3308,2 @@
+-	return sysfs_emit(buf, "%d %d %d %d %d %d %d %d\n", m->pack_rc,
++	return sysfs_emit(buf, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n",
++			  m->pack_rc,
+@@ -3281 +3311,3 @@
+-			  m->chip_status, m->cycles_raw, m->gmsr_valid, m->period);
++			  m->chip_status, m->cycles_raw, m->gmsr_valid, m->period,
++			  m->present, m->overflow, m->offset, m->estimate, m->valid,
++			  m->rep_soc, m->cap_rep, m->cap_nom);
+@@ -3330,0 +3363,2 @@
++	m->present = m->overflow = m->offset = m->estimate = -1;
++	m->rep_soc = m->cap_rep = m->cap_nom = -1;
+--- a/drivers/power/supply/max77759_fg_model_test.c
++++ b/drivers/power/supply/max77759_fg_model_test.c
+@@ -1026,0 +1027,30 @@
++static void m5_test_nura_observe(struct kunit *test)
++{
++	struct max77759_fg_model *m = kunit_kzalloc(test, sizeof(*m), GFP_KERNEL);
++
++	KUNIT_ASSERT_NOT_NULL(test, m);
++	m->pack_rc = m->gmsr_valid = 1;
++	m->chip_version = 7;
++	m->cycles_raw = 65532;
++	m->period = 0x2d00;
++	m->eeprom.cnhs = 0xfffe;
++	nura_cycles(m, 7);
++	KUNIT_EXPECT_EQ(test, m->estimate, 1310);
++	KUNIT_EXPECT_EQ(test, m->valid, 1);
++	m->eeprom.cnhs = 0x7ffe;
++	nura_cycles(m, 7);
++	KUNIT_EXPECT_EQ(test, m->estimate, 655);
++	KUNIT_EXPECT_EQ(test, m->valid, 1);
++	m->cycles_raw = 42;
++	nura_cycles(m, 7);
++	KUNIT_EXPECT_EQ(test, m->valid, 0);
++	m->eeprom.cnhs = M5_CNHS_LEER;
++	nura_cycles(m, 7);
++	KUNIT_EXPECT_EQ(test, m->estimate, -1);
++	KUNIT_EXPECT_EQ(test, m->overflow, -1);
++	m->pack_rc = -EIO;
++	nura_cycles(m, 7);
++	KUNIT_EXPECT_EQ(test, m->present, -1);
++	KUNIT_EXPECT_EQ(test, m->valid, 0);
++}
++
+@@ -1494,0 +1525 @@
++	KUNIT_CASE(m5_test_nura_observe),
+--- a/drivers/power/supply/max77759_charger.c
++++ b/drivers/power/supply/max77759_charger.c
+@@ -395,0 +396,17 @@
++/* CNFG_09 is cached in the parent MFD. Read it directly for comparison
++ * without touching cache state or changing any charging decisions.
++ */
++static void nura_ilim(struct max77759_charger *chg, int req, int source, int rc)
++{
++	unsigned int raw, prot;
++	int rc9, rc6;
++
++	rc9 = regmap_read_bypassed(chg->regmap, MAX77759_CHGR_REG_CHG_CNFG_09, &raw);
++	rc6 = regmap_read_bypassed(chg->regmap, MAX77759_CHGR_REG_CHG_CNFG_06, &prot);
++	dev_info_ratelimited(chg->dev,
++		"NI03-ILIM tcpm_ua=%d request_ua=%d rc=%d cached_ua=%d cnfg09=%d chgprot=%d\n",
++		source, req, rc, get_input_current_limit(chg),
++		rc9 ? rc9 : (int)raw,
++		rc6 ? rc6 : (int)FIELD_GET(MAX77759_CHGR_REG_CHG_CNFG_06_CHGPROT, prot));
++}
++
+@@ -647,0 +665 @@
++	nura_ilim(chg, -1, -1, 0);
+@@ -1036 +1054 @@
+-	int ret;
++	int ret, tcpm_ua;
+@@ -1056,0 +1075 @@
++	tcpm_ua = current_limit.intval;
+@@ -1060,0 +1080 @@
++		nura_ilim(chg, current_limit.intval, tcpm_ua, ret);

@@ -1,0 +1,291 @@
+"""NI-03 uplink and file transfer. Never invokes ADB or Fastboot."""
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import subprocess as sp
+import threading
+import time
+import uuid
+
+from lab.interactive.report import parse_events
+from safe.installer import require
+
+NM = 'org.freedesktop.NetworkManager'
+USB = Path('/sys/bus/usb/devices')
+NET = Path('/sys/class/net')
+ROOT = Path('/run/user') / str(os.getuid()) / 'nura-ni03'
+MAC = '02:77:03:00:00:01'
+GATE = '10.77.0.1'
+ADDR = '10.77.0.2'
+REMOTE = 'lab@' + ADDR
+PUBLIC = r'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}'
+ENV = dict(PATH='/usr/bin', LC_ALL='C')
+
+
+def interface(port):
+    # No global scan for a matching vendor or Ethernet adapter. Require ancestry,
+    # MAC, cdc_ncm and both gadget strings on the specific pre-flight port.
+    require(re.fullmatch(r'\d+-[\d.]+', port), 'порт')
+    node = USB / port
+    try:
+        attrs = tuple((node / x).read_text().strip() for x in (
+            'idVendor', 'idProduct', 'manufacturer', 'product'))
+        if attrs != ('1d6b', '0104', 'Oriole Linux lab', 'RAM status only'):
+            return None
+        choices = []
+        for child in node.glob('*/net/*'):
+            name = child.name
+            dev = NET / name
+            if ((dev / 'address').read_text().strip() == MAC and
+                    (dev / 'device' / 'driver').resolve().name == 'cdc_ncm' and
+                    child.samefile(dev) and (dev / 'device').resolve().parent.samefile(node)):
+                require(re.fullmatch('[a-zA-Z0-9_.-]{1,15}', name), 'имя NCM')
+                choices.append((name, int((dev / 'ifindex').read_text())))
+        require(len(choices) <= 1, 'неоднозначный NCM')
+        return choices[0] if choices else None
+    except OSError:
+        return None
+
+
+def routes(*args):
+    return json.loads(sp.check_output(['/usr/bin/ip', '-4', '-j', 'route', *args],
+                                      timeout=3, env=ENV, stdin=sp.DEVNULL))
+
+
+def conflict(entries):
+    subnet = ipaddress.ip_network(GATE + '/29', strict=False)
+    return any(ipaddress.ip_network(r['dst'], strict=False).overlaps(subnet)
+               for r in entries if r.get('dst') not in (None, 'default', '0.0.0.0/0'))
+
+
+def ready(name):
+    try:
+        return any(r.get('dev') == name and r.get('prefsrc') == GATE
+                   and 'gateway' not in r for r in routes('get', ADDR))
+    except sp.SubprocessError:
+        return False
+
+
+def settings(name):
+    import dbus as d
+    return d.Dictionary({
+        'connection': {'id': 'nura-ni03', 'type': '802-3-ethernet', 'interface-name': name,
+                       'uuid': str(uuid.uuid4()), 'autoconnect': False},
+        '802-3-ethernet': {'mac-address': d.ByteArray(bytes.fromhex(MAC.replace(':', ''))),
+                           'cloned-mac-address': 'preserve'},
+        'ipv4': {'method': 'shared', 'never-default': True,
+                 'address-data': d.Array([{'address': GATE, 'prefix': d.UInt32(29)}],
+                                         signature='a{sv}'),
+                 'shared-dhcp-range': '10.77.0.3,10.77.0.6'},
+        'ipv6': {'method': 'disabled'}}, signature='sa{sv}')
+
+
+def activate(bus, port, dev):
+    import dbus as d
+    mgr = d.Interface(bus.get_object(NM, '/org/freedesktop/NetworkManager'), NM)
+    path = mgr.GetDeviceByIpIface(dev[0], timeout=3)
+    obj = bus.get_object(NM, path)
+    props = d.Interface(obj, 'org.freedesktop.DBus.Properties')
+    require(props.Get(NM + '.Device', 'Managed', timeout=3), 'NCM не управляется NM')
+    require(str(props.Get(NM + '.Device.Wired', 'PermHwAddress', timeout=3)).lower() == MAC,
+            'другой постоянный MAC NCM')
+    require(not conflict(routes('show', 'table', 'all')), 'конфликт маршрутов 10.77.0.0/29')
+    require(interface(port) == dev, 'смена NCM')
+    # One activation per enumerated device. The private system bus connection is
+    # the lease, so even SIGKILL cannot leave the shared profile active.
+    mgr.AddAndActivateConnection2(settings(dev[0]), path, '/',
+                                  {'persist': 'volatile', 'bind-activation': 'dbus-client'},
+                                  timeout=15)
+
+
+def host_key(events):
+    # Take a snapshot without waiting for monitor's exclusive lock. The last
+    # incomplete record is intentionally ignored. Never trust ssh-keyscan.
+    with events.open('rb') as stream:
+        ring = parse_events(stream)[1].decode(errors='replace')
+    keys = set(re.findall(r'(?m)^\d+,\d+,\d+,[-c];NURA_HOSTKEY (' + PUBLIC + r')$', ring))
+    require(len(keys) < 2, 'несколько ключей SSH в одном сеансе')
+    return next(iter(keys), None)
+
+
+def options():
+    return ['-F', '/dev/null', '-i', str(ROOT / 'id'), '-o', 'IdentityAgent=none',
+            '-o', 'IdentitiesOnly=yes', '-o', 'GlobalKnownHostsFile=/dev/null',
+            '-o', 'UserKnownHostsFile=' + str(ROOT / 'hosts'),
+            '-o', 'StrictHostKeyChecking=yes', '-o', 'UpdateHostKeys=no',
+            '-o', 'HostKeyAlgorithms=ssh-ed25519', '-o', 'BindAddress=' + GATE,
+            '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4', '-o', 'ServerAliveInterval=10',
+            '-o', 'ServerAliveCountMax=2']
+
+
+def target():
+    require((ROOT / 'online').is_file(), 'сеанс SSH пока недоступен')
+    port = (ROOT / 'port').read_text().strip()
+    dev = interface(port)
+    require(dev and ready(dev[0]) and interface(port) == dev, 'нет маршрута через этот NCM')
+    return REMOTE
+
+
+def transfer(op, path):
+    require(re.fullmatch(r'[A-Za-z0-9._/+\-]+', str(path)) and
+            '..' not in path.parts and path.name not in ('', '.', '..'), 'недопустимое имя')
+    remote = target() + ':'
+    if op == 'push':
+        require(path.is_file() and not path.is_symlink(), 'нужен обычный файл')
+        pair = [str(path.resolve()), remote + './' + path.name]
+    else:
+        out = Path.cwd() / path.name
+        require(not out.exists() and not out.is_symlink(), 'файл уже существует')
+        pair = [remote + str(path), str(out)]
+    sp.run(['/usr/bin/scp', *options(), '--', *pair], check=True)
+
+
+def speed():
+    peer = target()
+    with sp.Popen(['/usr/bin/ssh', *options(), peer,
+                   'timeout 12 iperf3 -1 -s -B ' + ADDR], stdin=sp.DEVNULL) as server:
+        # Optional, short and rate limited. Never run an automatic load test.
+        for _ in range(8):
+            if server.poll() is not None:
+                break
+            time.sleep(.4)
+            target()
+            result = sp.run(['/usr/bin/iperf3', '-c', ADDR, '-B', GATE, '-b', '10M',
+                             '-t', '2', '--connect-timeout', '500'], timeout=6)
+            if result.returncode == 0:
+                return
+        raise RuntimeError('iperf3 недоступен')
+
+
+def write(path, data):
+    with path.open('x') as f:
+        f.write(data)
+
+
+class Session:
+    def __init__(self, run, port, mode, image):
+        self.run, self.port, self.mode, self.image = run, port, mode, image
+        self.cancel = threading.Event()
+        self.worker = None
+        self.pin = self.public = ''
+        self.owns = False
+        self.sent = False
+
+    def record(self, text):
+        print(text, flush=True)
+        with (self.run / 'desktop.log').open('a') as f:
+            print(time.strftime('%FT%T%z'), text, file=f, flush=True)
+            os.fsync(f.fileno())
+
+    def prepare(self):
+        if self.mode == 'diagnostics':
+            return
+        from lab.interactive.delivery import send
+        self.send = send
+        self.pin = str(100000 + secrets.randbelow(900000))
+        if self.mode == 'offline':
+            return
+        import dbus
+        require(shutil.which('dnsmasq', path='/usr/bin') and shutil.which('ssh', path='/usr/bin'),
+                'нужны dnsmasq и openssh, доступен --desktop-offline')
+        require(not conflict(routes('show', 'table', 'all')), 'занята 10.77.0.0/29, используйте --desktop-offline')
+        require(ROOT.parent.stat().st_uid == os.getuid() and not ROOT.parent.stat().st_mode & 0o077,
+                'небезопасный runtime')
+        ROOT.mkdir(mode=0o700)
+        self.owns = True
+        write(ROOT / 'port', self.port)
+        sp.run(['/usr/bin/ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', '',
+                '-f', str(ROOT / 'id')], check=True, timeout=8, env=ENV)
+        self.public = (ROOT / 'id.pub').read_text().strip()
+        require(re.fullmatch(PUBLIC, self.public), 'формат ключа SSH')
+
+    def start(self):
+        if self.worker or self.mode == 'diagnostics':
+            return
+        # Avoid leaking a session credential into redirected console logs.
+        with open('/dev/tty', 'w') as terminal:
+            print('Временный PIN lab ·', self.pin, '· не записывайте экран ноутбука', file=terminal, flush=True)
+        self.worker = threading.Thread(target=self.work, daemon=True)
+        self.worker.start()
+
+    def work(self):
+        try:
+            self.send(self.port, self.image, self.mode, self.public, self.cancel, self.pin)
+            if self.cancel.is_set():
+                return
+            self.sent = True
+            self.record('Доставка rootfs завершена. Состояние рабочего стола проверяйте по экрану.')
+            if self.public:
+                self.network()
+        except Exception as e:
+            if not self.cancel.is_set():
+                # Never print potentially sensitive wire data from exceptions.
+                self.record('Сбой ' + ('USB-сети' if self.sent else 'доставки rootfs') +
+                            ' (' + type(e).__name__ + '). Журнал и контроль возврата продолжаются.')
+
+    def network(self):
+        import dbus
+        events, = self.run.glob('*/events.jsonl')
+        while not self.cancel.wait(.8):
+            dev = interface(self.port)
+            if not dev:
+                continue
+            bus = dbus.SystemBus(private=True)
+            try:
+                activate(bus, self.port, dev)
+                self.record('NCM · ' + dev[0] + ' · ожидаю маршрут и ключ по ACM')
+                tests = False
+                start = time.monotonic()
+                while not self.cancel.wait(1) and interface(self.port) == dev:
+                    if tests:
+                        continue
+                    if not ready(dev[0]):
+                        require(time.monotonic() < start + 30, 'нет NCM маршрута')
+                        continue
+                    if not (ROOT / 'hosts').exists():
+                        require(time.monotonic() < start + 120, 'нет SSH host key в kmsg')
+                        key = host_key(events)
+                        if not key:
+                            continue
+                        write(ROOT / 'hosts', ADDR + ' ' + key + '\n')
+                    if self.cancel.is_set():
+                        return
+                    code = sp.run(['/usr/bin/ssh', *options(), REMOTE, 'true'],
+                                  stdin=sp.DEVNULL, timeout=8).returncode
+                    if code:
+                        require(time.monotonic() < start + 120, 'нет SSH')
+                        continue
+                    write(ROOT / 'online', '')
+                    self.record('Проверен ключ Nura. Доступны ssh, push, pull.')
+                    tests = True
+                    for step, cmd in [
+                        ('DNS', 'getent hosts dl-cdn.alpinelinux.org >/dev/null'),
+                        ('HTTPS APK', 'curl --fail --silent --head --max-time 8 '
+                         'https://dl-cdn.alpinelinux.org/alpine/edge/main/aarch64/APKINDEX.tar.gz >/dev/null')]:
+                        if self.cancel.is_set() or interface(self.port) != dev:
+                            break
+                        try:
+                            ok = not sp.run(['/usr/bin/ssh', *options(), target(), cmd],
+                                            stdin=sp.DEVNULL, timeout=12).returncode
+                        except sp.TimeoutExpired:
+                            ok = False
+                        self.record(step + (' · OK' if ok else ' · ошибка'))
+            except Exception as exc:
+                if not self.cancel.is_set():
+                    self.record('NCM · ' + type(exc).__name__ + ' · профиль закрывается')
+                    if interface(self.port) == dev:
+                        return
+            finally:
+                bus.close()
+                (ROOT / 'online').unlink(missing_ok=True)
+
+    def close(self):
+        self.cancel.set()
+        if self.worker:
+            self.worker.join(timeout=20)
+        if self.owns:
+            shutil.rmtree(ROOT)

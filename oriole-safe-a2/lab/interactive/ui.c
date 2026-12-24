@@ -19,7 +19,7 @@ static unsigned canvas[H][W], ink[H][W];
 static const char *titles[] = {
     "Nura",           "Система",       "Сенсор",       "Питание",
     "Графика",        "USB",           "Журналы",      "Оборудование",
-    "Настройки",      "Возврат",       "Панель NI-02", "Проверка GPU",
+    "Настройки",      "Возврат",       "Панель NI-03", "Проверка GPU",
     "Сравнение",      "Поток энергии", "Модель АКБ",   "Температуры",
     "Быстродействие", "Драйверы",      "Экран"};
 static const unsigned tint[] = {CY,   SKY,  CY,  GOLD, PLUM, SKY, CY,
@@ -579,7 +579,7 @@ static void home(struct shared *s, const char *clock) {
   struct live *l = &s->l;
   icon(0, 97, 211, CY);
   txt(165, 235, 440, 3, FG, "Nura");
-  txt(1020, 226, -460, 1, DIM, "Interactive   /   NI-02");
+  txt(1020, 226, -460, 1, DIM, "Interactive   /   NI-03");
   for (int i = 0; i < 550; i++) {
     int d = i < 54 ? 54 - i : i >= 496 ? i - 495 : 0, k = 0;
     while ((54 - k) * (54 - k) + d * d > 54 * 54)
@@ -603,13 +603,13 @@ static void home(struct shared *s, const char *clock) {
     txt(x + 37, y + 161, 414, i == 6 ? 1 : 2, FG, "%s", titles[i + 1]);
     txt(x + 37, y + 219, 410, 0, DIM, "%s", sub[i]);
   }
-  button(0, 54, 2140, 972, 195, "Панель NI-02", CY);
+  button(0, 54, 2140, 972, 195, "Панель NI-03", CY);
   txt(973, 2250, -465, 0, DIM, "Питание  /  GPU   →");
 }
 static void system_view(struct live *l) {
   card(338, 340);
   row(416, "Google Pixel 6", "Tensor GS101", FG);
-  row(486, "Nura RAM  NI-02", "Linux 7.3.10", FG);
+  row(486, "Nura RAM  NI-03", "Linux 7.3.10", FG);
   row(556, "В работе", val(u.time / SEC, " с"), CY);
   row(626, "Процессоры", val(sysconf(_SC_NPROCESSORS_ONLN), ""), FG);
   card(708, 735);
@@ -883,7 +883,7 @@ static void settings(void) {
   }
   card(1120, 440);
   row(1216, "Язык", "Русский", FG);
-  row(1316, "Сборка", "NI-02", FG);
+  row(1316, "Сборка", "NI-03", FG);
   row(1416, "Хранение", "Только RAM", CY);
   row(1516, "Остановка", "Громкость ±", GOLD);
   button(3, 54, 1610, 972, 210, "Перезагрузить в Android", RED);
@@ -992,6 +992,10 @@ static bool draw(struct frame *f, struct shared *s, uint64_t now) {
   record02(&s->l);
   paint(s);
   adopt02(&s->l);
+  if(s->progress>0){
+    card(320,180);
+    char msg[64];snprintf(msg,sizeof msg,"SquashFS   %d %%",s->progress);center(410,2,CY,msg);
+  } else if(s->progress<0)center(330,1,RED,"Live STOP");
   if (!u.still && u.entered && now >= u.entered &&
       now - u.entered < 140000000) {
     unsigned shift = 48 - (now - u.entered) * 48 / 140000000;

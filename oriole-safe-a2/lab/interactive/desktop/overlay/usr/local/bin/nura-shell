@@ -1,0 +1,20 @@
+#!/bin/bash
+set -eu
+unset LD_LIBRARY_PATH WLR_RENDER_DRM_DEVICE
+dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP GDK_BACKEND GSK_RENDERER LANG LC_ALL LANGUAGE MOZ_ENABLE_WAYLAND
+squeekboard &
+kbd=$!
+/usr/libexec/phosh &
+shell=$!
+trap 'kill "$shell" "$kbd" 2>/dev/null || :' EXIT
+for i in {1..120}; do
+    kill -0 "$shell"
+    kill -0 "$kbd"
+    if gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.NameHasOwner org.gnome.Shell | grep -q true; then
+        touch "$XDG_RUNTIME_DIR/desktop-up"
+        echo NURA_PHOSH_UP
+        break
+    fi
+    sleep 1
+done
+wait -n "$shell" "$kbd"
