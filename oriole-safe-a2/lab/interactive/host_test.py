@@ -2,7 +2,7 @@
 from pathlib import Path
 import hashlib, os, tempfile, json
 from unittest.mock import patch,Mock
-from launcher import detect,transmit,ready,Stop
+from launcher import detect,transmit,transition,Stop,Attempt
 def refused(fn):
     try:fn()
     except (Stop,FileExistsError):return
@@ -23,11 +23,14 @@ with tempfile.TemporaryDirectory() as t:
     refused(lambda:detect('fastboot',digest,d))
     log=d/'2-3/events.jsonl'
     log.write_text(''.join(json.dumps(dict(source=src,text=text))+'\n' for src,text in [
-        ('event','kernel-ready'),('host-usb','/2-4 (usb)'),('host-kernel','usb 2-4: new idVendor=18d1, idProduct=4ee0')]))
+        ('event','kernel-ready'),('host-usb','KERNEL[5.1] remove /usb2/2-4 (usb)\nKERNEL[5.3] add /usb2/2-4 (usb)'),
+        ('host-kernel',json.dumps(dict(__MONOTONIC_TIMESTAMP='5200000',MESSAGE='usb 2-4: new idVendor=18d1, idProduct=4ee0')))]))
     proc=Mock();proc.poll.return_value=None
-    assert ready(proc,d,'2-4') and not ready(proc,d,'2-3')
+    assert transition(proc,d,'2-4',5)==(2,True)
+    assert transition(proc,d,'2-3',5)==(0,False)
+    assert transition(proc,d,'2-4',6)==(0,False)
     with log.open('a') as out:out.write(json.dumps(dict(source='event',text='kernel stream lost'))+'\n')
-    refused(lambda:ready(proc,d))
+    refused(lambda:transition(proc,d,'2-4',5))
     for fail in range(4):
         r=d/str(fail);r.mkdir()
         os.mkfifo(r/'fb.pipe')
@@ -39,7 +42,7 @@ with tempfile.TemporaryDirectory() as t:
             bad=len(calls)==fail
             return Mock(returncode=int(bad),stdout=b'FAILED' if bad else b'OKAY\n'+(b'Booting    OKAY\n' if cmd[3]=='boot' else b''))
         with patch('launcher.sp.run',fake):
-            test=lambda:transmit(r,s,lambda:None)
+            test=lambda:transmit(r,s,lambda:None,Attempt())
             if fail:refused(test)
             else:test()
             refused(test)

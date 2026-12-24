@@ -12,11 +12,15 @@ GROUPS={
 'graphics':'gpu node gpu_MHz frames fps10 render_us'}
 REASONS=['нет запроса','подтверждение','обе кнопки громкости','нагрев АКБ','нагрев SoC','заряд','датчик','GUI','ввод','память']
 def parse(path):
+    with path.open('rb') as stream:
+        return parse_events(stream)
+
+def parse_events(stream):
     ring=bytearray(LIMIT)
     seen=bytearray(LIMIT)
     stats=[];shots=[];events=[];fb='';usb=''
     buf=b'';parts={};boot=current=None;high=bad=0;status=''
-    for line in path.open('rb'):
+    for line in stream:
         if not line.endswith(b'\n'):break
         x=json.loads(line);src=x['source'];text=x['text']
         if src=='fastboot':fb+=text;events.append(x['utc']+' Fastboot '+text[:220])
@@ -122,7 +126,7 @@ def one(path,out):
     errors='\n'.join(t[:300] for t in kmsg.decode(errors='replace').splitlines() if re.match('^[0-4],',t))
     charts=''.join(graph(data,*g) for g in [('fps10','FPS',10),('dC','Батарея °C',10),('peak_mC','ACPM °C',1000),('battery','Заряд %',1),('hz','Ввод Гц',1),('available_kB','Доступно МиБ',1024)])
     extra=''
-    for name in ['reason-before.log','reason-return.log','reasons-complete.log','result.txt']:
+    for name in ['transition.log','stop.txt','reason-before.log','reason-return.log','reasons-complete.log','result.txt']:
         p=path.parent.parent/name
         if p.is_file() and not p.is_symlink():extra+=p.read_text()[:2000]+'\n'
     esc=html.escape

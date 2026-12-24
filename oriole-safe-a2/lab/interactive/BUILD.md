@@ -24,6 +24,7 @@ python3 lab/display/handoff_replay.py
 python3 lab/interactive/simulate.py "$V/screenshots"
 python3 lab/interactive/sample.py "$V"
 python3 lab/interactive/host_test.py
+python3 lab/interactive/transition_test.py
 python3 lab/interactive/usb_pty.py "$V/monitor.py"
 bash lab/first/client_check.sh "$V"
 cp "$H/vm/"{Image,cmd} "$X/vm/"
@@ -37,3 +38,12 @@ ORIOLE_TEST_LUKS=1 ORIOLE_FACTORY="$P/recovery/oriole-cp3a.261005.002.a2-factory
 ```
 
 Это повторная сборка и офлайн-проверка. Никакого автоматического утверждения новых хешей или запуска. Контрольный launcher привязан к исходному каталогу релиза. Снимки зависят от часов, /proc и тестовых значений. Полная регистрация времени, журналы и архив Git не обязаны быть побайтно одинаковыми. Для проверки выданного комплекта использовать nura-run check по FIRST_TRIAL.md. Сохранённое дерево ND45-A2 по-прежнему используется для безопасного повторного запуска его собственных тестов.
+
+## Только хостовый launcher
+
+Для проверки изменения после 7104bebe не нужны пересборка или операции с устройством. Из корня oriole-safe-a2 запустить обе программы проверки ниже. Подмена клиентов, USB sysfs, процессов и времени в transition_test.py оставляет в работе штатные разбор ответов, сравнение с baseline и генерацию отчёта.
+
+```bash
+python3 -B lab/interactive/host_test.py
+python3 -B lab/interactive/transition_test.py
+```
