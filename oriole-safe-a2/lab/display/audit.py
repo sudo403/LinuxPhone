@@ -274,7 +274,7 @@ def kernel():
     print('Verified 0007 object',patched)
 
 
-def images(out):
+def images(out, marker=b'ND45-A2'):
     boot = blob(out/'boot.img')
     old = blob(T/'boot.img')
     require(digest(old)=='281ec658ed27358968b132a457de8950d5242c13b0803886e2599d05a3014bcc','timer7')
@@ -299,7 +299,7 @@ def images(out):
     elf=ELFFile(io.BytesIO(init))
     require(elf['e_machine']=='EM_AARCH64' and elf['e_type']=='ET_EXEC' and
             not any(h['p_type'] in ('PT_INTERP','PT_DYNAMIC') for h in elf.iter_segments()),'static ELF')
-    for tag in (b'ND45-A2',b'oriole-20304-10000',b'/proc/sys/kernel/modules_disabled',b'first.vendor'):
+    for tag in (marker,b'oriole-20304-10000',b'/proc/sys/kernel/modules_disabled',b'first.vendor'):
         require(tag in init,'missing PID1 marker '+str(tag))
     print('init',len(init),digest(init),'static ARM64; exact one-file generic initramfs')
     require(struct.unpack_from('>4sIIQQQ',boot,-64)==(b'AVBf',1,0,end,end,2112),'AVBf')

@@ -1,0 +1,14 @@
+{
+  "boot.img": [
+    "e9a56aef45511050df7baf678c03ca5afde32cda09a4c224921771461a651dd3",
+    67108864
+  ],
+  "ram-overlays.img": [
+    "e13eb549ecc7fabb45853dbcfeeeee121837cd1919a1cd06110032c031439c46",
+    3440
+  ],
+  "vendor_boot.img": [
+    "6beee79a743db8b111983265b0a2163ed34f4bdc4d6073c46a60009801be837f",
+    131072
+  ]
+}
