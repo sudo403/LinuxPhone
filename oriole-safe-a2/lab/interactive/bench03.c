@@ -75,7 +75,7 @@ int main(int argc,char **argv){
  if(width!=256&&width!=540&&width!=1080)return 64;
  static struct ipc02 state;
  box=&state;
- for(int i=0;i<256;i++)checker[i]=((i/4^i/64)&1)?86:255;
+ init_checker();
 #ifndef OFFLINE_GL
  if(getuid()==0||!sensors())return 77;
  if(hw_on) {

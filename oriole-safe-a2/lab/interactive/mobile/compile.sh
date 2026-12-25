@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-x=$HOME/Apps/LinuxPhone/work/ni032
+x=$HOME/Apps/LinuxPhone/work/ni033
 mkdir -p "$x/inc"
 cp /usr/include/wayland-{server-core,util,version}.h "$x/inc/"
 bash gpu-cc.sh mobile/probe.c -o "$x/root/opt/ni03-gbm/nura-probe"

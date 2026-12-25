@@ -7,8 +7,7 @@ int main(void) {
   static struct ipc02 b;
   static uint32_t ref[UI_H][UI_W];
   box = &b;
-  for (int i = 0; i < 256; i++)
-    checker[i] = 255;
+  init_checker();
   assert(!start() && software);
   int checked = 0;
   for (int page = 0; page < 19; page++) {

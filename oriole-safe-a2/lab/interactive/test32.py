@@ -27,7 +27,7 @@ with TemporaryDirectory() as tmp:
 #include <stdio.h>
 #include <assert.h>
 #include <string.h>
-struct live {struct {int fault;}g;struct {long long jobs;int busy;}p;int gfreq,peak,avail,limited,reason;};
+struct live {struct {int fault;}g;struct {long long jobs,busy_ns,delta_ns;int busy;}p;int gfreq,peak,avail,limited,reason;};
 struct shared {int gpu32,handoff,logger_dead,kmsg_error;struct live l;};
 #include "perf32.h"
 #define SEC 1000000000ULL
@@ -57,7 +57,7 @@ int main(int argc,char**argv){
     subprocess.run(['cc','-std=gnu11','-fsanitize=undefined','policy.c','-o','policy'],cwd=base,check=True)
     (base/'private').write_text('private')
     (base/'layer').symlink_to('private')
-    for status,case,reason,seconds in [(0,0,0,50),(21,0,0,100),(0,1,1,1),(21,2,3,7),
+    for status,case,reason,seconds in [(57,0,3,7),(58,0,3,7),(64,0,3,7),(0,3,2,1),(0,0,0,50),(21,0,0,100),(0,1,1,1),(21,2,3,7),
             (0,2,3,7),(10,3,2,1),(10,0,1,16),(0,0,1,67),(77,0,1,1),(124,0,1,1),(0,4,1,1)]:
         (base/'status').write_text(str(status)+chr(10))
         subprocess.run(['./policy',str(case),str(reason),str(seconds)],cwd=base,check=True)

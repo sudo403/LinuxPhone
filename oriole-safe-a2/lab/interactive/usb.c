@@ -318,6 +318,7 @@ struct stream {
 };
 #include "stats.h"
 #include "perf32.h"
+#include "wire33.h"
 static int pump(struct stream *w, struct shared *s, const struct link_state *u,
                 int fd, uint64_t now) {
   if (w->pos == w->len) {
@@ -327,6 +328,7 @@ static int pump(struct stream *w, struct shared *s, const struct link_state *u,
       return -1;
     }
     w->pos = w->len = 0;
+    static struct tx33 validation;
     int n;
     if (count > w->sent_heartbeat) {
       w->sent_heartbeat = count;
@@ -362,6 +364,10 @@ static int pump(struct stream *w, struct shared *s, const struct link_state *u,
       unsigned index=q->out;
       n=snprintf(w->data,sizeof w->data,"NURA DETAIL %s\n",q->line[index%DIAG_LINES]);
       q->out=index+1;
+    } else if (s->handoff==2 && s->gpu32 &&
+               (s->gpu32==2 || access("/newroot/run/nura/ready",F_OK)<0) &&
+               (n=send33(&validation,w->data,sizeof w->data,now))>0) {
+      // Same partial-write handling as other ACM00 records.
     } else if (s->l.shot != s->l.acked && now >= w->shot_at) {
       struct live *l = &s->l;
       n = snprintf(w->data, sizeof w->data, "\nORIOLE SHOT %u %u %08x ",

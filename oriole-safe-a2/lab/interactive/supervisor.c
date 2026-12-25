@@ -38,7 +38,10 @@ static void capture(struct shared *s) {
       if ((strstr(b, "panfrost") || strstr(b, "1c500000.gpu")) &&
           (strstr(b, "fault") || strstr(b, "Fault") || strstr(b, "FAULT") ||
            strstr(b, "timeout") || strstr(b, "hang")))
+      {
         s->l.g.fault = 1;
+        if(s->gpu32&&s->handoff==2)request(&s->l,GUI);
+      }
       // Keep monitoring the GPU even when the bounded raw-log store fills.
       if (s->kmsg_error == ENOSPC || (size_t)r > KMSG_SIZE - n) {
         s->kmsg_error = ENOSPC;
@@ -97,11 +100,11 @@ static void beat(struct shared *s, uint64_t now) {
   note(b);
   if(s->handoff==2){
     struct live *l=&s->l;
-    int allowed=!l->limited&&!l->reason&&!l->g.fault&&l->battery>20&&l->temp!=NA&&l->temp<400&&
+    int allowed=!s->logger_dead&&!s->kmsg_error&&!l->limited&&!l->reason&&!l->g.fault&&l->battery>20&&l->temp!=NA&&l->temp<400&&
       l->peak!=NA&&l->peak<65000&&l->avail>=524288&&now<=l->sensors+3*SEC;
     int fd=open(RUN03 "/.metrics",O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC,0644);
     if(fd>=0){
-      dprintf(fd,"%llu %d %d %d %d %d\n",(unsigned long long)(now/1000),allowed,l->temp,l->peak,l->p.busy,l->p.mw);
+      dprintf(fd,"%llu %d %d %d %d %d %d %d\n",(unsigned long long)(now/1000),allowed,l->temp,l->peak,l->p.busy,l->p.mw,l->gfreq,l->limited);
       close(fd);
       rename(RUN03 "/.metrics", RUN03 "/metrics");
     }
@@ -222,6 +225,8 @@ int main(void) {
     }
     if(s->handoff==2) {
       l->out=l->in;
+      if(s->gpu32 && (s->logger_dead || s->kmsg_error || l->g.fault ||
+                       now>l->sensors+3*SEC))request(l,SENSOR);
       if(s->gpu32&&now>=next){
         static uint64_t since,last;
         long long state=-1,frame[20];
@@ -232,13 +237,13 @@ int main(void) {
         if(state==10||state==0){
           if(!since)since=now;
           if(state==10&&now>since+14*SEC)request(l,GUI);
-          if(state==10&&l->limited)request(l,SENSOR);
+          if(l->limited)request(l,SENSOR);
           if(sample32(UX32 "frame",frame,20)&&frame[0]>0&&(uint64_t)frame[0]<=now/1000)last=frame[0]*1000ULL;
           if((last&&now>last+20*SEC)||(!last&&now>since+65*SEC)){
             FAIL31(s,COMP31,"Stalled",ETIMEDOUT);request(l,GUI);
           }
         }
-        if(s->gpu32==2&&state>=0&&state!=10){
+        if((s->gpu32==2||state==57||state==58||state==64)&&state>=0&&state!=10){
           static uint64_t completed;
           if(!completed)completed=now;
           if(now>completed+5*SEC)request(l,CONFIRM);

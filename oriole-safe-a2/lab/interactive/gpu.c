@@ -43,9 +43,18 @@ static void extensions(const char *label, const char *v) {
   for (size_t i = 0; i < strlen(v); i += 680)
     msg("%s+%zu %.680s", label, i, v + i);
 }
+static GLenum first_gl;
+static EGLint first_egl = EGL_SUCCESS;
+static int reason33;
+static int glcheck33(int reason) {
+  GLenum err=glGetError();
+  if(err && !first_gl){ first_gl=err; reason33=reason; }
+  return err!=GL_NO_ERROR;
+}
 static int fail(const char *what) {
-  msg("FAIL %s stage=%d EGL=0x%x GL=0x%x", what, box->stage, eglGetError(),
-      eglGetCurrentContext() == EGL_NO_CONTEXT ? 0 : glGetError());
+  if(first_egl==EGL_SUCCESS)first_egl=eglGetError();
+  if(eglGetCurrentContext()!=EGL_NO_CONTEXT)glcheck33(reason33);
+  msg("FAIL %s reason=%d stage=%d EGL=0x%x GL=0x%x",what,reason33,box->stage,first_egl,first_gl);
   return 3;
 }
 #ifndef OFFLINE_GL
@@ -111,13 +120,24 @@ static EGLDisplay display = EGL_NO_DISPLAY;
 static EGLContext ctx = EGL_NO_CONTEXT;
 static unsigned char checker[16 * 16];
 static int software;
+static void init_checker(void) {
+  for (int i = 0; i < 256; i++)
+    checker[i] = ((i / 4 ^ i / 64) & 1) ? 86 : 255;
+}
 static int start(void) {
+  init_checker();
+#if defined(OFFLINE_GL) && defined(NURA_PROBE)
+  const char*inject33=getenv("NI33_INJECT");
+  if(inject33&&!strcmp(inject33,"egl")){reason33=33;return fail("injected display");}
+#endif
+  reason33=31;
   box->stage = 1;
 #ifdef OFFLINE_GL
   display = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, NULL, NULL);
 #else
   if (!probe(4))
     return fail("DRM");
+  reason33=32;
   gb = gbm_create_device(4);
   if (!gb)
     return fail("GBM");
@@ -127,9 +147,13 @@ static int start(void) {
   EGLint ma, mi, n;
   EGLConfig cfg;
   box->stage = 2;
-  if (display == EGL_NO_DISPLAY || !eglInitialize(display, &ma, &mi) ||
-      !eglBindAPI(EGL_OPENGL_ES_API))
-    return fail("eglInitialize");
+  reason33=33;
+  if(display==EGL_NO_DISPLAY)return fail("display");
+  reason33=34;
+  if(!eglInitialize(display,&ma,&mi))return fail("eglInitialize");
+  reason33=35;
+  if(!eglBindAPI(EGL_OPENGL_ES_API))return fail("bindAPI");
+  reason33=36;
   msg("EGL_VENDOR=%s EGL_VERSION=%s", eglQueryString(display, EGL_VENDOR),
       eglQueryString(display, EGL_VERSION));
   const char *ext = eglQueryString(display, EGL_EXTENSIONS);
@@ -151,14 +175,17 @@ static int start(void) {
                    EGL_BLUE_SIZE,
                    8,
                    EGL_NONE};
+  reason33=37;
   if (!eglChooseConfig(display, attr, &cfg, 1, &n) || n != 1)
     return fail("config");
   EGLint ver[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
+  reason33=38;
   ctx = eglCreateContext(display, cfg, EGL_NO_CONTEXT, ver);
-  if (ctx == EGL_NO_CONTEXT ||
-      !eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, ctx))
+  if(ctx==EGL_NO_CONTEXT)return fail("createContext");
+  reason33=39;
+  if (!eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, ctx))
     return fail("context");
-  box->stage = 3;
+  box->stage = 3; reason33=40;
   const char *r = (const char *)glGetString(GL_RENDERER);
   if (!r)
     return fail("renderer");
@@ -178,18 +205,28 @@ static int start(void) {
 #else
   software = 1;
 #endif
+#if defined(OFFLINE_GL) && defined(NURA_PROBE)
+  if(inject33&&!strcmp(inject33,"gles")){
+    glEnable(0xdead);
+    if(glcheck33(47))return fail("injected GLES");
+  }
+#endif
+  reason33=41;
   GLuint vs =
       shader(GL_VERTEX_SHADER,
              "attribute vec2 pos;attribute vec4 color;attribute vec2 "
              "uv;varying vec4 c;varying vec2 tc;void "
              "main(){gl_Position=vec4(pos/128.-1.,0.,1.);c=color;tc=uv;}");
+  if (glcheck33(41)||!vs) return fail("vertex");
+  reason33=42;
   GLuint fs =
       shader(GL_FRAGMENT_SHADER,
              "precision mediump float;varying vec4 c;varying vec2 tc;uniform "
              "sampler2D tex;void "
              "main(){gl_FragColor=vec4(c.rgb*texture2D(tex,tc).r,c.a);}");
-  if (!vs || !fs)
+  if (glcheck33(42)||!fs)
     return fail("shader");
+  reason33=43;
   program = glCreateProgram();
   glAttachShader(program, vs);
   glAttachShader(program, fs);
@@ -201,9 +238,11 @@ static int start(void) {
   glGetProgramiv(program, GL_LINK_STATUS, &ok);
   glDeleteShader(vs);
   glDeleteShader(fs);
-  if (!ok)
+  if (glcheck33(43)||!ok)
     return fail("link");
   glUseProgram(program);
+  if(glcheck33(43))return fail("program");
+  reason33=44;
   glGenTextures(2, surface);
   glGenFramebuffers(2, fbo);
   for (int i = 0; i < 2; i++) {
@@ -211,24 +250,31 @@ static int start(void) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, SIDE, SIDE, 0, GL_RGBA,
                  GL_UNSIGNED_BYTE, NULL);
+    if(glcheck33(44))return fail("surface");
+    reason33=45;
     glBindFramebuffer(GL_FRAMEBUFFER, fbo[i]);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
                            surface[i], 0);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+    if (glcheck33(45)||glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
       return fail("FBO");
   }
+  reason33=46;
   glGenTextures(1, &texture);
   glBindTexture(GL_TEXTURE_2D, texture);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
   glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, 16, 16, 0, GL_LUMINANCE,
                GL_UNSIGNED_BYTE, checker);
+  if(glcheck33(46))return fail("texture");
+  reason33=47;
   glViewport(0, 0, SIDE, SIDE);
   glEnable(GL_BLEND);
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   for (int i = 0; i < 3; i++)
     glEnableVertexAttribArray(i);
-  return glGetError() ? fail("setup") : 0;
+  if(glcheck33(47))return fail("setup");
+  reason33=0;
+  return 0;
 }
 struct vertex {
   float x, y, r, g, b, a, u, v;
@@ -383,20 +429,25 @@ static void sw(void) {
       }
   }
 }
-static void hw(int n) {
+static int hw(int n) {
   glBindFramebuffer(GL_FRAMEBUFFER, fbo[n % 2]);
+  if(glcheck33(51))return 0;
   glClearColor(9 / 255.f, 15 / 255.f, 21 / 255.f, 1);
   glClear(GL_COLOR_BUFFER_BIT);
+  if(glcheck33(52))return 0;
   glVertexAttribPointer(0, 2, GL_FLOAT, 0, sizeof *verts, &verts[0].x);
   glVertexAttribPointer(1, 4, GL_FLOAT, 0, sizeof *verts, &verts[0].r);
   glVertexAttribPointer(2, 2, GL_FLOAT, 0, sizeof *verts, &verts[0].u);
+  if(glcheck33(53))return 0;
   glDrawArrays(GL_TRIANGLES, 0, count);
+  if(glcheck33(54))return 0;
   glFinish();
+  return !glcheck33(55);
 }
 static int publish(int n, int hw) {
   if (hw) {
     glReadPixels(0, 0, SIDE, SIDE, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-    if (glGetError())
+    if (glcheck33(56))
       return 0;
   }
   if (box->published == box->consumed) {
@@ -407,12 +458,14 @@ static int publish(int n, int hw) {
   }
   return 1;
 }
+#ifdef NURA_PROBE
+#include "mobile/render33.h"
+#endif
 static int diagnostic(void) {
   box->stage = 4;
 #ifndef OFFLINE_GL
   long long first = jobs();
-  if (first < 0)
-    return fail("nura_jobs");
+  if (first < 0){reason33=22;return fail("nura_jobs");}
 #endif
   for (int n = 0; n < 12; n++) {
     if (box->stop)
@@ -421,8 +474,15 @@ static int diagnostic(void) {
     unsigned color = n % 3 == 0 ? 0xff0000 : n % 3 == 1 ? 0x00ff00 : 0x0000ff;
     tri(vertex(8, 8, color, 255), vertex(248, 8, color, 255),
         vertex(128, 248, color, 255));
-    hw(n);
-    if (!publish(n, 1))
+#ifdef NURA_PROBE
+    if(!begin33(11+n,7,n))return 5;
+    if(!hw(n)||!publish(n,1)){ finish33(reason33);return fail("render"); }
+#ifndef OFFLINE_GL
+    if(n==11 && jobs()-first<12)reason33=58;
+#endif
+    if(!verify33())return fail("validation");
+#else
+    if (!hw(n)||!publish(n, 1))
       return fail("readback");
     for (int y = 0; y < 256; y++)
       for (int x = 0; x < 256; x++) {
@@ -432,17 +492,25 @@ static int diagnostic(void) {
         int inside = dy >= 16 && dx * 2 + dy < 496;
         for (int j = 0; j < 3; j++) {
           int expected = inside ? (j == n % 3 ? 255 : 0) : 9 + 6 * j;
-          if (abs(rgba[256 * y + x][j] - expected) > 2)
-            return fail("stale pixel");
+          if (abs(rgba[256 * y + x][j] - expected) > 2) {
+            unsigned char *pixel = rgba[256*y+x];
+            reason33=57;
+            msg("frame=%d x=%d y=%d channel=%d expected=%d got=%u,%u,%u,%u fbo=%u checker0=%u",
+                n,x,y,j,expected,pixel[0],pixel[1],pixel[2],pixel[3],fbo[n%2],checker[0]);
+            return fail("readback mismatch");
+          }
         }
       }
+#endif
     usleep(100000);
   }
 #ifndef OFFLINE_GL
   long long last = jobs();
   msg("completed_before=%lld completed_after=%lld frames=12", first, last);
-  if (last - first < 12)
+  if (last - first < 12){
+    reason33=58;
     return fail("no job evidence");
+  }
 #endif
   msg("readback=PASS frames=12 renderer=%s",
       software ? "SOFTWARE" : "HARDWARE");
@@ -467,8 +535,9 @@ static int run(int hw_on) {
     uint64_t a = us();
     scene(i);
     uint64_t b = us();
-    if (hw_on)
-      hw(i);
+    if (hw_on) {
+      if(!hw(i))return fail("benchmark GL");
+    }
     else
       sw();
     uint64_t c = us();
@@ -508,8 +577,7 @@ static int run(int hw_on) {
 }
 #include "gl_ui.h"
 static int main02(void) {
-  for (int i = 0; i < 256; i++)
-    checker[i] = ((i / 4 ^ i / 64) & 1) ? 86 : 255;
+  init_checker();
   if (box->command == RUN_CPU)
     return run(0);
   int v = start();

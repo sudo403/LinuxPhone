@@ -16,3 +16,4 @@ clang -O2 -fsanitize=undefined -fno-sanitize-recover=all lab/interactive/check31
 python3 lab/interactive/simulate.py "$X/render"
 echo PASS
 python3 lab/interactive/test32.py
+python3 lab/interactive/test33.py

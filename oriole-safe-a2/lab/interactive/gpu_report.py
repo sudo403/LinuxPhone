@@ -1,0 +1,136 @@
+"""Bounded NI-03.3 synthetic offscreen captures. All wire data is untrusted."""
+import hashlib, html, io, json, re, struct, zlib
+from PIL import Image
+FIELDS = ('test stage frame code fbo format checker0 checker_crc egl gl jobs0 jobs1 '
+          'busy0 busy1 MHz soc_mC batt_dC limited admitted x y expected actual channel '
+          'delta mismatches maximum inside background slot crc elapsed_us fbo_index').split()
+REASONS = {
+ 0:'OK',10:'Выполняется',21:'Нет DRM Panfrost G78',22:'Нет счётчика jobs',
+ 23:'Неполный тест',24:'Программный GL',25:'GBM LINEAR',26:'Импорт DMA-BUF',
+ 27:'Повторный запуск Pixman',28:'Запись результата в RAM',31:'DRM',
+ 32:'GBM device',33:'EGL display',34:'eglInitialize',35:'eglBindAPI',
+ 36:'EGL surfaceless',37:'eglChooseConfig',38:'eglCreateContext',
+ 39:'eglMakeCurrent',40:'GL renderer',41:'Вершинный шейдер',42:'Фрагментный шейдер',
+ 43:'Линковка программы',44:'Текстура FBO',45:'Неполный FBO',46:'Загрузка текстуры',
+ 47:'Настройка GL',48:'Дополнительный шейдер',49:'Смена программы',
+ 51:'Привязка FBO',52:'glClear',53:'Атрибуты вершин',54:'glDrawArrays',
+ 55:'glFinish',56:'glReadPixels',57:'Расхождение пикселей',58:'Недостаточно jobs',
+ 61:'Запись GBM',62:'Экспорт DMA-BUF',63:'Чтение GBM',64:'Содержимое DMA-BUF',
+ 77:'Защитный останов',124:'Тайм-аут пробы'}
+STAGES='ABBBBBCDEEF'+'G'*12+'H'
+PACKET=re.compile(rb'G33 ([0-9]{1,2}) ([0-9]{1,2}) ([0-9a-f]{8}) ([0-9a-f]{1,8192})')
+def rgba(n):
+    return list((n&0xffffffff).to_bytes(4,'little'))
+def reference(t,x,y):
+    if t<=5:
+        c=(0,0,0xff0000,0xff00,0xff,0xffffff)[t]
+        return (c>>16,c>>8&255,c&255,255)
+    if t==23:return (x,y,x^y,255)
+    if y<8 or 2*abs(x-127.5)+(y+.5)>=248:return (9,15,21,255)
+    if t==7:
+        b=(y-7.5)/240
+        g=(x-7.5)/240-b/2
+        return tuple(int(255*v+.5) for v in (1-g-b,g,b))+(255,)
+    if t==10:return (132,7,10,191)
+    v=[0,0,0,255]
+    v[(t-11)%3 if t>=11 else 0]=86 if t==9 and ((x-8)//60+(y-8)//60)%2 else 255
+    return tuple(v)
+def compare(raw,t):
+    assert len(raw)==262144 and 1<=t<=23
+    expected=bytearray();diff=bytearray();peak=bad=outside=masked=0
+    first=None
+    for i,actual in enumerate(struct.iter_unpack('4B',raw)):
+        y,x=divmod(i,256)
+        ref=reference(t,x,y);expected.extend(ref)
+        ds=[abs(a-b) for a,b in zip(ref,actual)]
+        v=max(ds)
+        # Red = largest channel error. Blue = alpha error.
+        diff.extend((v,0,ds[3]))
+        if 11<=t<=22 and (abs(2*abs(2*x-255)+2*y+1-496)<5 or abs(2*y-15)<3):
+            masked+=1
+            continue
+        peak=max(v,peak)
+        limit=0 if t==23 else 2
+        if v>limit:
+            bad+=1
+            outside+=not(6<=t<=22 and y>=8 and 2*abs(x-127.5)+y+.5<248)
+            if first is None:
+                j=next(j for j,d in enumerate(ds) if d>limit)
+                first=dict(x=x,y=y,expected=ref,actual=actual,channel=j,delta=ds[j])
+    return bytes(expected),bytes(diff),dict(mismatches=bad,maximum=peak,inside=bad-outside,
+                                           background=outside,masked=masked,first=first)
+def png(raw,mode):
+    b=io.BytesIO()
+    Image.frombytes(mode,(256,256),raw).transpose(Image.Transpose.FLIP_TOP_BOTTOM).save(b,format='PNG')
+    return b.getvalue()
+class Capture:
+    def __init__(self):
+        self.parts={};self.conflicts=set();self.bad=0;self.duplicates=0
+    def feed(self,row):
+        m=PACKET.fullmatch(row)
+        if not m:self.bad+=1;return
+        i,j=int(m[1]),int(m[2])
+        if i>27 or j>=64 or (i<24 and j) or len(m[4])!=(528 if i<24 else 8192):
+            self.bad+=1;return
+        body=bytes.fromhex(m[4].decode('ascii'))
+        if zlib.crc32(body)^(i<<16)^j!=int(m[3],16):self.bad+=1;return
+        key=(i,j)
+        if key in self.parts:
+            if self.parts[key]!=body:self.conflicts.add(i)
+            else:self.duplicates+=1
+        else:self.parts[key]=body
+    def export(self,write,kmsg=b'',requested=False):
+        if not (self.bad or self.parts or requested):return ''
+        records=[];frames={};cells=[];table=[]
+        for i in range(24):
+            if (i,0) not in self.parts or i in self.conflicts:continue
+            r=dict(zip(FIELDS,struct.unpack('<33q',self.parts[i,0])))
+            if r['test']!=i or r['stage']!=ord(STAGES[i])-64:
+                self.bad+=1;continue
+            r['phase']=STAGES[i];r['reason']=REASONS.get(r['code'],'Unknown')
+            r['format_name']='XRGB8888 → RGBA8' if i==23 else 'RGBA/UNSIGNED_BYTE' if i else 'setup'
+            if r['channel']>=0:
+                r['expected_rgba']=rgba(r['expected']);r['actual_rgba']=rgba(r['actual'])
+            for k in ('busy','jobs'):
+                r[k+'_delta']=r[k+'1']-r[k+'0'] if 0<=r[k+'0']<=r[k+'1'] else None
+            records.append(r)
+            table.append(f"<tr><td>{r['phase']} {i}</td><td>{r['reason']}</td><td>{r['mismatches']}</td><td>{r['jobs_delta']}</td><td>{r['busy_delta']}</td><td>{r['MHz']}</td><td>{r['soc_mC']}</td></tr>")
+        for slot in range(4):
+            key=24+slot
+            meta=next((r for r in records if r['slot']==slot and r['test']>=1 and
+                       (r['code'] in (57,64) if not slot else r['test']==10+slot)),None)
+            missing=[j for j in range(64) if (key,j) not in self.parts]
+            if len(missing)==64 and not meta:continue
+            state=frames[slot]=dict(missing=missing,complete=False)
+            if missing or not meta or key in self.conflicts:continue
+            raw=b''.join(self.parts[key,j] for j in range(64))
+            if zlib.crc32(raw)!=meta['crc']:
+                self.bad+=1;state['crc_error']=True;continue
+            t=meta['test'];name=('failure','red','green','blue')[slot]
+            expected,diff,stats=compare(raw,t)
+            state.update(complete=True,test=t,sha256=hashlib.sha256(raw).hexdigest(),host=stats,
+                         agrees=all(stats[k]==meta[k] for k in ('mismatches','maximum','inside','background')))
+            data={'actual.rgba':raw,'actual.png':png(raw,'RGBA'),'expected.png':png(expected,'RGBA'),
+                  'difference.png':png(diff,'RGB')}
+            for file,b in data.items():
+                write('gpu-'+name+'-'+file,b)
+                if slot==0 or (slot==1 and not any(r['code'] in (57,64) for r in records)):
+                    write('gpu-'+file,b)
+            pics=''.join(f'<figure><img width="256" height="256" src="gpu-{name}-{f}.png"><figcaption>{label}</figcaption></figure>' for f,label in [('expected','Ожидалось'),('actual','Прочитано'),('difference','Модуль разности')])
+            cells.append(f'<h2>{STAGES[t]} · тест {t}</h2><div>{pics}</div><pre>{html.escape(json.dumps(stats,ensure_ascii=False,indent=1))}</pre>')
+        stages={s:[r['code'] for r in records if r['phase']==s] for s in 'ABCDEFGH'}
+        phase={s:('FAIL' if any(v) else 'PASS' if len(v)==STAGES.count(s) else 'INCOMPLETE' if v else 'NOT OBSERVED') for s,v in stages.items()}
+        gl=[x.partition(']: ')[-1][:512] for x in kmsg.decode(errors='replace').splitlines() if 'nura-gles[' in x and ']: ' in x]
+        d=dict(stages=phase,records=records,frames=frames,invalid_packets=self.bad,
+               duplicates=self.duplicates,conflicts=sorted(self.conflicts),gl=gl[:10],
+               origin='bottom-left',channels='RGBA8',triangle_centroid=[128,88],probe_only=True)
+        write('gpu-diagnostics.json',json.dumps(d,ensure_ascii=False,indent=2)+'\n')
+        summary=' · '.join(k+' '+v for k,v in phase.items())
+        header=f'<h2>GPU · offscreen</h2><p>{summary}</p><p>Полных кадров {sum(f["complete"] for f in frames.values())}. Повреждённых пакетов {self.bad}. Конфликты {sorted(self.conflicts)}.</p>'
+        write('gpu-comparison.html','''<!doctype html><html lang="ru"><meta charset=utf-8>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'">
+<title>Nura · GPU</title><style>body{margin:4%;background:#102129;color:#e9fbff;font:16px system-ui}div{display:flex;flex-wrap:wrap}figure{margin:6px}td,th{padding:6px;border-bottom:1px solid #426169}pre{white-space:pre-wrap}</style>'''+header+
+        '<p>PNG показаны верхней строкой вверх. В RGBA и координатах OpenGL начало внизу слева. Красный показывает максимум |Δ|, синий — |Δα|. Статистика G исключает исходную маску границы. Проверка композитора выполняется отдельно.</p><pre>'+html.escape('\n'.join(gl[:10]))+'</pre>'+
+        ''.join(cells)+'<table><tr><th>Тест</th><th>Результат</th><th>Ошибки</th><th>Δ jobs</th><th>Δ busy ns</th><th>МГц</th><th>SoC м°C</th></tr>'+''.join(table)+'</table></html>')
+        return header+'<a href="gpu-comparison.html">Сравнение кадров</a> · <a href="gpu-diagnostics.json">JSON</a>'

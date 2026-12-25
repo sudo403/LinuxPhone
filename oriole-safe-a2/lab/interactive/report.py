@@ -11,7 +11,7 @@ GROUPS={
 'power':'battery mV mA dC peak_mC online charging big mid little g3d isp tpu available_kB total_kB cpu MHz idle cooling mW avg10 avg30 avg60 fg brid raw aafv',
 'graphics':'gpu node gpu_MHz gpu_busy backend gpu_state bench frames fps10 render_us'}
 REASONS=['нет запроса','подтверждение','обе кнопки громкости','нагрев АКБ','нагрев SoC','заряд','датчик','GUI','ввод','память']
-def parse(path):
+def parse(path,gpu=None):
     with path.open('rb') as stream:
         # Bash may have exited before the monitor finished fdatasync/session-stop.
         # Never materialize an immutable report over an active NI-02 journal.
@@ -24,9 +24,9 @@ def parse(path):
                 if time.monotonic()>=until:
                     raise ValueError('monitor still writing, run report after stop') from None
                 time.sleep(.05)
-        return parse_events(stream)
+        return parse_events(stream,gpu)
 
-def parse_events(stream):
+def parse_events(stream,gpu=None):
     kind='NI-02'
     thermal_keys=set()
     snapshot=None
@@ -59,6 +59,9 @@ def parse_events(stream):
                 ring[i:end]=chunk;seen[i:end]=b'\x01'*n;high=max(end,high)
                 continue
             buf=rest
+            if row.startswith(b'G33 ') and gpu is not None:
+                gpu.feed(row)
+                continue
             m=re.fullmatch(rb'ORIOLE HEARTBEAT ('+UUID+rb') (\d{1,10})',row)
             if m:
                 if boot and boot!=m[1]:raise ValueError('mixed boot IDs')
@@ -469,6 +472,7 @@ figure{text-align:center;padding:8px}img{max-width:100%}figcaption{font-size:14p
 SCHEMA32={
  'frame':'us renderer flips samples fps10 p50 p95 p99 missed60 submit_flip_us dispatch_lag_us configure ack prime_ok prime_fail fourcc modified seq touch_flip_us period_us',
  'lat':'seq event libinput wl_touch press commit submit flip',
+ 'counters':'jobs busy_ns delta_ns',
  'state':'gpu_mode status jobs MHz busy peak_mC available_KiB limited',
  'tasks':' '.join(p+'_'+s for p in ('phoc','phosh','firefox','kgx') for s in ('permille','rss_KiB','thread_permille')),
  'proof':'jobs_before jobs_after frames',
@@ -479,6 +483,12 @@ SCHEMA32={
 }
 RENDER32={0:'N/A',1:'Pixman',2:'GLES Panfrost G78',3:'GL без подтверждения G78'}
 STATUS32={-1:'—',0:'проба GLES пройдена',10:'тест GLES',21:'нет доступного Panfrost 0x9202',22:'нет счётчика jobs',23:'ошибка EGL/GLES, jobs или readback',24:'software GL',25:'GBM LINEAR',26:'импорт DMA-BUF',27:'повтор Phoc в Pixman',28:'нет файла результата',77:'нет допуска по датчикам'}
+if __package__:
+    from .gpu_report import REASONS
+else:
+    from gpu_report import REASONS
+STATUS32.update({n:v for n,v in REASONS.items() if n>=21})
+
 def perf32(event):
     if event.get('source')!='performance':return
     p=event.get('text','').split()
@@ -486,6 +496,27 @@ def perf32(event):
     keys=SCHEMA32[p[1]].split()
     if len(p)!=2+len(keys) or not all(re.fullmatch(r'-?[0-9]{1,20}',x) for x in p[2:]):return
     return dict(kind=p[1],utc=event.get('utc'),**dict(zip(keys,map(int,p[2:]))))
+def composition33(rows):
+    # N32 state precedes its frame. Never credit probe jobs to Phoc.
+    state=prev=None
+    dj=df=intervals=0
+    for r in rows:
+        if r['kind']=='state':
+            state=r
+        if r['kind']!='frame':continue
+        if (r['renderer']!=2 or not state or state['status']!=0 or
+            state['gpu_mode']!=1 or state['jobs']<0):
+            state=prev=None
+            continue
+        current=(r['us'],r['flips'],state['jobs'])
+        if prev and all(a>=b for a,b in zip(current,prev)) and current[0]>prev[0]:
+            if current[1]>prev[1]:
+                intervals+=1
+                df+=current[1]-prev[1]
+                dj+=current[2]-prev[2]
+        prev=current
+        state=None
+    return dict(intervals=intervals,jobs=dj,flips=df)
 def performance32(path,write):
     rows=[];last={}
     if path.exists():
@@ -519,8 +550,12 @@ def performance32(path,write):
            'Задержка libinput, мс '+span([r['dispatch_lag_us'] for r in frames if r['dispatch_lag_us']],1000),
            'Максимальные configure → commit, мс '+span([r['commit']-r['sent'] for r in group('worst')],1000),
            'Интервал таймера Phoc, мс '+span([r['period_us'] for r in frames],1000),
+           'Прирост busy time, мкс '+span([r['delta_ns'] for r in group('counters')],1000),
            'GPU jobs '+span([r['jobs'] for r in group('state')]),
            'PRIME ok / ошибки '+ ' / '.join(span([r[k] for r in frames]) for k in ('prime_ok','prime_fail'))]
+    delta=composition33(rows)
+    lines.append('Окна G78 с flip после пробы · '+(str(delta) if delta['intervals'] else 'нет данных'))
+    lines.append('DRM FourCC / ненулевой modifier · '+(', '.join(sorted({f"{r['fourcc']:#x}/{r['modified']}" for r in frames if r['fourcc']})) or 'нет данных'))
     for p in ('phoc','phosh','firefox','kgx'):
         lines.append(p+' CPU % одного ядра '+span([r[p+'_permille'] for r in group('tasks')],10))
     return '<h2>Рабочий стол · DRM flip</h2><pre>'+html.escape('\n'.join(lines))+'</pre>'
@@ -529,7 +564,19 @@ def one(path,out):
     if path.is_symlink() or path.parent.is_symlink() or out.is_symlink():
         raise ValueError('symlink refused')
     root=path.parent.parent
-    data,kmsg,shots,events,fb,times,summary=parse(path) if path.is_file() else parse_events([])
+    if __package__:
+        from .gpu_report import Capture
+    else:
+        from gpu_report import Capture
+    gpu=Capture()
+    requested=False
+    meta=root/'ni03.json'
+    if meta.is_file() and not meta.is_symlink():
+        try:
+            context=json.loads(meta.read_text())
+            requested=context.get('release')=='NI-03.3' and context.get('mode') in ('probe','goff','gpu')
+        except (OSError,ValueError,AttributeError):pass
+    data,kmsg,shots,events,fb,times,summary=parse(path,gpu) if path.is_file() else parse_events([])
     out.mkdir(exist_ok=True)
     def write(name,b):
         f=out/name
@@ -597,6 +644,7 @@ def one(path,out):
 <h1>{title}</h1><pre>{escape(summary+extra)}</pre>
 <h2>Что зафиксировано</h2>{evidence_section(observed)}
 <h2>Сравнение Android</h2>{compare_android(root)}
+{gpu.export(write,kmsg,requested or b'nura-gles[' in kmsg)}
 {performance32(path,write)}
 <h2>Телеметрия</h2>
 <p>Выберите время ползунком или проведите по графику. Ось X показывает секунды работы Linux.

@@ -3,7 +3,7 @@ set -eu
 umask 077
 source "$(dirname "$0")/env.sh"
 export X=$(mktemp -d "$X/repack.XXXXXXXX")
-export V=$X/oriole-interactive-03.2 O=$X/oriole-interactive-03.2
+export V=$X/oriole-interactive-03.3 O=$X/oriole-interactive-03.3
 mkdir -p "$V/checks"
 echo "$V"
 python3 -m lab.interactive.pack

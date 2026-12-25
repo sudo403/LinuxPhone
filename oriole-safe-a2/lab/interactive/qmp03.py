@@ -1,6 +1,6 @@
 import socket,sys,json,time
 from pathlib import Path
-d=Path.home()/'Apps/LinuxPhone/work/ni032/vm'/sys.argv[1]
+d=Path.home()/'Apps/LinuxPhone/work/ni033/vm'/sys.argv[1]
 s=socket.socket(socket.AF_UNIX);s.connect(str(d/'sock'))
 f=s.makefile('r')
 def cmd(c,**kw):

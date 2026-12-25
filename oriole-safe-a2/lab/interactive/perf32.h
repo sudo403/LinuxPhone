@@ -24,6 +24,7 @@ static inline int data32(char*buf,size_t cap,struct shared*s){
  long long fields[32],rc=-1;
  sample32(UX32 "status",&rc,1);
  int n=snprintf(buf,cap,"N32 state %d %lld %lld %d %d %d %d %d\n",s->gpu32,rc,s->l.p.jobs,s->l.gfreq,s->l.p.busy,s->l.peak,s->l.avail,s->l.limited);
+ n+=snprintf(buf+n,cap-n,"N32 counters %lld %lld %lld\n",s->l.p.jobs,s->l.p.busy_ns,s->l.p.delta_ns);
  const char*paths[]={UX32 "frame",UX32 "lat",UX32 "tasks",UX32 "proof",UX32 "layer",UX32 "sched",UX32 "worst",UX32 "pending"};
  const char*names[]={"frame","lat","tasks","proof","layer","sched","worst","pending"};
  int sizes[]={20,8,12,3,6,10,6,16};

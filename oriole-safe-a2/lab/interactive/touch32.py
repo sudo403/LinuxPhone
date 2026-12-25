@@ -1,7 +1,7 @@
 """Private helper for exercising guest UI only over the owned QEMU socket."""
 import sys,time
 from pathlib import Path
-src=Path.home().joinpath("Apps/LinuxPhone/work/ni032/src/oriole-safe-a2/lab/interactive/qmp03.py").read_text()
+src=Path.home().joinpath("Apps/LinuxPhone/work/ni033/src/oriole-safe-a2/lab/interactive/qmp03.py").read_text()
 exec(src.split('for a in sys.argv[2:]')[0])
 def move(x,y):
  cmd('input-send-event',events=[dict(type='abs',data=dict(axis=k,value=int(v*32767))) for k,v in zip('xy',(x,y))])

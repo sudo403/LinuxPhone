@@ -63,6 +63,8 @@ static void extra_power(struct live *l) {
                     (uint64_t)(busy - last_busy) <= dt
                 ? (int)((busy - last_busy) * 100 / dt)
                 : NA;
+  p->busy_ns=busy;
+  p->delta_ns=last_busy>=0&&busy>=last_busy?busy-last_busy:-1;
   last_busy = busy;
   int detail = samples++ % 10 == 0;
   for (int i = 0; i < 8; i++) {

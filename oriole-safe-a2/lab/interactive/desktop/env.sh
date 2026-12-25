@@ -1,6 +1,6 @@
 set -eu
 P=${P:-$HOME/Apps/LinuxPhone}
-W=$P/work/ni032
+W=$P/work/ni033
 R=$W/root
 B=$P/outputs/oriole-live
 H=$P/work/live/hostdb

@@ -21,6 +21,9 @@ int main(int argc,char **argv){
     memset(s.kmsg,'k',sizeof(s.kmsg));
     memcpy(s.kmsg,marker,sizeof(marker)-1);
     s.kmsg_len=KMSG_SIZE;s.l.shot=1;s.l.crc=3395349007u;
+#ifdef NI33_PTY
+    s.gpu32=2;s.handoff=2;s.l.shot=0;s.kmsg_len=0;
+#endif
     uint64_t start=mono_ns(),now=start;
     int busy=0;
     while(now<start+(uint64_t)ms*MS){
