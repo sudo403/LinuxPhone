@@ -1,4 +1,4 @@
-"""Bounded NI-03.3 synthetic offscreen captures. All wire data is untrusted."""
+"""Bounded NI-03.4 synthetic offscreen captures. All wire data is untrusted."""
 import hashlib, html, io, json, re, struct, zlib
 from PIL import Image
 FIELDS = ('test stage frame code fbo format checker0 checker_crc egl gl jobs0 jobs1 '
@@ -16,6 +16,9 @@ REASONS = {
  51:'Привязка FBO',52:'glClear',53:'Атрибуты вершин',54:'glDrawArrays',
  55:'glFinish',56:'glReadPixels',57:'Расхождение пикселей',58:'Недостаточно jobs',
  61:'Запись GBM',62:'Экспорт DMA-BUF',63:'Чтение GBM',64:'Содержимое DMA-BUF',
+ 65:'PRIME render',66:'Формат',67:'Linear layout',68:'DMA-BUF fd/размер',69:'DMA-BUF SYNC END',
+ 70:'Освобождение',71:'EGLImage GLES',72:'Проверка квадрантов',73:'Нет GS101 DRM',
+ 74:'PRIME caps',75:'PRIME import',76:'AddFB2',78:'Supervisor',79:'Atomic TEST_ONLY недоступен или отклонён',
  77:'Защитный останов',124:'Тайм-аут пробы'}
 STAGES='ABBBBBCDEEF'+'G'*12+'H'
 PACKET=re.compile(rb'G33 ([0-9]{1,2}) ([0-9]{1,2}) ([0-9a-f]{8}) ([0-9a-f]{1,8192})')
@@ -70,7 +73,7 @@ class Capture:
         m=PACKET.fullmatch(row)
         if not m:self.bad+=1;return
         i,j=int(m[1]),int(m[2])
-        if i>27 or j>=64 or (i<24 and j) or len(m[4])!=(528 if i<24 else 8192):
+        if i>28 or j>=64 or (i<24 and j) or len(m[4])!=(528 if i<24 else 336 if i==28 else 8192):
             self.bad+=1;return
         body=bytes.fromhex(m[4].decode('ascii'))
         if zlib.crc32(body)^(i<<16)^j!=int(m[3],16):self.bad+=1;return
@@ -79,7 +82,7 @@ class Capture:
             if self.parts[key]!=body:self.conflicts.add(i)
             else:self.duplicates+=1
         else:self.parts[key]=body
-    def export(self,write,kmsg=b'',requested=False):
+    def export(self,write,kmsg=b'',requested=False,status=-1):
         if not (self.bad or self.parts or requested):return ''
         records=[];frames={};cells=[];table=[]
         for i in range(24):
@@ -121,7 +124,10 @@ class Capture:
         stages={s:[r['code'] for r in records if r['phase']==s] for s in 'ABCDEFGH'}
         phase={s:('FAIL' if any(v) else 'PASS' if len(v)==STAGES.count(s) else 'INCOMPLETE' if v else 'NOT OBSERVED') for s,v in stages.items()}
         gl=[x.partition(']: ')[-1][:512] for x in kmsg.decode(errors='replace').splitlines() if 'nura-gles[' in x and ']: ' in x]
-        d=dict(stages=phase,records=records,frames=frames,invalid_packets=self.bad,
+        marks=[dict(index=j,**dict(zip(HFIELDS,struct.unpack('<21q',self.parts[28,j]))))
+               for j in range(64) if (28,j) in self.parts and 28 not in self.conflicts]
+        last,details=diagnostic34(marks,records,status)
+        d=dict(marks=marks,last=last,process_status=status,stages=phase,records=records,frames=frames,invalid_packets=self.bad,
                duplicates=self.duplicates,conflicts=sorted(self.conflicts),gl=gl[:10],
                origin='bottom-left',channels='RGBA8',triangle_centroid=[128,88],probe_only=True)
         write('gpu-diagnostics.json',json.dumps(d,ensure_ascii=False,indent=2)+'\n')
@@ -130,7 +136,28 @@ class Capture:
         write('gpu-comparison.html','''<!doctype html><html lang="ru"><meta charset=utf-8>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'">
-<title>Nura · GPU</title><style>body{margin:4%;background:#102129;color:#e9fbff;font:16px system-ui}div{display:flex;flex-wrap:wrap}figure{margin:6px}td,th{padding:6px;border-bottom:1px solid #426169}pre{white-space:pre-wrap}</style>'''+header+
+<title>Nura · GPU</title><style>body{margin:4%;background:#102129;color:#e9fbff;font:16px system-ui}div{display:flex;flex-wrap:wrap}figure{margin:6px}td,th{padding:6px;border-bottom:1px solid #426169}pre{white-space:pre-wrap}</style>'''+header+details+
         '<p>PNG показаны верхней строкой вверх. В RGBA и координатах OpenGL начало внизу слева. Красный показывает максимум |Δ|, синий — |Δα|. Статистика G исключает исходную маску границы. Проверка композитора выполняется отдельно.</p><pre>'+html.escape('\n'.join(gl[:10]))+'</pre>'+
         ''.join(cells)+'<table><tr><th>Тест</th><th>Результат</th><th>Ошибки</th><th>Δ jobs</th><th>Δ busy ns</th><th>МГц</th><th>SoC м°C</th></tr>'+''.join(table)+'</table></html>')
         return header+'<a href="gpu-comparison.html">Сравнение кадров</a> · <a href="gpu-diagnostics.json">JSON</a>'
+
+HFIELDS='step event mono_us errno egl gl format modifier width height stride fd_valid jobs busy_ns soc_mC rc signal si_code module offset detail'.split()
+HNAMES=['','DRM PRIME','Формат','GBM allocation','Linear layout','Экспорт','Размер FD','SYNC START write','Запись','SYNC END write','GBM import','Повторный экспорт','SYNC START read','Чтение','SYNC END read','Освобождение','Пиксели','1080×2400 BO','EGLImage и GLES','Рост jobs','SYNC START','Квадранты и SYNC END','GS101 DRM','PRIME caps','PRIME import','AddFB2','Atomic TEST_ONLY','Удаление FB','—','—','Proof']
+def diagnostic34(marks,records,status):
+    last='Нет отметок H'
+    body=[]
+    for m in marks:
+        n=m['step']
+        step=f"H{n:02} "+(HNAMES[n] if 0<n<len(HNAMES) else '')
+        ev={0:'BEGIN',1:'END',2:'FAIL',3:'SIGNAL',4:'EXIT'}.get(m['event'],'?')
+        if n:last=step+' · '+ev
+        body.append(f"<tr><td>{step}</td><td>{ev}</td><td>{m['mono_us']}</td><td>{m['errno']}</td><td>{m['stride']}</td><td>{m['jobs']}</td><td>{m['rc']}</td><td>{m['signal']}</td></tr>")
+    signal=next((m['signal'] for m in marks if m['signal']),status-128 if 128<status<193 else 0)
+    if signal:last+=f' · сигнал {signal}, код {status}'
+    if not marks and status==139:last+=' · последняя граница G → H, точная операция неизвестна'
+    bars=[]
+    for r in records:
+        b=r['busy_delta']
+        value='н/д' if b is None else f'{b/1e6:.3f}'
+        bars.append(f"""<tr><td>{r['phase']}{r['test']}</td><td>{value}</td><td><meter min="0" max="10" value="{(b or 0)/1e6}"></meter></td><td>{r['elapsed_us']/1000:.3f}</td></tr>""")
+    return last,('<h3>'+html.escape(last)+'</h3><table><tr><th>Шаг</th><th>Событие</th><th>мкс</th><th>errno</th><th>stride</th><th>jobs</th><th>rc</th><th>сигнал</th></tr>'+''.join(body)+'</table><h3>Время по операциям</h3><table><tr><th>Тест</th><th>GPU мс</th><th>0–10 мс</th><th>Всего мс</th></tr>'+''.join(bars)+'</table>')

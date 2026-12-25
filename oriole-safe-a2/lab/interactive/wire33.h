@@ -6,7 +6,7 @@
 // One bounded validation set per RAM boot. No client-supplied paths or sizes.
 struct tx33 {
  uint64_t start,poll,replay;
- unsigned next,frames,part[4],repeat,terminal;
+ unsigned mark,next,frames,part[4],repeat,terminal;
 };
 static int packet33(char*out,unsigned id,unsigned part,const void*data,size_t size){
  unsigned crc=crc33(data,size)^(id<<16)^part;
@@ -31,6 +31,20 @@ static int read33(char kind,unsigned index,void*buf,size_t bytes,unsigned offset
 static int send33(struct tx33*t,char*out,size_t cap,uint64_t now){
  if(cap<2*BLOCK33+80||now<t->poll||t->repeat>=2)return 0;
  if(t->start&&now-t->start>=9000000000ULL)return 0;
+ if(t->mark<64){
+  unsigned char buf[168];
+  int fd=open(FILES33 "/trace",O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+  if(fd>=0){
+   struct stat st;
+   int got=!fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_nlink==1&&st.st_size<=64*168&&
+     pread(fd,buf,sizeof buf,168*t->mark)==sizeof buf;
+   close(fd);
+   if(got){
+    if(!t->start)t->start=now;
+    return packet33(out,28,t->mark++,buf,sizeof buf);
+   }
+  }
+ }
  struct record33 r;
  if(t->next<STEPS33&&read33('s',t->next,&r,sizeof r,0)&&r.test==t->next){
   if(!t->start)t->start=now;
@@ -51,7 +65,7 @@ static int send33(struct tx33*t,char*out,size_t cap,uint64_t now){
  if(t->next&&(t->terminal||now-t->start>6500000000ULL)){
   if(!t->replay)t->replay=now+250000000ULL;
   if(now>=t->replay){
-   t->repeat++;t->next=t->frames=0;t->replay=0;
+   t->repeat++;t->mark=t->next=t->frames=0;t->replay=0;
    for(int i=0;i<4;i++)t->part[i]=0;
   }
  }

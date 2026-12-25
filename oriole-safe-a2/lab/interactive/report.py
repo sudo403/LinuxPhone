@@ -10,7 +10,15 @@ GROUPS={
 'touch':'touch keys events contacts dropped errors active hz x y xmin xmax ymin ymax',
 'power':'battery mV mA dC peak_mC online charging big mid little g3d isp tpu available_kB total_kB cpu MHz idle cooling mW avg10 avg30 avg60 fg brid raw aafv',
 'graphics':'gpu node gpu_MHz gpu_busy backend gpu_state bench frames fps10 render_us'}
-REASONS=['нет запроса','подтверждение','обе кнопки громкости','нагрев АКБ','нагрев SoC','заряд','датчик','GUI','ввод','память']
+SESSION_REASONS=['нет запроса','подтверждение','обе кнопки громкости','нагрев АКБ','нагрев SoC','заряд','датчик','GUI','ввод','память']
+def session_reason(number):
+    return SESSION_REASONS[number] if 0<=number<len(SESSION_REASONS) else f'причина {number}'
+def gpu_reason(number):
+    if 128<number<193:
+        import signal
+        try:return f'{signal.Signals(number-128).name} ({number})'
+        except ValueError:return f'сигнал {number-128}'
+    return STATUS32.get(number,f'статус {number}')
 def parse(path,gpu=None):
     with path.open('rb') as stream:
         # Bash may have exited before the monitor finished fdatasync/session-stop.
@@ -470,6 +478,8 @@ figure{text-align:center;padding:8px}img{max-width:100%}figcaption{font-size:14p
 """
 
 SCHEMA32={
+ 'kms':'us commits rejected flips renderer draws gl_commits',
+ 'motion':'start us snapshots width height scale ended',
  'frame':'us renderer flips samples fps10 p50 p95 p99 missed60 submit_flip_us dispatch_lag_us configure ack prime_ok prime_fail fourcc modified seq touch_flip_us period_us',
  'lat':'seq event libinput wl_touch press commit submit flip',
  'counters':'jobs busy_ns delta_ns',
@@ -484,10 +494,10 @@ SCHEMA32={
 RENDER32={0:'N/A',1:'Pixman',2:'GLES Panfrost G78',3:'GL без подтверждения G78'}
 STATUS32={-1:'—',0:'проба GLES пройдена',10:'тест GLES',21:'нет доступного Panfrost 0x9202',22:'нет счётчика jobs',23:'ошибка EGL/GLES, jobs или readback',24:'software GL',25:'GBM LINEAR',26:'импорт DMA-BUF',27:'повтор Phoc в Pixman',28:'нет файла результата',77:'нет допуска по датчикам'}
 if __package__:
-    from .gpu_report import REASONS
+    from .gpu_report import REASONS as GPU_REASONS
 else:
-    from gpu_report import REASONS
-STATUS32.update({n:v for n,v in REASONS.items() if n>=21})
+    from gpu_report import REASONS as GPU_REASONS
+STATUS32.update({n:v for n,v in GPU_REASONS.items() if n>=21})
 
 def perf32(event):
     if event.get('source')!='performance':return
@@ -540,7 +550,7 @@ def performance32(path,write):
     active=[r for r in frames if r['samples']]
     lines=['Данные ACM 00 · performance.json · интервалы по CLOCK_MONOTONIC',
            'Renderer: '+(' → '.join(dict.fromkeys(RENDER32.get(r['renderer'],'?') for r in frames)) or 'N/A'),
-           'GPU: '+(' → '.join(dict.fromkeys(STATUS32.get(r['status'],str(r['status'])) for r in group('state'))) or 'N/A'),
+           'GPU: '+(' → '.join(dict.fromkeys(gpu_reason(r['status']) for r in group('state'))) or 'N/A'),
            f'Активных окон {len(active)} из {len(frames)}. Интервалы ≥500 мс исключены из FPS.',
            'Диапазон FPS '+span([r['fps10'] for r in active],10),
            'Время кадра по окнам, мс  '+ '   '.join(k+' '+span([r[k] for r in active],1000) for k in ('p50','p95','p99')),
@@ -553,6 +563,20 @@ def performance32(path,write):
            'Прирост busy time, мкс '+span([r['delta_ns'] for r in group('counters')],1000),
            'GPU jobs '+span([r['jobs'] for r in group('state')]),
            'PRIME ok / ошибки '+ ' / '.join(span([r[k] for r in frames]) for k in ('prime_ok','prime_fail'))]
+    motion=group('motion')
+    lines.append('DRM commits / отклонены '+span([r['commits'] for r in group('kms')])+' / '+span([r['rejected'] for r in group('kms')]))
+    lines.append('Вызовы glDrawArrays в Phoc '+span([r['draws'] for r in group('kms')]))
+    if motion:
+        m=motion[-1]
+        lines.append(f"GTK snapshots/s {1e6*m['snapshots']/max(1,m['us']-m['start']):.2f} · {m['width']}×{m['height']} scale {m['scale']}")
+        windows=[r for r in frames if m['start']<=r['us']<=m['us']]
+        kms=[r for r in group('kms') if m['start']<=r['us']<=m['us']]
+        if len(kms)>1 and kms[-1]['us']>kms[0]['us']:
+            a,b=kms[0],kms[-1]
+            lines.append(f"Phoc DRM commit/s {1e6*(b['commits']-a['commits'])/(b['us']-a['us']):.2f} · после draw {b['gl_commits']-a['gl_commits']}")
+        if len(windows)>1:
+            a,b=windows[0],windows[-1]
+            lines.append(f"DRM flip/s при движении {1e6*(b['flips']-a['flips'])/max(1,b['us']-a['us']):.2f} · пропуски 60 Гц ≈ {sum(r['missed60'] for r in windows)}")
     delta=composition33(rows)
     lines.append('Окна G78 с flip после пробы · '+(str(delta) if delta['intervals'] else 'нет данных'))
     lines.append('DRM FourCC / ненулевой modifier · '+(', '.join(sorted({f"{r['fourcc']:#x}/{r['modified']}" for r in frames if r['fourcc']})) or 'нет данных'))
@@ -574,7 +598,7 @@ def one(path,out):
     if meta.is_file() and not meta.is_symlink():
         try:
             context=json.loads(meta.read_text())
-            requested=context.get('release')=='NI-03.3' and context.get('mode') in ('probe','goff','gpu')
+            requested=context.get('release') in ('NI-03.3','NI-03.4') and context.get('mode') in ('probe','display','goff','gpu')
         except (OSError,ValueError,AttributeError):pass
     data,kmsg,shots,events,fb,times,summary=parse(path,gpu) if path.is_file() else parse_events([])
     out.mkdir(exist_ok=True)
@@ -609,7 +633,7 @@ def one(path,out):
         if state!=last:
             reason=d['reason']
             event=' '.join(f'{k}={v}' for k,v in zip(keys.split(),state) if v is not None)
-            events.append(d['utc']+' '+event+' · '+(REASONS[reason] if 0<=reason<len(REASONS) else '?'))
+            events.append(d['utc']+' '+event+' · '+session_reason(reason))
             last=state
     kernel=kmsg.decode(errors='replace').splitlines()
     errors='\n'.join(t[:500] for t in kernel if re.match('^[0-4],',t))
@@ -635,17 +659,45 @@ def one(path,out):
             else:
                 extra+=text[:2000]+'\n'
     digest=base64.b64encode(hashlib.sha256(JS.encode()).digest()).decode()
+    status=-1
+    def collect(name,raw):
+        nonlocal status
+        if name=='performance.json':
+            for row in json.loads(raw):
+                if row['kind']=='state' and row['status']!=-1:status=row['status']
+        write(name,raw)
+    perf=performance32(path,collect)
+    reasons=sorted({r.get('reason') for r in data if isinstance(r.get('reason'),int) and r['reason']})
+    android_ok=(root/'result.txt').is_file() and not (root/'result.txt').is_symlink()
+    phase='нет сведений'
+    for line in extra.splitlines():
+        if 'NI031 ERROR' in line:
+            match=re.search('stage=([a-zA-Z0-9]+)',line)
+            if match:
+                stage=match[1]
+                phase={'Receive':'передача','SHA256':'проверка SHA256','Cooling':'температурная защита',
+                       'Loop':'монтирование','SquashFS':'монтирование','OverlayFS':'монтирование',
+                       'Systemd':'userspace','Compositor':'композитор','Phosh':'композитор'}.get(stage,stage)
+    if status>=128:phase='авария GPU-процесса'
+    elif status in (124,125):phase='тайм-аут или отказ timeout'
+    elif status>0 and status!=10:phase='отказ пробы GPU'
+    elif status==0 and phase=='нет сведений':phase='проба завершена'
+    if 3 in reasons or 4 in reasons:phase='температурная защита'
+    outcome=dict(android_verified=android_ok,phase=phase,gpu_status=status,session_reasons=reasons)
+    write('session-status.json',json.dumps(outcome,ensure_ascii=False,indent=2)+'\n')
+    headline='Возврат Android '+('подтверждён' if android_ok else 'не подтверждён')+' · '+phase+' · GPU '+gpu_reason(status)
+
     payload=escape(json.dumps(chart_data(data),separators=(',',':')))
     title='Nura / '+summary.split()[0]
     write('session-report.html',f"""<!doctype html><html lang="ru"><meta charset=utf-8>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-{digest}'; base-uri 'none'">
 <title>{title}</title><style>{CSS}</style>
-<h1>{title}</h1><pre>{escape(summary+extra)}</pre>
+<h1>{title}</h1><h2>{escape(headline)}</h2><pre>{escape(summary+extra)}</pre>
 <h2>Что зафиксировано</h2>{evidence_section(observed)}
 <h2>Сравнение Android</h2>{compare_android(root)}
-{gpu.export(write,kmsg,requested or b'nura-gles[' in kmsg)}
-{performance32(path,write)}
+{gpu.export(write,kmsg,requested or b'nura-gles[' in kmsg,status)}
+{perf}
 <h2>Телеметрия</h2>
 <p>Выберите время ползунком или проведите по графику. Ось X показывает секунды работы Linux.
 Ток и мощность со знаком датчика. Мощность рассчитана по напряжению и току АКБ.

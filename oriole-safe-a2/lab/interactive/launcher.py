@@ -1,4 +1,4 @@
-"""Local release checks, one attended NI-03.3 boot, or offline reports."""
+"""Local release checks, one attended NI-03.4 boot, or offline reports."""
 import argparse, errno, fcntl, hashlib, json, os, re, shutil, signal, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 F=Path(__file__).resolve().parents[2]
@@ -6,10 +6,11 @@ sys.path.insert(0,str(F))
 from safe.first_probe import files, compare, capture, unique, require, Stop
 from safe.installer import verify_file, read_command, BL, RADIO, BUILD
 from safe.ram_preflight import VBMETA
-from lab.interactive.report import report
+from lab.interactive.report import report,one
+from lab.interactive.gate34 import build34,eligible34
 from lab.interactive.host03 import session
 P=F.parents[3]
-V=P/'outputs/oriole-interactive-03.3'
+V=P/'outputs/oriole-interactive-03.4'
 BASE=P/'logs/first.atvDR5eW'
 FB='/usr/bin/fastboot'
 ADB='/usr/bin/adb'
@@ -35,7 +36,7 @@ def check():
     verify_file(V/'nura.sqfs',digest,int(size))
     require(files(V,interactive=True)==67108864,'images')
     require(read(BASE/'stock.json')['id']==read(BASE/'baseline.json')['id'],'baseline')
-    print('NI-03.3 · offline OK',rev)
+    print('NI-03.4 · offline OK',rev)
 
 USB = Path('/sys/bus/usb/devices')
 CLIENT_ENV = {'PATH': '/usr/bin', 'LC_ALL': 'C'}
@@ -389,7 +390,7 @@ class Attempt:
         return 'STOP до передачи образов · образы не отправлены'+detail+' · '+reason
 
 def transmit(r,s,gate,attempt):
-    save(r/'attempt','NI-03.3\n')
+    save(r/'attempt','NI-03.4\n')
     pipe=os.open(r/'fb.pipe',os.O_WRONLY|os.O_NONBLOCK|os.O_NOFOLLOW)
     try:
         for op,name,sec in [('stage','ram-overlays.img',15),('stage','vendor_boot.img',15),('boot','boot.img',45)]:
@@ -421,6 +422,9 @@ def trial(attempt, manual=False, mode='software'):
 def locked_trial(attempt, manual, mode):
     require(shutil.disk_usage(P).free>1024**3,'мало места под журналы')
     identity=read(BASE/'baseline.json')['id']
+    if mode in ('display','gpu','goff'):
+        require(eligible34(P/'logs',identity,mode,(V/'REVISION').read_text().strip()),
+                'нет подтверждённой совместимости NI-03.4 на этом устройстве, см. FIRST_TRIAL.md')
     s,port=detect('adb',identity)
     android_pid=(USB/port/'idProduct').read_text().strip()
     print('Проверяю ADB на порту',port,flush=True)
@@ -439,7 +443,7 @@ def locked_trial(attempt, manual, mode):
     proc=None
     desktop=session.Session(r,port,mode,V/'nura.sqfs')
     try:
-        save(r/'ni03.json',json.dumps(dict(release='NI-03.3',mode=mode,port=port,pid=android_pid)))
+        save(r/'ni03.json',json.dumps(dict(release='NI-03.4',build=build34(),revision=(V/'REVISION').read_text().strip() if (V/'REVISION').is_file() else '',mode=mode,port=port,pid=android_pid)))
         desktop.prepare()
         for n in ('stock.json','baseline.json'):shutil.copyfile(BASE/n,r/n)
         require(read(r/'baseline.json')['id']==identity, 'смена baseline')
@@ -502,8 +506,8 @@ def locked_trial(attempt, manual, mode):
             gate()
             return records
         records=preflight()
-        timing='Автовозврат после пробы, возможен отказ.' if mode=='probe' else 'Нет таймера возврата.'
-        yes(f'NI-03.3 · {mode}, одна временная загрузка. {timing} Разрешаете?','RAM NI-03.3')
+        timing='Автовозврат после пробы, возможен отказ.' if mode in ('probe','display') else 'Нет таймера возврата.'
+        yes(f'NI-03.4 · {mode}, одна временная загрузка. {timing} Разрешаете?','RAM NI-03.4')
         sp.run(['bash',V/'host-check.sh'],check=True)
         print('Повторно проверяю Fastboot перед передачей',flush=True)
         records=preflight()
@@ -517,6 +521,7 @@ def locked_trial(attempt, manual, mode):
             print('Передача прервана. Не повторять. Действуйте по RECOVERY.md.')
             input('Оставьте монитор до завершения возврата. Затем Enter для сохранения отчёта. ')
             raise
+        returning=True
         watch_return(proc,r,s,port,identity,android_pid,boot_number,records,snap,desktop)
         after=snap('adb','after')
         info=read(r/'after-details.json')
@@ -526,6 +531,7 @@ def locked_trial(attempt, manual, mode):
         save(r/'result.txt',result)
         print(result)
     except (Exception, KeyboardInterrupt) as error:
+        if locals().get('returning') and not (r/'result.txt').exists():print('Не подтверждён возврат Android')
         save(r/'stop.txt',attempt.stop(error))
         raise
     finally:
@@ -548,7 +554,12 @@ def finish(proc,r):
             proc.wait(timeout=8)
         except sp.TimeoutExpired:
             print('STOP · проверьте остановку monitor')
-    report(r)
+    try:report(r)
+    except Exception as exc:
+        warning='Ошибка формирования отчёта · '+type(exc).__name__
+        print(warning,'· сверка Android сохранена' if (r/'result.txt').is_file() else '· сверку Android проверить отдельно')
+        try:save(r/'report-error.txt',warning)
+        except OSError:pass
 
 def compare_return(android,after):
     changed=sorted(k for k in android.keys()|after.keys() if k not in ('battery','ota')
@@ -564,10 +575,10 @@ def latest():
     paths=[x for x in (P/'logs').glob('ni.*') if x.is_dir() and not x.is_symlink() and
            (x/'ni03.json').is_file() and not (x/'ni03.json').is_symlink()]
     def current(x):
-        try:return read(x/'ni03.json').get('release')=='NI-03.3'
+        try:return read(x/'ni03.json').get('release')=='NI-03.4'
         except (OSError,ValueError,AttributeError):return False
     paths=list(filter(current,paths))
-    require(paths,'нет локального сеанса NI-03.3')
+    require(paths,'нет локального сеанса NI-03.4')
     return max(paths,key=lambda x:(x/'ni03.json').stat().st_mtime_ns)
 
 
@@ -577,7 +588,7 @@ def verify_return():
     with (P/'logs/.ni-lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         r=latest()
-        require((r/'attempt').read_text().strip()=='NI-03.3','не было передачи')
+        require((r/'attempt').read_text().strip()=='NI-03.4','не было передачи')
         identity=read(BASE/'baseline.json')['id']
         before=read(r/'android.json')
         config=read(r/'ni03.json')
@@ -629,7 +640,7 @@ def main():
                     help='только для boot — войти вручную без команды перезагрузки ADB')
     modes=ap.add_mutually_exclusive_group()
     for flag,mode in [('diagnostics','diagnostics'),('desktop-software','software'),
-                      ('desktop-gpu-offline','goff'),('gpu-probe','probe'),('desktop-safe','safe'),('desktop-gpu','gpu'),('desktop-offline','offline')]:
+                      ('desktop-gpu-offline','goff'),('gpu-probe','probe'),('gpu-display-probe','display'),('desktop-safe','safe'),('desktop-gpu','gpu'),('desktop-offline','offline')]:
         modes.add_argument('--'+flag,dest='mode',action='store_const',const=mode)
     ap.add_argument('--speed', action='store_true', help='только status — короткий ограниченный iperf3')
     ap.add_argument('op',choices=['check','prepare','boot','report','logs','status','ssh','push','pull','verify-return'])
@@ -644,7 +655,13 @@ def main():
     require(a.op=='report' or not a.run,'каталог только для report')
     if a.op=='report':
         run=a.run or latest()
-        if (run/'session-report.html').exists():
+        if a.run or (run/'report-error.txt').exists():
+            require(not run.is_symlink() and run.resolve().parent==(P/'logs').resolve(),'требуется каталог сеанса в logs')
+            streams=list(run.glob('*/events.jsonl'))
+            require(len(streams)==1,'нужен один поток событий')
+            out=Path(tempfile.mkdtemp(prefix='reprocessed-',dir=P/'logs'))
+            one(streams[0],out)
+        elif (run/'session-report.html').exists():
             print(run/'session-report.html')
         else:
             report(run)

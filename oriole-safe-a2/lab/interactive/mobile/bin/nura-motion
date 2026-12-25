@@ -1,0 +1,89 @@
+#!/usr/bin/python3
+"""Eight seconds of deterministic GTK motion. Only numeric counters leave the app."""
+import gi,math,time
+from pathlib import Path
+gi.require_version('Gtk','4.0')
+gi.require_version('Graphene','1.0')
+from gi.repository import Gtk,Gdk,Graphene,GLib
+ux=Path('/run/nura/ux')
+def rect(x,y,w,h):
+    return Graphene.Rect().init(x,y,w,h)
+def color(css):
+    c=Gdk.RGBA()
+    c.parse(css)
+    return c
+def now():
+    return time.monotonic_ns()//1000
+def allowed():
+    try:
+        m=list(map(int,Path('/run/nura/metrics').read_text().split()))
+        return len(m)>=8 and m[1]==1 and 0<=now()-m[0]<3000000
+    except (OSError,ValueError):return False
+class Scene(Gtk.Widget):
+    def __init__(self):
+        super().__init__(hexpand=True,vexpand=True)
+        self.last=self.count=self.start=self.frame=0
+        self.palette=list(map(color,['#0a1b26','#1c4b58','#336d7e','#ffcf77','#63efbb']))
+        data=bytes(a for y in range(32) for x in range(32) for a in (x*7,140+y*3,235,255))
+        self.tex=Gdk.MemoryTexture.new(32,32,Gdk.MemoryFormat.R8G8B8A8,GLib.Bytes.new(data),128)
+        self.add_tick_callback(self.tick)
+    def tick(self,w,clock):
+        t=now()
+        if not self.start:self.start=t
+        if not allowed() or t-self.start>=8000000:
+            self.save(t,1)
+            self.get_root().close()
+            return False
+        self.frame=(t-self.start)/1e6
+        if t-self.last>=500000:self.save(t,0)
+        self.queue_draw()
+        return True
+    def save(self,t,end):
+        p=ux/'motion.new'
+        p.write_text(f'{self.start} {t} {self.count} {self.get_width()} {self.get_height()} {self.get_scale_factor()} {end}\n')
+        p.replace(ux/'motion')
+        self.last=t
+    def do_snapshot(self,s):
+        w,h=self.get_width(),self.get_height()
+        t=self.frame
+        s.append_color(self.palette[0],rect(0,0,w,h))
+        for j in range(int(h/68)+2):
+            y=j*68-(120*t)%68
+            s.append_color(self.palette[1+j%2],rect(6,y,w-12,62))
+            s.append_texture(self.tex,rect(18,y+10,42,42))
+            s.append_color(self.palette[4],rect(76,y+18,w*.4,6))
+        for j in range(3):
+            x=w*(.18+.09*j+.12*math.sin(2*t+j))
+            y=h*(.23+.09*j+.09*math.cos(3*t+j))
+            z=w*(.48+.12*math.sin(3*t+j))
+            s.push_opacity(.72)
+            s.append_texture(self.tex,rect(x,y,z,z*.64))
+            s.pop()
+        for i in range(40):
+            height=32+20*math.sin(.34*i+t*5)
+            s.append_color(self.palette[3],rect(w*i/40,h-height-10,w/50,height))
+        self.count+=1
+def activate(app):
+    if not allowed():return
+    win=Gtk.ApplicationWindow(application=app,title='Nura · 8 s')
+    area=Scene()
+    win.set_child(area)
+    win.fullscreen()
+    win.present()
+    # Native popup surface above the animated client.
+    pop=Gtk.Popover(autohide=False,has_arrow=False)
+    pop.set_child(Gtk.Label(label='Nura · 8 s'))
+    pop.set_parent(area)
+    pop.set_pointing_to(Gdk.Rectangle())
+    pop.popup()
+    def detach(*args):
+        if pop.get_parent() is not None:
+            pop.popdown()
+            pop.unparent()
+        return False
+    win.connect("close-request",detach)
+    app.connect("shutdown",detach)
+    GLib.timeout_add(9000,lambda:app.quit())
+app=Gtk.Application(application_id='org.nura.Motion')
+app.connect('activate',activate)
+app.run(None)

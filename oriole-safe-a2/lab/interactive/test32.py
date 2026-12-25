@@ -7,14 +7,14 @@ from lab.interactive.host03.session import Session
 here=Path(__file__).resolve().parent
 with TemporaryDirectory() as tmp:
     base=Path(tmp)
-    for mode in ('goff','probe','safe','offline'):
+    for mode in ('goff','probe','display','safe','offline'):
         client=Session(base,'VM',mode,None)
         client.prepare()
         assert not client.public and not client.owns
         try:delivery.send(None,None,mode,'unexpected',None,client.pin)
         except ValueError as e:assert str(e)=='offline key'
         else:raise AssertionError
-    for option in ('--gpu-probe','--desktop-gpu-offline','--desktop-safe'):
+    for option in ('--gpu-probe','--gpu-display-probe','--desktop-gpu-offline','--desktop-safe'):
         r=subprocess.run([sys.executable,'-IB',here/'launcher.py','check',option,'--desktop-offline'],capture_output=True)
         assert r.returncode==2 and b'not allowed' in r.stderr
     # Exercise the real supervisor decision block with synthetic clocks and files.

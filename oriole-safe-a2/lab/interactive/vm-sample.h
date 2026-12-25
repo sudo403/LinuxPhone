@@ -3,6 +3,18 @@
 #include <signal.h>
 #include <stdlib.h>
 static void sample_guest(void) {
+ // VM fixture only. The physical supervisor supplies fresh metrics on Pixel.
+ if(fork()==0){
+  for(;;){
+   struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);
+   FILE*f=fopen(RUN03 "/mock","w");
+   if(f){
+    fprintf(f,"%lld 1 220 36000 0 0 0 0\n",(long long)t.tv_sec*1000000+t.tv_nsec/1000);
+    fclose(f);rename(RUN03 "/mock",RUN03 "/metrics");
+   }
+   sleep(1);
+  }
+ }
  if(fork()!=0)return;
 #ifdef VM_FALLBACK_TEST
  const int first=90, limit=2;
@@ -20,7 +32,7 @@ static void sample_guest(void) {
     }
   }
   if(f)fclose(f);
-  const char *paths[]={"status","frame","tasks","lat"};for(int i=0;i<4;i++){snprintf(line,sizeof line,RUN03 "/ux/%s",paths[i]);f=fopen(line,"r");if(f){if(fgets(line,sizeof line,f))printf(" %s=%s",paths[i],line);fclose(f);}}
+  const char *paths[]={"status","frame","tasks","lat","kms","motion"};for(int i=0;i<6;i++){snprintf(line,sizeof line,RUN03 "/ux/%s",paths[i]);f=fopen(line,"r");if(f){if(fgets(line,sizeof line,f))printf(" %s=%s",paths[i],line);fclose(f);}}
   DIR*d=opendir("/proc");
   struct dirent*e;
   while(d&&(e=readdir(d))){

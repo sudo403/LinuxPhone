@@ -225,13 +225,13 @@ int main(void) {
     }
     if(s->handoff==2) {
       l->out=l->in;
-      if(s->gpu32 && (s->logger_dead || s->kmsg_error || l->g.fault ||
+      if(s->gpu32 && (!access(UX32 "fatal",F_OK) || s->logger_dead || s->kmsg_error || l->g.fault ||
                        now>l->sensors+3*SEC))request(l,SENSOR);
       if(s->gpu32&&now>=next){
         static uint64_t since,last;
         long long state=-1,frame[20];
         sample32(UX32 "status",&state,1);
-        if(s->logger_dead||s->kmsg_error||s->l.g.fault||state==77||state>=124){
+        if(s->logger_dead||s->kmsg_error||s->l.g.fault||state==77||state==78||state>=124){
           FAIL31(s,COMP31,"GpuStop",0);request(l,GUI);
         }
         if(state==10||state==0){
@@ -243,7 +243,7 @@ int main(void) {
             FAIL31(s,COMP31,"Stalled",ETIMEDOUT);request(l,GUI);
           }
         }
-        if((s->gpu32==2||state==57||state==58||state==64)&&state>=0&&state!=10){
+        if((s->gpu32==2||state==57||state==58||state==64||state==72)&&state>=0&&state!=10){
           static uint64_t completed;
           if(!completed)completed=now;
           if(now>completed+5*SEC)request(l,CONFIRM);

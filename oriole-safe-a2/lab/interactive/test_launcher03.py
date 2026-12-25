@@ -138,7 +138,7 @@ class Network(unittest.TestCase):
     def test_mode_mapping(self):
         for flag,value in [([], 'software'),(['--desktop-software'],'software'),
                            (['--desktop-gpu'],'gpu'),(['--desktop-offline'],'offline'),
-                           (['--desktop-gpu-offline'],'goff'),(['--desktop-safe'],'safe'),(['--gpu-probe'],'probe'),
+                           (['--desktop-gpu-offline'],'goff'),(['--desktop-safe'],'safe'),(['--gpu-probe'],'probe'),(['--gpu-display-probe'],'display'),
                            (['--diagnostics'],'diagnostics')]:
             with patch.object(launcher.sys,'argv',['nura-run','boot',*flag]),patch.object(launcher,'trial') as trial:
                 launcher.main()

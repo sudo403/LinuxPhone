@@ -1,0 +1,9 @@
+#!/bin/sh
+# ExecStopPost before a possible single restart. Never retry fatal exits.
+case "$(cat /run/nura/mode)" in
+ gpu|goff|probe|display)
+  if [ "$EXIT_CODE" != exited ] || [ -e /run/nura/ready ] || [ -e /run/user/10000/desktop-up ];then
+    touch /run/nura/ux/fatal
+  fi;;
+esac
+exit 0

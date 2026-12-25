@@ -66,7 +66,7 @@ struct param02 {
 static int probe(int fd) {
   struct stat st;
   if (fstat(fd, &st) || !S_ISCHR(st.st_mode) || major(st.st_rdev) != 226 ||
-      minor(st.st_rdev) != box->node || box->node < 128 || box->node > 135)
+      minor(st.st_rdev) != box->node || box->node < 128 || box->node > 255)
     return 0;
   drmVersionPtr v = drmGetVersion(fd);
   if (!v)

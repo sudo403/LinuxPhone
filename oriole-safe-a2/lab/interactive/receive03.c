@@ -54,12 +54,12 @@ static int transfer03(struct shared*s){
   reply31=f;
   char enc[69],extra;
   if(sscanf(buf,"%11s %7s %68s%c",mode,pin,enc,&extra)!=3||
-     (strcmp(mode,"software")&&strcmp(mode,"offline")&&strcmp(mode,"gpu")&&strcmp(mode,"goff")&&strcmp(mode,"probe")&&strcmp(mode,"safe"))||
+     (strcmp(mode,"software")&&strcmp(mode,"offline")&&strcmp(mode,"gpu")&&strcmp(mode,"goff")&&strcmp(mode,"probe")&&strcmp(mode,"display")&&strcmp(mode,"safe"))||
      strlen(pin)!=6||strspn(pin,"0123456789")!=6||
      (strcmp(mode,"software")&&strcmp(mode,"gpu")&&strcmp(enc,"-"))||
      (strcmp(enc,"-")&&(strlen(enc)!=68||strspn(enc,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")!=68))||
      strlen(buf)>=sizeof prev||(*prev&&strcmp(buf,prev)))return FAIL31(s,RX31,"Session",0);
-  s->gpu32=!strcmp(mode,"probe")?2:(!strcmp(mode,"gpu")||!strcmp(mode,"goff"));
+  s->gpu32=(!strcmp(mode,"probe")||!strcmp(mode,"display"))?2:(!strcmp(mode,"gpu")||!strcmp(mode,"goff"));
   strcpy(prev,buf);
   if(strcmp(enc,"-"))snprintf(key,sizeof key,"ssh-ed25519 %s\n",enc);
   if(file<0){

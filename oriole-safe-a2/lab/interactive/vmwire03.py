@@ -13,7 +13,7 @@ if sys.argv[3:] not in ([],["--fallback"],["--probe"]):raise SystemExit("VM-NAME
 fallback=sys.argv[3:]==["--fallback"]
 probe=sys.argv[3:]==["--probe"]
 image=Path(sys.argv[2]).resolve()
-q=p/'work/ni033/vm'/sys.argv[1]
+q=p/'work/ni034/vm'/sys.argv[1]
 q.mkdir(mode=0o700,exist_ok=False,parents=True)
 a=p/'work/no-ufs-avb/avb/libavb'
 with image.open('rb') as f:digest=hashlib.file_digest(f,'sha256').hexdigest()

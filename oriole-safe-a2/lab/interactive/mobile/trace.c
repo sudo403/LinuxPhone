@@ -17,6 +17,11 @@
 typedef unsigned long long U;
 static U now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec*1000000ULL+t.tv_nsec/1000;}
 static U frames,last,submit,delay,base,ev,li,touch,commit,lat,appat,lag;
+static unsigned commits,rejected,draws,gl_commits;
+static int drew;
+void glDrawArrays(GLenum mode,GLint first,GLsizei count){
+ REAL(glDrawArrays)(mode,first,count);draws++;drew=1;
+}
 static unsigned bins[256],n,miss,prime,primefail,format,modified,configure,ack,render,serial,seq;
 static int compare(const void*a,const void*b){unsigned x=*(unsigned*)a,y=*(unsigned*)b;return (x>y)-(x<y);}
 static void done(void){
@@ -46,7 +51,10 @@ int drmHandleEvent(int f,drmEventContextPtr p){
 }
 int drmModeAtomicCommit(int fd,drmModeAtomicReqPtr req,uint32_t flags,void*data){
  U t=now();int rc=REAL(drmModeAtomicCommit)(fd,req,flags,data);
- if(!rc&&(flags&DRM_MODE_PAGE_FLIP_EVENT))submit=t;
+ if(!(flags&DRM_MODE_ATOMIC_TEST_ONLY)){
+  if(rc)rejected++;else {commits++;if(drew)gl_commits++;drew=0;}
+  if(!rc&&(flags&DRM_MODE_PAGE_FLIP_EVENT))submit=t;
+ }
  return rc;
 }
 int drmPrimeFDToHandle(int fd,int src,uint32_t*h){
@@ -146,6 +154,11 @@ static int flush(void*arg){
   fprintf(f,"%llu %u %llu %u %u %u %u %u %u %llu %llu %u %u %u %u %u %u %u %llu %llu\n",
     t,render,frames,n,fps,n?bins[(n-1)/2]:0,n?bins[(n*95-1)/100]:0,n?bins[(n*99-1)/100]:0,miss,delay,lag,configure,ack,prime,primefail,format,modified,seq,lat,t-base);
   fclose(f);rename(DIR "frame.new",DIR "frame");
+ }
+ f=fopen(DIR "kms.new","w");
+ if(f){
+  fprintf(f,"%llu %u %u %llu %u %u %u\n",t,commits,rejected,frames,render,draws,gl_commits);
+  fclose(f);rename(DIR "kms.new",DIR "kms");
  }
  // Up to three outstanding layer transactions, no client labels or input.
  f=fopen(DIR "pending","w");

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Nura · 8 s
+Exec=/usr/local/bin/nura-motion
+Icon=org.gnome.SystemMonitor
+Terminal=false
+X-Purism-FormFactor=Workstation;Mobile;

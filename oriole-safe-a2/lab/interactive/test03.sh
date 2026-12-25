@@ -17,3 +17,4 @@ python3 lab/interactive/simulate.py "$X/render"
 echo PASS
 python3 lab/interactive/test32.py
 python3 lab/interactive/test33.py
+python3 lab/interactive/test34.py

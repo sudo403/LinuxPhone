@@ -20,7 +20,7 @@ static unsigned canvas[H][W], ink[H][W];
 static const char *titles[] = {
     "Nura",           "Система",       "Сенсор",       "Питание",
     "Графика",        "USB",           "Журналы",      "Оборудование",
-    "Настройки",      "Возврат",       "Панель NI-03.3", "Проверка GPU",
+    "Настройки",      "Возврат",       "Панель NI-03.4", "Проверка GPU",
     "Сравнение",      "Поток энергии", "Модель АКБ",   "Температуры",
     "Быстродействие", "Драйверы",      "Экран"};
 static const unsigned tint[] = {CY,   SKY,  CY,  GOLD, PLUM, SKY, CY,
@@ -580,7 +580,7 @@ static void home(struct shared *s, const char *clock) {
   struct live *l = &s->l;
   icon(0, 97, 211, CY);
   txt(165, 235, 440, 3, FG, "Nura");
-  txt(1020, 226, -460, 1, DIM, "Interactive   /   NI-03.3");
+  txt(1020, 226, -460, 1, DIM, "Interactive   /   NI-03.4");
   for (int i = 0; i < 550; i++) {
     int d = i < 54 ? 54 - i : i >= 496 ? i - 495 : 0, k = 0;
     while ((54 - k) * (54 - k) + d * d > 54 * 54)
@@ -604,13 +604,13 @@ static void home(struct shared *s, const char *clock) {
     txt(x + 37, y + 161, 414, i == 6 ? 1 : 2, FG, "%s", titles[i + 1]);
     txt(x + 37, y + 219, 410, 0, DIM, "%s", sub[i]);
   }
-  button(0, 54, 2140, 972, 195, "Панель NI-03.3", CY);
+  button(0, 54, 2140, 972, 195, "Панель NI-03.4", CY);
   txt(973, 2250, -465, 0, DIM, "Питание  /  GPU   →");
 }
 static void system_view(struct live *l) {
   card(338, 340);
   row(416, "Google Pixel 6", "Tensor GS101", FG);
-  row(486, "Nura RAM  NI-03.3", "Linux 7.3.10", FG);
+  row(486, "Nura RAM  NI-03.4", "Linux 7.3.10", FG);
   row(556, "В работе", val(u.time / SEC, " с"), CY);
   row(626, "Процессоры", val(sysconf(_SC_NPROCESSORS_ONLN), ""), FG);
   card(708, 735);
@@ -884,7 +884,7 @@ static void settings(void) {
   }
   card(1120, 440);
   row(1216, "Язык", "Русский", FG);
-  row(1316, "Сборка", "NI-03.3", FG);
+  row(1316, "Сборка", "NI-03.4", FG);
   row(1416, "Хранение", "Только RAM", CY);
   row(1516, "Остановка", "Громкость ±", GOLD);
   button(3, 54, 1610, 972, 210, "Перезагрузить в Android", RED);
@@ -979,7 +979,7 @@ static void panel31(struct shared*s){
  unsigned accent=failed?RED:p==COOL31?GOLD:CY;
  char b[112];
  rect(0,160,W,2210,0,BG);
- center(265,2,accent,"Nura Live   /   NI-03.3");
+ center(265,2,accent,"Nura Live   /   NI-03.4");
  center(430,2,FG,names31[p]);
  int percent=failed?e->pct:s->progress;if(percent<0)percent=0;
  rect(90,560,900,22,10,CARD);
