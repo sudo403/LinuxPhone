@@ -358,6 +358,16 @@ def chart_data(data):
         'CPU, %':(['cpu'],1),
         'Частоты CPU, МГц':(['MHz'],1),
         'Простой CPU, %':(['idle'],1),
+        'GPU jobs · накопительно':(['jobs'],1),
+        'Phoc · активные окна FPS':(['desktop_fps10'],10),
+        'Интервалы flip · мс':(['desktop_p50','desktop_p95','desktop_p99'],1000),
+        'Доставка · мс':(['desktop_dispatch_lag_us','desktop_submit_flip_us'],1000),
+        'DRM в секунду':(['commits','flips'],1),
+        'Диагностика · % одного CPU':(['supervisor','logger','input','power','usb'],10),
+        'Нагрузка процессов · % одного CPU':(['phoc','phosh','kgx','firefox'],10),
+        'Защита · причина возврата':(['reason','limited','level'],1),
+        'Нагрев · °C/с':(['slope'],1000),
+        'Ошибки CPUFreq и маска ограничений':(['errors','mask'],1),
         'FPS интерфейса':(['fps10'],10),
         'Время кадра интерфейса, мс':(['render_us'],1000),
         'Частота ввода, Гц':(['hz'],1),
@@ -478,6 +488,10 @@ figure{text-align:center;padding:8px}img{max-width:100%}figcaption{font-size:14p
 """
 
 SCHEMA32={
+ 'budget':'us supervisor logger input power usb opp_mask min_Hz max_Hz active busy_ns jobs ram_KiB mv ma cooling gpu_MHz busy batt hz',
+ 'thermal':'us level cause errors slope mode cap0 cap4 cap6 sched cpu_us lost hz contacts batt peak gpu limited reason invalid',
+ 'flight':'us big mid little gpu little_MHz mid_MHz big_MHz gpu_Hz level slope cause cpu0 cpu1 cpu2 cpu3 cpu4 cpu5 cpu6 cpu7',
+ 'leaders':'pid1 ticks1 name1 unit1 pid2 ticks2 name2 unit2 pid3 ticks3 name3 unit3 process1 thread1 delta1 process2 thread2 delta2 truncated us',
  'boot':'phase stable mask sensor_us big gpu stop phoc phosh fault',
  'limits':'mask limited reason sensor_us',
  'kms':'us commits rejected flips renderer draws gl_commits',
@@ -668,11 +682,12 @@ def one(path,out):
         from gpu_report import Capture
     gpu=Capture()
     requested=False
+    context={}
     meta=root/'ni03.json'
     if meta.is_file() and not meta.is_symlink():
         try:
             context=json.loads(meta.read_text())
-            requested=context.get('release') in ('NI-03.3','NI-03.4','NI-03.4.1','NI-03.4.2') and context.get('mode') in ('probe','display','goff','gpu')
+            requested=context.get('release') in ('NI-03.3','NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5') and context.get('mode') in ('probe','display','goff','gpu')
         except (OSError,ValueError,AttributeError):pass
     data,kmsg,shots,events,fb,times,summary=parse(path,gpu) if path.is_file() else parse_events([])
     out.mkdir(exist_ok=True)
@@ -761,6 +776,12 @@ def one(path,out):
     elif status==0 and phase=='нет сведений':phase='проба завершена'
     if 3 in reasons or 4 in reasons:phase='температурная защита'
     phase=diagnosis342(gpu,parsed,data,status,phase)
+    if __package__:from .diagnosis35 import outcome,enrich
+    else:from diagnosis35 import outcome,enrich
+    mode=context.get('mode','') if isinstance(context,dict) else ''
+    result=outcome(data,parsed,status,mode)
+    if result and status!=77:phase=result
+    elif mode in ('goff','gpu','safe','software') and phase=='проба завершена':phase='Причина возврата не установлена'
     services=units342(kmsg)
     write('startup-units.json',json.dumps(services,indent=2)+'\n')
     if services:
@@ -773,7 +794,7 @@ def one(path,out):
     write('session-status.json',json.dumps(outcome,ensure_ascii=False,indent=2)+'\n')
     headline='Возврат Android '+('подтверждён' if android_ok else 'не подтверждён')+' · '+phase+' · GPU '+gpu_reason(status)
 
-    payload=escape(json.dumps(chart_data(data),separators=(',',':')))
+    payload=escape(json.dumps(chart_data(enrich(data,parsed)),separators=(',',':')))
     title='Nura / '+summary.split()[0]
     write('session-report.html',f"""<!doctype html><html lang="ru"><meta charset=utf-8>
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -784,7 +805,7 @@ def one(path,out):
 <h2>Сравнение Android</h2>{compare_android(root)}
 {gpu.export(write,kmsg,requested or b'nura-gles[' in kmsg,status)}
 {perf}
-<h2>Телеметрия</h2>
+<h2>Телеметрия</h2><p>Для Phoc показаны только окна с интервалами flip. Пустое окно не означает 0 FPS. Уровни 0–3 соответствуют NORMAL, WARM, THROTTLE и CRITICAL. Причина 6 объединяет несколько видов защиты.</p>
 <p>Выберите время ползунком или проведите по графику. Ось X показывает секунды работы Linux.
 Ток и мощность со знаком датчика. Мощность рассчитана по напряжению и току АКБ.
 Отсутствующие показания не заменяются нулём. Дополнительные асинхронные показания thermal_zone

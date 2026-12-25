@@ -2,7 +2,7 @@
 import os,signal,time,gi,collections,subprocess
 from pathlib import Path
 gi.require_version('Gtk','4.0')
-from gi.repository import Gtk,GLib,Gio,Pango
+from gi.repository import Gtk,GLib,Gio,Pango,Gdk
 ux=Path('/run/nura/ux')
 def read(p):
  try:return Path(p).read_text().strip()
@@ -32,14 +32,85 @@ def plot(values):
 def activate(app):
  w=Gtk.ApplicationWindow(application=app,title='Nura Monitor',default_width=328,default_height=610)
  head=Gtk.HeaderBar();w.set_titlebar(head)
- stack=Gtk.Stack(vexpand=True,hhomogeneous=False);tabs=Gtk.StackSwitcher(stack=stack);head.set_title_widget(tabs)
+ stack=Gtk.Stack(vexpand=True,hhomogeneous=False);tabs=Gtk.Box(homogeneous=True,spacing=2);head.set_title_widget(tabs)
+ group=None
+ for title,caption in zip(('Система','Задачи','Тест','Фон'),('Сводка','Задачи','Тест','Фон')):
+  tab=Gtk.ToggleButton(label=caption,height_request=44)
+  tab.add_css_class('flat')
+  if group:tab.set_group(group)
+  else:group=tab;tab.set_active(True)
+  tab.connect('clicked',lambda b,name=title:stack.set_visible_child_name(name))
+  tabs.append(tab)
  frame=Gtk.Overlay();frame.set_child(stack);w.set_child(frame)
- main=page(stack,'Система');tasks=page(stack,'Задачи');lab=page(stack,'Тест')
- hud=Gtk.Label(halign=Gtk.Align.CENTER,valign=Gtk.Align.END,margin_bottom=12,can_target=False)
- hud.add_css_class('osd');frame.add_overlay(hud);hud.set_visible(False)
- summary=label();summary.add_css_class('title-2');main.append(summary)
+ main=page(stack,'Система');tasks=page(stack,'Задачи');lab=page(stack,'Тест');wall=page(stack,'Фон')
+ summary=label();summary.add_css_class('title-3');main.append(summary)
+ hud=None
+ overlay=Gtk.CheckButton(label='Показатели поверх рабочего стола',height_request=48)
+ main.append(overlay)
+ def toggle(b):
+  nonlocal hud
+  if hud:
+   try:hud.stdin.close()
+   except BrokenPipeError:pass
+   GLib.child_watch_add(hud.pid,lambda *_:None)
+   hud=None
+  if b.get_active():
+   hud=subprocess.Popen(['/usr/local/bin/nura-hud'],stdin=subprocess.PIPE,text=True,bufsize=1)
+ overlay.connect('toggled',toggle)
+ w.connect('close-request',lambda *_:overlay.set_active(False))
+ series=[]
+ for caption,color in (('FPS · активные окна','#52d7bb'),('Кадр p95 · мс','#74b9ff'),('Пик · °C · 60 с','#ffb16b')):
+  title=label(caption);main.append(title)
+  graph=Gtk.Label(xalign=0,ellipsize=Pango.EllipsizeMode.END)
+  main.append(graph);series.append((caption,color,title,graph))
+ def redraw():
+  for (caption,color,title,line),values,scale in zip(series,(fh,ft,[t for _,t in temps]),(60,130,90)):
+   title.set_text(caption+'     '+(str(round(values[-1],1)) if values else '—'))
+   # Two-second samples for a full minute, grouped by peak for narrow screens.
+   points=list(values)
+   if len(points)>23:points=[max(points[i:i+2]) for i in range(0,len(points),2)]
+   bars=plot([v*100/scale for v in points])
+   line.set_markup(f'<span foreground="{color}" font_family="monospace">{bars or "·"}</span>')
  stats=label();main.append(stats)
- overlay=Gtk.CheckButton(label='Показатели поверх окна');overlay.connect('toggled',lambda b:hud.set_visible(b.get_active()));main.append(overlay)
+ wall.append(label('Обои Nura  ·  только до перезагрузки'))
+ notice=label()
+ def choose(btn,i):
+  import resource
+  begin=time.process_time()
+  uri=Path('/usr/share/backgrounds/nura/nura-%d.png'%i).as_uri()
+  for key in ('background','screensaver'):
+   pref=Gio.Settings.new('org.gnome.desktop.'+key)
+   pref.delay()
+   for prop,value in [('picture-options','zoom'),('picture-uri',uri),('picture-uri-dark',uri)]:
+    if pref.props.settings_schema.has_key(prop) and not pref.set_string(prop,value):
+     pref.revert();notice.set_text('Ошибка GSettings · '+prop);return
+   pref.apply()
+  Gio.Settings.sync()
+  notice.set_text('Применено · '+('Прилив','Заря','Орбита')[i])
+  print('NURA WALL',i,round((time.process_time()-begin)*1000),resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,all(Gio.Settings.new('org.gnome.desktop.'+k).get_string('picture-uri')==uri for k in ('background','screensaver')),flush=True)
+ for i,name in enumerate(('Прилив','Заря','Орбита')):
+  btn=Gtk.Button(height_request=104)
+  row=Gtk.Box(spacing=20)
+  # Bound the preview independently of the native resolution.
+  from gi.repository import GdkPixbuf
+  preview=GdkPixbuf.Pixbuf.new_from_file_at_scale('/usr/share/backgrounds/nura/nura-%d.png'%i,43,96,True)
+  row.append(Gtk.Picture.new_for_paintable(Gdk.Texture.new_for_pixbuf(preview)));row.append(label(name))
+  btn.set_child(row);btn.connect('clicked',choose,i);wall.append(btn)
+ wall.append(notice)
+ archive=Path('/usr/share/nura/gnome-catalog')
+ full=Gtk.CheckButton(label='Полная галерея GNOME',height_request=46)
+ local=Path(GLib.get_user_data_dir())/'gnome-background-properties'
+ full.set_active((local/'nura-full-adwaita.xml').is_symlink())
+ def gallery(b):
+  local.mkdir(parents=True,exist_ok=True)
+  for f in sorted(archive.glob('*.xml')):
+   target=local/('nura-full-'+f.name)
+   if target.is_symlink() and target.readlink()==f:
+    if not b.get_active():target.unlink()
+   elif b.get_active() and not target.exists():target.symlink_to(f)
+  notice.set_text('Откройте настройки заново')
+ full.connect('toggled',gallery);wall.append(full)
+ wall.append(label('Полная галерея с JPEG XL требует много памяти и может вызвать нагрев. Оставьте её выключенной при первом испытании.'))
  animations=Gtk.CheckButton(label='Анимации GTK');settings=Gio.Settings.new('org.gnome.desktop.interface')
  settings.bind('enable-animations',animations,'active',Gio.SettingsBindFlags.DEFAULT);main.append(animations)
  sort=Gtk.ToggleButton(label='Сортировать по памяти',height_request=46);tasks.append(sort)
@@ -83,7 +154,11 @@ def activate(app):
  stack.connect('notify::visible-child',change);w.connect('notify::is-active',change)
  w.connect('close-request',lambda *_:(ux/'test').unlink(missing_ok=True))
  hist=collections.deque(maxlen=23);ft=collections.deque(maxlen=23);prev={};ticks=os.sysconf('SC_CLK_TCK')
+ fh=collections.deque(maxlen=23);temps=collections.deque(maxlen=64)
+ last_frame=-1
  def update():
+  nonlocal last_frame
+  if not w.get_visible() and not hud:return True
   nonlocal prev,offset
   cpu=[];freq=[]
   for line in read('/proc/stat').splitlines():
@@ -102,16 +177,30 @@ def activate(app):
   if state and state[0] not in (0,10):
    renderer+=' · '+{21:'нет G78',22:'нет jobs',23:'сбой GLES',24:'software GL',25:'GBM',26:'DMA-BUF',27:'перезапуск',28:'нет результата'}.get(state[0],'GPU '+str(state[0]))
   fps=f'{f[4]/10:.1f}' if f[3] else '—'
-  if f[3]:ft.append(f[6]/1000)
+  if f[3] and last_frame!=f[0]:
+   ft.append(f[6]/1000);fh.append(f[4]/10);last_frame=f[0]
   busy=str(m[4])+'%' if len(m)>4 and m[4]>=0 else 'N/A'
   gpu=next((nums(p) for p in Path('/sys/class/devfreq').glob('*gpu*/cur_freq')),[])
-  therm=[int(read(z/'temp')) for z in Path('/sys/class/thermal').glob('thermal_zone*') if read(z/'temp').isdigit()]
-  power=next((read(z) for z in Path('/sys/class/power_supply').glob('*/capacity')),None)
+  zones={read(z/'type'):read(z/'temp') for z in Path('/sys/class/thermal').glob('thermal_zone*')}
+  therm=[int(zones[k+'-thermal'])//1000 if zones.get(k+'-thermal','').isdigit() else None for k in ('little','mid','big','g3d')]
   ram=mem.get('MemAvailable',0)
-  temp=f'{max(therm)/1000:.0f} °C' if therm else 'N/A'
-  summary.set_text(f'{renderer}\n{fps} FPS   ·   {temp}')
-  hud.set_text(f' {fps} FPS   CPU {hist[-1]:.0f}%   GPU {busy}   {temp} ')
-  stats.set_text('\n'.join([f'CPU  {plot(hist)}',*cpu,f'RAM свободно  {ram} МиБ',f'GPU  {busy}   {gpu[0]//1000000 if gpu else "—"} МГц',f'АКБ  {power or "—"} %',f'P95 мс  {plot(ft)}',f'Нагрузка разрешена  {("да" if m[1] else "нет") if len(m)>1 else "N/A"}']))
+  peak=max((x for x in therm if x!=None),default=None)
+  now=time.monotonic()
+  if peak!=None:temps.append((now,peak))
+  while temps and temps[0][0]<now-60:temps.popleft()
+  policy=nums('/run/nura/thermal35')
+  level='Датчики недоступны'
+  if len(policy)>=5 and 0<=now-policy[0]/1e6<3 and policy[1] in range(4):
+   level=('NORMAL','WARM','THROTTLE','CRITICAL')[policy[1]]
+   level+=' '+' '.join(k for j,k in enumerate(('CPU','GPU','АКБ','рост','датчик','лимит','SoC')) if policy[2]>>j&1)
+   if policy[3]:level+=' · CPUFreq !'+str(policy[3])
+  summary.set_text(f'{renderer}   {fps} FPS\n{level}')
+  if hud:
+   try:hud.stdin.write(f'FPS{fps.split(".")[0] if f[3] else "-"}|CPU{hist[-1]:.0f}|GPU{busy.rstrip("%") if busy!="N/A" else "-"}|TEMP{peak or "-"}|RAM{ram}\n')
+   except BrokenPipeError:overlay.set_active(False)
+  rows=[f'{k}   {t if t!=None else "—"} °C' for k,t in zip(('A55','A76','X1','G78'),therm)]
+  redraw()
+  stats.set_text('\n'.join([f'CPU  {plot(hist)}',*rows,f'GPU  {busy}   {gpu[0]//1000000 if gpu else "—"} МГц',f'RAM свободно  {ram} МиБ',*cpu]))
   v=nums(ux/'lat')
   result.set_text(f'До flip  {(v[7]-(v[1] or v[3]))/1000:.1f} мс\nОбработка до commit  {(v[5]-v[4])/1000:.1f} мс' if len(v)==8 else 'Ожидание данных')
   if stack.get_visible_child_name()=='Задачи':

@@ -5,7 +5,10 @@ from pathlib import Path
 path=Path('/run/nura/ux/tasks')
 hz=os.sysconf('SC_CLK_TCK')
 groups=('phoc','phosh','firefox','kgx')
+try:os.sched_setaffinity(0,{0,1,2,3})
+except OSError as e:print("sampler affinity",e,flush=True)
 prev={}
+last=0
 while True:
     start=time.monotonic()
     data=[[-1,-1,-1] for _ in groups]
@@ -42,4 +45,12 @@ while True:
     prev=current
     path.with_suffix('.new').write_text(' '.join(str(n) for row in data for n in row)+'\n')
     path.with_suffix('.new').replace(path)
-    time.sleep(2)
+    try:
+        level=int(Path('/run/nura/thermal35').read_text().split()[1])
+    except (OSError,ValueError,IndexError):level=0
+    if level!=last and level in (1,2,3):
+        import subprocess
+        msg=('','Снижение нагрузки','Ограничение производительности','Критическая температура или датчики')[level]
+        subprocess.run(['gdbus','call','--session','--dest','org.freedesktop.Notifications','--object-path','/org/freedesktop/Notifications','--method','org.freedesktop.Notifications.Notify','Nura','0','dialog-warning','Nura · температура',msg,'[]','{}','5000'],check=False)
+    last=level
+    time.sleep(2 if level==0 else 4 if level==1 else 8)

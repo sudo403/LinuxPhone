@@ -41,6 +41,7 @@ with tempfile.TemporaryDirectory() as temp:
         rows=[json.loads(line) for line in path.read_text().splitlines()]
         data=''.join(x['text'] for x in rows if x['source']=='phone')
         beats=[int(n) for n in re.findall(r'NURA \S+ SUP=1 beat=\d+ uptime_ms=(\d+)',data)]
+        assert len([x for x in rows if x['source']=='performance' and x['text'].startswith('N32 flight ')])==80
         assert len(beats)>=3 and beats==sorted(set(beats)),beats
         for key in ('ORIOLE HEARTBEAT','FIRST-BOOT-MARKER','ufs=disabled','tty=PTY',
                     'fb_exit=1','fb_errno=19','dtbo=oriole-20304-10000','ATTR fixture=ok'):

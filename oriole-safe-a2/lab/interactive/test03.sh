@@ -22,3 +22,6 @@ python3 lab/interactive/test341.py
 clang -O2 -fsanitize=undefined -fno-sanitize-recover=all lab/interactive/test342.c -o "$X/test342"
 "$X/test342"
 python3 lab/interactive/test342.py
+clang -O2 -Wall -fsanitize=undefined,address -fno-sanitize-recover=all lab/interactive/test35.c -o "$X/test35"
+(cd "$(mktemp -d "$X/test35.XXXXXXXX")"; "$X/test35")
+python3 lab/interactive/test35.py

@@ -43,5 +43,12 @@ static inline int data32(char*buf,size_t cap,struct shared*s){
   for(int j=0;j<sizes[i];j++)n+=snprintf(buf+n,cap-n," %lld",fields[j]);
   n+=snprintf(buf+n,cap-n,"\n");
  }
+ if(s->heat35[0]&&n>0&&(size_t)n+1440<cap){
+  for(int i=0;i<3;i++){
+   n+=snprintf(buf+n,cap-n,"N32 %s",i==2?"budget":i?"leaders":"thermal");
+   for(int j=0;j<20;j++)n+=snprintf(buf+n,cap-n," %lld",(long long)(i==2?s->budget35[j]:i?s->top35[j]:s->heat35[j]));
+   buf[n++]='\n';
+  }
+ }
  return n;
 }

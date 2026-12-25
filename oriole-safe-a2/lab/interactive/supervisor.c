@@ -4,6 +4,7 @@
 #include "perf32.h"
 #include "startup341.h"
 #include "admission342.h"
+#include "flight35.h"
 extern void receive03(struct shared*);
 #include <errno.h>
 #include <dirent.h>
@@ -171,6 +172,8 @@ int main(void) {
         power = spawn(s, power_worker, &failed);
   pid_t gui = spawn(s, screen_worker, &s->screen_dead),
         usb = spawn(s, usb_worker, &s->usb_dead);
+  int workers35[]={getpid(),log,inp,power,usb};
+  memcpy(s->workers35,workers35,sizeof workers35);
   if (failed || gui <= 0)
     request(l, SENSOR);
   _Atomic int transfer_failed=0;
@@ -203,6 +206,7 @@ int main(void) {
           {
             _Atomic int unavailable=0;
             spawn(s,observe341,&unavailable);
+            spawn(s,watch35,&unavailable);
           }
           continue;
         }

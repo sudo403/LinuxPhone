@@ -209,7 +209,7 @@ class Session:
         # Avoid leaking a session credential into redirected console logs.
         with open('/dev/tty', 'w') as terminal:
             print('Временный PIN lab ·', self.pin, '· не записывайте экран ноутбука', file=terminal, flush=True)
-        self.record("PROGRESS · ожидание приёмника NI-03.4.2")
+        self.record("PROGRESS · ожидание приёмника NI-03.5")
         self.worker = threading.Thread(target=self.work, daemon=True)
         self.worker.start()
 
@@ -223,7 +223,7 @@ class Session:
             while not self.cancel.is_set() and journal.poll()!='READY':
                 if self.mode in ('probe','display') and getattr(journal,'gpu_status',-1) not in (-1,10):
                     self.sent=True
-                    self.record('Проба завершена · ожидание возврата')
+                    self.record('Статус GPU '+str(journal.gpu_status)+' · ожидание причины возврата')
                     return
                 if time.monotonic()>=end:raise RuntimeError('desktop deadline')
                 self.cancel.wait(.2)

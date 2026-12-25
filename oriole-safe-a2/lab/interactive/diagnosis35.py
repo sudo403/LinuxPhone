@@ -1,0 +1,137 @@
+"""Read-only, numeric-only interpretation of desktop sessions."""
+import json
+from pathlib import Path
+from datetime import datetime
+from bisect import bisect_left
+ZONES=('big','mid','little','g3d','isp','tpu')
+LABELS=('CPU Big','CPU Mid','CPU Little','GPU','ISP','TPU')
+LEVELS=('NORMAL','WARM','THROTTLE','CRITICAL')
+MODES=('IDLE','INTERACTIVE','ANIMATION','LOAD','THROTTLED')
+
+def tail(rows,kind):
+    return next((x for x in reversed(rows) if x.get('kind')==kind),{})
+
+def outcome(beats,rows,status=-1,mode=''):
+    limits=tail(rows,'limits')
+    last=beats[-1] if beats else {}
+    reason=last.get('reason') or limits.get('reason')
+    thermal=tail(rows,'thermal')
+    mask=limits.get('mask',0)
+    if status==77:return 'Отказ допуска GPU · проверка не завершена'
+    if reason in (1,2):
+        if mode in ('probe','display') and reason==1:
+            return 'Штатный возврат после пробы' if status==0 else 'Возврат после пробы · статус '+str(status)
+        return 'Возврат запрошен пользователем'+(' · обе кнопки громкости' if reason==2 else '')
+    if reason in (3,4,6):
+        for j,(key,label) in enumerate(zip(ZONES,LABELS)):
+            v=last.get(key)
+            if isinstance(v,int) and v>=70000 and (reason==4 or mask&(128<<j) or last.get('limited')):
+                return f'Защитный возврат. {label} достиг {v/1000:g} °C'
+        if (last.get('dC') or 0)>=420:return f"Защитный возврат. АКБ {last['dC']/10:g} °C"
+        if thermal.get('level')==3 and thermal.get('cause',0)&16==0:
+            return f"Защитный возврат. Пик CPU {thermal['peak']/1000:g} °C, GPU {thermal['gpu']/1000:g} °C"
+        if mask&123 or thermal.get('invalid'):return 'Остановка из-за недоступности датчиков'
+        return 'Защитный возврат · причина '+str(reason)+' · источник не установлен'
+    if reason==7 or status>=124:return 'Ошибка графического процесса или тайм-аут · статус '+str(status)
+    return {5:'Низкий заряд',8:'Потеря ввода',9:'Недостаточно памяти'}.get(reason,'')
+
+def live(run):
+    """Bounded tail on disconnect. Never acquire the monitor's exclusive lock."""
+    from .report import perf32
+    try:
+        p,=run.glob('*/events.jsonl')
+        if p.is_symlink() or p.parent.is_symlink():return ''
+        with p.open('rb') as f:
+            f.seek(max(0,p.stat().st_size-262144))
+            rows=[]
+            for raw in f:
+                if b'"performance"' not in raw:continue
+                try:r=perf32(json.loads(raw))
+                except (ValueError,TypeError,AttributeError):continue
+                if r:rows.append(r)
+        mask=tail(rows,'limits').get('mask')
+        beat={}
+        if mask in (128,256,512,1024,2048,4096):
+            beat[ZONES[mask.bit_length()-8]]=tail(rows,'state').get('peak_mC')
+        return outcome([beat],rows,tail(rows,'state').get('status',-1),load(run,'ni03',{}).get('mode'))
+    except (OSError,ValueError,TypeError,AttributeError):return ''
+
+def load(d,k,default):
+    p=d/(k+'.json')
+    if p.is_symlink() or not p.is_file():return default
+    return json.loads(p.read_text())
+
+def summarize(d):
+    perf=load(d,'performance',[])
+    power=load(d,'power-report',[])
+    display=load(d,'display-report',[])
+    session=load(d,'session-status',{})
+    mode=load(d,'ni03',{}).get('mode')
+    state=tail(perf,'state')
+    frame=tail(perf,'frame')
+    kms=tail(perf,'kms')
+    thermal=tail(perf,'thermal')
+    proof=load(d,'composition',{})
+    reason=outcome([{**(power[-1] if power else {}),**(display[-1] if display else {})}],perf,state.get('status',-1),mode)
+    out=[d.name+' · '+(reason or session.get('phase') or 'Причина не установлена')]
+    def maximum(key,scale):
+        v=max((r[key] for r in power if isinstance(r.get(key),int)),default=None)
+        return f'{v/scale:g} °C' if v is not None else '—'
+    out.append('Пики heartbeat · '+' · '.join(n+' '+maximum(k,1000) for n,k in zip(LABELS,ZONES[:4]))+' · АКБ '+maximum('dC',10))
+    rise=max(((b['big']-a['big'])/(b['uptime_ms']-a['uptime_ms']) for a,b in zip(power,power[1:])
+              if a.get('big') is not None and b.get('big') is not None and 200<=b['uptime_ms']-a['uptime_ms']<=2000),default=None)
+    if rise is not None:out.append(f'CPU Big · максимальный рост {max(0,rise):.1f} °C/с')
+    if thermal:
+        out.append('CPUFreq · ошибки '+str(thermal['errors'])+' · schedutil mask '+str(thermal['sched'])+
+                   ' · потери '+str(thermal['lost'])+' · наблюдатель '+str(thermal['cpu_us'])+' мкс CPU')
+        out.append('Пик быстрого опроса CPU · '+str(max(r['peak'] for r in perf if r['kind']=='thermal')/1000)+' °C')
+    render='GLES Panfrost' if proof.get('correlated') else {1:'Pixman',2:'GLES · не подтверждено'}.get(frame.get('renderer'),'нет подтверждения')
+    out.append(f"GPU · {render} · jobs {state.get('jobs','—')} · {state.get('MHz','—')} МГц · busy {state.get('busy','—')}% · fault {proof.get('fault','—')} · fallback {proof.get('fallback','—')}")
+    out.append(f"DRM · commits {kms.get('commits','—')} · flips {kms.get('flips','—')} · GL draws {kms.get('draws','—')} · rejected {kms.get('rejected','—')}")
+    active=[r for r in perf if r['kind']=='frame' and r['samples']>0]
+    if active:
+        r=active[-1]
+        out.append(f"Последнее активное окно · {r['fps10']/10:g} FPS · p50/p95/p99 {r['p50']/1000:g}/{r['p95']/1000:g}/{r['p99']/1000:g} мс · missed60 {r['missed60']}")
+    lat=[r['flip']-(r['event'] or r['wl_touch']) for r in perf if r['kind']=='lat' and 0<(r['event'] or r['wl_touch'])<=r['flip']]
+    out.append('Касание → flip · '+(f'{len(lat)} проб, максимум {max(lat)/1000:g} мс' if lat else 'нет измерений'))
+    out.append('Возврат Android · '+('подтверждён' if (d/'result.txt').is_file() and not (d/'stop.txt').exists() and session.get('android_verified',True) else 'не подтверждён'))
+    return '\n'.join(out)
+
+def enrich(beats,rows):
+    data=[dict(x) for x in beats]
+    if not data:return data
+    try:times=[datetime.fromisoformat(x['utc']).timestamp() for x in data]
+    except (KeyError,ValueError,TypeError,OverflowError):return data
+    if times!=sorted(times):return data
+    prev=cost=None
+    for r in rows:
+        k=r['kind']
+        if k not in ('frame','kms','thermal','tasks','state','limits','budget') or not r.get('utc'):continue
+        try:stamp=datetime.fromisoformat(r['utc']).timestamp()
+        except (ValueError,TypeError,OverflowError):continue
+        j=bisect_left(times,stamp)
+        j=min({max(0,j-1),min(len(times)-1,j)},key=lambda i:abs(times[i]-stamp))
+        if abs(times[j]-stamp)>.45:continue
+        x=data[j]
+        if k=='frame' and r['samples']>0:
+            for field in ('fps10','p50','p95','p99','missed60','dispatch_lag_us','submit_flip_us'):
+                x['desktop_'+field]=r[field]
+        if k=='state':x['jobs']=r['jobs']
+        if k=='tasks':
+            for name in ('phoc','phosh','kgx','firefox'):
+                n=r[name+'_permille']
+                if n>=0:x[name]=n
+        if k=='thermal':x.update(level=r['level'],mode=r['mode'],errors=r['errors'],slope=r['slope'])
+        if k=='limits':x.update(mask=r['mask'])
+        if k=='budget':
+            if cost and r['us']>cost['us'] and r['hz']>0:
+                for key in ('supervisor','logger','power','usb','input'):
+                    if r[key]>=cost[key]>=0:
+                        x[key]=round((r[key]-cost[key])*1e9/(r['us']-cost['us'])/r['hz'])
+            cost=r
+        if k=='kms':
+            if prev and r['us']>prev['us']:
+                for field in ('commits','flips'):
+                    x[field]=round((r[field]-prev[field])*1000000/(r['us']-prev['us']))
+            prev=r
+    return data

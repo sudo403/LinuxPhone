@@ -125,7 +125,7 @@ class Wire:
         self.buf=lines.pop()[-2048:]
         for raw in lines:
             line=raw.rstrip(b'\r')
-            if re.fullmatch(rb'N32 (?:state|lat|tasks|proof|frame|layer|sched|worst|pending|kms|motion|boot|limits|counters)(?: -?[0-9]{1,20}){3,20}',line):
+            if re.fullmatch(rb'N32 (?:state|lat|tasks|proof|frame|layer|sched|worst|pending|kms|motion|boot|limits|counters|thermal|flight|leaders|budget)(?: -?[0-9]{1,20}){3,20}',line):
                 self.log.write('performance',line.decode('ascii'))
             if re.fullmatch(rb'NI031 (?:PROGRESS|VERIFYING|COOLING|READY|ERROR) stage=[A-Za-z0-9]+ code=[A-Za-z0-9]+_[0-9]+ fn=[a-zA-Z0-9_]+ errno=-?\d+ soc_mC=-?\d+ batt_dC=-?\d+ limited=\d+ reason=\d+ ram_KiB=-?\d+ bytes=\d+ mono_ms=\d+ pct=-?\d+ rate_KiBs=\d+',line):
                 if line!=getattr(self,'last_live',None):

@@ -55,6 +55,7 @@ fi
 if [[ -z ${WLR_RENDERER:-} ]]; then
  export WLR_RENDERER=pixman GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1
 fi
+export MESA_SHADER_CACHE_DIR="$XDG_RUNTIME_DIR/nura-cache" MESA_SHADER_CACHE_MAX_SIZE=32M
 echo 5 >"$ux/phase"
 echo "NURA Phoc renderer=$WLR_RENDERER KMS=${WLR_DRM_DEVICES:-auto} render=${WLR_RENDER_DRM_DEVICE:-default}"
 verbose=()

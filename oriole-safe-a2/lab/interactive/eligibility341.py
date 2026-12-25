@@ -6,7 +6,7 @@ import re
 from .gate34 import accepted34,build34,eligible34
 
 PHASES=('Early boot','Rootfs transfer + SHA','Systemd startup','Graphics preparation',
-        'GPU active','Completion','Android return')
+        'GPU active','Completion','Android return','Desktop startup','Desktop ready','Desktop idle','Desktop interactive','Desktop shutdown')
 ZONES=('big','mid','little','g3d','isp','tpu')
 LABELS=('CPU Big','CPU Mid','CPU Little','GPU','ISP','TPU')
 MASK=('battery temperature missing','capacity missing','battery ≥42°C',
@@ -49,6 +49,10 @@ def timeline(d,rows,perf):
         if not utc:return {}
         def distance(r):return abs((datetime.fromisoformat(utc)-datetime.fromisoformat(r['utc'])).total_seconds())
         return min((r for r in perf if r['kind']==kind and distance(r)<.25),key=distance,default={})
+    try:desktop=data(d,'ni03',{}).get('mode') in ('goff','gpu','safe','software')
+    except ERRORS:desktop=False
+    seen=set()
+    ready=False
     groups=[[] for _ in PHASES]
     events=[]
     for row in rows:
@@ -60,7 +64,16 @@ def timeline(d,rows,perf):
                  key=lambda x:ms*1000-x['mono_us'],default={})
         code=snap.get('status',state.get('status'))
         jobs=snap.get('jobs',state.get('jobs'))
-        if code==10:phase=4
+        boot=nearest('boot',row.get('utc'))
+        frame=nearest('frame',row.get('utc'))
+        thermal=nearest('thermal',row.get('utc'))
+        previous=ready
+        ready=ready or boot.get('phase')==8 or bool(frame)
+        if desktop and row.get('reason'):phase=11
+        elif desktop and ready:
+            phase=8 if not previous else 10 if thermal.get('mode') in (1,2,3) or frame.get('samples') else 9
+        elif desktop and (boot.get('phase',0)>=5 or code==0):phase=7
+        elif code==10:phase=4
         elif code is not None and code>=0:phase=5
         elif snap.get('desktop_phase') in (2,3) or snap.get('phase')=='preparation' or (jobs or 0)>0 or ms>=stamps.get('Preparing',float('inf')):phase=3
         elif state or ms>=stamps.get('Systemd',float('inf')):phase=2
@@ -68,7 +81,11 @@ def timeline(d,rows,perf):
         else:phase=0
         groups[phase].append((row,r))
         if row.get('limited') or row.get('reason') not in (0,1):
-            mask=nearest('limits',row.get('utc')).get('mask')
+            limit=nearest('limits',row.get('utc'))
+            mask=limit.get('mask')
+            key=(limit.get('sensor_us') or row.get('beat'),row.get('reason'),mask)
+            if key in seen:continue
+            seen.add(key)
             why=reason(r,mask) if row.get('limited') else ''
             if row.get('reason') not in (0,1):why+=' return reason '+str(row.get('reason'))
             active='Yes' if code==10 else 'No' if jobs==0 and code==-1 else 'unknown'
@@ -84,7 +101,8 @@ def timeline(d,rows,perf):
     if trace:
         for i,name in enumerate(('systemd','preparation','active','completion')):
             samples=[x for x in trace if x['phase']==name or x.get('desktop_phase') in ((1,),(2,3),(4,),(5,6,7,8))[i]]
-            events.append(f'  {PHASES[i+2]:23}fast={len(samples)} limited={sum(x["limited"]==1 for x in samples)} '
+            name='Desktop startup' if desktop and i==3 else PHASES[i+2]
+            events.append(f'  {name:23}fast={len(samples)} limited={sum(x["limited"]==1 for x in samples)} '
                           +'Big max '+peak(x['thermal_mC'].get('big') for x in samples))
         events.append(f'Startup trace            {len(trace)} samples · observer CPU {trace[-1]["observer_cpu_us"]/1000:.2f} ms')
         events.append('GPU max (fast samples)   '+peak(x['thermal_mC'].get('g3d') for x in trace))
@@ -93,7 +111,7 @@ def timeline(d,rows,perf):
 def details(d,identity,kit):
     cfg=data(d,'ni03')
     marker=(d/'attempt').read_text().strip()
-    if marker not in ('NI-03.4','NI-03.4.1','NI-03.4.2'):raise ValueError
+    if marker not in ('NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5'):raise ValueError
     old=kit.parent/('oriole-interactive-'+marker[3:])
     digest=hashlib.sha256((old/'images.json').read_bytes()+(old/'root03.digest').read_bytes()).hexdigest()
     out=[d.name+' · '+marker]
@@ -102,7 +120,7 @@ def details(d,identity,kit):
         except ERRORS:ok=False
         out.append(f'{name:25}'+('PASS' if ok else 'FAIL'))
     check('Build identity',lambda:cfg['build']==digest and cfg['revision']==(old/'REVISION').read_text().strip())
-    check('Current build match',lambda:marker=='NI-03.4.2' and cfg['build']==build34() and cfg['revision']==(kit/'REVISION').read_text().strip())
+    check('Current build match',lambda:marker=='NI-03.5' and cfg['build']==build34() and cfg['revision']==(kit/'REVISION').read_text().strip())
     check('Device identity',lambda:all(data(d,k)['id']==identity for k in ('baseline','android','after')))
     check('Android return',lambda:(d/'result.txt').is_file() and not (d/'stop.txt').exists() and data(d,'after')['id']==identity)
     diag=data(d,'gpu-diagnostics',{})
@@ -137,13 +155,13 @@ def details(d,identity,kit):
     return out
 
 def explain(logs,identity,kit,run=None):
-    lines=['Offline eligibility · NI-03.4.2']
+    lines=['Offline eligibility · NI-03.5']
     if run is None:
         trials=sorted((d for d in logs.glob('ni.*') if not d.is_symlink() and (d/'attempt').is_file()),
                       key=lambda d:(d/'attempt').stat().st_mtime_ns,reverse=True)
         for d in trials:
             try:
-                if (d/'attempt').read_text().strip() not in ('NI-03.4','NI-03.4.1','NI-03.4.2'):continue
+                if (d/'attempt').read_text().strip() not in ('NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5'):continue
                 if data(d,'ni03')['mode'] in ('probe','display','gpu','goff'):
                     run=d
                     break

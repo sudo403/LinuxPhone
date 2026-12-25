@@ -368,6 +368,16 @@ static int pump(struct stream *w, struct shared *s, const struct link_state *u,
     } else if (trace341<100 && trace341<s->ready341) {
       n=packet33(w->data,30,trace341,s->samples341[trace341],sizeof s->samples341[0]);
       trace341++;
+    } else if (s->out35!=s->in35) {
+      n=0;
+      for(int i=0;i<8&&s->out35!=s->in35;i++){
+        unsigned index=s->out35;
+        n+=snprintf(w->data+n,sizeof w->data-n,"N32 flight");
+        for(int j=0;j<20;j++)
+          n+=snprintf(w->data+n,sizeof w->data-n," %lld",(long long)s->ring35[index%192][j]);
+        w->data[n++]='\n';
+        s->out35=index+1;
+      }
     } else if (s->handoff==2 && s->gpu32 &&
                (s->gpu32==2 || access("/newroot/run/nura/ready",F_OK)<0) &&
                (n=send33(&validation,w->data,sizeof w->data,now))>0) {

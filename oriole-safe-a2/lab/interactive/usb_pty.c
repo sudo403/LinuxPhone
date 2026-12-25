@@ -15,6 +15,8 @@ int main(int argc,char **argv){
     struct stream w={0};
     detail(&u,"ATTR fixture=ok\n");
     static struct shared s;
+    s.in35=80;
+    for(int j=0;j<80;j++)s.ring35[j][0]=1000000+j*250000;
     s.screen=FAILED;s.screen_dead=1;s.screen_error=ENODEV;
     for(int i=1;i<=9;i++)s.usb[i]=READY;
     const char marker[]="6,0,123,-;FIRST-BOOT-MARKER\n";

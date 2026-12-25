@@ -1,6 +1,6 @@
 set -eu
 P=${P:-$HOME/Apps/LinuxPhone}
-W=${NI342_TREE:-$P/work/ni0342}
+W=${NI35_TREE:-$P/work/ni035}
 R=$W/root
 B=$P/outputs/oriole-live
 H=$P/work/live/hostdb

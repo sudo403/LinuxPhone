@@ -5,12 +5,17 @@ unset WLR_RENDERER WLR_DRM_DEVICES
 if [[ $(cat /run/nura/mode) != offline ]];then export GDK_DISABLE=vulkan GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1; dbus-update-activation-environment --systemd GDK_DISABLE LIBGL_ALWAYS_SOFTWARE VK_LOADER_DRIVERS_DISABLE;fi
 dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP GDK_BACKEND GSK_RENDERER LANG LC_ALL LANGUAGE MOZ_ENABLE_WAYLAND
 echo 6 >/run/nura/ux/phase
-/usr/local/bin/nura-tasks &
+nice -n 12 /usr/local/bin/nura-tasks &
 sampler=$!
 if [[ $(cat /run/nura/mode) == safe || -e /run/nura/ux/status && $(cat /run/nura/ux/status) != 0 ]];then
  for ver in 3 4; do
   dir="$HOME/.config/gtk-$ver.0"; mkdir -p "$dir"; echo "* { box-shadow: none; text-shadow: none; transition: none; }" >> "$dir/gtk.css"
  done
+fi
+# Defer only the optional user services, keep keyboard and session bus available.
+if ! gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.GetId >/dev/null;then
+ echo "Nura session bus unavailable" >&2
+ exit 1
 fi
 squeekboard &
 kbd=$!

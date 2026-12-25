@@ -13,7 +13,7 @@ if sys.argv[3:] not in ([],["--goff"],["--display"],["--fallback"],["--probe"]):
 fallback=sys.argv[3:]==["--fallback"]
 probe=sys.argv[3:] in (["--probe"],["--display"])
 image=Path(sys.argv[2]).resolve()
-q=p/'work/ni0342/vm'/sys.argv[1]
+q=p/'work/ni035/vm'/sys.argv[1]
 q.mkdir(mode=0o700,exist_ok=False,parents=True)
 a=p/'work/no-ufs-avb/avb/libavb'
 with image.open('rb') as f:digest=hashlib.file_digest(f,'sha256').hexdigest()
@@ -65,6 +65,12 @@ try:
         sys.argv=['touch',saved[1],'up','wait=2','auth','wait=9','home']
         if os.getenv('NI_VM_UI')=='firefox':
             sys.argv.extend(['click=.625,.145','wait=24','browser','wait=24','browser2'])
+        if os.getenv('NI_VM_UI')=='settings35':
+            sys.argv.extend(['finger=.125,.14,.125,.14','wait=21','text=gnome-control-center background','key=ret','wait=39','panel'])
+        if os.getenv('NI_VM_UI')=='thermal35':
+            sys.argv.extend(['finger=.375,.145,.375,.145','wait=24','monitor','finger=.06,.185,.06,.185',
+                             'wait=6','overlay','finger=.855,.057,.855,.057','wait=4','wall',
+                             'finger=.4,.30,.4,.30','wait=6','chosen','edge','wait=5','desktop'])
         if os.getenv('NI_VM_UI')=='monitor':
             sys.argv.extend(['click=.375,.145','wait=10','system','click=.05,.34','wait=3','hud','click=.49,.06','wait=4','tasks','click=.8,.06','wait=2','click=.4,.2','wait=2','test','edge','wait=3','chooser','click=.125,.584','wait=10','term','text=uname -a','key=ret','wait=3','terminal'])
         exec((here/'touch32.py').read_text(),dict(code=code))

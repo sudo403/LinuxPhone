@@ -76,9 +76,10 @@ static void tasks341(int64_t *v,int pass){
    }
   }
   cur[count++]=(struct ticks341){pid,start,ticks};
-  if(!pass)continue;
-  long long delta=ticks;
-  for(int i=0;i<size;i++)if(prev[i].pid==pid&&prev[i].start==start){delta-=prev[i].ticks;break;}
+  if(!pass||pass==-1)continue;
+  long long delta=ticks;int matched=0;
+  for(int i=0;i<size;i++)if(prev[i].pid==pid&&prev[i].start==start){delta-=prev[i].ticks;matched=1;break;}
+  if(!matched&&pass<0)continue;
   for(int k=32;k<44;k+=4)if(delta>v[k+1]){
    memmove(v+k+4,v+k,(40-k)*sizeof *v);
    v[k]=pid;v[k+1]=delta;v[k+2]=0;v[k+3]=unit341(pid);
