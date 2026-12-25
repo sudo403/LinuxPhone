@@ -110,7 +110,7 @@ class Network(unittest.TestCase):
         net.ROOT.mkdir()
         count=iter([('enmock',20),None,('enmock',21),None])
         self.s.cancel.wait=Mock(side_effect=[False,False,False,False,True])
-        with patch('dbus.SystemBus') as bus,patch.object(net,'interface',side_effect=count),patch.object(net,'activate') as activate:
+        with patch('dbus.SystemBus') as bus,patch.object(net,'interface',side_effect=count),patch.object(net,'activate') as activate,patch.object(net,'default_safe',return_value=True):
             self.s.network(Mock())
             self.assertEqual(activate.call_count,2)
             self.assertEqual(bus.return_value.close.call_count,2)

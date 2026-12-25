@@ -34,7 +34,7 @@ def activate(app):
  head=Gtk.HeaderBar();w.set_titlebar(head)
  stack=Gtk.Stack(vexpand=True,hhomogeneous=False);tabs=Gtk.Box(homogeneous=True,spacing=2);head.set_title_widget(tabs)
  group=None
- for title,caption in zip(('Система','Задачи','Тест','Фон'),('Сводка','Задачи','Тест','Фон')):
+ for title,caption in zip(('Система','Задачи','Тест','Фон','Сеть'),('Сводка','Задачи','Тест','Фон','Сеть')):
   tab=Gtk.ToggleButton(label=caption,height_request=44)
   tab.add_css_class('flat')
   if group:tab.set_group(group)
@@ -43,6 +43,10 @@ def activate(app):
   tabs.append(tab)
  frame=Gtk.Overlay();frame.set_child(stack);w.set_child(frame)
  main=page(stack,'Система');tasks=page(stack,'Задачи');lab=page(stack,'Тест');wall=page(stack,'Фон')
+ import sys
+ sys.path.insert(0,'/usr/local/lib/nura')
+ import network36
+ network36.page(stack,w,page,label,button)
  summary=label();summary.add_css_class('title-3');main.append(summary)
  hud=None
  overlay=Gtk.CheckButton(label='Показатели поверх рабочего стола',height_request=48)

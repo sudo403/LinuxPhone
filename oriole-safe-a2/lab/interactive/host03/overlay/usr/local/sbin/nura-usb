@@ -12,14 +12,26 @@ for path in /sys/class/net/*; do
     iface=$(basename "$path")
 done
 [ -n "$iface" ]
-# A volatile connection profile, only for the USB peripheral side.
-if ! nmcli -g connection.uuid con show nura03 >/dev/null 2>&1; then
-    nmcli con add save no type ethernet con-name nura03 ifname "$iface" \
-        802-3-ethernet.mac-address 02:77:03:00:00:02 802-3-ethernet.cloned-mac-address preserve \
-        ipv4.method manual ipv4.addresses 10.77.0.2/29 ipv4.gateway 10.77.0.1 \
-        ipv4.dns 10.77.0.1 ipv6.method disabled connection.autoconnect yes
-fi
-nmcli --wait 30 con up nura03 ifname "$iface"
+# This UUID is owned only by this service invocation. Never delete another
+# profile by name, touch Wi-Fi, or save a connection to persistent storage.
+uuid=$(cat /proc/sys/kernel/random/uuid)
+child=
+cleanup() {
+    trap - EXIT INT TERM
+    if [ -n "$child" ]; then
+        kill "$child" 2>/dev/null || true
+        wait "$child" 2>/dev/null || true
+    fi
+    nmcli --wait 5 con delete uuid "$uuid" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM
+nmcli --wait 10 con add save no type ethernet con-name nura03 ifname "$iface" \
+    connection.uuid "$uuid" 802-3-ethernet.mac-address 02:77:03:00:00:02 \
+    802-3-ethernet.cloned-mac-address preserve 802-3-ethernet.mtu 1500 \
+    ipv4.method manual ipv4.addresses 10.77.0.2/29 ipv4.gateway 10.77.0.1 \
+    ipv4.dns 10.77.0.1 ipv6.method disabled connection.autoconnect no
+nmcli --wait 30 con up uuid "$uuid" ifname "$iface"
 cd /run
 mkdir -p nura-ssh sshd
 chmod 755 nura-ssh sshd
@@ -33,4 +45,6 @@ fi
 /usr/bin/sshd -t -f /etc/nura-sshd.conf
 # Public key only. The supervisor forwards kmsg over ACM independently of SSH.
 printf '<6>NURA_HOSTKEY %s\n' "$(ssh-keygen -y -f server | cut -d' ' -f1,2)" >/dev/kmsg
-exec /usr/bin/sshd -D -e -f /etc/nura-sshd.conf
+/usr/bin/sshd -D -e -f /etc/nura-sshd.conf &
+child=$!
+wait "$child"

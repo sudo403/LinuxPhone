@@ -70,18 +70,50 @@ def ready(name):
         return False
 
 
+
+def default_safe(name):
+    """Read only: never repair/restore the laptop's routes from an old snapshot."""
+    for family in ('-4', '-6'):
+        entries = json.loads(sp.check_output(
+            ['/usr/bin/ip', family, '-j', 'route', 'show', 'table', 'all', 'default'],
+            timeout=3, env=ENV, stdin=sp.DEVNULL))
+        if any(r.get('dev') == name or any(n.get('dev') == name for n in r.get('nexthops', []))
+               for r in entries):
+            return False
+    return True
+
+
+def internet_probe(cancel, port, dev):
+    """Bounded checks, no stdout/stderr, credentials, addresses or DNS answers in logs."""
+    results = []
+    for step, cmd in [
+            ('DNS', 'timeout 6 getent hosts dl-cdn.alpinelinux.org >/dev/null'),
+            ('HTTPS APK', 'curl --fail --silent --head --connect-timeout 4 --max-time 8 '
+             'https://dl-cdn.alpinelinux.org/alpine/edge/main/aarch64/APKINDEX.tar.gz >/dev/null')]:
+        if cancel.is_set() or interface(port) != dev:
+            break
+        try:
+            code = sp.run(['/usr/bin/ssh', *options(), REMOTE, cmd],
+                          stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL,
+                          timeout=12, env=ENV).returncode
+        except (sp.TimeoutExpired, OSError):
+            code = 1
+        results.append((step, not code))
+    return tuple(results)
+
+
 def settings(name):
     import dbus as d
     return d.Dictionary({
         'connection': {'id': 'nura-ni03', 'type': '802-3-ethernet', 'interface-name': name,
                        'uuid': str(uuid.uuid4()), 'autoconnect': False},
         '802-3-ethernet': {'mac-address': d.ByteArray(bytes.fromhex(MAC.replace(':', ''))),
-                           'cloned-mac-address': 'preserve'},
+                           'cloned-mac-address': 'preserve', 'mtu': d.UInt32(1500)},
         'ipv4': {'method': 'shared', 'never-default': True,
                  'address-data': d.Array([{'address': GATE, 'prefix': d.UInt32(29)}],
                                          signature='a{sv}'),
                  'shared-dhcp-range': '10.77.0.3,10.77.0.6'},
-        'ipv6': {'method': 'disabled'}}, signature='sa{sv}')
+        'ipv6': {'method': 'disabled', 'never-default': True}}, signature='sa{sv}')
 
 
 def activate(bus, port, dev):
@@ -174,6 +206,8 @@ class Session:
         self.pin = self.public = ''
         self.owns = False
         self.sent = False
+        self.bus = None
+        self.bus_lock = threading.Lock()
 
     def record(self, text):
         print(text, flush=True)
@@ -244,6 +278,16 @@ class Session:
                 self.record('ERROR · сбой ' + failure34(journal,self.sent) +
                             ' (' + type(e).__name__ + '). Журнал и контроль возврата продолжаются.')
 
+    def close_lease(self, bus=None):
+        # Cancel must close the actual private D-Bus connection even while a
+        # bounded SSH/D-Bus call is still finishing on the worker thread.
+        with self.bus_lock:
+            if bus is not None and self.bus is not bus:
+                return
+            lease, self.bus = self.bus, None
+        if lease is not None:
+            lease.close()
+
     def network(self, journal):
         import dbus
         events, = self.run.glob('*/events.jsonl')
@@ -252,16 +296,29 @@ class Session:
             if not dev:
                 continue
             bus = dbus.SystemBus(private=True)
+            with self.bus_lock:
+                if self.cancel.is_set():
+                    bus.close()
+                    return
+                self.bus = bus
             try:
+                require(default_safe(dev[0]), 'NCM стал основным маршрутом')
                 activate(bus, self.port, dev)
                 self.record('NCM · ' + dev[0] + ' · ожидаю маршрут и ключ по ACM')
-                tests = False
+                connected = False
+                next_probe = 0
+                next_guard = 0
+                previous = None
                 start = time.monotonic()
                 while not self.cancel.wait(1) and interface(self.port) == dev:
                     journal.poll()
-                    if tests:
-                        continue
-                    if not ready(dev[0]):
+                    # Uplink Wi-Fi may roam legitimately. Only reject a USB
+                    # default, never overwrite unrelated routes or firewall.
+                    if time.monotonic() >= next_guard:
+                        require(default_safe(dev[0]), 'NCM стал основным маршрутом')
+                        next_guard = time.monotonic() + 15
+                    if (not connected or time.monotonic() >= next_probe) and not ready(dev[0]):
+                        (ROOT / 'online').unlink(missing_ok=True)
                         require(time.monotonic() < start + 30, 'нет NCM маршрута')
                         continue
                     if not (ROOT / 'hosts').exists():
@@ -272,41 +329,56 @@ class Session:
                         write(ROOT / 'hosts', ADDR + ' ' + key + '\n')
                     if self.cancel.is_set():
                         return
-                    code = sp.run(['/usr/bin/ssh', *options(), REMOTE, 'true'],
-                                  stdin=sp.DEVNULL, timeout=8).returncode
-                    if code:
-                        require(time.monotonic() < start + 120, 'нет SSH')
-                        continue
-                    write(ROOT / 'online', '')
-                    self.record('Проверен ключ Nura. Доступны ssh, push, pull.')
-                    tests = True
-                    for step, cmd in [
-                        ('DNS', 'getent hosts dl-cdn.alpinelinux.org >/dev/null'),
-                        ('HTTPS APK', 'curl --fail --silent --head --max-time 8 '
-                         'https://dl-cdn.alpinelinux.org/alpine/edge/main/aarch64/APKINDEX.tar.gz >/dev/null')]:
-                        if self.cancel.is_set() or interface(self.port) != dev:
-                            break
-                        try:
-                            ok = not sp.run(['/usr/bin/ssh', *options(), target(), cmd],
-                                            stdin=sp.DEVNULL, timeout=12).returncode
-                        except sp.TimeoutExpired:
-                            ok = False
-                        self.record(step + (' · OK' if ok else ' · ошибка'))
+                    if not connected:
+                        code = sp.run(['/usr/bin/ssh', *options(), REMOTE, 'true'],
+                                      stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL,
+                                      timeout=8, env=ENV).returncode
+                        if code:
+                            require(time.monotonic() < start + 120, 'нет SSH')
+                            continue
+                        if self.cancel.is_set():
+                            return
+                        write(ROOT / 'online', '')
+                        self.record('Проверен ключ Nura. Доступны ssh, push, pull.')
+                        connected = True
+                    if time.monotonic() >= next_probe:
+                        result = internet_probe(self.cancel, self.port, dev)
+                        if result != previous:
+                            for step, ok in result:
+                                self.record(step + (' · OK' if ok else ' · нет доступа; повтор через 60 с'))
+                            previous = result
+                        # No restart of Phosh/USB/SSH on loss of laptop uplink.
+                        next_probe = time.monotonic() + 60
             except Exception as exc:
                 if not self.cancel.is_set():
-                    self.record('NCM · ' + type(exc).__name__ + ' · профиль закрывается')
+                    self.record('NCM · ' + type(exc).__name__ + ' · профиль закрывается; offline и возврат доступны')
+                    # A same-cable configuration failure is terminal for this
+                    # network lease, not for ACM/Android return control.
                     if interface(self.port) == dev:
                         return
             finally:
-                bus.close()
+                self.close_lease(bus)
                 (ROOT / 'online').unlink(missing_ok=True)
 
     def close(self):
         self.cancel.set()
+        self.close_lease()
         if self.worker:
             self.worker.join(timeout=20)
         if self.owns:
-            shutil.rmtree(ROOT)
+            # Never delete keys still being read by a bounded worker. The
+            # stopped lease already removed sharing; clean after worker exit.
+            if self.worker and self.worker.is_alive():
+                threading.Thread(target=self._cleanup, daemon=True).start()
+            else:
+                self._cleanup()
+
+    def _cleanup(self):
+        if self.worker and self.worker.is_alive():
+            self.worker.join()
+        if self.owns:
+            shutil.rmtree(ROOT, ignore_errors=True)
+            self.owns = False
 
 def failure34(journal,sent):
     if getattr(journal,'mode',None)=='power':return 'Power Probe / CPUFreq'
