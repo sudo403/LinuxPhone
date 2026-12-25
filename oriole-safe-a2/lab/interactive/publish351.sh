@@ -33,7 +33,7 @@ replay=$(cat "$X/checks/replay-path")
 first=$(python3 -B -c 'import os;print(os.environ["NI351_SESSIONS"].split(",")[0])')
 cp -a "$replay/$first" "$V/analysis/problem-session"
 mkdir "$V/src"
-git archive HEAD oriole-safe-a2 | tar -x -C "$V/src"
+git -C "$F/.." archive HEAD oriole-safe-a2 | tar -x -C "$V/src"
 git rev-parse HEAD > "$V/REVISION"
 cd "$V"
 find . -type f ! -path ./SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS
