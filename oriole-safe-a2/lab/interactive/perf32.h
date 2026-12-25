@@ -26,6 +26,15 @@ static inline int data32(char*buf,size_t cap,struct shared*s){
  int n=snprintf(buf,cap,"N32 state %d %lld %lld %d %d %d %d %d\n",s->gpu32,rc,s->l.p.jobs,s->l.gfreq,s->l.p.busy,s->l.peak,s->l.avail,s->l.limited);
  n+=snprintf(buf+n,cap-n,"N32 counters %lld %lld %lld\n",s->l.p.jobs,s->l.p.busy_ns,s->l.p.delta_ns);
  n+=snprintf(buf+n,cap-n,"N32 limits %u %d %d %llu\n",s->mask341,s->l.limited,s->l.reason,(unsigned long long)(s->l.sensors/1000));
+ long long stage=0,a[5]={0};
+ if(s->gpu32!=2){
+  sample32(UX32 "phase",&stage,1);
+  if(stage<1||stage>7)stage=access("/newroot/run/nura/hardware-ready",F_OK)==0?2:1;
+  if(access("/newroot/run/nura/ready",F_OK)==0)stage=8;
+  sample32(UX32 "stability",a,5);
+  n+=snprintf(buf+n,cap-n,"N32 boot %lld %lld %lld %lld %lld %lld %d %d %d %d\n",
+     stage,a[0],a[1],a[2],a[3],a[4],s->stop342,s->phoc342,s->phosh342,s->l.g.fault);
+ }
  const char*paths[]={UX32 "frame",UX32 "lat",UX32 "tasks",UX32 "proof",UX32 "layer",UX32 "sched",UX32 "worst",UX32 "pending",UX32 "kms",UX32 "motion"};
  const char*names[]={"frame","lat","tasks","proof","layer","sched","worst","pending","kms","motion"};
  int sizes[]={20,8,12,3,6,10,6,16,7,7};

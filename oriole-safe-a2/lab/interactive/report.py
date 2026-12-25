@@ -478,6 +478,7 @@ figure{text-align:center;padding:8px}img{max-width:100%}figcaption{font-size:14p
 """
 
 SCHEMA32={
+ 'boot':'phase stable mask sensor_us big gpu stop phoc phosh fault',
  'limits':'mask limited reason sensor_us',
  'kms':'us commits rejected flips renderer draws gl_commits',
  'motion':'start us snapshots width height scale ended',
@@ -528,6 +529,75 @@ def composition33(rows):
         prev=current
         state=None
     return dict(intervals=intervals,jobs=dj,flips=df)
+def units342(kmsg):
+    # Only known service descriptions, never arguments, log bodies or environment.
+    known=('Journal Service','Rebuild Hardware Database','Rebuild Journal Catalog',
+           'Rule-based Manager for Device Events and Files','Coldplug All udev Devices',
+           'Create System Users','Create System Files and Directories','User Login Management',
+           'Nura hardware readiness','Nura Wayland desktop','Network Manager','Show Plymouth Boot Screen',
+           'Network Time Synchronization','Network Name Resolution','Permit User Sessions',
+           'D-Bus System Message Bus','Userspace Out-Of-Memory (OOM) Killer')
+    start={};intervals=[]
+    for line in kmsg.decode(errors='replace').splitlines():
+        m=re.match(r'^\d+,\d+,(\d+),[^;]*;systemd\[1\]: (Starting|Finished|Started|Failed to start) (.*)$',line)
+        if not m:continue
+        name=m[3].rstrip('.')
+        if name not in known:continue
+        us=int(m[1])
+        if m[2]=='Starting':start[name]=us
+        else:
+            a=start.pop(name,None)
+            intervals.append(dict(service=name,start_us=a,end_us=us,status=m[2],
+                                  elapsed_us=us-a if a is not None and a<=us else None))
+    return intervals
+
+def composition342(rows):
+    # Only sample intervals strictly after a successful embedded probe.
+    after=False;first=None;points=[];proof=False;prime=False;fallback=False;fault=False;seen=False
+    for r in rows:
+        kind=r['kind']
+        if kind=='boot':
+            seen=True;fault|=bool(r['fault'])
+        if kind=='state':
+            after=r['status']==0 and r['gpu_mode']==1 and r['jobs']>=0
+            first={'jobs':r['jobs']} if after else None
+        elif kind=='proof' and r['frames']==12 and r['jobs_after']-r['jobs_before']>=12:
+            proof=True
+        elif kind in ('frame','kms') and r['renderer'] in (1,3):
+            fallback=True
+        elif after and first is not None:
+            if kind=='counters' and r['busy_ns']>=0:first['busy_ns']=r['busy_ns']
+            if kind=='frame' and r['renderer']==2:
+                prime|=r['prime_ok']>0
+                first['flips']=r['flips']
+            if kind=='kms' and r['renderer']==2 and 'flips' in first and 'busy_ns' in first:
+                first.update({k:r[k] for k in ('us','draws','gl_commits','commits')})
+                points.append(first)
+                first=None
+    keys=('jobs','busy_ns','flips','draws','gl_commits','commits')
+    windows=sum(b['us']>a['us'] and all(b[k]>a[k]>=0 for k in keys) for a,b in zip(points,points[1:]))
+    return dict(windows=windows,prime_seen=prime,probe_proof=proof,fallback=fallback,
+                fault_monitor=seen,fault=fault,correlated=bool(windows and prime and proof and seen and not fault and not fallback))
+
+def diagnosis342(gpu,rows,beats,status,phase):
+    if any(r.get('fault') for r in rows if r['kind']=='boot'):return 'аппаратный GPU/MMU fault'
+    if any(r.get('stop') for r in rows if r['kind']=='boot'):return 'защитный возврат при стабилизации'
+    if status==77:
+        raw=gpu.parts.get((0,0))
+        if raw and 0 not in gpu.conflicts:
+            import struct
+            try:from .gpu_report import FIELDS
+            except ImportError:from gpu_report import FIELDS
+            a=dict(zip(FIELDS,struct.unpack('<33q',raw)))
+            if a['test']==0 and a['code']==77 and not a['admitted'] and a['jobs0']==a['jobs1']==0:
+                cause='температурный отказ' if a['limited'] and a['soc_mC']>=70000 else 'отказ допуска'
+                big=next((r['big'] for r in beats if r.get('limited') and r.get('big')==a['soc_mC']),None)
+                zone=f'CPU Big {big/1000:g} °C' if big is not None else f"SoC {a['soc_mC']/1000:g} °C"
+                return f'{cause} · GPU-тест не начат · {zone} · jobs=0 · renderer и desktop не запускались'
+        return 'защитная остановка GPU'
+    if phase=='нет сведений' and not rows:return 'телеметрия запуска недоступна'
+    return phase
+
 def performance32(path,write):
     rows=[];last={}
     if path.exists():
@@ -578,6 +648,9 @@ def performance32(path,write):
         if len(windows)>1:
             a,b=windows[0],windows[-1]
             lines.append(f"DRM flip/s при движении {1e6*(b['flips']-a['flips'])/max(1,b['us']-a['us']):.2f} · пропуски 60 Гц ≈ {sum(r['missed60'] for r in windows)}")
+    evidence=composition342(rows)
+    write('composition.json',json.dumps(evidence,indent=2)+'\n')
+    lines.append('G78 · одновременный прирост jobs, busy, draw, commits и flips · '+str(evidence))
     delta=composition33(rows)
     lines.append('Окна G78 с flip после пробы · '+(str(delta) if delta['intervals'] else 'нет данных'))
     lines.append('DRM FourCC / ненулевой modifier · '+(', '.join(sorted({f"{r['fourcc']:#x}/{r['modified']}" for r in frames if r['fourcc']})) or 'нет данных'))
@@ -599,7 +672,7 @@ def one(path,out):
     if meta.is_file() and not meta.is_symlink():
         try:
             context=json.loads(meta.read_text())
-            requested=context.get('release') in ('NI-03.3','NI-03.4','NI-03.4.1') and context.get('mode') in ('probe','display','goff','gpu')
+            requested=context.get('release') in ('NI-03.3','NI-03.4','NI-03.4.1','NI-03.4.2') and context.get('mode') in ('probe','display','goff','gpu')
         except (OSError,ValueError,AttributeError):pass
     data,kmsg,shots,events,fb,times,summary=parse(path,gpu) if path.is_file() else parse_events([])
     out.mkdir(exist_ok=True)
@@ -661,10 +734,12 @@ def one(path,out):
                 extra+=text[:2000]+'\n'
     digest=base64.b64encode(hashlib.sha256(JS.encode()).digest()).decode()
     status=-1
+    parsed=[]
     def collect(name,raw):
         nonlocal status
         if name=='performance.json':
-            for row in json.loads(raw):
+            parsed.extend(json.loads(raw))
+            for row in parsed:
                 if row['kind']=='state' and row['status']!=-1:status=row['status']
         write(name,raw)
     perf=performance32(path,collect)
@@ -681,9 +756,19 @@ def one(path,out):
                        'Systemd':'userspace','Compositor':'композитор','Phosh':'композитор'}.get(stage,stage)
     if status>=128:phase='авария GPU-процесса'
     elif status in (124,125):phase='тайм-аут или отказ timeout'
-    elif status>0 and status!=10:phase='отказ пробы GPU'
+    elif status>0 and status!=10:phase='ошибка процесса пробы GPU'
+    elif 'ThermalAdmission' in extra:phase='защитная остановка до готовности оболочки'
     elif status==0 and phase=='нет сведений':phase='проба завершена'
     if 3 in reasons or 4 in reasons:phase='температурная защита'
+    phase=diagnosis342(gpu,parsed,data,status,phase)
+    services=units342(kmsg)
+    write('startup-units.json',json.dumps(services,indent=2)+'\n')
+    if services:
+        perf+='<details><summary>systemd · интервалы из kmsg</summary><table>'
+        for r in services:
+            ms=f"{r['elapsed_us']/1000:.1f} мс" if r['elapsed_us'] is not None else '—'
+            perf+=f"<tr><td>{r['service']}</td><td>{r['status']}</td><td>{ms}</td></tr>"
+        perf+='</table></details>'
     outcome=dict(android_verified=android_ok,phase=phase,gpu_status=status,session_reasons=reasons)
     write('session-status.json',json.dumps(outcome,ensure_ascii=False,indent=2)+'\n')
     headline='Возврат Android '+('подтверждён' if android_ok else 'не подтверждён')+' · '+phase+' · GPU '+gpu_reason(status)

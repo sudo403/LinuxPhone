@@ -22,7 +22,7 @@ int main(int argc,char **argv){
     memcpy(s.kmsg,marker,sizeof(marker)-1);
     s.kmsg_len=KMSG_SIZE;s.l.shot=1;s.l.crc=3395349007u;
 #ifdef NI33_PTY
-    s.samples341[0][0]=123456;s.samples341[0][5]=128;s.ready341=1;
+    s.samples341[0][0]=123456;s.samples341[0][48]=600000;s.samples341[0][5]=128;s.ready341=1;
     s.gpu32=2;s.handoff=2;s.l.shot=0;s.kmsg_len=0;
 #endif
     uint64_t start=mono_ns(),now=start;

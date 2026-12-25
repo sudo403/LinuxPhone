@@ -38,7 +38,7 @@ def eligible34(logs,identity,mode,revision,issues=None):
                 key=lambda x:(x/'attempt').stat().st_mtime_ns,reverse=True)
     for d in runs:
         try:
-            if (d/'attempt').read_text().strip()!='NI-03.4.1':continue
+            if (d/'attempt').read_text().strip()!='NI-03.4.2':continue
             cfg=data(d,'ni03.json')
             if cfg['build']!=build34() or cfg['revision']!=revision:continue
             if cfg['mode'] not in ('probe','display','gpu','goff'):continue
@@ -53,4 +53,4 @@ def eligible34(logs,identity,mode,revision,issues=None):
             if want=='probe':return True
             want='probe'
         except (OSError,ValueError,KeyError,AttributeError,IndexError,TypeError):return deny(d.name+' · incomplete evidence')
-    return deny('missing matching NI-03.4.1 '+want)
+    return deny('missing matching NI-03.4.2 '+want)

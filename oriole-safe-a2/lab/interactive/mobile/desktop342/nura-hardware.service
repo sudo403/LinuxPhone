@@ -1,0 +1,11 @@
+[Unit]
+Description=Nura hardware readiness
+Requires=systemd-udev-trigger.service systemd-udevd.service dbus.service
+After=systemd-udev-trigger.service dbus.service systemd-logind.service
+Before=nura-pin.service nura-desktop.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/udevadm settle --timeout=10
+ExecStart=/usr/bin/touch /run/nura/hardware-ready
+RemainAfterExit=yes
+TimeoutStartSec=13

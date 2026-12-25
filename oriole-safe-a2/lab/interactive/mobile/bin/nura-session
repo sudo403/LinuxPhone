@@ -19,13 +19,19 @@ for i in {1..30}; do
 done
 if [[ "$mode" != offline ]];then
  export GDK_DISABLE=vulkan GSK_RENDERER=cairo VK_LOADER_DRIVERS_DISABLE='*panfrost*'
- gsettings set sm.puri.phoc.application:/sm/puri/phoc/application/firefox/ scale-to-fit true || :
+
+fi
+source /usr/local/bin/nura-thermal
+echo 3 >"$ux/phase"
+if ! wait_cool pre "$ux/thermal-stop"; then
+ exec sleep infinity
 fi
 if [[ $mode == display || $mode == gpu || $mode == goff || $mode == probe ]];then
  [[ ! -e $ux/fatal ]] || exec sleep infinity
  rc=27
  if [[ ! -e $ux/tried ]];then
   touch "$ux/tried"
+  echo 4 >"$ux/phase"
   echo 10 >"$ux/status"
   rc=0
   GBM_BACKENDS_PATH=/opt/ni03-gbm/gbm LD_LIBRARY_PATH=/opt/ni03-gbm MESA_SHADER_CACHE_DISABLE=true timeout -k 1 10 /opt/ni03-gbm/nura-probe "$mode" >"$ux/probe" 2>&1 || rc=$?
@@ -49,6 +55,7 @@ fi
 if [[ -z ${WLR_RENDERER:-} ]]; then
  export WLR_RENDERER=pixman GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1
 fi
+echo 5 >"$ux/phase"
 echo "NURA Phoc renderer=$WLR_RENDERER KMS=${WLR_DRM_DEVICES:-auto} render=${WLR_RENDER_DRM_DEVICE:-default}"
 verbose=()
 if [[ $mode == offline ]];then verbose=(-v);fi

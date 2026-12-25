@@ -1,0 +1,5 @@
+[Unit]
+Description=Nura staged RAM desktop
+Requires=nura-desktop.service
+Wants=systemd-oomd.service systemd-user-sessions.service
+After=nura-desktop.service

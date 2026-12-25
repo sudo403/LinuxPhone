@@ -209,7 +209,7 @@ class Session:
         # Avoid leaking a session credential into redirected console logs.
         with open('/dev/tty', 'w') as terminal:
             print('Временный PIN lab ·', self.pin, '· не записывайте экран ноутбука', file=terminal, flush=True)
-        self.record("PROGRESS · ожидание приёмника NI-03.4.1")
+        self.record("PROGRESS · ожидание приёмника NI-03.4.2")
         self.worker = threading.Thread(target=self.work, daemon=True)
         self.worker.start()
 
@@ -311,6 +311,7 @@ def failure34(journal,sent):
     status=getattr(journal,'gpu_status',-1)
     stage=getattr(journal,'stage','')
     code=getattr(journal,'failure','')
+    if status==77 or 'ThermalAdmission' in code:return 'защитный отказ допуска GPU / стабилизация'
     if stage=='Cooling' or 'Temp' in code:return 'температурная защита'
     if status>=128:return 'авария GPU-процесса'
     if status>0 or 'GpuStop' in code:return 'ошибка пробы GPU'

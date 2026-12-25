@@ -62,7 +62,7 @@ def timeline(d,rows,perf):
         jobs=snap.get('jobs',state.get('jobs'))
         if code==10:phase=4
         elif code is not None and code>=0:phase=5
-        elif snap.get('phase')=='preparation' or (jobs or 0)>0 or ms>=stamps.get('Preparing',float('inf')):phase=3
+        elif snap.get('desktop_phase') in (2,3) or snap.get('phase')=='preparation' or (jobs or 0)>0 or ms>=stamps.get('Preparing',float('inf')):phase=3
         elif state or ms>=stamps.get('Systemd',float('inf')):phase=2
         elif ms>=stamps.get('Receive',float('inf')):phase=1
         else:phase=0
@@ -83,17 +83,17 @@ def timeline(d,rows,perf):
                       +'SoC max '+peak(r.get('peak_mC') for _,r in items))
     if trace:
         for i,name in enumerate(('systemd','preparation','active','completion')):
-            samples=[x for x in trace if x['phase']==name]
+            samples=[x for x in trace if x['phase']==name or x.get('desktop_phase') in ((1,),(2,3),(4,),(5,6,7,8))[i]]
             events.append(f'  {PHASES[i+2]:23}fast={len(samples)} limited={sum(x["limited"]==1 for x in samples)} '
                           +'Big max '+peak(x['thermal_mC'].get('big') for x in samples))
-        events.append(f'Startup trace            {len(trace)}/40 · observer CPU {trace[-1]["observer_cpu_us"]/1000:.2f} ms')
+        events.append(f'Startup trace            {len(trace)} samples · observer CPU {trace[-1]["observer_cpu_us"]/1000:.2f} ms')
         events.append('GPU max (fast samples)   '+peak(x['thermal_mC'].get('g3d') for x in trace))
     return events
 
 def details(d,identity,kit):
     cfg=data(d,'ni03')
     marker=(d/'attempt').read_text().strip()
-    if marker not in ('NI-03.4','NI-03.4.1'):raise ValueError
+    if marker not in ('NI-03.4','NI-03.4.1','NI-03.4.2'):raise ValueError
     old=kit.parent/('oriole-interactive-'+marker[3:])
     digest=hashlib.sha256((old/'images.json').read_bytes()+(old/'root03.digest').read_bytes()).hexdigest()
     out=[d.name+' · '+marker]
@@ -102,13 +102,20 @@ def details(d,identity,kit):
         except ERRORS:ok=False
         out.append(f'{name:25}'+('PASS' if ok else 'FAIL'))
     check('Build identity',lambda:cfg['build']==digest and cfg['revision']==(old/'REVISION').read_text().strip())
-    check('Current build match',lambda:marker=='NI-03.4.1' and cfg['build']==build34() and cfg['revision']==(kit/'REVISION').read_text().strip())
+    check('Current build match',lambda:marker=='NI-03.4.2' and cfg['build']==build34() and cfg['revision']==(kit/'REVISION').read_text().strip())
     check('Device identity',lambda:all(data(d,k)['id']==identity for k in ('baseline','android','after')))
     check('Android return',lambda:(d/'result.txt').is_file() and not (d/'stop.txt').exists() and data(d,'after')['id']==identity)
     diag=data(d,'gpu-diagnostics',{})
     perf=data(d,'performance',[])
     rows=data(d,'display-report',[])
     rec=diag.get('records',[])
+    denied=bool(rec and rec[0].get('code')==77 and not rec[0].get('admitted') and rec[0].get('jobs0')==rec[0].get('jobs1')==0)
+    absent=not rec and any(r.get('kind')=='boot' and r.get('stop') and r.get('phase',0)<=3 for r in perf)
+    if absent:
+        out.append('GPU validation           NOT STARTED · stabilization timeout')
+    if denied:
+        out.append('GPU validation           NOT STARTED · admission denied · jobs=0')
+        out.append('Renderer / desktop       NOT REACHED')
     check('GPU renderer',lambda:any('GL_RENDERER=' in v and 'G78' in v and 'Panfrost' in v for v in diag['gl']))
     check('GPU jobs',lambda:rec[22]['jobs1']-rec[11]['jobs0']>=12)
     check('GLES frames',lambda:any(r['kind']=='proof' and r['frames']==12 and r['jobs_after']-r['jobs_before']>=12 for r in perf))
@@ -118,19 +125,25 @@ def details(d,identity,kit):
     check('Packets',lambda:not diag['invalid_packets'] and not diag['conflicts'])
     check('24 admitted records',lambda:len(rec)==24 and all(r['admitted'] and not r['limited'] and not r['code'] for r in rec))
     check('A–H and trace/exit',lambda:accepted34(diag,perf,cfg['mode']=='display'))
+    if denied or absent:
+        out[:]=[x for x in out if not x.startswith(('GPU renderer','GPU jobs','GLES frames','DMA-BUF','Control images','24 admitted','A–H'))]
+    if absent:out[:]=[x for x in out if not x.startswith('GPU process exit')]
+    if cfg['mode'] in ('gpu','goff'):
+        proof=data(d,'composition',{})
+        out.append('Desktop composition      '+('CORRELATED' if proof.get('correlated') else 'UNCONFIRMED'))
     check('Thermal history',lambda:rows and all(r.get('limited')==0 for r in rows))
     check('Return reasons',lambda:rows and all(r.get('reason') in (0,1) for r in rows))
     out.extend(timeline(d,rows,perf))
     return out
 
 def explain(logs,identity,kit,run=None):
-    lines=['Offline eligibility · NI-03.4.1']
+    lines=['Offline eligibility · NI-03.4.2']
     if run is None:
         trials=sorted((d for d in logs.glob('ni.*') if not d.is_symlink() and (d/'attempt').is_file()),
                       key=lambda d:(d/'attempt').stat().st_mtime_ns,reverse=True)
         for d in trials:
             try:
-                if (d/'attempt').read_text().strip() not in ('NI-03.4','NI-03.4.1'):continue
+                if (d/'attempt').read_text().strip() not in ('NI-03.4','NI-03.4.1','NI-03.4.2'):continue
                 if data(d,'ni03')['mode'] in ('probe','display','gpu','goff'):
                     run=d
                     break

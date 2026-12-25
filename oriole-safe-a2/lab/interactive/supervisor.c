@@ -3,6 +3,7 @@
 #include "diag.h"
 #include "perf32.h"
 #include "startup341.h"
+#include "admission342.h"
 extern void receive03(struct shared*);
 #include <errno.h>
 #include <dirent.h>
@@ -36,9 +37,9 @@ static void capture(struct shared *s) {
     ssize_t r = read(fd, b, sizeof b - 1);
     if (r > 0) {
       b[r] = 0;
-      if ((strstr(b, "panfrost") || strstr(b, "1c500000.gpu")) &&
+      if ((strstr(b, "panfrost") || strstr(b, "1c500000.gpu") || strstr(b,"arm-smmu") || strstr(b,"sysmmu")) &&
           (strstr(b, "fault") || strstr(b, "Fault") || strstr(b, "FAULT") ||
-           strstr(b, "timeout") || strstr(b, "hang")))
+           strstr(b,"Unhandled context") || strstr(b, "timeout") || strstr(b, "hang")))
       {
         s->l.g.fault = 1;
         if(s->gpu32&&s->handoff==2)request(&s->l,GUI);
@@ -199,7 +200,7 @@ int main(void) {
           gui=-1;killed=0;s->screen=WAITING;
           l->fps10=l->cost=l->g.backend=0;
           entered=now;s->handoff=2;
-          if(s->gpu32==2){
+          {
             _Atomic int unavailable=0;
             spawn(s,observe341,&unavailable);
           }
@@ -231,6 +232,17 @@ int main(void) {
     }
     if(s->handoff==2) {
       l->out=l->in;
+      if(!ready && s->gpu32!=2){
+        admission342(s,now);
+        long long why=0;
+        if(sample32(UX32 "thermal-stop",&why,1)||sample32(RUN03 "/thermal-stop",&why,1)){
+          s->stop342=why>0&&why<=2047?(int)why:1;
+          FAIL31(s,INIT31,"ThermalAdmission",ETIMEDOUT);request(l,SENSOR);
+        }
+        if(!access(RUN03 "/restore-error",F_OK)){
+          FAIL31(s,INIT31,"Affinity",EIO);request(l,GUI);
+        }
+      }
       if(s->gpu32 && (!access(UX32 "fatal",F_OK) || s->logger_dead || s->kmsg_error || l->g.fault ||
                        now>l->sensors+3*SEC))request(l,SENSOR);
       if(s->gpu32==2&&now>entered+40*SEC)request(l,GUI);
@@ -257,8 +269,8 @@ int main(void) {
         }
       }
       if(!ready&&now>=next){
-        if(!comp31&&running31("phoc\n")){EMIT31(s,COMP31);comp31=1;}
-        if(!phosh31&&running31("phosh\n")){EMIT31(s,PHOSH31);phosh31=1;}
+        if(!comp31&&running31("phoc\n")){EMIT31(s,COMP31);comp31=1;s->phoc342=1;}
+        if(!phosh31&&running31("phosh\n")){EMIT31(s,PHOSH31);phosh31=1;s->phosh342=1;}
         if(!access(RUN03 "/ready",F_OK)){EMIT31(s,UP31);ready=1;}
       }
       if(!access(RUN03 "/fallback",F_OK)) {

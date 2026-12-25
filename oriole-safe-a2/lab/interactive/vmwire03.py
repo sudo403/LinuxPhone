@@ -9,11 +9,11 @@ from safe.build_kernel import NDK
 here=Path(__file__).resolve().parent
 p=Path.home()/'Apps/LinuxPhone'
 w=p/'work/ni03'
-if sys.argv[3:] not in ([],["--display"],["--fallback"],["--probe"]):raise SystemExit("VM-NAME SQUASHFS [--fallback or --probe or --display]")
+if sys.argv[3:] not in ([],["--goff"],["--display"],["--fallback"],["--probe"]):raise SystemExit("VM-NAME SQUASHFS [--fallback or --probe or --display or --goff]")
 fallback=sys.argv[3:]==["--fallback"]
 probe=sys.argv[3:] in (["--probe"],["--display"])
 image=Path(sys.argv[2]).resolve()
-q=p/'work/ni0341/vm'/sys.argv[1]
+q=p/'work/ni0342/vm'/sys.argv[1]
 q.mkdir(mode=0o700,exist_ok=False,parents=True)
 a=p/'work/no-ufs-avb/avb/libavb'
 with image.open('rb') as f:digest=hashlib.file_digest(f,'sha256').hexdigest()
@@ -38,6 +38,7 @@ src=src.replace('#include "root03.h"','#include "root03.h"'+chr(10)+'#include "v
 sp.run([NDK/'bin/aarch64-linux-android34-clang','-static','-Wall','-Werror','-O2','-DAVB_COMPILATION','-I',here,'-I',a,'-I',a/'crypto',q/'guest.c',a/'crypto/sha256_impl.c','-o',q/'init'],check=True)
 (q/'initrd').write_bytes(cpio({'init':(q/'init').read_bytes()}))
 cmd=(here/'vm03.sh').read_text().split('exec bwrap ',1)[1].replace('-drive file=/tmp/root.sqfs,if=virtio,format=raw,readonly=on','-device virtio-serial-pci -chardev socket,id=transfer,path=/tmp/q/link,server=on,wait=off -device virtserialport,nr=1,chardev=transfer,name=nura')
+if os.getenv("NI_EIGHT"):cmd=cmd.replace('-smp 4','-smp 8')
 if os.getenv("NI_MTT"):
     cmd=cmd.replace('-kernel /tmp/Image','-device virtio-multitouch-pci -kernel /tmp/Image')
 if os.getenv("NI_WIDTH")=="432":
@@ -53,7 +54,7 @@ try:
     delivery.connect=connect
     time.sleep(6)
     code=str(100000+secrets.randbelow(900000))
-    delivery.send('virtual',image,'goff' if fallback else sys.argv[3][2:] if probe else "safe",'',threading.Event(),code)
+    delivery.send('virtual',image,'goff' if fallback or sys.argv[3:]==["--goff"] else sys.argv[3][2:] if probe else "safe",'',threading.Event(),code)
     if os.getenv('NI_VM_AUTO') and not (probe or fallback):
         for i in range(200):
             if vm.poll()!=None:break

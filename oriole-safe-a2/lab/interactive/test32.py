@@ -28,7 +28,7 @@ with TemporaryDirectory() as tmp:
 #include <assert.h>
 #include <string.h>
 struct live {uint64_t sensors;struct {int fault;}g;struct {long long jobs,busy_ns,delta_ns;int busy;}p;int gfreq,peak,avail,limited,reason;};
-struct shared {unsigned mask341;int gpu32,handoff,logger_dead,kmsg_error;struct live l;};
+struct shared {unsigned mask341;int phoc342,phosh342,stop342,gpu32,handoff,logger_dead,kmsg_error;struct live l;};
 #include "perf32.h"
 #define SEC 1000000000ULL
 #define FAIL31(...) ((void)0)

@@ -1,0 +1,21 @@
+#!/bin/bash
+set -eu
+source /usr/local/bin/nura-thermal
+for ((i=0;i<150;i++)); do
+ if [[ -f /run/user/10000/desktop-up ]]; then
+  touch /run/nura/shell-up
+  if ! wait_cool post /run/nura/thermal-stop;then exit 1;fi
+  if ! systemctl set-property --runtime user.slice AllowedCPUs=0-7;then
+   touch /run/nura/restore-error;exit 1
+  fi
+  touch /run/nura/unrestricted
+  touch /run/nura/ready
+  if [[ -s /run/nura/authorized_keys ]];then
+   systemctl --no-block start nura-usb.service
+  fi
+  exit 0
+ fi
+ sleep 1
+done
+systemctl --no-block start nura-fallback.service
+exit 1

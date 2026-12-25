@@ -4,11 +4,11 @@
 #include <stdlib.h>
 #include "startup341.h"
 static void sample_guest(struct shared*s) {
- if(s->gpu32==2 && fork()==0){
+ if(fork()==0){
   observe341(s);
   for(unsigned i=0;i<s->ready341;i++){
    printf("VM STARTUP");
-   for(int j=0;j<48;j++)printf(" %lld",(long long)s->samples341[i][j]);
+   for(int j=0;j<64;j++)printf(" %lld",(long long)s->samples341[i][j]);
    puts("");
   }
   fflush(stdout);_exit(0);
@@ -21,6 +21,11 @@ static void sample_guest(struct shared*s) {
    if(f){
     fprintf(f,"%lld 1 220 36000 0 0 0 0\n",(long long)t.tv_sec*1000000+t.tv_nsec/1000);
     fclose(f);rename(RUN03 "/mock",RUN03 "/metrics");
+   }
+   f=fopen(RUN03 "/adm-mock","w");
+   if(f){
+    fprintf(f,"%lld 0 36000 36000 34000 0 3000000 220 90\n",(long long)t.tv_sec*1000000+t.tv_nsec/1000);
+    fclose(f);rename(RUN03 "/adm-mock",RUN03 "/admission");
    }
    sleep(1);
   }
@@ -51,6 +56,13 @@ static void sample_guest(struct shared*s) {
     f=fopen(line,"r");if(!f)continue;
     if(fgets(line,sizeof line,f)){
       line[strcspn(line,"\n")]=0;
+      if(!strcmp(line,"systemd")||!strcmp(line,"phoc")||!strcmp(line,"phosh")||!strcmp(line,"squeekboard")||!strcmp(line,"kgx")||!strcmp(line,"firefox")||!strcmp(line,"nura-session")){
+       char fn[64],row[512];
+       snprintf(fn,sizeof fn,"/proc/%d/status",pid);
+       FILE*st=fopen(fn,"r");
+       while(st&&fgets(row,sizeof row,st))if(!strncmp(row,"Cpus_allowed_list:",18))printf(" VM-CPU %s %s",line,row+18);
+       if(st)fclose(st);
+      }
       if(!strcmp(line,"phoc")||!strcmp(line,"phosh")||!strcmp(line,"squeekboard"))printf("%s=%d ",line,pid);
       if(!strcmp(line,"phoc")&&elapsed>=first&&killed<limit&&pid!=last&&!access(RUN03 "/ready",F_OK)){
         printf("VM-only stop Phoc pid %d rc=%d ",pid,kill(pid,SIGKILL));last=pid;killed++;
@@ -59,6 +71,6 @@ static void sample_guest(struct shared*s) {
     fclose(f);
   }
   if(d)closedir(d);
-  puts("");fflush(stdout);sleep(30);elapsed+=30;
+  puts("");fflush(stdout);sleep(10);elapsed+=10;
  }
 }

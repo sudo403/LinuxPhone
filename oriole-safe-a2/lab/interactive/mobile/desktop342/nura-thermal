@@ -1,0 +1,31 @@
+# Source in bash. Input is atomically published in the root-owned RAM directory.
+wait_cool(){
+ local stamp mask peak big gpu limited ram batt charge now up rest
+ local previous=0 stable=0 code=1 deadline=$((SECONDS+20))
+ while (( SECONDS < deadline )); do
+  if [[ -r /run/nura/admission ]] && read -r stamp mask peak big gpu limited ram batt charge rest </run/nura/admission; then
+   read -r up _ < /proc/uptime
+   now=$((10#${up/./} * 10000))
+   if (( stamp <= 0 || now-stamp < -10000 || now-stamp >= 1500000 )); then
+    stable=0; code=2
+   elif (( stamp != previous )); then
+    if (( stamp<=previous || stamp-previous>1600000 )); then stable=0; fi
+    previous=$stamp
+    if (( mask==0 && limited==0 && peak>=0 && peak<55000 && ram>=524288 && batt>=-400 && batt<400 && charge>20 && charge<=100 )); then
+     stable=$((stable+1));code=0
+    else
+     stable=0;code=$((mask|1024))
+    fi
+    if [[ $1 == pre ]]; then
+     echo "$stable $code $stamp $big $gpu" > /run/nura/ux/stability
+    fi
+    if (( stable==3 ));then return 0;fi
+   fi
+  fi
+  sleep .25
+ done
+ # Distinguish missing, stale, still cooling and incomplete windows.
+ if (( code==0 ));then code=4;fi
+ echo "$code" >"$2"
+ return 1
+}

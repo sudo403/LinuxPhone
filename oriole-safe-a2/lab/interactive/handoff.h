@@ -103,6 +103,20 @@ static inline int enter03(void) {
      "[Service]\nSupplementaryGroups=video\n"));
   }
   argv[1]="--unit=nura-probe.target";
+ }else{
+  // Only PID 1 and system services inherit this mask. The interactive units
+  // set an explicit full mask within a temporary user.slice cpuset.
+  cpu_set_t base;
+  CPU_ZERO(&base);
+  for(int j=0;j<4;j++)CPU_SET(j,&base);
+  CHECK03(sched_setaffinity(0,sizeof base,&base));
+  CHECK03(mkdir("/run/systemd",0755));
+  CHECK03(mkdir("/run/systemd/system",0755));
+  if(strcmp(mode,"software")&&strcmp(mode,"gpu")){
+   CHECK03(symlink("/dev/null","/run/systemd/system/NetworkManager.service"));
+   CHECK03(symlink("/dev/null","/run/systemd/system/dbus-org.freedesktop.NetworkManager.service"));
+  }
+  argv[1]="--unit=nura-desktop.target";
  }
  char *env[]={"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin","LANG=C.UTF-8","SYSTEMD_LOG_TARGET=kmsg",NULL};
  execve(argv[0],argv,env);

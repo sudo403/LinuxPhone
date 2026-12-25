@@ -53,9 +53,22 @@ class Journal:
                 if event['source']=='performance':
                     from lab.interactive.report import perf32,RENDER32,gpu_reason
                     r=perf32(event)
+                    if r and r['kind']=='boot':
+                        labels=('ожидание','Systemd · базовые службы','Hardware · DRM и ввод подготовлены',
+                                'Thermal · стабилизация','GPU · проверка','Phoc · запуск','Phosh · запуск',
+                                'Phosh · оболочка активна','Desktop · READY')
+                        phase=r['phase']
+                        if phase!=getattr(self,'phase342',None) and 0<phase<len(labels):
+                            self.record(labels[phase]);self.phase342=phase
+                        if phase==3 and r['sensor_us']!=getattr(self,'thermal342',None):
+                            self.thermal342=r['sensor_us']
+                            def temp(t):return f'{t/1000:g}°C' if -40000<=t<=200000 else 'N/A'
+                            self.record(f"CPU Big {temp(r['big'])} · GPU {temp(r['gpu'])} · {r['stable']}/3 · mask={r['mask']}")
+                        if r['stop']:self.record(f"STOP · стабилизация · mask={r['stop']}")
+                        if r['fault']:self.record('STOP · GPU/MMU fault')
                     if r and r['kind']=='state' and r['status']!=getattr(self,'gpu_status',-1):
                         self.gpu_status=r['status']
-                        self.record('GPU · '+gpu_reason(self.gpu_status))
+                        self.record('GPU · GLES и DMA-BUF завершены · exit=0' if self.gpu_status==0 else 'GPU · '+gpu_reason(self.gpu_status))
                     if r and r['kind']=='frame' and (now>=getattr(self,'due',0) or r['renderer']!=self.renderer):
                         self.due=now+10
                         self.renderer=r['renderer']

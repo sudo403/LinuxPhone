@@ -11,8 +11,9 @@ enum status { UNKNOWN = 0, WAITING = 1, READY = 2, FAILED = 3 };
 #define EVENTS31 512
 struct event31 { _Atomic int ready; int stage,error,line,pct; unsigned bytes,ram; uint64_t at; char fn[36]; char why[32],text[320]; };
 struct shared {
+  _Atomic int phoc342,phosh342,stop342;
   _Atomic unsigned ready341,mask341;
-  int64_t samples341[40][48]; // append only, release via ready341
+  int64_t samples341[100][64]; // append only, release via ready341
   _Atomic unsigned latest31,count31,fault31,received31,rate31;
   struct event31 events31[EVENTS31];
   struct live l;

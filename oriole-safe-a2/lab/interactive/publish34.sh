@@ -11,12 +11,12 @@ test ! -e "$V"
 test -z "$(git status --porcelain)"
 cmp images.json "$A/images.json"
 cmp root03.digest "$A/root03.digest"
-base="$P/outputs/oriole-interactive-03.4"
+base="$P/outputs/oriole-interactive-03.4.1"
 (cd "$base"; sha256sum --strict --quiet -c SHA256SUMS)
 for f in Image Image.lz4 vendor_boot.img bootconfig vendor.cpio.lz4 gs101-oriole.dtb ram-overlays.img kernel.config mesa-runtime.sha256;do cmp "$base/$f" "$A/$f";done
 (
  source desktop/env.sh
- for path in "$R"/opt/ni03-gbm/{nura-probe,lib*.so.*,libgallium*.so,gbm/dri_gbm.so} "$R"/usr/local/bin/nura-session;do
+ for path in "$R"/opt/ni03-gbm/{nura-probe,lib*.so.*,libgallium*.so,gbm/dri_gbm.so} "$R"/usr/bin/phoc "$R"/usr/libexec/phosh "$R"/usr/lib/nura-trace.so;do
    name=${path#"$R"/}
    test -f "$path"
    sq unsquashfs -cat "$base/nura.sqfs" "$name" | cmp - "$path"
@@ -36,13 +36,13 @@ for f in "$V/symbols/"*;do
  test -n "$id" && test "$id" = "$(id34 "$X/root/opt/ni03-gbm/$name")" || exit 1
  echo "$name $id"
 done > "$V/symbols/BUILD-ID"
-cp REPORT-0341.md STARTUP_REPORT.md ELIGIBILITY.md GPU_ROOT_CAUSE.md DMA_BUF_REPORT.md GPU_DISPLAY_COMPATIBILITY.md HARDWARE_COMPOSITION.md PERFORMANCE_REPORT.md THERMAL_REPORT.md CRASH_DIAGNOSTICS.md TEST_REPORT.md FIRST_TRIAL.md RECOVERY.md KNOWN_LIMITATIONS.md "$V/"
+cp REPORT-0342.md DESKTOP_STARTUP_AUDIT.md STARTUP_OPTIMIZATION.md CPU_AFFINITY.md PLYMOUTH_REPORT.md ELIGIBILITY.md GPU_ROOT_CAUSE.md DMA_BUF_REPORT.md GPU_DISPLAY_COMPATIBILITY.md HARDWARE_COMPOSITION.md PERFORMANCE_REPORT.md THERMAL_REPORT.md CRASH_DIAGNOSTICS.md TEST_REPORT.md FIRST_TRIAL.md RECOVERY.md KNOWN_LIMITATIONS.md "$V/"
 cp nura-run report.py gpu_report.py monitor.py "$V/"
 mkdir "$V/src"
 cd "$X/src"
 git rev-parse HEAD >"$V/REVISION"
-git bundle create "$V/ni0341.bundle" "refs/heads/$(git branch --show-current)"
-git bundle verify "$V/ni0341.bundle"
+git bundle create "$V/ni0342.bundle" "refs/heads/$(git branch --show-current)"
+git bundle verify "$V/ni0342.bundle"
 git archive HEAD oriole-safe-a2|tar -x -C "$V/src"
 cd "$V"
 find . -type f ! -path ./SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS

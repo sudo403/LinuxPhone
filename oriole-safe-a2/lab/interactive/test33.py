@@ -112,7 +112,7 @@ int main(void){
         if name not in ('pass','checker','pixel'):continue
         rows=replay(d/'pty',dest)
         trace=json.loads((dest/'report/startup.json').read_text())
-        assert len(trace)==1 and trace[0]['mono_us']==123456 and trace[0]['mask']==128
+        assert len(trace)==1 and trace[0]['mono_us']==123456 and trace[0]['mask']==128 and trace[0]['ram_kib']==600000
         out=dest/'report';stats=json.loads((out/'gpu-diagnostics.json').read_text())
         assert not stats['invalid_packets'] and not stats['conflicts']
         assert all(v['complete'] and v['agrees'] for v in stats['frames'].values())

@@ -73,7 +73,7 @@ class Capture:
         m=PACKET.fullmatch(row)
         if not m:self.bad+=1;return
         i,j=int(m[1]),int(m[2])
-        if i>29 or (i==29 and j>=40) or j>=64 or (i<24 and j) or len(m[4])!=(768 if i==29 else 528 if i<24 else 336 if i==28 else 8192):
+        if i>30 or (i==29 and j>=40) or (i!=30 and j>=64) or (i<24 and j) or len(m[4])!=(1024 if i==30 else 768 if i==29 else 528 if i<24 else 336 if i==28 else 8192):
             self.bad+=1;return
         body=bytes.fromhex(m[4].decode('ascii'))
         if zlib.crc32(body)^(i<<16)^j!=int(m[3],16):self.bad+=1;return
@@ -85,9 +85,11 @@ class Capture:
     def export(self,write,kmsg=b'',requested=False,status=-1):
         if not (self.bad or self.parts or requested):return ''
         samples=[sample341(j,body) for (i,j),body in sorted(self.parts.items())
-                 if i==29 and i not in self.conflicts]
+                 if i in (29,30) and i not in self.conflicts]
         if samples:
             write('startup.json',json.dumps(samples,indent=2)+'\n')
+        if samples and not requested and not any(i<29 for i,j in self.parts):
+            return timeline342(samples,kmsg)+startup_table(samples)
         records=[];frames={};cells=[];table=[]
         for i in range(24):
             if (i,0) not in self.parts or i in self.conflicts:continue
@@ -131,6 +133,10 @@ class Capture:
         marks=[dict(index=j,**dict(zip(HFIELDS,struct.unpack('<21q',self.parts[28,j]))))
                for j in range(64) if (28,j) in self.parts and 28 not in self.conflicts]
         last,details=diagnostic34(marks,records,status)
+        if records and records[0]['code']==77 and not records[0]['admitted']:
+            phase['A']='NOT STARTED'
+            last='Защитный отказ до инициализации renderer'
+            details='<p>'+last+'</p>'+details
         d=dict(marks=marks,last=last,process_status=status,stages=phase,records=records,frames=frames,invalid_packets=self.bad,
                duplicates=self.duplicates,conflicts=sorted(self.conflicts),gl=gl[:10],
                origin='bottom-left',channels='RGBA8',triangle_centroid=[128,88],probe_only=True)
@@ -138,7 +144,7 @@ class Capture:
         summary=' · '.join(k+' '+v for k,v in phase.items())
         header=f'<h2>GPU · offscreen</h2><p>{summary}</p><p>Полных кадров {sum(f["complete"] for f in frames.values())}. Повреждённых пакетов {self.bad}. Конфликты {sorted(self.conflicts)}.</p>'
         if samples:
-            header+=startup_table(samples)
+            header+=timeline342(samples,kmsg)+startup_table(samples)
         write('gpu-comparison.html','''<!doctype html><html lang="ru"><meta charset=utf-8>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'">
@@ -170,14 +176,14 @@ def diagnostic34(marks,records,status):
 
 def sample341(j,body):
     """Fixed-width, numeric-only startup trace. Never render device-provided names."""
-    v=struct.unpack('<48q',body)
+    v=struct.unpack('<64q' if len(body)==512 else '<48q',body)
     def label(names,i):
         return names[i] if 0<=i<len(names) else 'unknown'
-    names='other init systemd systemd-journal systemd-udevd (udev-worker) udevadm nura-diagnostic nura-probe timeout sleep systemd-cat bash kworker'.split()
-    units='other init.scope systemd-journald.service systemd-udevd.service nura-diagnostic.service systemd-udev-load-credentials.service'.split()
+    names='other init systemd systemd-journal systemd-udevd (udev-worker) udevadm nura-diagnostic nura-probe timeout sleep systemd-cat bash kworker phoc phosh squeekboard dbus-broker systemd-logind nura-shell nura-session systemd-tmpfile systemd-sysuser nura-watch gsettings (sd-executor) kgx firefox gdbus systemctl nura-pin'.split()
+    units='other init.scope systemd-journald.service systemd-udevd.service nura-diagnostic.service systemd-udev-load-credentials.service nura-desktop.service systemd-logind.service systemd-udev-trigger.service nura-hardware.service dbus-broker.service systemd-tmpfiles-setup.service systemd-sysusers.service user@.service nura-watch.service nura-pin.service session.scope'.split()
     top=[dict(pid=v[i],ticks=v[i+1],process=label(names,v[i+2]),unit=label(units,v[i+3]))
          for i in (32,36,40) if v[i]>0]
-    return dict(index=j,mono_us=v[0],observer_cpu_us=v[1],processes=v[2],truncated=v[3],
+    item=dict(index=j,mono_us=v[0],observer_cpu_us=v[1],processes=v[2],truncated=v[3],
                 phase=label(('systemd','preparation','active','completion'),v[4]),
                 mask=v[5],sensor_us=v[6],jobs=v[7],busy_ns=v[8],status=v[9],
                 cpu=[n if 0<=n<=100 else None for n in v[10:18]],
@@ -186,6 +192,19 @@ def sample341(j,body):
                                 [n if -40000<=n<=200000 else None for n in v[26:32]])),
                 top=top,ticks_per_second=v[44],scan_us=v[45],limited=v[46],reason=v[47])
 
+    if len(v)==64:
+        item.update(ram_kib=v[48],battery_dC=v[49],desktop_phase=v[50],stable=v[51],
+                    admission_mask=v[52],phoc_seen=v[53],phosh_seen=v[54],ready=v[55],fault=v[56],
+                    affinity_bits=dict(zip(('phoc','phosh','squeekboard','user_manager'),v[57:61])),
+                    admission_us=v[61],stop=v[62],restored=v[63]&1,cached=bool(v[63]&2))
+        if v[50]:
+            item['phase']=label(('unknown','Systemd','Hardware','Thermal','GPU Probe','Phoc','Phosh','Shell up','Desktop Ready'),v[50])
+        item['clusters']={}
+        for k,a,b in [('Little',0,4),('Middle',4,6),('Big',6,8)]:
+            values=[x for x in item['cpu'][a:b] if x is not None]
+            item['clusters'][k]=round(sum(values)/len(values),1) if values else None
+    return item
+
 def startup_table(samples):
     def join(values):
         return ' '.join('—' if v is None else str(v) for v in values)
@@ -193,13 +212,66 @@ def startup_table(samples):
     for r in samples:
         top=', '.join(f"{p['process']} #{p['pid']} {p['unit']} +{p['ticks']}" for p in r['top'])
         values=(f"{r['mono_us']/1e6:.3f}",r['phase'],join(r['cpu']),join(r['MHz']),
-                join(r['thermal_mC'].values()),r['jobs'],r['busy_ns'],r['limited'],r['mask'],
+                join(r['thermal_mC'].values()),r['jobs'],r['busy_ns'],r['limited'],r['mask'],r.get('ram_kib','—'),r.get('stable','—'),r.get('admission_mask','—'),
                 top+(' *' if r['truncated'] else ''))
         rows.append('<tr>'+''.join('<td>'+html.escape(str(v))+'</td>' for v in values)+'</tr>')
     head=('Время, с','Фаза','CPU0–7, %','МГц','Big Mid Little GPU ISP TPU, м°C',
-          'Jobs','Busy, нс','limited','Маска','Процесс, PID, служба, Δ ticks')
-    return (f'<details><summary>Запуск · {len(rows)}/40 · CPU наблюдателя '
+          'Jobs','Busy, нс','limited','Маска','RAM KiB','Стаб.','Отказ','Процесс, PID, служба, Δ ticks')
+    return (f'<details><summary>Запуск · {len(rows)} отсчётов · CPU наблюдателя '
             f'{samples[-1]["observer_cpu_us"]/1000:.1f} мс</summary>'
             '<p><a href="startup.json">startup.json</a> · * неполный обход процессов. '
             '−1 у счётчиков означает отсутствие данных. Маску см. в ELIGIBILITY.md.</p>'
             '<table><tr>'+''.join('<th>'+v+'</th>' for v in head)+'</tr>'+''.join(rows)+'</table></details>')
+
+def timeline342(samples,kmsg=b''):
+    if not samples or not samples[0].get('desktop_phase'):return ''
+    first=samples[0]['mono_us']
+    span=max(1,samples[-1]['mono_us']-first)
+    def xpos(r):
+        return 42+max(0,min(890,890*(r['mono_us']-first)/span))
+    def ypos(t):
+        return 180-min(150,max(0,(t/1000-15)*2))
+    graph=['<h3>Запуск рабочего стола · °C</h3>',
+           '<svg viewBox="0 0 980 245" width="100%" role="img" aria-label="Температура CPU Big и GPU после запуска systemd">']
+    for t in (30,55,70,90):
+        y=ypos(t*1000)
+        graph.append(f'<path d="M42 {y}H932" stroke="#486170"/><text x="4" y="{y+4}" fill="#c4dbe3">{t}</text>')
+    for zone,color in [('big','#ffad59'),('g3d','#53cece')]:
+        points=[]
+        for r in samples:
+            v=r['thermal_mC'].get(zone)
+            if v is None:
+                if points:graph.append(f'<polyline stroke="{color}" fill="none" stroke-width="3" points="{" ".join(points)}"/>')
+                points=[]
+                continue
+            points.append(f'{xpos(r):.1f},{ypos(v):.1f}')
+        graph.append(f'<polyline stroke="{color}" fill="none" stroke-width="3" points="{" ".join(points)}"/>')
+    prev=None
+    key=[]
+    for i,r in enumerate(samples):
+        if r['limited']:graph.append(f'<circle cx="{xpos(r):.1f}" cy="18" r="4" fill="#ff5865"/>')
+        if r['phase']==prev:continue
+        prev=r['phase']
+        name=html.escape(prev)
+        color=('#4992c0','#598985','#ac7d50','#966dab')[len(key)%4]
+        key.append(f'<span style="color:{color}">■</span> {(r["mono_us"]-first)/1e6:.2f} с · {name}')
+        nxt=next((x for x in samples[i+1:] if x['phase']!=prev),samples[-1])
+        graph.append(f'<rect x="{xpos(r):.1f}" y="185" width="{max(2,xpos(nxt)-xpos(r)):.1f}" height="15" fill="{color}"><title>{name}</title></rect>')
+    # A subsecond process can fit between samples. Its kmsg exit is an
+    # independent point on the graph, never an inferred start or duration.
+    m=re.search(rb'^\d+,\d+,(\d+),[^;]*;nura-gles\[\d+\]: G33 status=(\d{1,3}) ',kmsg,re.M)
+    if m:
+        at,rc=map(int,m.groups())
+        key.append(f'GPU Probe · kmsg {at/1e6:.3f} с от загрузки · статус {rc}')
+        if first<=at<=first+span:
+            x=xpos(dict(mono_us=at))
+            graph.append(f'<path d="M{x:.1f} 22V200" stroke="#e6ce68" stroke-width="2"><title>GPU Probe · статус {rc}</title></path>')
+    for n in range(6):
+        graph.append(f'<text x="{42+178*n}" y="224" fill="#c4dbe3">{span*n/5e6:.1f} s</text>')
+    graph.append('</svg><p>Оранжевый — Big, бирюзовый — GPU, красная точка — limited. Время от первой выборки.</p>')
+    graph.append('<p>'+' → '.join(key)+'</p>')
+    peaks=sorted((r for r in samples if r['thermal_mC']['big'] is not None),key=lambda r:r['thermal_mC']['big'],reverse=True)[:3]
+    for r in peaks:
+        top=', '.join(f"{p['process']} ({p['unit']}, +{p['ticks']} ticks)" for p in r['top'])
+        graph.append(f"<p>Big {r['thermal_mC']['big']/1000:g} °C · {r['mono_us']/1e6:.3f} с от загрузки · {html.escape(top or 'нет данных процессов')}</p>")
+    return ''.join(graph)

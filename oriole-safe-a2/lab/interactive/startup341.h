@@ -20,7 +20,10 @@ static int number341(const char *path){
 }
 static int unit341(long pid){
  static const char *const units[]={"/init.scope","/systemd-journald.service",
-   "/systemd-udevd.service","/nura-diagnostic.service","/systemd-udev-load-credentials.service"};
+   "/systemd-udevd.service","/nura-diagnostic.service","/systemd-udev-load-credentials.service",
+   "/nura-desktop.service","/systemd-logind.service","/systemd-udev-trigger.service",
+   "/nura-hardware.service","/dbus-broker.service","/systemd-tmpfiles-setup.service",
+   "/systemd-sysusers.service","/user@10000.service","/nura-watch.service","/nura-pin.service","/session-"};
  char path[96],b[512];
  snprintf(path,sizeof path,"/proc/%ld/cgroup",pid);
  if(line341(path,b,sizeof b))for(unsigned j=0;j<sizeof units/sizeof *units;j++)
@@ -29,7 +32,9 @@ static int unit341(long pid){
 }
 static void tasks341(int64_t *v,int pass){
  static const char *const names[]={"init","systemd","systemd-journal","systemd-udevd",
-  "(udev-worker)","udevadm","nura-diagnostic","nura-probe","timeout","sleep","systemd-cat","bash","kworker"};
+  "(udev-worker)","udevadm","nura-diagnostic","nura-probe","timeout","sleep","systemd-cat","bash","kworker",
+  "phoc","phosh","squeekboard","dbus-broker","systemd-logind","nura-shell","nura-session","systemd-tmpfile",
+  "systemd-sysuser","nura-watch","gsettings","(sd-executor)","kgx","firefox","gdbus","systemctl","nura-pin"};
  static struct ticks341 sets[2][256];
  static int size;
  struct ticks341 *prev=sets[!(pass&1)],*cur=sets[pass&1];
@@ -63,6 +68,13 @@ static void tasks341(int64_t *v,int pass){
    if(k==22)start=atoll(word);
   }
   if(!word)continue;
+  const char*tracked[]={"phoc","phosh","squeekboard","systemd"};
+  for(int k=0;k<4;k++)if(!strcmp(name,tracked[k])&&pid>1){
+   cpu_set_t set;
+   if(!sched_getaffinity(pid,sizeof set,&set)){
+    for(int cpu=0;cpu<8;cpu++)if(CPU_ISSET(cpu,&set))v[57+k]|=1<<cpu;
+   }
+  }
   cur[count++]=(struct ticks341){pid,start,ticks};
   if(!pass)continue;
   long long delta=ticks;
@@ -117,12 +129,16 @@ static void observe341(struct shared*s){
  snprintf(path,sizeof path,"/sys/class/drm/renderD%d/device/nura_jobs",s->l.node);
  uint64_t proc_cost=0;
  int passes=0;
- for(unsigned i=0;i<40;i++){
-  uint64_t target=begin+i*250000000ULL;
+ unsigned finished=0;
+ int restored=0;
+ for(unsigned i=0;i<(s->gpu32==2?40u:100u);i++){
+  uint64_t target=begin+(i<40?i*250000000ULL:(i<60?i-30:30+2*(i-60))*SEC);
   struct timespec t={target/SEC,target%SEC};
   while(clock_nanosleep(CLOCK_MONOTONIC,TIMER_ABSTIME,&t,NULL)==EINTR){}
   uint64_t now=mono_ns();
-  if(now>target+250000000ULL||cost341()>300000)break;
+  if(now>target+(i<40?250000000ULL:SEC))break;
+  int light=cost341()>550000;
+  int up=!access("/newroot/run/nura/unrestricted",F_OK);
   int64_t*v=s->samples341[i];
   v[0]=now/1000;
   long long state=-1;
@@ -134,17 +150,38 @@ static void observe341(struct shared*s){
   if(line341(path,buf,sizeof buf)&&sscanf(buf,"%lld %lld",&jobs,&busy)==2){v[7]=jobs;v[8]=busy;}
   v[9]=state;
   for(int k=10;k<26;k++)v[k]=-1;
-  cores341(v);
-  for(int k=0;k<6;k++)v[26+k]=zones[k][0]?number341(zones[k]):NA;
+  if(!light){
+   cores341(v);
+   for(int k=0;k<6;k++)v[26+k]=zones[k][0]?number341(zones[k]):NA;
+  }else{
+   for(int k=0;k<8;k++){v[10+k]=s->l.load[k];v[18+k]=s->l.freq[k];}
+   for(int k=0;k<6;k++)v[26+k]=s->l.zone[k];
+  }
   // Shed proc scans first on slow CPUs. Never catch up after a missed window.
-  if(proc_cost<15000+4000*i){
+  if((up&&!restored)||(!light&&proc_cost<12000+3000*i)){
    uint64_t before=cost341();
    tasks341(v,passes++);
    proc_cost+=cost341()-before;
   }else v[3]=1;
   v[44]=sysconf(_SC_CLK_TCK);
   v[45]=(mono_ns()-now)/1000;v[46]=s->l.limited;v[47]=s->l.reason;
+  v[48]=s->l.avail;v[49]=s->l.temp;
+  long long phase=0,window[5]={0};
+  if(s->gpu32!=2){
+   sample32(UX32 "phase",&phase,1);
+   if(phase<1||phase>7)phase=access("/newroot/run/nura/hardware-ready",F_OK)==0?2:1;
+   sample32(UX32 "stability",window,5);
+   v[55]=access("/newroot/run/nura/ready",F_OK)==0;
+   if(v[55])phase=8;
+   if(v[55]&&!finished)finished=i+3;
+  }
+  v[50]=phase;v[51]=window[0];v[52]=window[1];
+  v[53]=s->phoc342;v[54]=s->phosh342;v[56]=s->l.g.fault;
+  v[61]=window[2];v[62]=s->stop342;
+  v[63]=up|(light<<1);
+  restored=up;
   v[1]=cost341();
   s->ready341=i+1;
+  if(i>=39&&finished&&i>=finished)break;
  }
 }
