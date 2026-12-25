@@ -1,0 +1,70 @@
+#!/usr/bin/python3
+"""RAM-only apk3 frontend. Stock repositories/keys remain authoritative."""
+import fcntl, json, os, pathlib, re, resource, signal, subprocess, sys, time
+P=pathlib.Path
+CRITICAL=re.compile(r'^(linux|kernel|musl|busybox|apk-tools|systemd|mesa|phoc|phosh|wlroots|libdrm|wayland|nura|postmarketos)(-|$)')
+def fail(s):raise SystemExit('Nura: '+s)
+def available():
+ return int(next(x.split()[1] for x in P('/proc/meminfo').read_text().splitlines() if x.startswith('MemAvailable:')))*1024
+def child_limits():
+ os.setsid();resource.setrlimit(resource.RLIMIT_AS,(384<<20,384<<20));resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+def run(args,capture=False,seconds=120):
+ # Poll only this child, no persistent monitor and no background jobs.
+ p=subprocess.Popen(['apk','--no-cache',*args],stdout=subprocess.PIPE if capture else None,text=True,preexec_fn=child_limits)
+ try:
+  # communicate(timeout) drains captured output, preventing pipe deadlock.
+  start=time.monotonic()
+  while True:
+   try:out,_=p.communicate(timeout=.5);break
+   except subprocess.TimeoutExpired:
+    if time.monotonic()-start>seconds or available()<256<<20:
+     os.killpg(p.pid,signal.SIGTERM)
+     try:p.communicate(timeout=2)
+     except subprocess.TimeoutExpired:os.killpg(p.pid,signal.SIGKILL);p.communicate()
+     fail('операция остановлена: таймаут или мало RAM; проверьте apk info перед повтором')
+  if p.returncode:fail('apk завершился с ошибкой; upgrade автоматически не запускается')
+  return out
+ finally:
+  if p.poll() is None:os.killpg(p.pid,signal.SIGKILL);p.wait()
+def packages(args):return json.loads(run(['query','--format','json','--fields','name,version,installed-size',*args],True))
+def main():
+ if os.geteuid()!=0:fail('запустите в административном терминале')
+ if not re.search(r'^ID="?nura"?$',P('/etc/os-release').read_text(),re.M):fail('ожидалась Nura')
+ mounts=[x.split() for x in P('/proc/mounts').read_text().splitlines()]
+ if not any(x[1]=='/' and x[2]=='overlay' and 'upperdir=/upper/data' in x[3].split(',') for x in mounts):fail('нужен RAM overlay /upper/data')
+ if not any(x[1]=='/upper' and x[2]=='tmpfs' for x in mounts):fail('верхний слой не tmpfs')
+ if not list(P('/etc/apk/keys').glob('*.pub')):fail('нет штатных ключей apk')
+ if subprocess.check_output(['apk','--print-arch'],text=True).strip()!='aarch64':fail('ожидалась aarch64')
+ if len(sys.argv)==2 and sys.argv[1]=='status':
+  print('RAM available bytes:',available());print('Overlay free bytes:',os.statvfs('/upper').f_bavail*os.statvfs('/upper').f_frsize);return
+ if len(sys.argv)!=3 or sys.argv[1] not in ('search','install','remove') or not re.fullmatch('[a-zA-Z0-9+_.-]+',sys.argv[2]):fail('nura-packages status | search NAME | install NAME | remove NAME')
+ action,name=sys.argv[1:]
+ with open('/run/nura-packages.lock','w') as lock:
+  try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+  except BlockingIOError:fail('другая пакетная операция уже идёт')
+  if action=='search':run(['search',name],seconds=60);return
+  if CRITICAL.match(name):fail('критическую основу этим помощником не менять')
+  state=P('/run/nura-user-packages');state.mkdir(exist_ok=True)
+  if action=='remove':
+   if not (state/name).is_file():fail('удалять можно лишь установленное этим помощником')
+   run(['del',name]);(state/name).unlink();return
+  if available()<512<<20:fail('нужно хотя бы 512MiB свободной RAM')
+  fs=os.statvfs('/upper')
+  if fs.f_bavail*fs.f_frsize<256<<20:fail('нужно хотя бы 256MiB свободного overlay')
+  before={x['name']:x for x in packages(['--installed','*'])}
+  if name in before:fail('пакет уже установлен; системные пакеты не обновляем')
+  pins=[x['name']+'='+x['version'] for x in before.values()]
+  selected=packages(['--recursive',name,*pins])
+  new=[x for x in selected if x['name'] not in before]
+  if any(CRITICAL.match(x['name']) for x in new):fail('зависимости затрагивают критическую основу')
+  if any(x['name'] in before and x['version']!=before[x['name']]['version'] for x in selected):fail('план меняет установленную версию')
+  size=sum(int(x.get('installed-size',0)) for x in new)
+  if not new or size>64<<20:fail('разрешены небольшие установки до 64MiB распакованных новых файлов')
+  selected_pins=[x['name']+'='+x['version'] for x in new]
+  print('Новые пакеты:',', '.join(selected_pins),'байт:',size,flush=True)
+  # Freeze every installed version and the exact selected new versions. Promoting
+  # existing packages into world is intentional in this disposable RAM session.
+  run(['--simulate','add',*pins,*selected_pins])
+  run(['add',*pins,*selected_pins]);(state/name).touch()
+  print('Готово. Приложение и изменения исчезнут после завершения RAM-сеанса.')
+if __name__=='__main__':main()

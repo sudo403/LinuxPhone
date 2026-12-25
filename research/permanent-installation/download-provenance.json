@@ -1,0 +1,33 @@
+{
+  "source": "https://dl-cdn.alpinelinux.org/alpine/edge/main/aarch64/",
+  "architecture": "aarch64",
+  "signature_validation": "guest stock apk3 trusted /etc/apk/keys; no unsigned flags",
+  "index_selected_by": "host parser; package signatures enforced by guest",
+  "files": [
+    {
+      "name": "APKINDEX.tar.gz",
+      "bytes": 541231,
+      "sha256": "b8700b3b2d330bb47790b160be90511767c4b4c0b5f5dcde4b7c6025e1b822b0"
+    },
+    {
+      "name": "musl-1.2.6-r7.apk",
+      "bytes": 417736,
+      "sha256": "7fc44f067557ca23e9cc70cb871a14c0fb27ae8b49f39c1bc68ced109b224b5f"
+    },
+    {
+      "name": "musl.filename",
+      "bytes": 17,
+      "sha256": "6a5dd0d66c65580bb913e3136a8bed9c59d6dff399a6b01835a33ae95b5119d6"
+    },
+    {
+      "name": "tree-2.3.2-r0.apk",
+      "bytes": 33061,
+      "sha256": "3164024cebb52ce0ffcf182299d66658ba364147830b172186e80159c0593429"
+    },
+    {
+      "name": "tree.filename",
+      "bytes": 17,
+      "sha256": "ba302baa0b93dad8a5a22090fdf2a3cb45fd2cd77341a89b26cab457b824d92d"
+    }
+  ]
+}

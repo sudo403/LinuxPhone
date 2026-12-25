@@ -1,0 +1,35 @@
+{
+  "virtual_only": true,
+  "physical_gs101": false,
+  "disk_bytes": 68157440,
+  "ram_mib": 512,
+  "boots": [
+    {
+      "stage": 1,
+      "seconds": 2.602,
+      "passed": true,
+      "forced_process_kill": false,
+      "journal_recovery": false
+    },
+    {
+      "stage": 2,
+      "seconds": 2.204,
+      "passed": true,
+      "forced_process_kill": true,
+      "journal_recovery": false
+    },
+    {
+      "stage": 3,
+      "seconds": 2.602,
+      "passed": true,
+      "forced_process_kill": false,
+      "journal_recovery": false
+    }
+  ],
+  "wallpaper_uri_persisted": true,
+  "wallpaper_gui_rendered": false,
+  "passed": true,
+  "scope": "minimal ext4 storage/app fixture; not full desktop/root switch",
+  "signed_apk_payload_bytes": 450797,
+  "gui_screenshots": false
+}

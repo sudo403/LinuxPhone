@@ -1,0 +1,13 @@
+{
+  "helper_unit_cases": 6,
+  "helper_unit_wall_seconds": 0.005,
+  "apk_installed_query_packages": 1004,
+  "full_helper_network_e2e": false,
+  "persistent_boots": 3,
+  "wallpaper_uri_persisted": true,
+  "wallpaper_gui_rendered": false,
+  "factory_metadata_read_bytes": 3101,
+  "factory_payload_export_bytes": 0,
+  "physical_phone_used": false,
+  "main_ufs_config_changed": false
+}

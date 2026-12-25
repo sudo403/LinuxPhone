@@ -1,0 +1,602 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nura · Постоянная система</title><style>:root{color-scheme:dark;font:16px/1.65 system-ui;background:#101725;color:#d7e1ef}*{box-sizing:border-box}body{margin:0}header{padding:8vw 7vw 5vw;background:radial-gradient(ellipse at 85% 0,#255c67,transparent 65%),#142137}h1{font-size:clamp(2.5rem,7vw,5.4rem);line-height:1.05;max-width:900px;letter-spacing:-.05em;margin:.4em 0}small,.eyebrow{letter-spacing:.17em;color:#8fe4cb;text-transform:uppercase}.lead{font-size:1.25rem;max-width:780px}.badge{display:inline-block;padding:.5rem .9rem;border:1px solid #567276;border-radius:24px;color:#9ce9d4}.layout{display:grid;grid-template-columns:250px 1fr;gap:4vw;padding:4vw 7vw}nav{position:sticky;top:1rem;align-self:start}a{color:#8fe4cb;text-decoration:none}nav a{display:block;padding:.5em 0;font-size:.85rem}section{scroll-margin-top:2rem;padding:1.8rem 0 3rem;border-bottom:1px solid #2c3a4c}h2{font-size:1.8rem;line-height:1.2}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;color:#bdcbdc}.metrics{display:flex;gap:3rem;flex-wrap:wrap;padding-top:1rem}.metric b{display:block;font-size:2.3rem;color:#9ce9d4}.warning{border-left:3px solid #e2aa68;padding:1rem 1.5rem;background:#251f21;max-width:880px}footer{padding:4vw 7vw;color:#94a7bd}@media(max-width:850px){.layout{display:block}nav{position:static;columns:2}header{padding-top:3rem}.metrics{gap:1.5rem}}table{display:block;overflow:auto;border-collapse:collapse;font-size:.86rem}th,td{padding:.75rem;border:1px solid #354258;text-align:left;min-width:135px}th{background:#1b2b41;color:#a5e9d6}code{font-size:.9em;color:#aedbd3}img{max-width:100%;height:auto;border-radius:12px}li{margin:.4em 0}h1{font-size:2rem}header h1{font-size:clamp(2.5rem,7vw,5.4rem)}</style><header><div class="eyebrow">NI-03.6 · инженерное исследование</div><h1>Nura вне RAM.<br>Путь к постоянной системе.</h1><p class="lead">От безопасного временного сеанса к автономному карманному компьютеру на Pixel 6. Архитектура, границы готовности и исполненный виртуальный опыт.</p><span class="badge">Физическая установка не выполнялась</span><div class="metrics"><div class="metric"><b>3 / 3</b>виртуальные загрузки PASS</div><div class="metric"><b>65 MiB</b>синтетический FILE-диск</div><div class="metric"><b>512 MiB</b>RAM виртуальной машины</div></div><p class="warning">Это минимальный storage/app fixture, не полноценный Desktop disk-root. UFS остаётся выключен. Отрисовка обоев/GSettings, signed root update и восстановление Pixel ещё требуют проверки.</p></header><div class="layout"><nav><a href="#INSTALLATION_FEASIBILITY">Возможность постоянной Nura на Pixel 6</a><a href="#BOOT_ARCHITECTURE">Загрузочная архитектура</a><a href="#PARTITION_MAP">Карта разделов и границы знания</a><a href="#UFS_RESEARCH">UFS GS101</a><a href="#STORAGE_ARCHITECTURE">Будущая структура хранения</a><a href="#FILESYSTEM_COMPARISON">Выбор файловой системы</a><a href="#PERSISTENT_ROOTFS">Постоянный rootfs и apk</a><a href="#UPDATE_STRATEGY">Обновления Nura</a><a href="#RECOVERY_STRATEGY">Восстановление</a><a href="#VIRTUAL_PROTOTYPE">Исполненный виртуальный прототип</a><a href="#INSTALLATION_ROADMAP">Дорожная карта</a><a href="#HARDWARE_READINESS">Аппаратная готовность карманного компьютера</a><a href="#BLOCKERS">Открытые блокеры</a></nav><main><section id="INSTALLATION_FEASIBILITY"><h1>Возможность постоянной Nura на Pixel 6</h1>
+<p>Постоянная Nura технически правдоподобна как отдельный инженерный этап, но сейчас <strong>не готова к физической установке</strong>. Рабочая RAM-система и наличие UFS-драйвера в дереве Linux не доказывают сохранность Android, автономную загрузку или надёжное восстановление.</p>
+<p>Проверенная база: Google Pixel 6/oriole, Tensor GS101, 8GiB RAM; сведения владельца об Android CP3A.261005.002.A2, активном A и небезопасном B рассматриваются как ограничения, а не как разрешение менять слоты. Пользователь разблокировал загрузчик; это не отменяет AVB, зависимостей firmware или rollback policy.</p>
+<h2>Пять архитектур</h2>
+<table>
+<thead>
+<tr>
+<th>Вариант</th>
+<th>Автономность / загрузчик</th>
+<th>Хранилище / Android</th>
+<th>RAM / запуск</th>
+<th>Обновления / шифрование</th>
+<th>Риск / восстановление / сопровождение</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A. RAM-only сейчас</td>
+<td>Нужен хост доставки; текущая цепочка известна</td>
+<td>Без переразметки; Android сохраняется</td>
+<td>Самая высокая RAM, доставка образа при запуске</td>
+<td>Замена RAM-образа, данные временные; штатные ARM64 приложения в overlay</td>
+<td>Наименьший риск хранения; возврат существующим механизмом; простой контроль версий</td>
+</tr>
+<tr>
+<td>B. USB rootfs</td>
+<td>Отдельно доказать питание/USB host и автономный загрузочный init</td>
+<td>Без изменения Android rootfs; роль USB конфликтует с зарядкой/периферией</td>
+<td>Меньше RAM, время зависит от USB и питания</td>
+<td>ext4/LUKS2 возможны после испытаний; обычный apk</td>
+<td>Риск отключения кабеля, recovery с хоста; средняя сложность</td>
+</tr>
+<tr>
+<td>C. Внутренний Linux рядом с Android</td>
+<td>Зависит от bootstrap, реально свободного места и владельца</td>
+<td>Переразметка может потребоваться; Android coexistence НЕ доказан</td>
+<td>Меньше RAM, UFS потенциально быстрее доставки</td>
+<td>Собственные образы, отдельные Linux данные; нельзя использовать зашифрованный Android /data</td>
+<td>Высокий риск потери данных/OTA-конфликтов; сложнейший учёт двух ОС</td>
+</tr>
+<tr>
+<td>D. Полная замена Android</td>
+<td>Автономный Linux init при сохранении необходимых firmware/boot компонентов</td>
+<td>Уничтожение Android данных только после отдельного решения; разметка по проверенному плану</td>
+<td>Меньше RAM; скорость пока неизвестна</td>
+<td>apk + собственные обновления/LUKS2; recovery обязательна</td>
+<td>Высокий первоначальный риск; проще сопровождать одну ОС после доведения железа</td>
+</tr>
+<tr>
+<td>E. Immutable root A/B + отдельные Linux данные</td>
+<td>Та же нерешённая boot/UFS часть, что D</td>
+<td>Собственные слоты Nura, не Android slot B; раздел данных отдельно</td>
+<td>Без копирования root в RAM, ограниченные tmpfs</td>
+<td>Подписанные образы + проверяемый откат; /home и данные в LUKS2</td>
+<td>Рекомендуемая конечная цель: предсказуемые обновления, но больше места и отдельный init/recovery</td>
+</tr>
+</tbody>
+</table>
+<p>Доступность ARM64 apk одинакова для B–E при сохранении текущей musl-базы. Во всех постоянных вариантах отдельно нужны время/CA, сеть и совместимые репозитории. Время загрузки и батарея <strong>не измерены</strong>: слово «быстрее» не является результатом.</p>
+<p>Рекомендация: A как текущий безопасный продукт, E как целевая архитектура карманного компьютера, B как возможный промежуточный опыт после доказательства USB-role/power. Dual boot не обязателен. C не выбирать только ради формального сохранения Android: сложность и неизвестная ёмкость могут оказаться выше D/E.</p>
+<p>Ссылки: <a href="https://source.android.com/docs/core/architecture/partitions">разделы AOSP</a>, <a href="https://source.android.com/docs/core/ota/dynamic_partitions/implement">динамические разделы</a>, <a href="https://source.android.com/docs/security/features/verifiedboot/avb">AVB</a>.</p>
+<p>Статус NI-03.6: исследование и FILE-only виртуальный опыт. Физический Pixel 6 не использовался; постоянная установка и запись UFS не разрешены. RAM-сборка остаётся UFS-off. Данные Android, ключи и сырые личные журналы не публикуются.</p><a href="INSTALLATION_FEASIBILITY.md">Markdown ↗</a></section><section id="BOOT_ARCHITECTURE"><h1>Загрузочная архитектура</h1>
+<p>Текущий RAM путь отделяет загрузочный код/ядро от переданного SquashFS и tmpfs upper. <code>lab/interactive/kernel03.sh</code> прямо запрещает включённые UFS config. Виртуальная init-программа не подключается к handset init.</p>
+<p>Нужный постоянный путь: загрузчик → совместимый boot/vendor_boot/DT → kernel+initramfs → драйвер UFS и PHY → проверка выбранного Linux root → разблокировка собственных данных при необходимости → systemd. Ошибка любого шага должна вести в известный recovery, а не к автоматическому изменению Android.</p>
+<p><code>boot</code>, <code>vendor_boot</code>, <code>dtbo</code>, <code>vbmeta</code> и firmware имеют разные роли. Наличие файла <code>pvmfw</code> в локальном stock-index не означает, что его можно заменить Linux rootfs. Нельзя переносить общий рецепт <code>init_boot</code> с новых устройств на этот экземпляр: точный состав подтверждается локальным manifest, а отсутствующее имя остаётся неизвестным. Vendor ramdisk/DT зависят от версии формата и устройства.</p>
+<h2>Совместимость и trust</h2>
+<p>Сохранять необходимые vendor firmware/DT/загрузочные зависимости до доказанного native replacement. Ключи штатной платформы не извлекаются. AVB и dm-verity рассматриваются как штатные механизмы проверки целостности; не предлагается обход. Собственная подпись образов Nura требует утверждённого пути доверия и управления обновлениями, а не только вычисления hash рядом с изменяемым образом.</p>
+<p>Android boot A/B и будущие Nura root-A/root-B — <strong>разные сущности</strong>. Нельзя считать Android B резервом: по исходным сведениям он небезопасен. Recovery не может зависеть исключительно от него.</p>
+<p>PASS будущего этапа: автономный cold boot, initramfs диагностирует выбранную генерацию, неподходящий образ отвергается, recovery доступна без rootfs. STOP: неизвестный формат/несовместимая DT/потеря recovery/неподтверждённые требования rollback. Этот этап не выполнен.</p>
+<p>Источники: <a href="https://source.android.com/docs/core/architecture/partitions/vendor-boot-partitions">vendor_boot</a>, <a href="https://source.android.com/docs/security/features/verifiedboot/avb">AVB</a>, <a href="https://source.android.com/docs/security/features/verifiedboot/boot-flow">boot flow</a>.</p>
+<p>Статус NI-03.6: исследование и FILE-only виртуальный опыт. Физический Pixel 6 не использовался; постоянная установка и запись UFS не разрешены. RAM-сборка остаётся UFS-off. Данные Android, ключи и сырые личные журналы не публикуются.</p>
+<p>Проверка полного local factory innerZIP central directory подтвердила отсутствие init_boot.img; boot/vendor_boot header version4 отмечены existing stockindex. Точные archiveimagebytes перечислены в PARTITION_MAP.md; размеры физических разделов остаются неизвестными. Дополнительно обнаружены abl/bl1/bl2/bl31/gsa/ldfw/modem/pbl/tzsw/vendor_dlkm images; их замена не входит в scope.</p><a href="BOOT_ARCHITECTURE.md">Markdown ↗</a></section><section id="PARTITION_MAP"><h1>Карта разделов и границы знания</h1>
+<p>Физическая GPT/UFS в NI-03.6 не читалась. Нельзя выдавать структуру factory ZIP за фактические размеры/свободные области конкретного телефона. Локальные <code>evidence/stock.json</code> и <code>A2-index.json</code> подтверждают типы исследованных образов, а не право записи.</p>
+<table>
+<thead>
+<tr>
+<th>Сущность</th>
+<th>Что известно</th>
+<th>Что не доказано / политика</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>boot</td>
+<td>Есть локальный stock-index</td>
+<td>Точные физические offset/size и актуальное содержимое не снимались</td>
+</tr>
+<tr>
+<td>vendor_boot, dtbo</td>
+<td>Есть локальные метаданные образов</td>
+<td>Совместимость каждой будущей версии требует проверки</td>
+</tr>
+<tr>
+<td>vbmeta, vbmeta_system, vbmeta_vendor</td>
+<td>Присутствуют в stock-index</td>
+<td>Нельзя отключать проверку или менять rollback metadata</td>
+</tr>
+<tr>
+<td>pvmfw</td>
+<td>Есть stock-index</td>
+<td>Не место для rootfs</td>
+</tr>
+<tr>
+<td>super</td>
+<td>AOSP dynamic-partition container</td>
+<td>Локальные размеры, группы, snapshot/merge-состояние неизвестны</td>
+</tr>
+<tr>
+<td>metadata</td>
+<td>AOSP может хранить metadata-encryption state</td>
+<td>Не считать пустым служебным разделом</td>
+</tr>
+<tr>
+<td>userdata</td>
+<td>Android пользовательское хранилище</td>
+<td>Зашифрованные данные не читать/переформатировать/переиспользовать</td>
+</tr>
+<tr>
+<td>A/B</td>
+<td>Владелец сообщил A active, B ранее unbootable</td>
+<td>B НЕ резерв и НЕ свободное место</td>
+</tr>
+</tbody>
+</table>
+<p><code>super</code> содержит logical partitions; имя <code>system</code> в factory manifest не означает отдельный свободный GPT диапазон. Virtual A/B snapshots и OTA merge дополнительно ограничивают допустимые операции. Никакого «уменьшить userdata на XGiB» без реальной карты, бэкапа и отдельного согласия.</p>
+<h2>Только синтетическая карта опыта</h2>
+<p>Создан FILE <code>disk.img</code>: MBR, одна Linux partition type0x83, start LBA2048, length131072 sectors, ext4 64MiB, весь файл65MiB. Это произвольная карта QEMU, <strong>не копия Pixel</strong>. Сценарий не использует loop/mount host block devices.</p>
+<p>Для будущего read-only исследования после разрешения нужны: нормализованные имя/тип/размер, logical metadata и OTA merge state; личные UUID/серийные номера исключить. До получения этих данных окончательная физическая карта остаётся blocker.</p>
+<p><a href="https://source.android.com/docs/core/ota/dynamic_partitions/implement">AOSP dynamic partitions</a>, <a href="https://source.android.com/docs/core/ota/virtual_ab">Virtual A/B</a>.</p>
+<p>Статус NI-03.6: исследование и FILE-only виртуальный опыт. Физический Pixel 6 не использовался; постоянная установка и запись UFS не разрешены. RAM-сборка остаётся UFS-off. Данные Android, ключи и сырые личные журналы не публикуются.</p>
+<h2>Фактический локальный factory ZIP (central directory)</h2>
+<p>Проверен уже имеющийся <code>oriole-cp3a.261005.002.a2-factory-3213dfd8.zip</code>; nested image ZIP хранится STORED. Прочитано только3101байт метаданных, extracted firmware payload=0. Скрипт scripts/factory-metadata.py ограничивает чтение и отказывает compressed nested ZIP.</p>
+<p><strong>init_boot.img отсутствует в полном перечне innerZIP</strong>. Это факт данного factoryarchive, не новый физический dump. super_empty.img — маленький metadata/sparse template, не размер super. userdata/metadata images отсутствуют в этом innerZIP; физические разделы от этого не исчезают.</p>
+<table>
+<thead>
+<tr>
+<th>Factory image</th>
+<th style="text-align: right;">Размер файла в архиве после ZIP decompression, bytes</th>
+<th>Физический partition size</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>vendor.img</td>
+<td style="text-align: right;">648994816</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>system_other.img</td>
+<td style="text-align: right;">143900672</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>system.img</td>
+<td style="text-align: right;">1106501632</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>system_ext.img</td>
+<td style="text-align: right;">443449344</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>boot.img</td>
+<td style="text-align: right;">67108864</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>product.img</td>
+<td style="text-align: right;">4308373504</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>vbmeta_system.img</td>
+<td style="text-align: right;">4096</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>vbmeta_vendor.img</td>
+<td style="text-align: right;">4096</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>vendor_boot.img</td>
+<td style="text-align: right;">67108864</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>vbmeta.img</td>
+<td style="text-align: right;">12288</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>super_empty.img</td>
+<td style="text-align: right;">5080</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>vendor_dlkm.img</td>
+<td style="text-align: right;">55853056</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>dtbo.img</td>
+<td style="text-align: right;">16777216</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>pvmfw.img</td>
+<td style="text-align: right;">1048576</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>abl.img</td>
+<td style="text-align: right;">1888256</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>bl1.img</td>
+<td style="text-align: right;">12288</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>bl2.img</td>
+<td style="text-align: right;">544768</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>bl31.img</td>
+<td style="text-align: right;">90112</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>gsa.img</td>
+<td style="text-align: right;">282624</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>ldfw.img</td>
+<td style="text-align: right;">4096000</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>modem.img</td>
+<td style="text-align: right;">97701888</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>pbl.img</td>
+<td style="text-align: right;">49152</td>
+<td>Не измерен</td>
+</tr>
+<tr>
+<td>tzsw.img</td>
+<td style="text-align: right;">4943872</td>
+<td>Не измерен</td>
+</tr>
+</tbody>
+</table>
+<p>Эти размеры подтверждают именно archived image files; sparse-format payload может описывать другое logicalspace. Нельзя суммировать image bytes и выводить free UFS или GPT offsets. Полный machine-readable инвентарь: factory-image-metadata.json. Firmware не извлекалось/не копировалось в repository.</p><a href="PARTITION_MAP.md">Markdown ↗</a></section><section id="UFS_RESEARCH"><h1>UFS GS101</h1>
+<p>Локальное дерево <code>work/ni03/linux</code> содержит <code>drivers/ufs/host/ufs-exynos.c</code> с <code>google,gs101-ufs</code>, а также <code>drivers/phy/samsung/phy-gs101-ufs.c</code>. В <code>arch/arm64/boot/dts/exynos/google/gs101.dtsi</code> контроллер <code>ufs@14700000</code> имеет четыре register regions <code>hci/vs_hci/unipro/ufsp</code>, SPI532, шесть clock inputs, pinctrl reset/refclk, <code>samsung,sysreg</code>, ссылку на <code>ufs_0_phy</code>. PHY описан по <code>14704000</code>, с PMU syscon и ref clock. Оба узла в общем dtsi disabled; конкретная board DT и kernel config должны оцениваться вместе.</p>
+<p>Наличие compatible и кода — <strong>SOURCE_PRESENT</strong>, не LINK_UP и не READ_SAFE. Текущий RAM kernel специально исключает UFS; его нельзя «немного расширить» в общем релизе и считать безопасным. Нужен отдельный исследовательский boot с идентичностью драйверов/DT/firmware и отдельным решением владельца.</p>
+<p>Исследовательская последовательность без команд записи: сначала source/DT/Kconfig audit, затем отдельный контролируемый probe/link/read-only inventory; после этого испытание только выделенного владельцем Linux пространства. Даже read-only mount ext4 может replay journal и записывать: для защиты Android не достаточно одной mount опции ro. Безопаснее не монтировать Android вообще.</p>
+<p>Риски: clock/reset sequencing, PHY init, runtime PM, suspend/resume link state, timeout/retry loops, thermal/питание, cache flush semantics, Android encryption и FMP зависимости. Конкретный производитель/ёмкость UFS этого телефона не установлены. Мы не извлекаем Android ключи и не анализируем криптографические защиты.</p>
+<p>PASS отдельного этапа: ограниченные операции без неожиданных записей, стабильный link под PM, понятный recovery и возврат Android. STOP: ошибка идентичности, неконтролируемые записи/повторы, timeout storm, аппаратные ошибки, нагрев или потеря восстановления.</p>
+<p><a href="https://docs.kernel.org/scsi/ufs.html">Документация Linux UFS</a>, <a href="https://www.kernel.org/doc/html/latest/admin-guide/ext4.html">ext4 read-only replay warning</a>. Точные GS101 выводы выше сделаны из локального дерева, без заявлений о другой версии upstream.</p>
+<p>Статус NI-03.6: исследование и FILE-only виртуальный опыт. Физический Pixel 6 не использовался; постоянная установка и запись UFS не разрешены. RAM-сборка остаётся UFS-off. Данные Android, ключи и сырые личные журналы не публикуются.</p>
+<h2>Точные Kconfig/Makefile зависимости локального дерева</h2>
+<ul>
+<li><code>CONFIG_SCSI_UFSHCD</code>: depends SCSI &amp;&amp; SCSI_DMA; выбирает PM_DEVFREQ/DEVFREQ_GOV_SIMPLE_ONDEMAND/NLS.</li>
+<li><code>CONFIG_SCSI_UFSHCD_PLATFORM</code>: platform transport.</li>
+<li><code>CONFIG_SCSI_UFS_EXYNOS</code>: depends SCSI_UFSHCD_PLATFORM &amp;&amp; (ARCH_EXYNOS || COMPILE_TEST), включает GS101 compatible в ufs-exynos.c.</li>
+<li><code>CONFIG_PHY_SAMSUNG_UFS</code>: depends OF &amp;&amp; (ARCH_EXYNOS || COMPILE_TEST), selects GENERIC_PHY/MFD_SYSCON.</li>
+<li>Samsung PHY Makefile включает <code>phy-gs101-ufs.o</code> внутрь <code>phy-exynos-ufs</code> именно через CONFIG_PHY_SAMSUNG_UFS; отдельного CONFIG_PHY_GS101_UFS здесь нет.</li>
+</ul>
+<p>Предложен изолированный <code>scripts/ufs-research.fragment</code> только как source для БУДУЩЕГО отдельно разрешённого исследовательского ядра. В NI03.6 он не применяется/не компилируется. Включение блока не делает доступ read-only; нужны независимые write-policy/DT/recovery gates. Fragment не содержит поддержки чтения зашифрованного Android и не объявляет драйвер готовым. Main kernel03.sh по-прежнему запрещает CONFIG_<em>UFS</em>=[my].</p><a href="UFS_RESEARCH.md">Markdown ↗</a></section><section id="STORAGE_ARCHITECTURE"><h1>Будущая структура хранения</h1>
+<p>Рекомендованная схема E: проверяемая read-only база, собственные root-A/root-B файлы/области Nura и отдельные Linux данные. Они не являются Android slot A/B. Загрузочный init выбирает генерацию из надёжно сохранённого manifest, проверяет образ и при ошибке оставляет прежнюю систему доступной.</p>
+<table>
+<thead>
+<tr>
+<th>Путь</th>
+<th>Предлагаемое размещение</th>
+<th>Ограничение</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>/usr, base /etc</td>
+<td>Read-only SquashFS или ext4+verity</td>
+<td>Входит в атомарный образ</td>
+</tr>
+<tr>
+<td>/home</td>
+<td>Собственный ext4 data, позднее LUKS2</td>
+<td>Не Android /data; резервирование обязательно</td>
+</tr>
+<tr>
+<td>/var/lib</td>
+<td>Persistent app state</td>
+<td>Явные миграции/совместимость при откате</td>
+</tr>
+<tr>
+<td>/etc overrides</td>
+<td>Versioned data или выборочные bind mounts</td>
+<td>Не переносить слепо старый upper в новую базу</td>
+</tr>
+<tr>
+<td>/tmp, /run</td>
+<td>tmpfs</td>
+<td>Ограничение размера, без бесконечных логов</td>
+</tr>
+<tr>
+<td>/var/log</td>
+<td>Bounded persistent journal либо RAM</td>
+<td>Ротация/лимит, без личных данных в Git</td>
+</tr>
+<tr>
+<td>Приложения</td>
+<td>Управляемый apk image/layer или отдельный app root</td>
+<td>Нативные ARM64/musl, не смесь glibc репозиториев</td>
+</tr>
+<tr>
+<td>Кеш apk</td>
+<td>Ограниченный каталог data</td>
+<td>Удаляемый, не основной источник истины</td>
+</tr>
+<tr>
+<td>Updates</td>
+<td>Незавершённый image.part, затем verified candidate</td>
+<td>Зарезервированное свободное место</td>
+</tr>
+<tr>
+<td>Recovery</td>
+<td>Независимый минимальный путь</td>
+<td>Не требует успешной загрузки текущего root</td>
+</tr>
+</tbody>
+</table>
+<h2>Бюджет ёмкости</h2>
+<p>Это расчёт проекта, <strong>не измеренная свободная ёмкость телефона</strong>. Минимум16GiB: два root по3GiB=6, данные/приложения6, update scratch2, reserve2. Комфорт32GiB: два root по4=8, data/apps16, scratch4, reserve4. Recovery/boot metadata требуют дополнительного подтверждённого пространства; swapfile не планируется по умолчанию. Маленький64MiB VM диск проверяет семантику, а не вместимость Desktop.</p>
+<p>Из8GiB RAM нельзя отдавать все данные в tmpfs. На постоянной системе RAM остаётся приложениям и cache; кеши/журналы bounded. Замеры UFS I/O, износа, батареи, latency пока отсутствуют.</p>
+<p><a href="https://gitlab.com/cryptsetup/cryptsetup/-/blob/main/FAQ.md">LUKS2 upstream FAQ</a>, <a href="https://docs.kernel.org/admin-guide/device-mapper/verity.html">dm-verity</a>.</p>
+<p>Статус NI-03.6: исследование и FILE-only виртуальный опыт. Физический Pixel 6 не использовался; постоянная установка и запись UFS не разрешены. RAM-сборка остаётся UFS-off. Данные Android, ключи и сырые личные журналы не публикуются.</p><a href="STORAGE_ARCHITECTURE.md">Markdown ↗</a></section><section id="FILESYSTEM_COMPARISON"><h1>Выбор файловой системы</h1>
+<table>
+<thead>
+<tr>
+<th>Вариант</th>
+<th>Плюсы</th>
+<th>Ограничения для GS101/8GiB</th>
+<th>Решение</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ext4</td>
+<td>Простой tooling, journal, зрелая recovery</td>
+<td>fsync/flush и fsck всё равно нужны, journal не гарантирует произвольные пользовательские данные</td>
+<td>Первый кандидат для Linux data и VM</td>
+</tr>
+<tr>
+<td>F2FS</td>
+<td>Flash-oriented дизайн, полезные mobile features</td>
+<td>Нужны kernel/tool versions, power-loss/GC/latency испытания именно UFS</td>
+<td>Исследовать после базового ext4</td>
+</tr>
+<tr>
+<td>Btrfs</td>
+<td>Snapshots/checksums, send/receive, удобный rollback дерева</td>
+<td>Больше сложность low-space recovery, metadata RAM и write amplification требуют измерений</td>
+<td>Не первый physical milestone</td>
+</tr>
+<tr>
+<td>SquashFS + persistent OverlayFS</td>
+<td>Компактная immutable base, изменяемый upper</td>
+<td>Upper связан с base; copy-up/whiteouts и upgrade schema усложняют rollback</td>
+<td>Хорошо для прототипа, не общий upper на все поколения</td>
+</tr>
+<tr>
+<td>Immutable image + data</td>
+<td>Разделение ОС/данных, атомарные версии</td>
+<td>Нужны собственный updater и совместимость app state</td>
+<td>Конечная рекомендация</td>
+</tr>
+<tr>
+<td>dm-verity</td>
+<td>Проверка неизменяемых blocks</td>
+<td>Не шифрует данные; доверенный root hash и bootchain обязательны</td>
+<td>Дополнение к immutable root, не файловая система</td>
+</tr>
+<tr>
+<td>LUKS2/dm-crypt</td>
+<td>Штатное шифрование собственных Linux данных</td>
+<td>Unlock UX, recovery header backup, RAM/time budget на этом устройстве</td>
+<td>Отдельный утверждённый этап, без Android key reuse</td>
+</tr>
+</tbody>
+</table>
+<p><code>fsync(file)</code> и устойчивое обновление каталога нужны для config/manifest; <code>sync()</code> перед опытным crash не доказывает корректность любого момента потери питания. ext4 <code>data=ordered</code> журналирует metadata, а не все пользовательские данные. OverlayFS имеет собственные нюансы copy-up/fsync. Read-only ext4 может replay журнал; «ro» не равно отсутствие записи.</p>
+<p>Предлагается сначала ext4 для data и отдельная read-only база; затем сравнить F2FS/Btrfs на синтетических file images с одинаковыми file/fsync workload, ограничениями памяти, crash points и восстановлением. В NI-03.6 такой сравнительный benchmark не выполнялся.</p>
+<p>Источники: <a href="https://docs.kernel.org/filesystems/ext4/journal.html">ext4 journal</a>, <a href="https://docs.kernel.org/filesystems/overlayfs.html">OverlayFS</a>, <a href="https://docs.kernel.org/filesystems/f2fs.html">F2FS</a>, <a href="https://btrfs.readthedocs.io/en/latest/">Btrfs</a>, <a href="https://docs.kernel.org/admin-guide/device-mapper/verity.html">dm-verity</a>.</p>
+<p>Статус NI-03.6: исследование и FILE-only виртуальный опыт. Физический Pixel 6 не использовался; постоянная установка и запись UFS не разрешены. RAM-сборка остаётся UFS-off. Данные Android, ключи и сырые личные журналы не публикуются.</p><a href="FILESYSTEM_COMPARISON.md">Markdown ↗</a></section><section id="PERSISTENT_ROOTFS"><h1>Постоянный rootfs и apk</h1>
+<p>Факты из текущего root reference351: <code>/etc/os-release</code> сообщает Nura edge, ID=nura, ID_LIKE=alpine. Interpreter <code>/lib/ld-musl-aarch64.so.1</code>; native <code>/sbin/apk</code> сообщает apk-tools3.0.14-r0/aarch64. Это не Debian/Ubuntu и не glibc root. Репозитории: Nura postmarketos main, systemd extra-repo и Alpine edge main/community. Смешение веток не расширяется: сохраняем текущую конфигурацию и штатные ключи, не добавляем произвольные репозитории.</p>
+<p>В текущей RAM-системе upper <code>/upper/data</code> на tmpfs; приложения/настройки исчезнут после сеанса. Новый <code>nura-packages</code> допускает только этот режим и простые имена, проверяет RAM/overlay, использует apk3 solver, фиксирует все уже установленные версии и exact versions новых зависимостей. Новые файлы до64MiB; нет upgrade, unsigned flags или произвольных URL. Это admin-terminal helper, а не законченный графический магазин.</p>
+<p>Постоянная версия должна хранить apk database/world вместе с соответствующим приложенческим root, а не отдельно от файлов. Несовместимое обновление musl/systemd/Mesa/Phoc/Phosh не решается пользовательским <code>apk upgrade</code>: оно входит в проверенный системный image. На immutable <code>/usr</code> обычная установка требует отдельного слоя/образа или выделенного app root; это ещё не реализованный полноценный transactional package system.</p>
+<p>VM проверил реальный apk install musl+tree с подписью/зависимостью, выполнение tree, сохранение после перезапуска/kill и удаление. VM использовал маленький отдельный target, <strong>не весь351Desktop</strong>. UI-helper admission проверен6 synthetic cases; network update/search и физическая установка в текущий RAM-сеанс остаются отдельной runtime проверкой после интеграции сети.</p>
+<p><a href="https://docs.alpinelinux.org/user-handbook/latest/Installing/manual.html">Официальное руководство Alpine</a> описывает repositories/keys; в этой работе ключи не заменялись.</p>
+<p>Статус NI-03.6: исследование и FILE-only виртуальный опыт. Физический Pixel 6 не использовался; постоянная установка и запись UFS не разрешены. RAM-сборка остаётся UFS-off. Данные Android, ключи и сырые личные журналы не публикуются.</p><a href="PERSISTENT_ROOTFS.md">Markdown ↗</a></section><section id="UPDATE_STRATEGY"><h1>Обновления Nura</h1>
+<p>Цель: отделить immutable base от пользовательских данных и не выдавать marker test за готовый updater.</p>
+<p>Проектируемый протокол: загрузить candidate в новый файл/область, ограничить размер/время, проверить подпись/manifest/совместимость boot и data schema, завершить запись с fsync, атомарно объявить candidate; загрузить ограниченное число попыток; health-check после полноценной загрузки; лишь затем подтвердить successful. Сохранять previous known-good, recovery и запас места.</p>
+<p>Внутренний Nura A/B не должен менять Android active-slot. «Два root файла» не дают сами по себе bootloader retry accounting, antirollback или recovery. AVB/dm-verity требуют доверенного boot path; они рассматриваются только как штатная интеграция, без обхода.</p>
+<p>Данные приложения: миграции должны иметь явно определённый forward/backward contract. Откат базы не означает безопасный откат изменённой БД. При несовместимой миграции требуется backup и отдельный recovery plan; не удалять пользовательские данные ради старого root.</p>
+<p>VM доказал лишь atomic manifest marker A→B с fsync directory, сохранением A и последующим fallback marker. <strong>Не доказаны</strong> signed image admission, настоящий root switch, interrupted image download, watchdog, boot-count rollback или несовместимые data migrations.</p>
+<p>STOP: нет места на candidate+reserve, неподтверждённая подпись/хэш, неизвестная версия данных, отсутствует предыдущая рабочая система, ошибки I/O/питания. Не переходить к physical update, пока эти сценарии не проверены в расширенной VM.</p>
+<p><a href="https://source.android.com/docs/core/ota/ab/ab_implement">AOSP A/B</a>, <a href="https://docs.kernel.org/admin-guide/device-mapper/verity.html">dm-verity</a>.</p>
+<p>Статус NI-03.6: исследование и FILE-only виртуальный опыт. Физический Pixel 6 не использовался; постоянная установка и запись UFS не разрешены. RAM-сборка остаётся UFS-off. Данные Android, ключи и сырые личные журналы не публикуются.</p><a href="UPDATE_STRATEGY.md">Markdown ↗</a></section><section id="RECOVERY_STRATEGY"><h1>Восстановление</h1>
+<p>Установка разрешима только после независимой проверки восстановления. Android B ранее unbootable и не считается recovery. Factory image inventory подтверждает наличие входов, но не успешность процедуры восстановления данного аппарата.</p>
+<p>Нужны три независимых уровня: (1) previous Nura root для неудачного обновления; (2) минимальный recovery без текущих /usr и /home; (3) владелец располагает совместимыми штатными входами Android и понятным официальным путём восстановления. Образы/ключи не публикуются в research.</p>
+<p>Перед необратимым этапом: проверенный backup пользовательских данных, проверка восстановления на выделенном синтетическом диске, совместимость version/rollback policy, заряд/питание, доступность хоста/кабеля, явное согласие на уничтожение данных если оно требуется. Перепрошивка и смена слотов не входят в NI-03.6.</p>
+<p>Для собственного Linux LUKS2 — защищённый backup header и проверяемое восстановление только собственной системы. Потерянные ключи Android не восстанавливаются этим планом; не предлагается расшифровка или обход.</p>
+<p>Crash-тест VM: принудительно завершён процесс после fsync/sync; следующая загрузка сохранила настройки/файл/пакет. Это один контролируемый checkpoint, не fuzz matrix произвольной потери питания и не проверка физического UFS cache. В serial нет явного <code>recovery complete</code>: не заявляем наблюдение journal replay, только успешное монтирование и сохранность проверенных данных.</p>
+<p><a href="https://developers.google.com/android/images">Google factory images / предупреждения восстановления</a>, <a href="https://docs.kernel.org/filesystems/ext4/journal.html">ext4 journal</a>.</p>
+<p>Статус NI-03.6: исследование и FILE-only виртуальный опыт. Физический Pixel 6 не использовался; постоянная установка и запись UFS не разрешены. RAM-сборка остаётся UFS-off. Данные Android, ключи и сырые личные журналы не публикуются.</p><a href="RECOVERY_STRATEGY.md">Markdown ↗</a></section><section id="VIRTUAL_PROTOTYPE"><h1>Исполненный виртуальный прототип</h1>
+<p>Реально выполнены3 загрузки QEMU ARM64 virt, 1vCPU/512MiB, TCG, network none, без устройств телефона. Файловый диск65MiB с synthetic MBR и ext4 partition64MiB; static init из ramdisk монтирует <code>/dev/vda1</code>, запускает native apk и tree из отдельного minimal musl target на виртуальном диске. Это <strong>не полноценный Desktop boot с дискового root и systemd</strong>.</p>
+<table>
+<thead>
+<tr>
+<th>Опыт</th>
+<th>Фактический результат</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Boot1 —2.602s</td>
+<td>Файл document.txt, settings.ini theme=dark + точный wallpaper URI, apk install musl1.2.6-r7+tree2.3.2-r0, tree --version: PASS</td>
+</tr>
+<tr>
+<td>Boot2 —2.204s</td>
+<td>Файл/настройки/программа сохранены; root-A/root-B marker fixture, atomic current=B+fsync; QEMU SIGKILL после CRASH_READY</td>
+</tr>
+<tr>
+<td>Boot3 —2.602s</td>
+<td>ext4 снова смонтирован; A/B markers, настройки и tree сохранены; apk del tree и fallback marker A: PASS</td>
+</tr>
+</tbody>
+</table>
+<p>Payload штатных подписанных APK450797B; индекс541kB из Alpine edge main/aarch64, ключи из текущего root. Никаких allow-untrusted. APK dependency resolution install внутри guest подтвердил musl dependency; host packages не устанавливались.</p>
+<h2>Воспроизведение</h2>
+<p>Сначала получить подписанные APKINDEX/tree/musl штатным репозиторием и сохранить имена в <code>downloads/{tree,musl}.filename</code>; сохранить provenance/hashes для повтора. Затем вызвать <code>scripts/run-file-prototype.py --workspace НОВЫЙ_PRIVATE_WORK --root-reference ROOT351 --kernel VIRT_IMAGE --hostdb QEMU_ROOT --qemu-modules QEMU_MODULE_DIR --cc STATIC_ARM64_CLANG</code>. Runner отказывается перезаписывать существующие disk.img/partition.ext4. Не менять путь на <code>/dev/*</code> и не добавлять host devices.</p>
+<p>Исходник <code>scripts/persistent-init.c</code>; aggregate <code>virtual-result.json</code>. Диски/serial/initrd/APK остаются в ignored work/ni036/persistent, не в Git. Использовалось около8 секунд собственно VM execution; каждый boot ограничен45s. Потребление RAM задаётся512MiB guest, но total host RSS не измерялось; сравнительной оценки нагрузки Desktop нет.</p>
+<h2>Непроверенные требования</h2>
+<p>Фактически сохранён точный wallpaper URI file:///usr/share/backgrounds/nura/nura-0.png в settings.ini и подтверждено наличие реального публичного PNG из root351. URI сохранён после reboot и forcedkill. GNOME/GSettings и визуальный Desktop не запускались. GUI screenshots «до/после» отсутствуют — console-only VM не выдаётся за графический тест. Нет полноценной системы с disk root, самостоятельного загрузчика Pixel, UFS/PHY/AVB, шифрования, реального base-image update или battery/powerfail test. Marker update — только проверка atomic filesystem protocol. Следующий этап должен загрузить полный immutable351 clone, проверить настоящие GSettings/обои и signed root switch; этот этап не заявлен выполненным.</p>
+<p>Статус NI-03.6: исследование и FILE-only виртуальный опыт. Физический Pixel 6 не использовался; постоянная установка и запись UFS не разрешены. RAM-сборка остаётся UFS-off. Данные Android, ключи и сырые личные журналы не публикуются.</p>
+<h2>Визуализации фактического serial-журнала</h2>
+<p><img alt="До перезагрузки — фактический serial" src="assets/before-reboot.png" /></p>
+<p><img alt="После аварийного завершения — фактический serial" src="assets/after-crash-reboot.png" /></p>
+<p>Это визуализации сохранённого serial, не снимки GUI/framebuffer. Исходные журналы остаются private. Публичные packagehashes — download-provenance.json; первоначальный опыт без wallpaperURI сохранён отдельно в privateworkspace.</p><a href="VIRTUAL_PROTOTYPE.md">Markdown ↗</a></section><section id="INSTALLATION_ROADMAP"><h1>Дорожная карта</h1>
+<table>
+<thead>
+<tr>
+<th>Этап</th>
+<th>Уже есть / сделать</th>
+<th>PASS</th>
+<th>STOP / проверка / возврат</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. RAM stability</td>
+<td>Предыдущие физические данные; исправление telemetry NI03.6 проверяется отдельно</td>
+<td>Новый ограниченный сеанс без gate violations</td>
+<td>Нельзя переносить допуск старого лога на новый kernel; штатный возврат Android</td>
+</tr>
+<tr>
+<td>2. Сеть/окружение</td>
+<td>USB network и native apk проектируются NI03.6</td>
+<td>DNS/HTTPS/CA/cleanup, реальное small install/run/remove в RAM</td>
+<td>Не менять host default route; offline остаётся доступен</td>
+</tr>
+<tr>
+<td>3. Storage source</td>
+<td>GS101 UFS/PHY/DT найдены</td>
+<td>Полная source/config/dependency карта, owner read-only scope</td>
+<td>Не включать UFS в RAM release; отсутствие карты/consent = STOP</td>
+</tr>
+<tr>
+<td>4. Virtual persistent</td>
+<td>Три file-only boots, file/settings/apk/crash checkpoint PASS</td>
+<td>Полный root/Desktop/GSettings/image update/recovery proof</td>
+<td>Нынешний marker/minimal target недостаточен; вернуть предыдущий FILE image</td>
+</tr>
+<tr>
+<td>5. Исследование железа</td>
+<td>Не выполнялось</td>
+<td>Только отдельное owner разрешение, bounded read-only probe и recovery</td>
+<td>Неизвестные записи/температура/link errors/неподтверждённая карта = STOP</td>
+</tr>
+<tr>
+<td>6. Autonomous boot</td>
+<td>Концепция boot chain</td>
+<td>Cold boot без хоста, fail-closed image selection</td>
+<td>Не считать Android B безопасным; вернуться согласованным recovery</td>
+</tr>
+<tr>
+<td>7. Recovery</td>
+<td>Проект и VM checkpoint</td>
+<td>Независимая система, backup restore, совместимость firmware</td>
+<td>Нет доказанного восстановления — запрет permanent install</td>
+</tr>
+<tr>
+<td>8. Решение владельца</td>
+<td>Готовность рассмотреть replacement</td>
+<td>Отдельное информированное решение после отчёта/backup</td>
+<td>Никакого автоматического форматирования или записи</td>
+</tr>
+</tbody>
+</table>
+<p>Каждый этап имеет собственные source/binary/image идентификаторы и журнал. Случайный успех QEMU не даёт аппаратного допуска. Проверки charge/thermal/suspend должны завершиться до автономного повседневного использования. Новая PCB клавиатуры/аккумулятора не должна блокировать софт-исследование, но питание требует отдельной аппаратной безопасности.</p>
+<p>Статус NI-03.6: исследование и FILE-only виртуальный опыт. Физический Pixel 6 не использовался; постоянная установка и запись UFS не разрешены. RAM-сборка остаётся UFS-off. Данные Android, ключи и сырые личные журналы не публикуются.</p><a href="INSTALLATION_ROADMAP.md">Markdown ↗</a></section><section id="HARDWARE_READINESS"><h1>Аппаратная готовность карманного компьютера</h1>
+<p>Это checklist admission, а не объявление всех функций работающими. По постоянному хранению physical tests отсутствуют.</p>
+<table>
+<thead>
+<tr>
+<th>Подсистема</th>
+<th>Для pocket computer</th>
+<th>Критерий перед автономностью</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Питание/charging</td>
+<td>Обязательно</td>
+<td>Корректный источник/USB role, charge limits, нет обратного питания</td>
+</tr>
+<tr>
+<td>Battery gauge</td>
+<td>Обязательно</td>
+<td>Правдоподобный SoC/voltage/current, корректное завершение при low battery</td>
+</tr>
+<tr>
+<td>Thermal/cpufreq</td>
+<td>Обязательно</td>
+<td>Реальные переходы/latency, аварийный выход, без unsigned telemetry underflow</td>
+</tr>
+<tr>
+<td>Suspend/resume/power button</td>
+<td>Обязательно для карманного режима</td>
+<td>Повторяемое пробуждение, сеть/экран/storage после resume, bounded battery drain</td>
+</tr>
+<tr>
+<td>Экран/подсветка</td>
+<td>Обязательно</td>
+<td>Стабильный display stack, управление яркостью, input orientation</td>
+</tr>
+<tr>
+<td>Storage/UFS</td>
+<td>Обязательно для permanent</td>
+<td>Отдельные read/write/flush/PM/recovery gates; сейчас UFS-off</td>
+</tr>
+<tr>
+<td>USB</td>
+<td>Обязательно для recovery/ввода</td>
+<td>Composite ACM/NCM и безопасная смена ролей, доступность хоста</td>
+</tr>
+<tr>
+<td>Сеть</td>
+<td>Обязательно для обычных программ</td>
+<td>USB сейчас достаточно для лаборатории; автономно Wi-Fi или другая доказанная сеть</td>
+</tr>
+<tr>
+<td>Kernel stability</td>
+<td>Обязательно</td>
+<td>Длительный ограниченный журнал, без OOM/panic/thermal runaway</td>
+</tr>
+<tr>
+<td>Модем/звонки/камеры</td>
+<td>Не блокер computer version</td>
+<td>Нужны для smartphone replacement, отдельная задача</td>
+</tr>
+<tr>
+<td>Аудио/Bluetooth</td>
+<td>Полезны, не всегда блокер</td>
+<td>Доказанная совместимость firmware/transports, privacy и power budget</td>
+</tr>
+</tbody>
+</table>
+<h2>Горизонтальный мини-ноутбук</h2>
+<p>Физическая клавиатура и трекбол: стандартные USB/Bluetooth HID, rotation/focus/экранная клавиатура не должны конфликтовать. Хаб требует расчёта USB power/role и зарядки. Дополнительный аккумулятор не подключать параллельно штатному без отдельного battery-management проекта. Активное охлаждение улучшает запас, но не заменяет thermal limits. Внешний notification display — отдельный низкопотребляющий интерфейс, не держать GPU/главный экран активными ради постоянного polling.</p>
+<p>Аккумулятор, охлаждение и корпус требуют инженерного расчёта и испытаний; Ni03.6 не даёт разрешения физически изменять электронику. Работоспособность I/O до/после suspend важнее красивого корпуса.</p>
+<p>Статус NI-03.6: исследование и FILE-only виртуальный опыт. Физический Pixel 6 не использовался; постоянная установка и запись UFS не разрешены. RAM-сборка остаётся UFS-off. Данные Android, ключи и сырые личные журналы не публикуются.</p><a href="HARDWARE_READINESS.md">Markdown ↗</a></section><section id="BLOCKERS"><h1>Открытые блокеры</h1>
+<ol>
+<li>Нет подтверждённой физической partition map/OTA merge state/free space; неизвестные размеры нельзя заполнять догадкой.</li>
+<li>Текущий kernel сознательно UFS-off; GS101 source/DT присутствуют, но read-safe аппаратный путь не доказан.</li>
+<li>Нет самостоятельной проверенной boot chain и независимой recovery; Android slot B небезопасен по исходному контексту.</li>
+<li>VM — минимальный target/storage fixture: не Desktop/systemd disk-root, не GSettings/отрисовка обоев/screenshots, не signed base update.</li>
+<li>Реальные произвольные crash points, interrupted update/low-space/fault injection, filesystem comparative tests ещё нужны.</li>
+<li>Native apk trust/dependency/run/persistence подтверждены маленьким guest; network index/search и RAM-session helper ещё требуют end-to-end проверки вместе с USB интернетом.</li>
+<li>Восстановление Android/own Linux encryption, ключевая политика и backup restore должны быть отдельно утверждены и испытаны; Android encrypted data не трогаем.</li>
+<li>Charge/battery/thermal/suspend/wakeup/kernel admission до автономного использования остаётся общесистемным обязательством; не выводить PASS из одного приложения.</li>
+</ol>
+<p>Не блокирует исследование: отсутствие cellular/camera для computer edition, отсутствие физического корпуса/трекбола. Не объявлять blocker только потому, что нет идеального dualboot: конечная replacement архитектура допустима после решения владельца.</p>
+<p>Ни один пункт не разрешает physical writes. Для следующего шага нужен полный VM root clone с настоящим config/app persistence; для storage hardware — новое конкретное разрешение владельца и независимый rollback plan.</p>
+<p>Статус NI-03.6: исследование и FILE-only виртуальный опыт. Физический Pixel 6 не использовался; постоянная установка и запись UFS не разрешены. RAM-сборка остаётся UFS-off. Данные Android, ключи и сырые личные журналы не публикуются.</p><a href="BLOCKERS.md">Markdown ↗</a></section></main></div><footer>Локальные аппаратные исходники + официальные источники AOSP/Linux/Alpine. Образы, ключи, личные журналы и серийные номера исключены.</footer></html>

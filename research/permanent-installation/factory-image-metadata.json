@@ -1,0 +1,101 @@
+{
+  "metadata_only": true,
+  "payload_extracted_bytes": 0,
+  "metadata_read_bytes": 3101,
+  "nested_zip_stored": true,
+  "init_boot_present": false,
+  "images": {
+    "vendor.img": {
+      "archive_image_bytes": 648994816,
+      "compressed_bytes": 300795052
+    },
+    "system_other.img": {
+      "archive_image_bytes": 143900672,
+      "compressed_bytes": 63530812
+    },
+    "system.img": {
+      "archive_image_bytes": 1106501632,
+      "compressed_bytes": 640078020
+    },
+    "system_ext.img": {
+      "archive_image_bytes": 443449344,
+      "compressed_bytes": 202236919
+    },
+    "boot.img": {
+      "archive_image_bytes": 67108864,
+      "compressed_bytes": 14420681
+    },
+    "product.img": {
+      "archive_image_bytes": 4308373504,
+      "compressed_bytes": 2402012108
+    },
+    "vbmeta_system.img": {
+      "archive_image_bytes": 4096,
+      "compressed_bytes": 2308
+    },
+    "vbmeta_vendor.img": {
+      "archive_image_bytes": 4096,
+      "compressed_bytes": 2020
+    },
+    "vendor_boot.img": {
+      "archive_image_bytes": 67108864,
+      "compressed_bytes": 27671388
+    },
+    "vbmeta.img": {
+      "archive_image_bytes": 12288,
+      "compressed_bytes": 3712
+    },
+    "super_empty.img": {
+      "archive_image_bytes": 5080,
+      "compressed_bytes": 340
+    },
+    "vendor_dlkm.img": {
+      "archive_image_bytes": 55853056,
+      "compressed_bytes": 17318221
+    },
+    "dtbo.img": {
+      "archive_image_bytes": 16777216,
+      "compressed_bytes": 401790
+    },
+    "pvmfw.img": {
+      "archive_image_bytes": 1048576,
+      "compressed_bytes": 375614
+    },
+    "abl.img": {
+      "archive_image_bytes": 1888256,
+      "compressed_bytes": 882498
+    },
+    "bl1.img": {
+      "archive_image_bytes": 12288,
+      "compressed_bytes": 6717
+    },
+    "bl2.img": {
+      "archive_image_bytes": 544768,
+      "compressed_bytes": 192446
+    },
+    "bl31.img": {
+      "archive_image_bytes": 90112,
+      "compressed_bytes": 87198
+    },
+    "gsa.img": {
+      "archive_image_bytes": 282624,
+      "compressed_bytes": 152634
+    },
+    "ldfw.img": {
+      "archive_image_bytes": 4096000,
+      "compressed_bytes": 4093694
+    },
+    "modem.img": {
+      "archive_image_bytes": 97701888,
+      "compressed_bytes": 36532368
+    },
+    "pbl.img": {
+      "archive_image_bytes": 49152,
+      "compressed_bytes": 21337
+    },
+    "tzsw.img": {
+      "archive_image_bytes": 4943872,
+      "compressed_bytes": 2560936
+    }
+  }
+}

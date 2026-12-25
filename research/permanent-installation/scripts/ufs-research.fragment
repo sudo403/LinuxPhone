@@ -1,0 +1,15 @@
+# SOURCE-ONLY proposal for a SEPARATE future owner-authorized research build.
+# NEVER merged by NI-03.6 RAM build; this is not a read-only write barrier.
+# DT enablement, boot policy and full Kconfig resolution remain separate gates.
+CONFIG_ARCH_EXYNOS=y
+CONFIG_SCSI=y
+CONFIG_BLK_DEV_SD=y
+CONFIG_SCSI_UFSHCD=y
+CONFIG_SCSI_UFSHCD_PLATFORM=y
+CONFIG_SCSI_UFS_EXYNOS=y
+CONFIG_PHY_SAMSUNG_UFS=y
+CONFIG_GENERIC_PHY=y
+CONFIG_MFD_SYSCON=y
+# CONFIG_SCSI_UFS_BSG is not set
+# CONFIG_SCSI_UFS_CRYPTO is not set
+# CONFIG_SCSI_UFS_FAULT_INJECTION is not set
