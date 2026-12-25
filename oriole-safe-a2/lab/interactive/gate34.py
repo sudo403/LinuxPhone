@@ -21,7 +21,13 @@ def accepted34(diag,perf,display):
     if records[22]['jobs1']-records[11]['jobs0']<12:return False
     return any(r['kind']=='proof' and r['frames']==12 and r['jobs_after']-r['jobs_before']>=12 for r in perf)
 
-def eligible34(logs,identity,mode,revision):
+def thermal_ok(rows):
+    return bool(rows) and all(r.get('reason') in (0,1) and r.get('limited')==0 for r in rows)
+
+def eligible34(logs,identity,mode,revision,issues=None):
+    def deny(reason):
+        if issues is not None:issues.append(reason)
+        return False
     if mode not in ('gpu','goff','display'):return True
     want='display' if mode!='display' else 'probe'
     def data(d,name):
@@ -32,19 +38,19 @@ def eligible34(logs,identity,mode,revision):
                 key=lambda x:(x/'attempt').stat().st_mtime_ns,reverse=True)
     for d in runs:
         try:
-            if (d/'attempt').read_text().strip()!='NI-03.4':continue
+            if (d/'attempt').read_text().strip()!='NI-03.4.1':continue
             cfg=data(d,'ni03.json')
             if cfg['build']!=build34() or cfg['revision']!=revision:continue
             if cfg['mode'] not in ('probe','display','gpu','goff'):continue
-            if not (d/'result.txt').is_file() or (d/'stop.txt').exists():return False
-            if any(data(d,k+'.json')['id']!=identity for k in ('baseline','android','after')):return False
-            if any(r.get('reason') not in (None,0,1) or r.get('limited') for r in data(d,'display-report.json')):return False
+            if not (d/'result.txt').is_file() or (d/'stop.txt').exists():return deny(d.name+' · Android return / STOP')
+            if any(data(d,k+'.json')['id']!=identity for k in ('baseline','android','after')):return deny(d.name+' · device identity')
+            if not thermal_ok(data(d,'display-report.json')):return deny(d.name+' · Thermal history / return reason')
             if cfg['mode'] in ('gpu','goff'):
-                if not any(r.get('renderer')==2 for r in data(d,'performance.json')):return False
+                if not any(r.get('renderer')==2 for r in data(d,'performance.json')):return deny(d.name+' · desktop renderer')
                 continue
             if want=='probe' and cfg['mode']=='display' and mode=='display':continue
-            if cfg['mode']!=want or not accepted34(data(d,'gpu-diagnostics.json'),data(d,'performance.json'),want=='display'):return False
+            if cfg['mode']!=want or not accepted34(data(d,'gpu-diagnostics.json'),data(d,'performance.json'),want=='display'):return deny(d.name+' · required '+want+' A–H / proof / process exit')
             if want=='probe':return True
             want='probe'
-        except (OSError,ValueError,KeyError,AttributeError,IndexError,TypeError):return False
-    return False
+        except (OSError,ValueError,KeyError,AttributeError,IndexError,TypeError):return deny(d.name+' · incomplete evidence')
+    return deny('missing matching NI-03.4.1 '+want)

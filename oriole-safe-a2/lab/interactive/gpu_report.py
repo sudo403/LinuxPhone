@@ -73,7 +73,7 @@ class Capture:
         m=PACKET.fullmatch(row)
         if not m:self.bad+=1;return
         i,j=int(m[1]),int(m[2])
-        if i>28 or j>=64 or (i<24 and j) or len(m[4])!=(528 if i<24 else 336 if i==28 else 8192):
+        if i>29 or (i==29 and j>=40) or j>=64 or (i<24 and j) or len(m[4])!=(768 if i==29 else 528 if i<24 else 336 if i==28 else 8192):
             self.bad+=1;return
         body=bytes.fromhex(m[4].decode('ascii'))
         if zlib.crc32(body)^(i<<16)^j!=int(m[3],16):self.bad+=1;return
@@ -84,6 +84,10 @@ class Capture:
         else:self.parts[key]=body
     def export(self,write,kmsg=b'',requested=False,status=-1):
         if not (self.bad or self.parts or requested):return ''
+        samples=[sample341(j,body) for (i,j),body in sorted(self.parts.items())
+                 if i==29 and i not in self.conflicts]
+        if samples:
+            write('startup.json',json.dumps(samples,indent=2)+'\n')
         records=[];frames={};cells=[];table=[]
         for i in range(24):
             if (i,0) not in self.parts or i in self.conflicts:continue
@@ -133,6 +137,8 @@ class Capture:
         write('gpu-diagnostics.json',json.dumps(d,ensure_ascii=False,indent=2)+'\n')
         summary=' · '.join(k+' '+v for k,v in phase.items())
         header=f'<h2>GPU · offscreen</h2><p>{summary}</p><p>Полных кадров {sum(f["complete"] for f in frames.values())}. Повреждённых пакетов {self.bad}. Конфликты {sorted(self.conflicts)}.</p>'
+        if samples:
+            header+=startup_table(samples)
         write('gpu-comparison.html','''<!doctype html><html lang="ru"><meta charset=utf-8>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'">
@@ -161,3 +167,39 @@ def diagnostic34(marks,records,status):
         value='н/д' if b is None else f'{b/1e6:.3f}'
         bars.append(f"""<tr><td>{r['phase']}{r['test']}</td><td>{value}</td><td><meter min="0" max="10" value="{(b or 0)/1e6}"></meter></td><td>{r['elapsed_us']/1000:.3f}</td></tr>""")
     return last,('<h3>'+html.escape(last)+'</h3><table><tr><th>Шаг</th><th>Событие</th><th>мкс</th><th>errno</th><th>stride</th><th>jobs</th><th>rc</th><th>сигнал</th></tr>'+''.join(body)+'</table><h3>Время по операциям</h3><table><tr><th>Тест</th><th>GPU мс</th><th>0–10 мс</th><th>Всего мс</th></tr>'+''.join(bars)+'</table>')
+
+def sample341(j,body):
+    """Fixed-width, numeric-only startup trace. Never render device-provided names."""
+    v=struct.unpack('<48q',body)
+    def label(names,i):
+        return names[i] if 0<=i<len(names) else 'unknown'
+    names='other init systemd systemd-journal systemd-udevd (udev-worker) udevadm nura-diagnostic nura-probe timeout sleep systemd-cat bash kworker'.split()
+    units='other init.scope systemd-journald.service systemd-udevd.service nura-diagnostic.service systemd-udev-load-credentials.service'.split()
+    top=[dict(pid=v[i],ticks=v[i+1],process=label(names,v[i+2]),unit=label(units,v[i+3]))
+         for i in (32,36,40) if v[i]>0]
+    return dict(index=j,mono_us=v[0],observer_cpu_us=v[1],processes=v[2],truncated=v[3],
+                phase=label(('systemd','preparation','active','completion'),v[4]),
+                mask=v[5],sensor_us=v[6],jobs=v[7],busy_ns=v[8],status=v[9],
+                cpu=[n if 0<=n<=100 else None for n in v[10:18]],
+                MHz=[n if n>=0 else None for n in v[18:26]],
+                thermal_mC=dict(zip(('big','mid','little','g3d','isp','tpu'),
+                                [n if -40000<=n<=200000 else None for n in v[26:32]])),
+                top=top,ticks_per_second=v[44],scan_us=v[45],limited=v[46],reason=v[47])
+
+def startup_table(samples):
+    def join(values):
+        return ' '.join('—' if v is None else str(v) for v in values)
+    rows=[]
+    for r in samples:
+        top=', '.join(f"{p['process']} #{p['pid']} {p['unit']} +{p['ticks']}" for p in r['top'])
+        values=(f"{r['mono_us']/1e6:.3f}",r['phase'],join(r['cpu']),join(r['MHz']),
+                join(r['thermal_mC'].values()),r['jobs'],r['busy_ns'],r['limited'],r['mask'],
+                top+(' *' if r['truncated'] else ''))
+        rows.append('<tr>'+''.join('<td>'+html.escape(str(v))+'</td>' for v in values)+'</tr>')
+    head=('Время, с','Фаза','CPU0–7, %','МГц','Big Mid Little GPU ISP TPU, м°C',
+          'Jobs','Busy, нс','limited','Маска','Процесс, PID, служба, Δ ticks')
+    return (f'<details><summary>Запуск · {len(rows)}/40 · CPU наблюдателя '
+            f'{samples[-1]["observer_cpu_us"]/1000:.1f} мс</summary>'
+            '<p><a href="startup.json">startup.json</a> · * неполный обход процессов. '
+            '−1 у счётчиков означает отсутствие данных. Маску см. в ELIGIBILITY.md.</p>'
+            '<table><tr>'+''.join('<th>'+v+'</th>' for v in head)+'</tr>'+''.join(rows)+'</table></details>')

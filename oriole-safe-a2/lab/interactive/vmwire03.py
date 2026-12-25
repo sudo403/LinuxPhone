@@ -9,11 +9,11 @@ from safe.build_kernel import NDK
 here=Path(__file__).resolve().parent
 p=Path.home()/'Apps/LinuxPhone'
 w=p/'work/ni03'
-if sys.argv[3:] not in ([],["--fallback"],["--probe"]):raise SystemExit("VM-NAME SQUASHFS [--fallback or --probe]")
+if sys.argv[3:] not in ([],["--display"],["--fallback"],["--probe"]):raise SystemExit("VM-NAME SQUASHFS [--fallback or --probe or --display]")
 fallback=sys.argv[3:]==["--fallback"]
-probe=sys.argv[3:]==["--probe"]
+probe=sys.argv[3:] in (["--probe"],["--display"])
 image=Path(sys.argv[2]).resolve()
-q=p/'work/ni034/vm'/sys.argv[1]
+q=p/'work/ni0341/vm'/sys.argv[1]
 q.mkdir(mode=0o700,exist_ok=False,parents=True)
 a=p/'work/no-ufs-avb/avb/libavb'
 with image.open('rb') as f:digest=hashlib.file_digest(f,'sha256').hexdigest()
@@ -29,7 +29,7 @@ src+='\n'+init[:init.index(' CHECK03(mkdir("/backing"')]+'''
  s.delivery=1;s.l.avail=3000000;s.start_ns=mono_ns();s.l.temp=220;s.l.battery=90;s.l.peak=36000;
  for(int j=0;j<4;j++)s.l.zone[j]=36000;
  CHECK03(transfer03(&s));
- sample_guest();
+ sample_guest(&s);
  puts("NURA VM ARM64 digest + mounts OK");fflush(stdout);
 '''+init[init.index(' return enter03();'):]
 src=src.replace('#include "handoff.h"', '#define _GNU_SOURCE 1\n#include "diag.h"\nstatic void refresh31(struct shared *sh){sh->l.sensors=mono_ns();}\n#include "handoff.h"',1).replace('if(gate31(s,','refresh31(s);if(gate31(s,')
@@ -53,7 +53,7 @@ try:
     delivery.connect=connect
     time.sleep(6)
     code=str(100000+secrets.randbelow(900000))
-    delivery.send('virtual',image,'goff' if fallback else "probe" if probe else "safe",'',threading.Event(),code)
+    delivery.send('virtual',image,'goff' if fallback else sys.argv[3][2:] if probe else "safe",'',threading.Event(),code)
     if os.getenv('NI_VM_AUTO') and not (probe or fallback):
         for i in range(200):
             if vm.poll()!=None:break

@@ -1,0 +1,23 @@
+[Unit]
+Description=Nura single unprivileged GPU probe
+DefaultDependencies=no
+Requires=systemd-journald.service systemd-udevd.service systemd-udevd-kernel.socket systemd-udevd-varlink.socket
+After=systemd-journald.service systemd-udevd.service
+Conflicts=shutdown.target
+Before=shutdown.target
+[Service]
+Type=exec
+Restart=no
+User=lab
+Group=lab
+SupplementaryGroups=render
+CPUAffinity=0-3
+WorkingDirectory=/home/lab
+ExecStartPre=+/usr/bin/udevadm trigger --action=add --subsystem-match=drm --settle
+ExecStartPre=+/usr/bin/install -d -m 0755 -o lab -g lab /run/nura/ux
+ExecStartPre=+/usr/bin/chmod 0644 /run/nura/mode
+ExecStart=/usr/bin/setpriv --inh-caps=-all --ambient-caps=-all --no-new-privs /usr/local/bin/nura-diagnostic
+ExecStopPost=+/usr/bin/touch /run/nura/ux/fatal
+TimeoutStartSec=12
+StandardOutput=journal
+StandardError=journal

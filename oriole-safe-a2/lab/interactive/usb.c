@@ -329,6 +329,7 @@ static int pump(struct stream *w, struct shared *s, const struct link_state *u,
     }
     w->pos = w->len = 0;
     static struct tx33 validation;
+    static unsigned trace341;
     int n;
     if (count > w->sent_heartbeat) {
       w->sent_heartbeat = count;
@@ -364,6 +365,9 @@ static int pump(struct stream *w, struct shared *s, const struct link_state *u,
       unsigned index=q->out;
       n=snprintf(w->data,sizeof w->data,"NURA DETAIL %s\n",q->line[index%DIAG_LINES]);
       q->out=index+1;
+    } else if (trace341<40 && trace341<s->ready341) {
+      n=packet33(w->data,29,trace341,s->samples341[trace341],sizeof s->samples341[0]);
+      trace341++;
     } else if (s->handoff==2 && s->gpu32 &&
                (s->gpu32==2 || access("/newroot/run/nura/ready",F_OK)<0) &&
                (n=send33(&validation,w->data,sizeof w->data,now))>0) {

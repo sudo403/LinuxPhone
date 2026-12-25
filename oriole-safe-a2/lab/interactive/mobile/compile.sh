@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-x=$HOME/Apps/LinuxPhone/work/ni034
+x=$HOME/Apps/LinuxPhone/work/ni0341
 mkdir -p "$x/inc"
 cp /usr/include/wayland-{server-core,util,version}.h "$x/inc/"
 bash mobile/install33.sh

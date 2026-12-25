@@ -19,7 +19,7 @@ with TemporaryDirectory() as tmp:
         assert r.returncode==2 and b'not allowed' in r.stderr
     # Exercise the real supervisor decision block with synthetic clocks and files.
     src=(here/'supervisor.c').read_text()
-    block=src[src.index('      if(s->gpu32&&now>=next)'):src.index('      if(!ready&&now>=next)')]
+    block=src[src.index('      if(s->gpu32==2&&now>entered+'):src.index('      if(!ready&&now>=next)')]
     hdr=(here/'perf32.h').read_text().replace('/newroot/run/nura/ux/','./')
     (base/'perf32.h').write_text(hdr)
     (base/'policy.c').write_text(r'''#include <errno.h>
@@ -27,8 +27,8 @@ with TemporaryDirectory() as tmp:
 #include <stdio.h>
 #include <assert.h>
 #include <string.h>
-struct live {struct {int fault;}g;struct {long long jobs,busy_ns,delta_ns;int busy;}p;int gfreq,peak,avail,limited,reason;};
-struct shared {int gpu32,handoff,logger_dead,kmsg_error;struct live l;};
+struct live {uint64_t sensors;struct {int fault;}g;struct {long long jobs,busy_ns,delta_ns;int busy;}p;int gfreq,peak,avail,limited,reason;};
+struct shared {unsigned mask341;int gpu32,handoff,logger_dead,kmsg_error;struct live l;};
 #include "perf32.h"
 #define SEC 1000000000ULL
 #define FAIL31(...) ((void)0)
@@ -37,7 +37,7 @@ void request(struct live*l,int v){if(!l->reason)l->reason=v;}
 int main(int argc,char**argv){
  struct shared sh={.handoff=2,.gpu32=1},*s=&sh;
  struct live*l=&sh.l;
- uint64_t next=0,now=SEC;
+ uint64_t entered=0,next=0,now=SEC;
  int test=atoi(argv[1]),want=atoi(argv[2]);
  if(test==1)l->g.fault=1;
  if(test==2)s->gpu32=2;
@@ -49,7 +49,7 @@ int main(int argc,char**argv){
  }
  assert(l->reason==want);
  char raw[4096]={0};assert(data32(raw,sizeof raw,s)>0);
- assert(strstr(raw,"N32 state "));
+ assert(strstr(raw,"N32 state ")&&strstr(raw,"N32 limits "));
  assert(!strstr(raw,"private"));
  return 0;
 }
@@ -57,7 +57,7 @@ int main(int argc,char**argv){
     subprocess.run(['cc','-std=gnu11','-fsanitize=undefined','policy.c','-o','policy'],cwd=base,check=True)
     (base/'private').write_text('private')
     (base/'layer').symlink_to('private')
-    for status,case,reason,seconds in [(57,0,3,7),(58,0,3,7),(64,0,3,7),(0,3,2,1),(0,0,0,50),(21,0,0,100),(0,1,1,1),(21,2,3,7),
+    for status,case,reason,seconds in [(-1,2,0,40),(-1,2,1,41),(57,0,3,7),(58,0,3,7),(64,0,3,7),(0,3,2,1),(0,0,0,50),(21,0,0,100),(0,1,1,1),(21,2,3,7),
             (0,2,3,7),(10,3,2,1),(10,0,1,16),(0,0,1,67),(77,0,1,1),(124,0,1,1),(0,4,1,1)]:
         (base/'status').write_text(str(status)+chr(10))
         subprocess.run(['./policy',str(case),str(reason),str(seconds)],cwd=base,check=True)

@@ -1,0 +1,150 @@
+// Read-only, best-effort observer. No proc strings or command lines leave this worker.
+#pragma once
+#include <dirent.h>
+#include <sched.h>
+#include <sys/resource.h>
+#include <stdlib.h>
+#include "perf32.h"
+struct ticks341 { long pid; long long start,ticks; };
+static int line341(const char *path,char *buf,size_t cap){
+ int fd=open(path,O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);
+ if(fd<0)return 0;
+ ssize_t n=read(fd,buf,cap-1);close(fd);
+ if(n<1)return 0;
+ buf[n]=0;
+ return 1;
+}
+static int number341(const char *path){
+ char b[64];int x;
+ return line341(path,b,sizeof b)&&sscanf(b,"%d",&x)==1?x:NA;
+}
+static int unit341(long pid){
+ static const char *const units[]={"/init.scope","/systemd-journald.service",
+   "/systemd-udevd.service","/nura-diagnostic.service","/systemd-udev-load-credentials.service"};
+ char path[96],b[512];
+ snprintf(path,sizeof path,"/proc/%ld/cgroup",pid);
+ if(line341(path,b,sizeof b))for(unsigned j=0;j<sizeof units/sizeof *units;j++)
+  if(strstr(b,units[j]))return j+1;
+ return 0;
+}
+static void tasks341(int64_t *v,int pass){
+ static const char *const names[]={"init","systemd","systemd-journal","systemd-udevd",
+  "(udev-worker)","udevadm","nura-diagnostic","nura-probe","timeout","sleep","systemd-cat","bash","kworker"};
+ static struct ticks341 sets[2][256];
+ static int size;
+ struct ticks341 *prev=sets[!(pass&1)],*cur=sets[pass&1];
+ DIR*d=opendir("/proc");if(!d){v[3]=1;return;}
+ // On GS101 hundreds of early kernel threads can precede every service.
+ // Keep PID 1 and the last 255 entries, always flag an incomplete window.
+ long ids[256]={1};
+ int count=0,scanned=0;
+ struct dirent*e;
+ while((e=readdir(d))){
+  long pid=atol(e->d_name);
+  if(pid<=1)continue;
+  ids[1+scanned++%255]=pid;
+  if(scanned>255)v[3]=1;
+  if(scanned>=4096)break;
+ }
+ closedir(d);
+ for(int z=0;z<256&&ids[z];z++){
+  long pid=ids[z];
+  char path[96],b[768];
+  snprintf(path,sizeof path,"/proc/%ld/stat",pid);
+  if(!line341(path,b,sizeof b))continue;
+  char *name=strchr(b,'('),*end=strrchr(b,')');
+  if(!name||!end||end<=name||end[1]!=' ')continue;
+  *end=0;name++;
+  char *p=end+2,*word;
+  long long ticks=0,start=0;
+  for(int k=3;k<=22;k++){
+   word=strsep(&p," ");if(!word)break;
+   if(k==14||k==15)ticks+=atoll(word);
+   if(k==22)start=atoll(word);
+  }
+  if(!word)continue;
+  cur[count++]=(struct ticks341){pid,start,ticks};
+  if(!pass)continue;
+  long long delta=ticks;
+  for(int i=0;i<size;i++)if(prev[i].pid==pid&&prev[i].start==start){delta-=prev[i].ticks;break;}
+  for(int k=32;k<44;k+=4)if(delta>v[k+1]){
+   memmove(v+k+4,v+k,(40-k)*sizeof *v);
+   v[k]=pid;v[k+1]=delta;v[k+2]=0;v[k+3]=unit341(pid);
+   for(unsigned j=0;j<sizeof names/sizeof *names;j++)
+    if(!strcmp(name,names[j])||(j==12&&!strncmp(name,"kworker/",8)))v[k+2]=j+1;
+   break;
+  }
+ }
+ size=count;v[2]=count;
+}
+static void cores341(int64_t*v){
+ static unsigned long long old[8],idle[8];
+ char b[2048],*p=b,*line;
+ if(!line341("/proc/stat",b,sizeof b))return;
+ while((line=strsep(&p,"\n"))){
+  unsigned i;
+  unsigned long long a,c,d,h,w,f,g,s;
+  if(sscanf(line,"cpu%u %llu %llu %llu %llu %llu %llu %llu %llu",&i,&a,&c,&d,&h,&w,&f,&g,&s)!=9||i>=8)continue;
+  unsigned long long total=a+c+d+h+w+f+g+s;
+  if(old[i]&&total>old[i]&&h+w>=idle[i]&&h+w-idle[i]<=total-old[i])
+   v[10+i]=100-100*(h+w-idle[i])/(total-old[i]);
+  old[i]=total;idle[i]=h+w;
+  char path[128];
+  snprintf(path,sizeof path,"/sys/devices/system/cpu/cpu%u/cpufreq/scaling_cur_freq",i);
+  int khz=number341(path);if(khz>0)v[18+i]=khz/1000;
+ }
+}
+static uint64_t cost341(void){
+ struct timespec ts={0};
+ clock_gettime(CLOCK_PROCESS_CPUTIME_ID,&ts);
+ return ts.tv_sec*1000000ULL+ts.tv_nsec/1000;
+}
+static void observe341(struct shared*s){
+ cpu_set_t set;CPU_ZERO(&set);
+ for(int i=0;i<4;i++)CPU_SET(i,&set);
+ if(sched_setaffinity(0,sizeof set,&set))return;
+ (void)setpriority(PRIO_PROCESS,0,10);
+ const char*names[]={"big-thermal","mid-thermal","little-thermal","g3d-thermal","isp-thermal","tpu-thermal"};
+ char zones[6][100]={{0}},path[128],buf[128];
+ uint64_t begin=mono_ns();
+ for(int j=0;j<32;j++){
+  snprintf(path,sizeof path,"/sys/class/thermal/thermal_zone%d/type",j);
+  if(!line341(path,buf,sizeof buf))continue;
+  buf[strcspn(buf,"\n")]=0;
+  for(int k=0;k<6;k++)if(!strcmp(buf,names[k]))
+   snprintf(zones[k],sizeof zones[k],"/sys/class/thermal/thermal_zone%d/temp",j);
+ }
+ snprintf(path,sizeof path,"/sys/class/drm/renderD%d/device/nura_jobs",s->l.node);
+ uint64_t proc_cost=0;
+ int passes=0;
+ for(unsigned i=0;i<40;i++){
+  uint64_t target=begin+i*250000000ULL;
+  struct timespec t={target/SEC,target%SEC};
+  while(clock_nanosleep(CLOCK_MONOTONIC,TIMER_ABSTIME,&t,NULL)==EINTR){}
+  uint64_t now=mono_ns();
+  if(now>target+250000000ULL||cost341()>300000)break;
+  int64_t*v=s->samples341[i];
+  v[0]=now/1000;
+  long long state=-1;
+  sample32(UX32 "status",&state,1);
+  v[4]=state==10?2:state>=0?3:access(UX32 "phase",F_OK)==0?1:0;
+  v[5]=s->mask341;v[6]=s->l.sensors/1000;
+  long long jobs,busy;
+  v[7]=v[8]=-1;
+  if(line341(path,buf,sizeof buf)&&sscanf(buf,"%lld %lld",&jobs,&busy)==2){v[7]=jobs;v[8]=busy;}
+  v[9]=state;
+  for(int k=10;k<26;k++)v[k]=-1;
+  cores341(v);
+  for(int k=0;k<6;k++)v[26+k]=zones[k][0]?number341(zones[k]):NA;
+  // Shed proc scans first on slow CPUs. Never catch up after a missed window.
+  if(proc_cost<15000+4000*i){
+   uint64_t before=cost341();
+   tasks341(v,passes++);
+   proc_cost+=cost341()-before;
+  }else v[3]=1;
+  v[44]=sysconf(_SC_CLK_TCK);
+  v[45]=(mono_ns()-now)/1000;v[46]=s->l.limited;v[47]=s->l.reason;
+  v[1]=cost341();
+  s->ready341=i+1;
+ }
+}

@@ -2,6 +2,7 @@
 #include "handoff.h"
 #include "diag.h"
 #include "perf32.h"
+#include "startup341.h"
 extern void receive03(struct shared*);
 #include <errno.h>
 #include <dirent.h>
@@ -197,7 +198,12 @@ int main(void) {
         if(s->handoff==1){
           gui=-1;killed=0;s->screen=WAITING;
           l->fps10=l->cost=l->g.backend=0;
-          entered=now;s->handoff=2;continue;
+          entered=now;s->handoff=2;
+          if(s->gpu32==2){
+            _Atomic int unavailable=0;
+            spawn(s,observe341,&unavailable);
+          }
+          continue;
         }
         s->screen_dead = 1;
         killed = 0;
@@ -227,6 +233,7 @@ int main(void) {
       l->out=l->in;
       if(s->gpu32 && (!access(UX32 "fatal",F_OK) || s->logger_dead || s->kmsg_error || l->g.fault ||
                        now>l->sensors+3*SEC))request(l,SENSOR);
+      if(s->gpu32==2&&now>entered+40*SEC)request(l,GUI);
       if(s->gpu32&&now>=next){
         static uint64_t since,last;
         long long state=-1,frame[20];

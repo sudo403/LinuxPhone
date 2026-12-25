@@ -478,6 +478,7 @@ figure{text-align:center;padding:8px}img{max-width:100%}figcaption{font-size:14p
 """
 
 SCHEMA32={
+ 'limits':'mask limited reason sensor_us',
  'kms':'us commits rejected flips renderer draws gl_commits',
  'motion':'start us snapshots width height scale ended',
  'frame':'us renderer flips samples fps10 p50 p95 p99 missed60 submit_flip_us dispatch_lag_us configure ack prime_ok prime_fail fourcc modified seq touch_flip_us period_us',
@@ -598,7 +599,7 @@ def one(path,out):
     if meta.is_file() and not meta.is_symlink():
         try:
             context=json.loads(meta.read_text())
-            requested=context.get('release') in ('NI-03.3','NI-03.4') and context.get('mode') in ('probe','display','goff','gpu')
+            requested=context.get('release') in ('NI-03.3','NI-03.4','NI-03.4.1') and context.get('mode') in ('probe','display','goff','gpu')
         except (OSError,ValueError,AttributeError):pass
     data,kmsg,shots,events,fb,times,summary=parse(path,gpu) if path.is_file() else parse_events([])
     out.mkdir(exist_ok=True)

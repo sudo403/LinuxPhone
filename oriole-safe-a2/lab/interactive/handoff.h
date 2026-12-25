@@ -78,7 +78,32 @@ static inline int enter03(void) {
  CHECK03(mount(".","/",NULL,MS_MOVE,NULL));
  CHECK03(chroot("."));
  CHECK03(chdir("/"));
- char *argv[]={"/usr/lib/systemd/systemd",NULL};
+ char *argv[]={"/usr/lib/systemd/systemd",NULL,NULL};
+ // PID 1 enters a private RAM namespace. Never restrict the independent supervisor.
+ char mode[16]={0};
+ int fd=open("/run/nura/mode",O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
+ CHECK03(fd);
+ ssize_t n=read(fd,mode,sizeof mode-1);
+ CHECK03(close(fd));
+ if(n<=0)return FAIL31(ctx31,INIT31,"Mode",EIO);
+ if(!strcmp(mode,"probe")||!strcmp(mode,"display")){
+  cpu_set_t little;
+  CPU_ZERO(&little);
+  for(int j=0;j<4;j++)CPU_SET(j,&little);
+  CHECK03(sched_setaffinity(0,sizeof little,&little));
+  CHECK03(mkdir("/run/systemd",0755));
+  CHECK03(mkdir("/run/systemd/system",0755));
+  CHECK03(mkdir("/run/systemd/system/systemd-udevd.service.d",0755));
+  CHECK03(put03("/run/systemd/system/systemd-udevd.service.d/nura.conf",
+    "[Unit]\nAfter=systemd-journald.service\n[Service]\nCPUAffinity=0-3\nExecStart=\nExecStart=/usr/lib/systemd/systemd-udevd --children-max=2\n"));
+  // Only the gated display variant needs a primary node for TEST_ONLY.
+  if(!strcmp(mode,"display")){
+   CHECK03(mkdir("/run/systemd/system/nura-diagnostic.service.d",0755));
+   CHECK03(put03("/run/systemd/system/nura-diagnostic.service.d/display.conf",
+     "[Service]\nSupplementaryGroups=video\n"));
+  }
+  argv[1]="--unit=nura-probe.target";
+ }
  char *env[]={"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin","LANG=C.UTF-8","SYSTEMD_LOG_TARGET=kmsg",NULL};
  execve(argv[0],argv,env);
  return FAIL31(ctx31,INIT31,"Exec",errno);

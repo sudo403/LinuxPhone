@@ -136,6 +136,15 @@ static void sample(struct live *l) {
     l->zone[i] = z[i];
   l->peak = peak;
 }
+static unsigned mask341(struct live*l){
+    // Preserve policy() exactly. Expose its inputs, including simultaneous causes.
+    unsigned mask=(l->temp==NA)|((l->battery==NA)<<1)|((l->temp>=420)<<2);
+    for(int k=0;k<6;k++){
+      if(k<4&&l->zone[k]==NA)mask|=1u<<(3+k);
+      if(l->zone[k]>=70000)mask|=1u<<(7+k);
+    }
+    return mask;
+}
 void power_worker(struct shared *s) {
   struct live *l = &s->l;
   unsigned known = 0, miss = 0;
@@ -145,6 +154,7 @@ void power_worker(struct shared *s) {
     int reason = policy(l);
     if (reason)
       request(l, reason);
+    s->mask341=mask341(l);
     unsigned seen = (l->temp != NA) | ((l->battery != NA) << 1);
     for (int i = 0; i < 4; i++)
       seen |= (l->zone[i] != NA) << (2 + i);

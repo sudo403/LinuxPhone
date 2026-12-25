@@ -1,0 +1,37 @@
+#!/bin/bash
+set -eu
+cd /run/nura
+mode=$(<mode)
+[[ $mode == probe || $mode == display ]]
+[[ ! -e ux/fatal && ! -e ux/tried ]]
+touch ux/tried
+echo 1 > ux/phase
+# Three consecutive, distinct and fresh supervisor samples. A denied beat resets the window.
+previous=0
+stable=0
+deadline=$((SECONDS+15))
+while (( SECONDS < deadline )); do
+ if read -r stamp allowed batt peak busy mw freq limited < metrics; then
+  read -r up _ < /proc/uptime
+  now=$((10#${up/./} * 10000))
+  if (( stamp > previous )); then
+   if (( stamp-previous > 1600000 )); then stable=0; fi
+   previous=$stamp
+   if (( allowed==1 && limited==0 && peak>=0 && peak<55000 && now-stamp>=-10000 && now-stamp<1500000 )); then
+    stable=$((stable+1))
+   else
+    stable=0
+   fi
+   if (( stable==3 )); then break; fi
+  fi
+ fi
+ sleep .25
+done
+if (( stable!=3 )); then echo 77 > ux/status; exec sleep infinity; fi
+echo 10 >ux/status
+rc=0
+GBM_BACKENDS_PATH=/opt/ni03-gbm/gbm LD_LIBRARY_PATH=/opt/ni03-gbm MESA_SHADER_CACHE_DISABLE=true timeout -k 1 10 /opt/ni03-gbm/nura-probe "$mode" >ux/probe 2>&1 || rc=$?
+cat ux/probe
+grep -E "GL_VENDOR=|^G78 |^G33 |^FAIL " ux/probe | head -c 512 | systemd-cat -p warning -t nura-gles || :
+echo "$rc" >ux/status
+exec sleep infinity

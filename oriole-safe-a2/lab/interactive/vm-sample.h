@@ -2,7 +2,17 @@
 #include <dirent.h>
 #include <signal.h>
 #include <stdlib.h>
-static void sample_guest(void) {
+#include "startup341.h"
+static void sample_guest(struct shared*s) {
+ if(s->gpu32==2 && fork()==0){
+  observe341(s);
+  for(unsigned i=0;i<s->ready341;i++){
+   printf("VM STARTUP");
+   for(int j=0;j<48;j++)printf(" %lld",(long long)s->samples341[i][j]);
+   puts("");
+  }
+  fflush(stdout);_exit(0);
+ }
  // VM fixture only. The physical supervisor supplies fresh metrics on Pixel.
  if(fork()==0){
   for(;;){

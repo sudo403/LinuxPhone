@@ -1,0 +1,6 @@
+[Unit]
+Description=Nura RAM graphics diagnostics
+DefaultDependencies=no
+Requires=nura-diagnostic.service
+After=nura-diagnostic.service
+Wants=nura-vmlog.service

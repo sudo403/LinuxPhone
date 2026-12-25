@@ -10,7 +10,12 @@ int main(void) {
   l.battery = 16;
   l.avail = 65536;
   assert(policy(&l) == NONE && !l.limited);
+  assert(!mask341(&l));
   l.temp = 420;
+  assert(mask341(&l)==4);
+  l.zone[0]=71000;
+  assert(mask341(&l)==(4|128));
+  l.zone[0]=40000;
   assert(policy(&l) == NONE && l.limited);
   l.temp = 459;
   assert(policy(&l) == NONE && l.limited);
@@ -32,6 +37,7 @@ int main(void) {
   l.avail = 5000000;
   for (int z = 0; z < 4; z++) {
     l.zone[z] = NA;
+    assert(mask341(&l)==(8u<<z));
     assert(policy(&l) == NONE && l.limited);
     l.zone[z] = 40000;
   }
