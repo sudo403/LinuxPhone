@@ -67,6 +67,15 @@ def summarize(d):
     display=load(d,'display-report',[])
     session=load(d,'session-status',{})
     mode=load(d,'ni03',{}).get('mode')
+    if mode=='power':
+        from .power352 import summary,compact as power_compact
+        result=summary(d)
+        rows=load(d,'cpufreq-operations',[])
+        out=[power_compact(result)]
+        for policy in (0,4,6):
+            r=next((r for r in reversed(rows) if r['policy_id']==policy),None)
+            if r:out.append(f"Policy {policy} · requested {r['requested_max']/1000:g} MHz · observed {r['actual_max']/1000:g} MHz · previous confirmed {r.get('previous_confirmed_max','NOT RECORDED')} · reason {r.get('validation_failure_reason','LEGACY UNSPECIFIED')}")
+        return '\n'.join(out)
     state=tail(perf,'state')
     frame=tail(perf,'frame')
     kms=tail(perf,'kms')

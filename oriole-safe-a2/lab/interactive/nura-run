@@ -1,4 +1,4 @@
 #!/bin/bash
 set -euo pipefail
 umask 077
-exec /usr/bin/python3 -I -B "$HOME/Apps/LinuxPhone/work/ni0351/src/oriole-safe-a2/lab/interactive/launcher.py" "$@"
+exec /usr/bin/python3 -I -B "$HOME/Apps/LinuxPhone/work/ni0352/src/oriole-safe-a2/lab/interactive/launcher.py" "$@"

@@ -221,9 +221,10 @@ class Session:
             self.send(self.port, self.image, self.mode, self.public, self.cancel, self.pin,journal)
             end=time.monotonic()+425
             while not self.cancel.is_set() and journal.poll()!='READY':
-                if self.mode in ('power','probe','display') and getattr(journal,'gpu_status',-1) not in (-1,10):
+                status=getattr(journal.power,'status',-1) if self.mode=='power' and hasattr(journal,'power') else getattr(journal,'gpu_status',-1)
+                if self.mode in ('power','probe','display') and status not in (-1,10):
                     self.sent=True
-                    self.record('Статус GPU '+str(journal.gpu_status)+' · ожидание причины возврата')
+                    self.record(('Power · status ' if self.mode=='power' else 'Статус GPU ')+str(status)+' · ожидание причины возврата')
                     return
                 if time.monotonic()>=end:raise RuntimeError('desktop deadline')
                 self.cancel.wait(.2)
@@ -308,6 +309,7 @@ class Session:
             shutil.rmtree(ROOT)
 
 def failure34(journal,sent):
+    if getattr(journal,'mode',None)=='power':return 'Power Probe / CPUFreq'
     status=getattr(journal,'gpu_status',-1)
     stage=getattr(journal,'stage','')
     code=getattr(journal,'failure','')

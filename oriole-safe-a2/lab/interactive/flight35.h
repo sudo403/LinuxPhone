@@ -74,6 +74,7 @@ static void watch35(struct shared *s) {
   struct write351 details[3]={{0}};
   for (int i = 0; i < 3; i++) {
     bad |= err[i] = init35(&c[i], i);
+    if(err[i]){c[i].transition_state=FAILED352;c[i].validation_failure_reason=read_errno351?POLICY_UNAVAILABLE352:err[i]==2?GOVERNOR_CHANGED352:INVALID_VALUE352;}
     if(err[i])details[i]=(struct write351){.at=mono_ns()/1000,.operation=3,.readback_errno=read_errno351,.result=8};
   }
   if (bad)
@@ -114,18 +115,19 @@ static void watch35(struct shared *s) {
     int other = l->zone[4] > l->zone[5] ? l->zone[4] : l->zone[5];
     int k = transition35(&h, peak, row[4], l->temp, other, invalid, l->limited,
                          now);
-    int errors = 0, gov = 0;
+    int errors = 0, gov = 0, pending = 0;
     for (int i = 0; i < 3; i++) {
-      if (!err[i] && (k != prev || seq % 16 == 0)) {
+      if (!err[i] && (k != prev || seq % 16 == 0 || c[i].pending_max || c[i].requested_max!=(c[i].cap[k]<c[i].external_max?c[i].cap[k]:c[i].external_max))) {
         memset(&last351,0,sizeof last351);
         err[i] = apply35(&c[i], k);
         details[i]=(err[i]&32)?c[i].governor_diag:c[i].frequency_diag;
       }
       errors |= err[i] << (i * 7);
+      pending += c[i].pending_max!=0;
       if (!err[i] && (c[i].changed || !strcmp(c[i].orig, "schedutil")))
         gov |= 1 << i;
     }
-    if(seq%4==0||errors||k!=prev)for(int i=0;i<3;i++){
+    if(seq%4==0||errors||k!=prev||pending||s->pending352!=pending)for(int i=0;i<3;i++){
       unsigned v=atomic_load(&s->seq351[i]);
       atomic_store(&s->seq351[i],v+1);
       char detected[64]={0},actualgov[32]={0};
@@ -133,7 +135,7 @@ static void watch35(struct shared *s) {
       read35(c[i].id,"scaling_governor",actualgov,sizeof actualgov);
       unsigned cpumask=0;char *cp=detected,*token;
       while((token=strsep(&cp," "))){char *end;long cpu=strtol(token,&end,10);if(*token&&!*end&&cpu>=0&&cpu<8)cpumask|=1u<<cpu;}
-      int64_t d[32]={now,c[i].id,c[i].min,c[i].max,c[i].cap[k],
+      int64_t d[32]={now,c[i].id,c[i].min,c[i].max,c[i].requested_max,
         val35(c[i].id,"scaling_max_freq"),val35(c[i].id,"scaling_cur_freq"),
         err[i],details[i].operation,details[i].open_errno,details[i].write_errno,
         details[i].write_bytes,details[i].close_errno,details[i].readback_errno,details[i].actual,
@@ -141,9 +143,18 @@ static void watch35(struct shared *s) {
         val35(c[i].id,"cpuinfo_min_freq"),val35(c[i].id,"cpuinfo_max_freq"),details[i].at,cpumask,!strcmp(c[i].orig,"schedutil")?2:!strcmp(c[i].orig,"ondemand")?1:0,2,!strcmp(actualgov,"schedutil")?2:!strcmp(actualgov,"ondemand")?1:0,c[i].frequency_diag.result,c[i].governor_diag.result,seq,l->sensors/1000};
       // Each policy's own operation record is saved below, not a cache claim.
       for(int j=0;j<32;j++)atomic_store(&s->policy351[i][j],d[j]);
+      int64_t x[28]={now,c[i].id,c[i].previous_confirmed_max,c[i].current,c[i].requested_max,
+        c[i].observed_max,c[i].effective_max,c[i].external_max,c[i].pending_max,c[i].direction,
+        c[i].transition_state,c[i].transition_started_us?now-c[i].transition_started_us:0,
+        c[i].readback_attempts,c[i].first_readback,c[i].final_readback,c[i].validation_expected,
+        c[i].validation_actual,c[i].validation_failure_reason,c[i].transition_started_us,
+        c[i].transition_deadline_us,c[i].last_confirmed_us,c[i].last_validation_us,
+        c[i].cancel_max,c[i].cancel_errno,c[i].last_request.at,c[i].last_request.result,c[i].pending_from,c[i].superseded_max};
+      for(int j=0;j<28;j++)atomic_store(&s->policy352[i][j],x[j]);
       atomic_store(&s->seq351[i],v+2);
     }
-    s->cap351=errors?-1:1;
+    s->pending352=pending;
+    s->cap351=errors?-1:pending?0:1;
     if(errors){s->return351_source=4;request(l,SENSOR);}
     int fd = open(RUN03 "/.thermal35",
                   O_WRONLY | O_CLOEXEC | O_CREAT | O_NOFOLLOW | O_TRUNC, 0644);

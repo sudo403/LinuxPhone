@@ -49,14 +49,14 @@ int main(void){
  for(int f=1;f<=9;f++){
   fault=f;reads=sleeps=0;
   int ok=set35(0,"scaling_max_freq","1106000");
-  if(f<=6)assert(!ok);else assert(ok);
+  if(f<=8)assert(!ok);else assert(ok);
   if(f==1)assert(last351.open_errno==EROFS);
   if(f==2)assert(last351.write_errno==EACCES);
   if(f==3)assert(last351.write_bytes==6&&last351.result==3);
   if(f==4)assert(last351.close_errno==EIO);
   if(f==5)assert(last351.readback_errno==EIO);
   if(f==6)assert(last351.result==6&&sleeps==20);
-  if(f==7||f==8)assert(last351.result==7);
+  if(f==7||f==8)assert(last351.result==6);
   if(f==9)assert(reads==4&&sleeps==3&&last351.actual==1106000);
  }
  fault=0;

@@ -612,7 +612,7 @@ def diagnosis342(gpu,rows,beats,status,phase):
     if phase=='нет сведений' and not rows:return 'телеметрия запуска недоступна'
     return phase
 
-def performance32(path,write):
+def performance32(path,write,mode=None):
     rows=[];last={}
     if path.exists():
         with path.open('rb') as fp:
@@ -627,6 +627,7 @@ def performance32(path,write):
                 last[k]=vals
                 rows.append(r)
     write('performance.json',json.dumps(rows,indent=1)+'\n')
+    if mode=='power':return '<h2>Power · CPUFreq и температурная телеметрия</h2><p>Исходные samples сохранены в performance.json.</p>'
     def group(k):return [r for r in rows if r['kind']==k]
     frames=group('frame')
     def span(values,scale=1):
@@ -687,7 +688,7 @@ def one(path,out):
     if meta.is_file() and not meta.is_symlink():
         try:
             context=json.loads(meta.read_text())
-            requested=context.get('release') in ('NI-03.3','NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5','NI-03.5.1') and context.get('mode') in ('probe','display','goff','gpu')
+            requested=context.get('release') in ('NI-03.3','NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5','NI-03.5.1','NI-03.5.2') and context.get('mode') in ('probe','display','goff','gpu')
         except (OSError,ValueError,AttributeError):pass
     data,kmsg,shots,events,fb,times,summary=parse(path,gpu) if path.is_file() else parse_events([])
     out.mkdir(exist_ok=True)
@@ -757,7 +758,7 @@ def one(path,out):
             for row in parsed:
                 if row['kind']=='state' and row['status']!=-1:status=row['status']
         write(name,raw)
-    perf=performance32(path,collect)
+    perf=performance32(path,collect,context.get('mode'))
     reasons=sorted({r.get('reason') for r in data if isinstance(r.get('reason'),int) and r['reason']})
     android_ok=(root/'result.txt').is_file() and not (root/'result.txt').is_symlink()
     phase='нет сведений'
@@ -798,12 +799,22 @@ def one(path,out):
     write('lifecycle.json',json.dumps(life351,indent=2)+'\n')
     merged=evidence351(out,android_ok,mode)
     write('stability.json',json.dumps(merged,ensure_ascii=False,indent=2)+'\n')
-    if mode=='power':write('power-probe.json',json.dumps(power_result(policy351,life351,parsed,android_ok),indent=2)+'\n')
+    if mode=='power':
+        write('power-probe.json',json.dumps(power_result(policy351,life351,parsed,android_ok,context.get('release')=='NI-03.5.2'),indent=2)+'\n')
+        if __package__:from .power352 import summary as power_summary,compact as power_compact
+        else:from power352 import summary as power_summary,compact as power_compact
+        power_out=power_summary(out,android_ok,context.get('release')=='NI-03.5.2')
+        write('power-summary.json',json.dumps(power_out,indent=2)+'\n')
+        phase='Power Probe '+power_out['power_state']+' · '+power_out['cpufreq']
+        gpu_html=''
     if merged['gpu_state']=='INTERRUPTED':phase='GPU Probe INTERRUPTED; last confirmed '+str(merged['last_confirmed_test'])
     outcome=dict(android_verified=android_ok,phase=phase,gpu_status=status,session_reasons=reasons,gpu_state=merged['gpu_state'],jobs_at_least=merged['jobs_at_least'],last_confirmed_test=merged['last_confirmed_test'],cpufreq=merged['cpufreq'],reset_origin=merged['reset_origin'])
+    if mode=='power':outcome.update(power_out,power_status=status,gpu_status=-1)
     write('session-status.json',json.dumps(outcome,ensure_ascii=False,indent=2)+'\n')
     headline='Возврат Android '+('подтверждён' if android_ok else 'не подтверждён')+' · '+phase+' · GPU '+merged['gpu_state']+' · exit '+str(status)
 
+    if mode=='power':headline=power_compact(power_out)
+    report_summary=power_compact(power_out) if mode=='power' else compact(merged)
     payload=escape(json.dumps(chart_data(enrich(data,parsed)),separators=(',',':')))
     title='Nura / '+summary.split()[0]
     write('session-report.html',f"""<!doctype html><html lang="ru"><meta charset=utf-8>
@@ -813,7 +824,7 @@ def one(path,out):
 <h1>{title}</h1><h2>{escape(headline)}</h2><pre>{escape(summary+extra)}</pre>
 <h2>Что зафиксировано</h2>{evidence_section(observed)}
 <h2>Сравнение Android</h2>{compare_android(root)}
-<pre>{escape(compact(merged))}</pre>{gpu_html}
+<pre>{escape(report_summary)}</pre>{gpu_html}
 {perf}
 <h2>Телеметрия</h2><p>Для Phoc показаны только окна с интервалами flip. Пустое окно не означает 0 FPS. Уровни 0–3 соответствуют NORMAL, WARM, THROTTLE и CRITICAL. Причина 6 объединяет несколько видов защиты.</p>
 <p>Выберите время ползунком или проведите по графику. Ось X показывает секунды работы Linux.

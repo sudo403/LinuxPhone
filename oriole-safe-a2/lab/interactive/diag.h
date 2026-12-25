@@ -12,6 +12,8 @@ enum status { UNKNOWN = 0, WAITING = 1, READY = 2, FAILED = 3 };
 struct event31 { _Atomic int ready; int stage,error,line,pct; unsigned bytes,ram; uint64_t at; char fn[36]; char why[32],text[320]; };
 struct shared {
   _Atomic int thermal351_pid,observer351_pid;
+  _Atomic int pending352;
+  _Atomic int64_t policy352[3][28];
   _Atomic int return351_source;
   _Atomic int power351;
   _Atomic int cap351; // 0 pending, 1 all policies verified, -1 denied

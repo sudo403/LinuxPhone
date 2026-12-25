@@ -34,6 +34,11 @@ class Journal:
         self.changed=self.scan=0
         self.stamp=-1
         self.path=None
+        try:self.mode=json.loads((run/'ni03.json').read_text()).get('mode')
+        except (OSError,ValueError):self.mode=None
+        if self.mode=='power':
+            from lab.interactive.power352 import Progress
+            self.power=Progress(record)
 
     def poll(self):
         now=time.monotonic()
@@ -50,7 +55,8 @@ class Journal:
                 if not row.endswith(b'\n'):break
                 self.offset+=len(row)
                 event=json.loads(row)
-                if event['source']=='performance':
+                if self.mode=='power':self.power.feed(event)
+                if event['source']=='performance' and self.mode!='power':
                     from lab.interactive.report import perf32,RENDER32,gpu_reason
                     r=perf32(event)
                     if r and r['kind']=='boot':

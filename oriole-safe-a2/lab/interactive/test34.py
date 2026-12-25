@@ -21,7 +21,7 @@ def proof():
             logs=Path(tmp)
             def fixture(mode,marks):
                 d=logs/('ni.'+mode);d.mkdir()
-                (d/'attempt').write_text('NI-03.5.1')
+                (d/'attempt').write_text('NI-03.5.2')
                 (d/'result.txt').write_text('OK')
                 for name,value in [('ni03',dict(build=gate34.build34(),revision='lab',mode=mode)),
                   ('gpu-diagnostics',dict(diag,marks=marks)),('performance',perf),('display-report',[dict(reason=1,limited=0)])]:

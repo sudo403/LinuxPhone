@@ -9,6 +9,11 @@ int main(void){
  assert(!capfresh351(&s,999999999));
  assert(!capfresh351(&s,3000000000));
  s.cap351=0;assert(!capfresh351(&s,2000000000));
+ s.pending352=1;assert(pendingfresh352(&s,2000000000));
+ assert(!pendingfresh352(&s,3000000000));
+ s.pending352=4;assert(!pendingfresh352(&s,2000000000));
+ s.pending352=1;s.cap351=-1;assert(!pendingfresh352(&s,2000000000));
+ s.pending352=0;
 
  for(int status=0;status<3;status++){
   s.l.reason=0;s.cap351=1;

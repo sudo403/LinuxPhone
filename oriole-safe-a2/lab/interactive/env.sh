@@ -1,5 +1,5 @@
 export P="$HOME/Apps/LinuxPhone"
-export X="$P/work/ni0351" V="$P/outputs/oriole-interactive-03.5.1" T="$P/outputs/oriole-pid1-timer7"
+export X="$P/work/ni0352" V="$P/outputs/oriole-interactive-03.5.2" T="$P/outputs/oriole-pid1-timer7"
 export H="$P/work/display-fix" Z="$P/outputs/oriole-display-fix" W="$P/work/no-ufs" B="$P/work/no-ufs-avb"
 export F="$X/src/oriole-safe-a2" K="$P/work/ni03/kbuild" ORIOLE_INPUTS="$P" PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1
 export NI02=1

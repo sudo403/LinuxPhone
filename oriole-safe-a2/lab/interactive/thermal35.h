@@ -56,7 +56,18 @@ struct write351 {
   uint64_t at;
   char readback[64];
 };
+enum state352 { CONFIRMED352, PENDING352, EXTERNAL352, FAILED352 };
+enum reason352 { OK352, MIN_CHANGED352, MAX_ABOVE_CONFIRMED352, MAX_ABOVE_REQUEST352,
+ MAX_BELOW_MINIMUM352, EXTERNAL_LIMIT352, PENDING_TRANSITION352, READBACK_TIMEOUT352,
+ GOVERNOR_CHANGED352, INVALID_VALUE352, POLICY_UNAVAILABLE352, WRITE_ERROR352 };
+#define TIMEOUT352 1000000ULL
 struct cluster35 {
+  int previous_confirmed_max,requested_max,observed_max,pending_max,effective_max;
+  int direction,transition_state,readback_attempts,first_readback,final_readback;
+  int validation_expected,validation_actual,validation_failure_reason;
+  int pending_from,superseded_max,cancel_max,cancel_errno;
+  uint64_t transition_started_us,transition_deadline_us,last_confirmed_us,last_validation_us;
+  struct write351 last_request;
   struct write351 frequency_diag,governor_diag;
   int id, max, min, current, external_max, cap[4], sched, changed;
   char orig[32];
@@ -100,7 +111,7 @@ static struct write351 last351;
 #ifndef SLEEP351
 #define SLEEP351 usleep
 #endif
-static int set35(int id, const char *name, const char *text) {
+static int write352(int id,const char *name,const char *text) {
   char path[192];
   struct write351 *d=&last351;
   memset(d,0,sizeof *d);
@@ -117,6 +128,12 @@ static int set35(int id, const char *name, const char *text) {
   if(CLOSE351(fd))d->close_errno=errno;
   if(n!=(ssize_t)strlen(text)){d->result=n<0?2:3;return 0;}
   if(d->close_errno){d->result=4;return 0;}
+  d->result=9;return 1; // Accepted request; not a confirmed policy value.
+}
+static int set35(int id,const char *name,const char *text){
+ if(!write352(id,name,text))return 0;
+ char path[192];snprintf(path,sizeof path,POLICY35 "/policy%d/%s",id,name);
+ struct write351*d=&last351;
   for(int attempt=0;attempt<21;attempt++){
     int rfd=OPEN351(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
     if(rfd<0){d->readback_errno=errno;d->result=5;return 0;}
@@ -129,7 +146,7 @@ static int set35(int id, const char *name, const char *text) {
       char end;int actual;
       if(sscanf(d->readback,"%d%c",&actual,&end)!=1||actual<=0){d->result=5;d->readback_errno=EINVAL;return 0;}
       d->actual=actual;
-      if(actual<=d->requested){d->result=actual==d->requested?0:7;return 1;}
+      if(actual==d->requested){d->result=0;return 1;}
     }else if(!strcmp(d->readback,text)){d->result=0;return 1;}
     if(attempt<20)SLEEP351(5000);
   }
@@ -137,9 +154,9 @@ static int set35(int id, const char *name, const char *text) {
 }
 static int init35(struct cluster35 *c, int j) {
   static const int ids[] = {0, 4, 6},
-                   limits[3][4] = {{1804000, 1400000, 1100000, 900000},
-                                   {2000000, 1550000, 1200000, 900000},
-                                   {1800000, 1300000, 950000, 600000}};
+                   limits[3][4] = {{1803000, 1328000, 1098000, 738000},
+                                   {1999000, 1491000, 1197000, 799000},
+                                   {1745000, 1277000, 851000, 500000}};
   static const char *mask[] = {"0 1 2 3", "4 5", "6 7"};
   char b[2048], *it, *word;
   int id = c->id = ids[j];
@@ -173,44 +190,120 @@ static int init35(struct cluster35 *c, int j) {
           khz > c->cap[k])
         c->cap[k] = khz;
   }
+  c->effective_max=c->observed_max=c->previous_confirmed_max=c->current;
+  c->requested_max=c->current;c->last_confirmed_us=mono_ns()/1000;
   return c->cap[3] ? 0 : 4;
 }
-static int apply35(struct cluster35 *c, int k) {
-  int actual=val35(c->id,"scaling_max_freq");
-  int max_errno=read_errno351;
-  int minimum=val35(c->id,"scaling_min_freq"), min_errno=read_errno351;
-  // Retain stricter external limits. Relax only a value previously confirmed
-  // as our own, bounded by the original and every observed external ceiling.
-  // Partial failure never triggers an upward rollback.
-  if(actual<minimum||minimum!=c->min||actual>c->current){
-    c->frequency_diag=(struct write351){.at=mono_ns()/1000,.operation=3,.readback_errno=actual<0?max_errno:minimum<0?min_errno:0,.actual=actual,.result=8};
-    return 8;
+// Cancel only our outstanding request, toward a previously safe lower value.
+// Return is fail-closed regardless of cancellation success; no upward rollback.
+static int fail352(struct cluster35*c,int reason,int error,uint64_t now){
+ c->validation_failure_reason=reason;c->transition_state=FAILED352;
+ if(c->last_request.result==9){c->last_request.result=reason==READBACK_TIMEOUT352?6:8;c->last_request.actual=c->observed_max;}
+ c->frequency_diag.operation=3;c->frequency_diag.at=now;
+ c->frequency_diag.result=reason==READBACK_TIMEOUT352?6:8;
+ c->frequency_diag.actual=c->observed_max;
+ if(c->pending_max){
+  int safe=c->current;
+  if(c->observed_max>=c->min&&c->observed_max<safe)safe=c->observed_max;
+  if(c->cap[3]<safe)safe=c->cap[3];
+  if(safe>=c->min){
+   char text[32];snprintf(text,sizeof text,"%d",safe);c->cancel_max=safe;
+   if(!write352(c->id,"scaling_max_freq",text))
+    c->cancel_errno=last351.open_errno?last351.open_errno:last351.write_errno?last351.write_errno:last351.close_errno?last351.close_errno:EIO;
   }
+ }
+ c->pending_max=0;return error;
+}
+static void confirmed352(struct cluster35*c,int actual,uint64_t now){
+ c->current=c->effective_max=actual;c->pending_max=0;c->last_confirmed_us=now;
+ c->transition_state=CONFIRMED352;c->validation_failure_reason=OK352;
+ c->last_request.result=0;c->last_request.actual=actual;
+ c->frequency_diag.result=0;c->frequency_diag.actual=actual;
+}
+static int start352(struct cluster35*c,int target,int observed,uint64_t now){
+ c->superseded_max=c->pending_max;c->previous_confirmed_max=c->current;
+ c->requested_max=c->pending_max=target;c->pending_from=observed;
+ c->direction=target>observed?1:target<observed?-1:0;
+ c->transition_started_us=now;c->transition_deadline_us=now+TIMEOUT352;
+ c->readback_attempts=0;c->first_readback=-1;c->final_readback=-1;
+ c->validation_expected=target;c->validation_actual=observed;
+ char text[32];snprintf(text,sizeof text,"%d",target);
+ if(!write352(c->id,"scaling_max_freq",text)){
+  c->frequency_diag=c->last_request=last351;c->pending_max=0;
+  return fail352(c,WRITE_ERROR352,16,now);
+ }
+ c->last_request=last351;c->transition_state=PENDING352;
+ c->validation_failure_reason=PENDING_TRANSITION352;return 0;
+}
+static int observe352(struct cluster35*c,int actual,uint64_t now){
+ c->observed_max=c->final_readback=c->validation_actual=actual;
+ if(c->readback_attempts++==0)c->first_readback=actual;
+ if(now>c->transition_deadline_us)return fail352(c,READBACK_TIMEOUT352,16,now);
+ if(actual==c->pending_max){confirmed352(c,actual,now);return 0;}
+ // Only precisely known previous/requested values are tolerated while waiting.
+ // A lower old read during an increase is NOT evidence of a new external limit.
+ if(actual<c->pending_max&&actual!=c->pending_from){
   if(actual<c->current&&actual<c->external_max)c->external_max=actual;
-  c->current=actual;
-  int target=c->cap[k]<c->external_max?c->cap[k]:c->external_max;
-  if(target<c->min)return 8;
-  if(target!=actual){
-    char b[32];snprintf(b,sizeof b,"%d",target);
-    int ok=set35(c->id,"scaling_max_freq",b);
-    c->frequency_diag=last351;
-    c->current=val35(c->id,"scaling_max_freq");
-    if(c->current<0){c->frequency_diag.readback_errno=read_errno351;c->frequency_diag.actual=-1;if(ok)c->frequency_diag.result=5;}
-    else if(ok&&(c->current<c->min||c->current>target)){c->frequency_diag.actual=c->current;c->frequency_diag.result=8;}
-    if(!ok||c->current<c->min||c->current>target)return 16;
-    if(c->current<target&&c->current<c->external_max)c->external_max=c->current;
+  return fail352(c,actual>c->current?MAX_ABOVE_CONFIRMED352:EXTERNAL_LIMIT352,8,now);
+ }
+ if(actual>c->pending_max&&actual!=c->pending_from&&actual!=c->superseded_max)
+  return fail352(c,MAX_ABOVE_REQUEST352,8,now);
+ if(now>=c->transition_deadline_us)return fail352(c,READBACK_TIMEOUT352,16,now);
+ c->transition_state=PENDING352;c->validation_failure_reason=PENDING_TRANSITION352;
+ c->frequency_diag.result=9;c->frequency_diag.actual=actual;return 0;
+}
+static int apply35(struct cluster35*c,int k){
+ uint64_t now=mono_ns()/1000;
+ c->last_validation_us=now;c->frequency_diag=(struct write351){.operation=3,.at=now};
+ if(c->transition_state==FAILED352)return 8;
+ int actual=val35(c->id,"scaling_max_freq"),maxerr=read_errno351;
+ int minimum=val35(c->id,"scaling_min_freq"),minerr=read_errno351;
+ c->observed_max=c->validation_actual=actual;
+ c->validation_expected=c->pending_max?c->pending_max:c->current;
+ if(actual<0||minimum<0){
+  c->frequency_diag.readback_errno=actual<0?maxerr:minerr;
+  return fail352(c,c->frequency_diag.readback_errno==EINVAL?INVALID_VALUE352:POLICY_UNAVAILABLE352,8,now);
+ }
+ if(minimum!=c->min)return fail352(c,MIN_CHANGED352,8,now);
+ if(actual<minimum)return fail352(c,MAX_BELOW_MINIMUM352,8,now);
+ if(!c->sched)return fail352(c,GOVERNOR_CHANGED352,32,now);
+ char gov[32];
+ if(!c->changed&&strcmp(c->orig,"schedutil")){
+  if(!set35(c->id,"scaling_governor","schedutil")){
+   c->governor_diag=last351;return fail352(c,GOVERNOR_CHANGED352,32,now);
   }
-  if(!c->sched)return 32;
-  if(!c->changed&&strcmp(c->orig,"schedutil")){
-    int ok=set35(c->id,"scaling_governor","schedutil");
-    c->governor_diag=last351;
-    if(!ok)return 32;
-    c->changed=1;
+  c->governor_diag=last351;c->changed=1;
+ }
+ if(!read35(c->id,"scaling_governor",gov,sizeof gov)||strcmp(gov,"schedutil")){
+  c->governor_diag=(struct write351){.operation=3,.at=now,.readback_errno=read_errno351,.result=8};
+  return fail352(c,GOVERNOR_CHANGED352,32,now);
+ }
+ int target=c->cap[k]<c->external_max?c->cap[k]:c->external_max;
+ if(target<c->min)return fail352(c,MAX_BELOW_MINIMUM352,8,now);
+ if(c->pending_max){
+  if(target<c->pending_max){
+   // More restrictive thermal demand supersedes our accepted increase immediately.
+   if(actual!=c->pending_from&&actual!=c->pending_max)
+    return fail352(c,MAX_ABOVE_REQUEST352,8,now);
+   int rc=start352(c,target,actual,now);if(rc)return rc;
   }
-  char gov[32];
-  if(!read35(c->id,"scaling_governor",gov,sizeof gov)){
-    c->governor_diag=(struct write351){.at=mono_ns()/1000,.operation=3,.readback_errno=read_errno351,.result=5};return 32;
-  }
-  if(strcmp(gov,"schedutil")){c->governor_diag=(struct write351){.at=mono_ns()/1000,.operation=3,.result=8};return 32;}
-  return 0;
+  return observe352(c,actual,now);
+ }
+ if(actual>c->current)return fail352(c,MAX_ABOVE_CONFIRMED352,8,now);
+ if(actual<c->current){
+  c->external_max=actual<c->external_max?actual:c->external_max;
+  c->previous_confirmed_max=c->current;c->current=c->effective_max=actual;
+  c->transition_state=EXTERNAL352;c->validation_failure_reason=EXTERNAL_LIMIT352;
+  c->last_confirmed_us=now;
+  target=c->cap[k]<c->external_max?c->cap[k]:c->external_max;
+ }
+ if(target==actual){
+  c->requested_max=target;c->frequency_diag.actual=actual;c->frequency_diag.result=0;
+  c->last_confirmed_us=now;return 0;
+ }
+ int rc=start352(c,target,actual,now);if(rc)return rc;
+ // One immediate read; subsequent observations are separate thermal iterations.
+ int readback=val35(c->id,"scaling_max_freq");
+ if(readback<0){c->frequency_diag.readback_errno=read_errno351;return fail352(c,POLICY_UNAVAILABLE352,8,now);}
+ return observe352(c,readback,now);
 }

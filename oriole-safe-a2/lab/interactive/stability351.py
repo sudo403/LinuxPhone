@@ -3,6 +3,9 @@ import json
 from pathlib import Path
 
 ERRORS={1:'topology',2:'attributes/governor',4:'frequency table',8:'policy changed',16:'max-frequency operation',32:'governor operation',64:'transaction denied'}
+X_COLUMNS352=('mono_us policy_id previous_confirmed_max cached_current requested_max validation_observed_max effective_max external_max pending_max direction transition_state transition_age_us readback_attempts first_readback final_readback validation_expected validation_actual validation_failure_reason transition_started_us transition_deadline_us last_confirmed_us last_validation_us cancel_max cancel_errno last_request_us last_request_result pending_from superseded_max').split()
+REASONS352=('NONE','MIN_CHANGED','MAX_ABOVE_CONFIRMED','MAX_ABOVE_REQUEST','MAX_BELOW_MINIMUM','EXTERNAL_LIMIT','PENDING_TRANSITION','READBACK_TIMEOUT','GOVERNOR_CHANGED','INVALID_VALUE','POLICY_UNAVAILABLE','WRITE_ERROR')
+STATES352=('CONFIRMED','PENDING','EXTERNAL_LIMIT','FAILED')
 COLUMNS=('mono_us policy_id original_min original_max requested_max actual_max actual_frequency error operation open_errno write_errno write_bytes close_errno readback_errno readback_value result schedutil_available governor_changed thermal_level sched_mask errors cpuinfo_min cpuinfo_max operation_us detected_cpu_mask original_governor requested_governor actual_governor frequency_result governor_result sample_index sensor_us').split()
 
 def decode(mask):
@@ -68,7 +71,7 @@ def compact(data):
 
 def wire_records(path):
     """Keep only complete independently framed numeric records; bounded tail."""
-    policies=[];lifecycle=[];pending=''
+    policies=[];lifecycle=[];pending='';extensions={}
     if not Path(path).is_file():return policies,lifecycle
     with Path(path).open() as stream:
         for raw in stream:
@@ -81,16 +84,29 @@ def wire_records(path):
             for line in lines:
                 fields=line.strip().split()
                 try:
+                    if len(fields)==29 and fields[0]=='X352':
+                        x=dict(zip(X_COLUMNS352,map(int,fields[1:])));extensions[(x['mono_us'],x['policy_id'])]=x
                     if len(fields)==33 and fields[0]=='C351':policies.append(dict(zip(COLUMNS,map(int,fields[1:]))))
                     if len(fields)==28 and fields[0]=='S351':lifecycle.append(dict(zip(('mono_us','pid1_alive','supervisor_pid','supervisor_alive','thermal_pid','thermal_alive','startup_pid','startup_alive','logger_pid','logger_alive','input_pid','input_alive','power_pid','power_alive','usb_pid','usb_alive','thermal_sample_us','policy0_operation_us','policy4_operation_us','policy6_operation_us','jobs_at_least','last_record_queued','frame0_blocks_queued','frame1_blocks_queued','frame2_blocks_queued','frame3_blocks_queued','gpu_status'),map(int,fields[1:]))))
                     if len(fields)==10 and fields[0]=='L351':lifecycle.append(dict(zip(('mono_us','pid','exit_code','signal','source','return_reason','cpufreq_state','handoff','return_source'),map(int,fields[1:]))))
                 except ValueError:continue
             policies=policies[-4096:];lifecycle=lifecycle[-512:]
+            if len(extensions)>4096:extensions=dict(list(extensions.items())[-4096:])
     for row in policies:
+        extension=extensions.get((row['mono_us'],row['policy_id']))
+        if extension:
+            row.update(extension);row['observed_max']=row['actual_max']
+            row['validation_failure_reason']=REASONS352[row['validation_failure_reason']] if 0<=row['validation_failure_reason']<len(REASONS352) else 'UNKNOWN'
+            row['transition_state']=STATES352[row['transition_state']] if 0<=row['transition_state']<len(STATES352) else 'UNKNOWN'
+            row['direction']={-1:'DOWN',0:'UNCHANGED',1:'UP'}.get(row['direction'],'UNKNOWN')
+            row['diagnostic_version']='NI-03.5.2'
+        else:
+            row['diagnostic_version']='NI-03.5.1'
+            row['validation_failure_reason']='LEGACY_POLICY_VALIDATION_CACHE_NOT_RECORDED' if row.get('error')==8 else 'LEGACY_UNSPECIFIED' if row.get('error') else 'NONE'
         row['detected_cpus']=[i for i in range(8) if row['detected_cpu_mask']&(1<<i)]
         for key in ('original_governor','requested_governor','actual_governor'):
             row[key+'_name']={0:'UNKNOWN/OTHER',1:'ondemand',2:'schedutil'}.get(row[key],'UNKNOWN')
-        row['result_name']={0:'CONFIRMED/NO_WRITE',1:'OPEN_ERROR',2:'WRITE_ERROR',3:'SHORT_WRITE',4:'CLOSE_ERROR',5:'READ_ERROR',6:'READBACK_TIMEOUT',7:'SAFE_LOWER_ORIGIN_UNKNOWN',8:'VALIDATION_ERROR'}.get(row['result'],'UNKNOWN')
+        row['result_name']={0:'CONFIRMED/NO_WRITE',1:'OPEN_ERROR',2:'WRITE_ERROR',3:'SHORT_WRITE',4:'CLOSE_ERROR',5:'READ_ERROR',6:'READBACK_TIMEOUT',7:'SAFE_LOWER_ORIGIN_UNKNOWN',8:'VALIDATION_ERROR',9:'PENDING_TRANSITION'}.get(row['result'],'UNKNOWN')
     return policies,lifecycle
 
 def power_eligible(logs,identity,build,revision):
@@ -98,20 +114,28 @@ def power_eligible(logs,identity,build,revision):
     runs=sorted((x for x in Path(logs).glob('ni.*') if not x.is_symlink() and (x/'attempt').is_file()),key=lambda x:(x/'attempt').stat().st_mtime_ns,reverse=True)
     for d in runs:
         cfg=read(d,'ni03',{})
-        if cfg.get('release')!='NI-03.5.1' or cfg.get('revision')!=revision or cfg.get('build')!=build or cfg.get('mode')!='power':continue
+        if cfg.get('release')!='NI-03.5.2' or cfg.get('revision')!=revision or cfg.get('build')!=build or cfg.get('mode')!='power':continue
         if not (d/'result.txt').is_file() or (d/'stop.txt').exists():return False
         if any(read(d,k,{}).get('id')!=identity for k in ('baseline','android','after')):return False
         p=read(d,'power-probe',{})
-        return p.get('passed') is True
+        return p.get('passed') is True and p.get('diagnostic_version')=='NI-03.5.2'
     return False
 
-def power_result(policies,lifecycle,perf,verified):
+def power_result(policies,lifecycle,perf,verified,require352=False):
     by={p:[r for r in policies if r['policy_id']==p] for p in (0,4,6)}
     duration=min((max(r['mono_us'] for r in rows)-min(r['mono_us'] for r in rows) for rows in by.values() if rows),default=0)
     masks=[r for r in perf if r.get('kind')=='thermal']
     states=[r for r in perf if r.get('kind')=='state']
-    passed=(verified and len([x for x in by.values() if x])==3 and duration>=15000000 and
-        all(r['error']==0 and r['actual_max']>0 and r['actual_max']<=r['requested_max'] and r['actual_governor']==2 and r['detected_cpu_mask']=={0:15,4:48,6:192}[r['policy_id']] for r in policies) and
+    def safe_row(r):
+        if r.get('error') or r['actual_max']<=0 or r['actual_governor']!=2 or r['detected_cpu_mask']!={0:15,4:48,6:192}[r['policy_id']]:return False
+        if r.get('diagnostic_version')=='NI-03.5.2' and (r.get('sensor_us',0)<=0 or not 0<=r['mono_us']-r['sensor_us']<=1500000):return False
+        if r.get('diagnostic_version')=='NI-03.5.2' and r.get('transition_state')=='PENDING':
+            return 0<=r['transition_age_us']<=1000000 and r['pending_max']>0 and r['actual_max'] in (r['pending_from'],r['pending_max'],r['superseded_max'])
+        return r['actual_max']<=r['requested_max']
+    last=[v[-1] for v in by.values() if v]
+    modern=bool(policies) and all(r.get('diagnostic_version')=='NI-03.5.2' for r in policies)
+    confirmed=all(r.get('transition_state') in ('CONFIRMED','EXTERNAL_LIMIT') and not r['pending_max'] and r['actual_max']==r['cached_current']==r['effective_max'] for r in last) if modern else True
+    passed=(verified and (not require352 or modern) and len(last)==3 and duration>=15000000 and all(safe_row(r) for r in policies) and confirmed and
         bool(masks) and all(not r.get('errors') and not r.get('invalid') and not r.get('limited') for r in masks) and
         any(r.get('status')==0 for r in states) and any(r.get('return_reason')==1 and r.get('cpufreq_state')==1 for r in lifecycle))
-    return dict(passed=bool(passed),observed_us=duration,policies={str(k):v[-1] if v else None for k,v in by.items()},physical=True)
+    return dict(passed=bool(passed),observed_us=duration,policies={str(k):v[-1] if v else None for k,v in by.items()},physical=True,diagnostic_version='NI-03.5.2' if modern else 'NI-03.5.1')

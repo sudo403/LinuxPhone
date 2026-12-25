@@ -97,6 +97,10 @@ static int capfresh351(struct shared*s,uint64_t now){
  uint64_t at=(uint64_t)s->heat35[0]*1000;
  return s->cap351==1&&at&&now>=at&&now-at<=1500000000ULL;
 }
+static int pendingfresh352(struct shared*s,uint64_t now){
+ uint64_t at=(uint64_t)s->heat35[0]*1000;
+ return s->pending352>0&&s->pending352<=3&&s->cap351==0&&at&&now>=at&&now-at<=1500000000ULL;
+}
 static void beat(struct shared *s, uint64_t now) {
   char b[256];
   snprintf(b, sizeof b,
@@ -257,7 +261,7 @@ int main(void) {
       if(gui<=0)request(l,GUI);
     }
     if(s->handoff==2) {
-      if(now>entered+3*SEC&&!capfresh351(s,now)){s->return351_source=4;s->cap351=-1;request(l,SENSOR);}
+      if(now>entered+3*SEC&&!capfresh351(s,now)&&!pendingfresh352(s,now)){s->return351_source=4;s->cap351=-1;request(l,SENSOR);}
       l->out=l->in;
       if(!ready && s->gpu32!=2){
         admission342(s,now);
