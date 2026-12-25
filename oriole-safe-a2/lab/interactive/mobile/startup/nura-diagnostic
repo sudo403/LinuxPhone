@@ -2,7 +2,7 @@
 set -eu
 cd /run/nura
 mode=$(<mode)
-[[ $mode == probe || $mode == display ]]
+[[ $mode == power || $mode == probe || $mode == display ]]
 [[ ! -e ux/fatal && ! -e ux/tried ]]
 touch ux/tried
 echo 1 > ux/phase
@@ -28,6 +28,21 @@ while (( SECONDS < deadline )); do
  sleep .25
 done
 if (( stable!=3 )); then echo 77 > ux/status; exec sleep infinity; fi
+# The supervisor allows metrics only after all mandatory CPUFreq readbacks.
+if [[ $mode == power ]]; then
+ echo 10 >ux/status
+ sleep 18
+ # Require a fresh, still-admitted sample at completion.
+ read -r stamp allowed batt peak busy mw freq limited < metrics
+ read -r up _ < /proc/uptime
+ now=$((10#${up/./} * 10000))
+ if (( allowed==1 && limited==0 && now-stamp>=-10000 && now-stamp<1500000 )); then
+  echo 0 >ux/status
+ else
+  echo 77 >ux/status
+ fi
+ exec sleep infinity
+fi
 echo 10 >ux/status
 rc=0
 GBM_BACKENDS_PATH=/opt/ni03-gbm/gbm LD_LIBRARY_PATH=/opt/ni03-gbm MESA_SHADER_CACHE_DISABLE=true timeout -k 1 10 /opt/ni03-gbm/nura-probe "$mode" >ux/probe 2>&1 || rc=$?

@@ -319,6 +319,18 @@ struct stream {
 #include "stats.h"
 #include "perf32.h"
 #include "wire33.h"
+// Observation only: kill(pid,0) sends no signal. Unknown errno stays unknown.
+static int alive351(int pid){if(pid<=0)return 0;if(!kill(pid,0))return 1;return errno==ESRCH?0:-errno;}
+static int snapshot351(char *out,size_t cap,struct shared*s,struct tx33*t,uint64_t now){
+  long long status=-1;sample32(UX32 "status",&status,1);
+  return snprintf(out,cap,"S351 %llu %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %lld %lld %lld %lld %lld %d %u %u %u %u %lld\n",
+    (unsigned long long)(now/1000),alive351(1),s->workers35[0],alive351(s->workers35[0]),
+    s->thermal351_pid,alive351(s->thermal351_pid),s->observer351_pid,alive351(s->observer351_pid),
+    s->workers35[1],alive351(s->workers35[1]),s->workers35[2],alive351(s->workers35[2]),
+    s->workers35[4],alive351(s->workers35[4]),s->workers35[3],alive351(s->workers35[3]),
+    (long long)s->heat35[0],(long long)s->policy351[0][23],(long long)s->policy351[1][23],(long long)s->policy351[2][23],
+    (long long)s->l.p.jobs,t->next?(int)t->next-1:-1,t->part[0],t->part[1],t->part[2],t->part[3],status);
+}
 static int pump(struct stream *w, struct shared *s, const struct link_state *u,
                 int fd, uint64_t now) {
   if (w->pos == w->len) {
@@ -331,7 +343,30 @@ static int pump(struct stream *w, struct shared *s, const struct link_state *u,
     static struct tx33 validation;
     static unsigned trace341;
     int n;
-    if (count > w->sent_heartbeat) {
+    static uint64_t lastlife351,policyat351[3];
+    uint64_t life=s->life351_at;
+    int chosen=-1;
+    for(int j=0;j<3;j++)if((uint64_t)s->policy351[j][0]>policyat351[j]){chosen=j;break;}
+    if((life&&life!=lastlife351)||s->l.reason){
+      static int finalreason351;
+      if(life!=lastlife351||s->l.reason!=finalreason351){
+        lastlife351=life;finalreason351=s->l.reason;
+        n=snprintf(w->data,sizeof w->data,"L351 %llu %d %d %d %d %d %d %d %d\n",
+          (unsigned long long)(now/1000),s->life351_pid,s->life351_status,s->life351_signal,
+          s->life351_source,s->l.reason,s->cap351,s->handoff,s->return351_source);
+      }else n=0;
+    }else n=0;
+    if(!n&&chosen>=0){
+      int j=chosen;unsigned a=s->seq351[j];int64_t d[32];
+      for(int z=0;z<32;z++)d[z]=s->policy351[j][z];
+      if(!(a&1)&&a==s->seq351[j]){
+        n=snprintf(w->data,sizeof w->data,"C351");
+        for(int z=0;z<32;z++)n+=snprintf(w->data+n,sizeof w->data-n," %lld",(long long)d[z]);
+        w->data[n++]='\n';policyat351[j]=d[0];
+      }
+    }
+    if(n>0){ // bounded critical diagnostic record already prepared
+    } else if (count > w->sent_heartbeat) {
       w->sent_heartbeat = count;
       uint64_t token = s->frame_token;
       n = snprintf(
@@ -353,6 +388,7 @@ static int pump(struct stream *w, struct shared *s, const struct link_state *u,
           (unsigned)token);
       if (n < 0 || (size_t)n >= sizeof w->data)
         return -1;
+      n += snapshot351(w->data+n,sizeof w->data-n,s,&validation,now);
       n += stats(w->data + n, sizeof(w->data) - n, s, count);
       if(n>0&&(size_t)n<sizeof w->data)n+=data32(w->data+n,sizeof(w->data)-n,s);
       unsigned last=s->fault31?s->fault31:s->latest31;

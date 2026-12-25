@@ -86,7 +86,7 @@ static inline int enter03(void) {
  ssize_t n=read(fd,mode,sizeof mode-1);
  CHECK03(close(fd));
  if(n<=0)return FAIL31(ctx31,INIT31,"Mode",EIO);
- if(!strcmp(mode,"probe")||!strcmp(mode,"display")){
+ if(!strcmp(mode,"power")||!strcmp(mode,"probe")||!strcmp(mode,"display")){
   cpu_set_t little;
   CPU_ZERO(&little);
   for(int j=0;j<4;j++)CPU_SET(j,&little);

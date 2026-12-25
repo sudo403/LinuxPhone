@@ -93,6 +93,10 @@ static pid_t spawn(struct shared *s, void (*work)(struct shared *),
   return p;
 }
 
+static int capfresh351(struct shared*s,uint64_t now){
+ uint64_t at=(uint64_t)s->heat35[0]*1000;
+ return s->cap351==1&&at&&now>=at&&now-at<=1500000000ULL;
+}
 static void beat(struct shared *s, uint64_t now) {
   char b[256];
   snprintf(b, sizeof b,
@@ -103,7 +107,7 @@ static void beat(struct shared *s, uint64_t now) {
   note(b);
   if(s->handoff==2){
     struct live *l=&s->l;
-    int allowed=!s->logger_dead&&!s->kmsg_error&&!l->limited&&!l->reason&&!l->g.fault&&l->battery>20&&l->temp!=NA&&l->temp<400&&
+    int allowed=capfresh351(s,now)&&!s->logger_dead&&!s->kmsg_error&&!l->limited&&!l->reason&&!l->g.fault&&l->battery>20&&l->temp!=NA&&l->temp<400&&
       l->peak!=NA&&l->peak<65000&&l->avail>=524288&&now<=l->sensors+3*SEC;
     int fd=open(RUN03 "/.metrics",O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC,0644);
     if(fd>=0){
@@ -123,6 +127,19 @@ static int running31(const char*name){
   if(f){if(fgets(b,sizeof b,f)&&!strcmp(b,name))found=1;fclose(f);}
  }
  closedir(d);return found;
+}
+// Startup observation is intentionally finite: a complete zero-exit is normal.
+static int critical351(struct shared*s,pid_t pid,int status,pid_t thermal,pid_t observer){
+  if(pid==thermal)return 1;
+  return pid==observer&&(!WIFEXITED(status)||WEXITSTATUS(status)!=0||
+    s->ready341<(s->gpu32==2?40u:100u));
+}
+// One production exit decoder, shared by deterministic host regressions.
+static void child351(struct shared*s,pid_t pid,int status,uint64_t now,int critical){
+  s->life351_pid=pid;s->life351_status=WIFEXITED(status)?WEXITSTATUS(status):-1;
+  s->life351_signal=WIFSIGNALED(status)?WTERMSIG(status):0;
+  s->life351_source=1;s->life351_at=now/1000;
+  if(critical){s->return351_source=5;s->cap351=-1;request(&s->l,SENSOR);}
 }
 int main(void) {
   uint64_t start = verify_timer_guards(), next = start;
@@ -180,6 +197,7 @@ int main(void) {
   pid_t receiver=spawn(s,receive03,&transfer_failed);
   if(receiver<0)FAIL31(s,RX31,"Spawn",errno);
   int comp31=0,phosh31=0;
+  pid_t thermal351=-1,observer351=-1;
   uint64_t killed = 0, entered=0;
   int ready=0;
   while (!l->reason) {
@@ -189,6 +207,7 @@ int main(void) {
     if (!now)
       stop("clock");
     while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
+      child351(s,pid,status,now,critical351(s,pid,status,thermal351,observer351));
       if(pid==receiver&&!s->handoff&&!s->fault31)FAIL31(s,RX31,"Worker",0);
       if (pid == log)
         s->logger_dead = 1;
@@ -202,11 +221,13 @@ int main(void) {
         if(s->handoff==1){
           gui=-1;killed=0;s->screen=WAITING;
           l->fps10=l->cost=l->g.backend=0;
-          entered=now;s->handoff=2;
+          entered=now;s->life351_source=3;s->life351_at=now/1000;s->handoff=2;
           {
             _Atomic int unavailable=0;
-            spawn(s,observe341,&unavailable);
-            spawn(s,watch35,&unavailable);
+            observer351=spawn(s,observe341,&unavailable);
+            thermal351=spawn(s,watch35,&unavailable);
+            s->thermal351_pid=thermal351;s->observer351_pid=observer351;
+            if(unavailable||observer351<0||thermal351<0)request(l,SENSOR);
           }
           continue;
         }
@@ -228,6 +249,7 @@ int main(void) {
         note("NURA GUI respawn\n");
       }
     }
+    if(pid<0&&errno!=ECHILD&&errno!=EINTR){s->life351_source=2;s->return351_source=6;request(l,SENSOR);}
     if(s->handoff==1 && gui>0 && !killed){kill(gui,SIGKILL);killed=now;}
     if(s->handoff==4){
       s->handoff=3;l->gui=now;
@@ -235,6 +257,7 @@ int main(void) {
       if(gui<=0)request(l,GUI);
     }
     if(s->handoff==2) {
+      if(now>entered+3*SEC&&!capfresh351(s,now)){s->return351_source=4;s->cap351=-1;request(l,SENSOR);}
       l->out=l->in;
       if(!ready && s->gpu32!=2){
         admission342(s,now);
@@ -259,7 +282,7 @@ int main(void) {
         }
         if(state==10||state==0){
           if(!since)since=now;
-          if(state==10&&now>since+14*SEC)request(l,GUI);
+          if(state==10&&now>since+(s->power351?30:14)*SEC)request(l,GUI);
           if(l->limited)request(l,SENSOR);
           if(sample32(UX32 "frame",frame,20)&&frame[0]>0&&(uint64_t)frame[0]<=now/1000)last=frame[0]*1000ULL;
           if((last&&now>last+20*SEC)||(!last&&now>since+65*SEC)){
@@ -269,7 +292,7 @@ int main(void) {
         if((s->gpu32==2||state==57||state==58||state==64||state==72)&&state>=0&&state!=10){
           static uint64_t completed;
           if(!completed)completed=now;
-          if(now>completed+5*SEC)request(l,CONFIRM);
+          if(now>completed+5*SEC){s->return351_source=1;request(l,CONFIRM);}
         }
       }
       if(!ready&&now>=next){

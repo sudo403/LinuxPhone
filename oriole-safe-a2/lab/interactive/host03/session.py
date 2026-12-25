@@ -187,7 +187,7 @@ class Session:
         from lab.interactive.delivery import send
         self.send = send
         self.pin = str(100000 + secrets.randbelow(900000))
-        if self.mode in ('offline','goff','probe','display','safe'):
+        if self.mode in ('power','offline','goff','probe','display','safe'):
             return
         import dbus
         require(shutil.which('dnsmasq', path='/usr/bin') and shutil.which('ssh', path='/usr/bin'),
@@ -221,7 +221,7 @@ class Session:
             self.send(self.port, self.image, self.mode, self.public, self.cancel, self.pin,journal)
             end=time.monotonic()+425
             while not self.cancel.is_set() and journal.poll()!='READY':
-                if self.mode in ('probe','display') and getattr(journal,'gpu_status',-1) not in (-1,10):
+                if self.mode in ('power','probe','display') and getattr(journal,'gpu_status',-1) not in (-1,10):
                     self.sent=True
                     self.record('Статус GPU '+str(journal.gpu_status)+' · ожидание причины возврата')
                     return

@@ -7,14 +7,14 @@ from lab.interactive.host03.session import Session
 here=Path(__file__).resolve().parent
 with TemporaryDirectory() as tmp:
     base=Path(tmp)
-    for mode in ('goff','probe','display','safe','offline'):
+    for mode in ('power','goff','probe','display','safe','offline'):
         client=Session(base,'VM',mode,None)
         client.prepare()
         assert not client.public and not client.owns
         try:delivery.send(None,None,mode,'unexpected',None,client.pin)
         except ValueError as e:assert str(e)=='offline key'
         else:raise AssertionError
-    for option in ('--gpu-probe','--gpu-display-probe','--desktop-gpu-offline','--desktop-safe'):
+    for option in ('--power-probe','--gpu-probe','--gpu-display-probe','--desktop-gpu-offline','--desktop-safe'):
         r=subprocess.run([sys.executable,'-IB',here/'launcher.py','check',option,'--desktop-offline'],capture_output=True)
         assert r.returncode==2 and b'not allowed' in r.stderr
     # Exercise the real supervisor decision block with synthetic clocks and files.
@@ -28,7 +28,7 @@ with TemporaryDirectory() as tmp:
 #include <assert.h>
 #include <string.h>
 struct live {uint64_t sensors;struct {int fault;}g;struct {long long jobs,busy_ns,delta_ns;int busy;}p;int gfreq,peak,avail,limited,reason;};
-struct shared {long long heat35[20],top35[20],budget35[20];unsigned mask341;int phoc342,phosh342,stop342,gpu32,handoff,logger_dead,kmsg_error;struct live l;};
+struct shared {long long heat35[20],top35[20],budget35[20];unsigned mask341;int phoc342,phosh342,stop342,gpu32,power351,return351_source,handoff,logger_dead,kmsg_error;struct live l;};
 #include "perf32.h"
 #define SEC 1000000000ULL
 #define FAIL31(...) ((void)0)

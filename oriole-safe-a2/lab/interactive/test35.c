@@ -7,6 +7,8 @@
 #include "startup341.h"
 #include "thread35.h"
 #define POLICY35 "./fake"
+static ssize_t regular_write351(int f,const void *p,size_t n){if(ftruncate(f,0))return -1;return write(f,p,n);}
+#define WRITE351 regular_write351
 #include "thermal35.h"
 static void attr(int id, const char *name, const char *value) {
   char path[192];
@@ -66,7 +68,7 @@ int main(void) {
     assert(!apply35(&c, 0));
     assert(c.current == 1745000);
     attr(id, "scaling_max_freq", "851000");
-    assert(apply35(&c, 0) == 8 && val35(id, "scaling_max_freq") == 851000);
+    assert(!apply35(&c, 0) && val35(id, "scaling_max_freq") == 851000 && c.external_max == 851000);
     attr(id, "related_cpus", "0 6");
     assert(init35(&c, j) == 1);
     attr(id, "related_cpus", groups[j]);

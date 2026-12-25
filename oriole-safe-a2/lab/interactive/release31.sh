@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
-out=$(mktemp -d "$HOME/Apps/LinuxPhone/work/ni035/release.XXXXXXXX")
+out=$(mktemp -d "$HOME/Apps/LinuxPhone/work/ni0351/release.XXXXXXXX")
 echo "$out"
 bash repack03.sh >"$out/a"
 bash repack03.sh >"$out/b"
@@ -12,7 +12,7 @@ b=$(head -1 "$out/b")
 for f in boot.img init initramfs images.json kernel.config Image.lz4 vendor_boot.img ram-overlays.img; do cmp "$a/$f" "$b/$f"; done
 base=$HOME/Apps/LinuxPhone/outputs/oriole-interactive-03.4.2
 for f in vendor_boot.img vendor.cpio.lz4 gs101-oriole.dtb ram-overlays.img kernel.config bootconfig Image.lz4; do cmp "$a/$f" "$base/$f"; done
-cp "$HOME/Apps/LinuxPhone/work/ni035/nura.sqfs" "$a/"
+cp "$HOME/Apps/LinuxPhone/work/ni0351/nura.sqfs" "$a/"
 cp "$base/"{Image,installed.txt,packages.lock,mesa-runtime.sha256,FONT-LICENSE,virtual.config} "$a/"
 cp -a "$base/"{patches,licenses} "$a/"
 cp "$base/checks/"{modules.order,modules.builtin,client.sha256} "$a/checks/"

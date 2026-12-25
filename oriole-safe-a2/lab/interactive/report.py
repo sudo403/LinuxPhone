@@ -687,7 +687,7 @@ def one(path,out):
     if meta.is_file() and not meta.is_symlink():
         try:
             context=json.loads(meta.read_text())
-            requested=context.get('release') in ('NI-03.3','NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5') and context.get('mode') in ('probe','display','goff','gpu')
+            requested=context.get('release') in ('NI-03.3','NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5','NI-03.5.1') and context.get('mode') in ('probe','display','goff','gpu')
         except (OSError,ValueError,AttributeError):pass
     data,kmsg,shots,events,fb,times,summary=parse(path,gpu) if path.is_file() else parse_events([])
     out.mkdir(exist_ok=True)
@@ -790,9 +790,19 @@ def one(path,out):
             ms=f"{r['elapsed_us']/1000:.1f} мс" if r['elapsed_us'] is not None else '—'
             perf+=f"<tr><td>{r['service']}</td><td>{r['status']}</td><td>{ms}</td></tr>"
         perf+='</table></details>'
-    outcome=dict(android_verified=android_ok,phase=phase,gpu_status=status,session_reasons=reasons)
+    gpu_html=gpu.export(write,kmsg,requested or b'nura-gles[' in kmsg,status)
+    if __package__:from .stability351 import evidence as evidence351,compact,wire_records,power_result
+    else:from stability351 import evidence as evidence351,compact,wire_records,power_result
+    policy351,life351=wire_records(path)
+    write('cpufreq-operations.json',json.dumps(policy351,indent=2)+'\n')
+    write('lifecycle.json',json.dumps(life351,indent=2)+'\n')
+    merged=evidence351(out,android_ok,mode)
+    write('stability.json',json.dumps(merged,ensure_ascii=False,indent=2)+'\n')
+    if mode=='power':write('power-probe.json',json.dumps(power_result(policy351,life351,parsed,android_ok),indent=2)+'\n')
+    if merged['gpu_state']=='INTERRUPTED':phase='GPU Probe INTERRUPTED; last confirmed '+str(merged['last_confirmed_test'])
+    outcome=dict(android_verified=android_ok,phase=phase,gpu_status=status,session_reasons=reasons,gpu_state=merged['gpu_state'],jobs_at_least=merged['jobs_at_least'],last_confirmed_test=merged['last_confirmed_test'],cpufreq=merged['cpufreq'],reset_origin=merged['reset_origin'])
     write('session-status.json',json.dumps(outcome,ensure_ascii=False,indent=2)+'\n')
-    headline='Возврат Android '+('подтверждён' if android_ok else 'не подтверждён')+' · '+phase+' · GPU '+gpu_reason(status)
+    headline='Возврат Android '+('подтверждён' if android_ok else 'не подтверждён')+' · '+phase+' · GPU '+merged['gpu_state']+' · exit '+str(status)
 
     payload=escape(json.dumps(chart_data(enrich(data,parsed)),separators=(',',':')))
     title='Nura / '+summary.split()[0]
@@ -803,7 +813,7 @@ def one(path,out):
 <h1>{title}</h1><h2>{escape(headline)}</h2><pre>{escape(summary+extra)}</pre>
 <h2>Что зафиксировано</h2>{evidence_section(observed)}
 <h2>Сравнение Android</h2>{compare_android(root)}
-{gpu.export(write,kmsg,requested or b'nura-gles[' in kmsg,status)}
+<pre>{escape(compact(merged))}</pre>{gpu_html}
 {perf}
 <h2>Телеметрия</h2><p>Для Phoc показаны только окна с интервалами flip. Пустое окно не означает 0 FPS. Уровни 0–3 соответствуют NORMAL, WARM, THROTTLE и CRITICAL. Причина 6 объединяет несколько видов защиты.</p>
 <p>Выберите время ползунком или проведите по графику. Ось X показывает секунды работы Linux.

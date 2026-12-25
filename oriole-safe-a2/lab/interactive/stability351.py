@@ -1,0 +1,117 @@
+"""Evidence bounds, not guesses about events after transport loss. Offline only."""
+import json
+from pathlib import Path
+
+ERRORS={1:'topology',2:'attributes/governor',4:'frequency table',8:'policy changed',16:'max-frequency operation',32:'governor operation',64:'transaction denied'}
+COLUMNS=('mono_us policy_id original_min original_max requested_max actual_max actual_frequency error operation open_errno write_errno write_bytes close_errno readback_errno readback_value result schedutil_available governor_changed thermal_level sched_mask errors cpuinfo_min cpuinfo_max operation_us detected_cpu_mask original_governor requested_governor actual_governor frequency_result governor_result sample_index sensor_us').split()
+
+def decode(mask):
+    return {str(policy):{'code':(mask>>(j*7))&127,'operations':[name for bit,name in ERRORS.items() if ((mask>>(j*7))&127)&bit]} for j,policy in enumerate((0,4,6))}
+
+def read(d,name,default):
+    p=Path(d)/(name+'.json')
+    if not p.is_file() or p.is_symlink():return default
+    try:return json.loads(p.read_text())
+    except (ValueError,OSError):return default
+
+def evidence(d,android=None,mode=None):
+    if mode is None:mode=read(d,'ni03',{}).get('mode')
+    perf=read(d,'performance',[]);startup=read(d,'startup',[])
+    gpu=read(d,'gpu-diagnostics',{});session=read(d,'session-status',{})
+    records=gpu.get('records',[])
+    # Preserve each source's own clock. Never overwrite a positive observation
+    # with an older/later missing sample from another source.
+    jobs=[r.get('jobs',-1) for r in perf+startup]
+    jobs += [r.get('jobs1',-1) for r in records]
+    jobs=[n for n in jobs if isinstance(n,int) and n>=0]
+    states=[r for r in perf if r.get('kind')=='state' and r.get('status',-1)!=-1]
+    states += [r for r in startup if r.get('status',-1)!=-1]
+    final=gpu.get('process_status',-1)
+    thermal=[r for r in perf if r.get('kind')=='thermal']
+    mask=0
+    for r in thermal:mask|=r.get('errors',0)
+    for r in read(d,'cpufreq-operations',[]):
+        if r.get('policy_id') in (0,4,6):mask|=r.get('error',0)<<((0,4,6).index(r['policy_id'])*7)
+    failed=any(r.get('code',0) or r.get('mismatches',0) for r in records)
+    # Full success still requires the original strict admission validator.
+    try:
+        if __package__:from .gate34 import accepted34
+        else:from gate34 import accepted34
+        passed=accepted34(gpu,perf,read(d,'ni03',{}).get('mode')=='display')
+    except (KeyError,TypeError,ValueError,IndexError):passed=False
+    started=bool(records or any(r.get('status')==10 or r.get('jobs',0)>0 for r in states))
+    verified=android if android is not None else session.get('android_verified',False)
+    if final==77 and not started:state='NOT STARTED'
+    elif failed or final not in (-1,0,10):state='FAIL'
+    elif passed:state='PASS'
+    elif started and verified and final in (-1,10):state='INTERRUPTED'
+    elif records:state='PARTIAL'
+    elif started:state='STARTED'
+    elif final==77:state='NOT STARTED'
+    else:state='UNKNOWN'
+    if mode=='power':state='FAIL' if records else 'NOT STARTED'
+    frames={str(k):{'received':64-len(v.get('missing',range(64))),'total':64,'complete':v.get('complete',False)} for k,v in gpu.get('frames',{}).items()}
+    reasons=session.get('session_reasons',[])
+    return dict(gpu_state=state,last_confirmed_test=('G'+str(max(r['test'] for r in records))) if records else None,
+        jobs_at_least=max(jobs,default=0),received_mismatches=sum(r.get('mismatches',0) for r in records),
+        received_records=len(records),frames=frames,cpufreq='ERROR' if mask else 'VERIFIED' if thermal else 'UNKNOWN',
+        cpufreq_errors=decode(mask),thermal_shutdown='OBSERVED' if any(x in (3,4) for x in reasons) else 'NOT OBSERVED',
+        android_return='VERIFIED' if verified else 'UNKNOWN',reset_origin='UNKNOWN',
+        source_bounds={'performance_last_us':max((r.get('us',0) for r in perf),default=0),'startup_last_us':max((r.get('mono_us',0) for r in startup),default=0)},
+        boundary='Only received complete records; no assertion about the interval after the final packet.')
+
+def compact(data):
+    return '\n'.join([f"GPU Probe — {data['gpu_state']}",f"Last confirmed test — {data['last_confirmed_test'] or 'UNKNOWN'}",f"Confirmed GPU jobs — at least {data['jobs_at_least']}",f"Pixel mismatches — {data['received_mismatches']} in received records"]+
+       [f"Frame {k} — {v['received']}/{v['total']} blocks received" for k,v in data['frames'].items()]+
+       [f"CPUFreq — {data['cpufreq']}"]+[f"policy{k}: {v['code']} ({', '.join(v['operations']) or 'no reported error'})" for k,v in data['cpufreq_errors'].items()]+
+       [f"Thermal shutdown — {data['thermal_shutdown']}",f"Android return — {data['android_return']}",f"Reset origin — {data['reset_origin']}",data['boundary']])
+
+def wire_records(path):
+    """Keep only complete independently framed numeric records; bounded tail."""
+    policies=[];lifecycle=[];pending=''
+    if not Path(path).is_file():return policies,lifecycle
+    with Path(path).open() as stream:
+        for raw in stream:
+            try:r=json.loads(raw)
+            except ValueError:continue
+            if r.get('source')=='event' and str(r.get('text','')).startswith('disconnected'):pending='';continue
+            if r.get('source')!='phone' or not isinstance(r.get('text'),str):continue
+            pending+=r.get('text','')
+            lines=pending.split('\n');pending=lines.pop()[-2048:]
+            for line in lines:
+                fields=line.strip().split()
+                try:
+                    if len(fields)==33 and fields[0]=='C351':policies.append(dict(zip(COLUMNS,map(int,fields[1:]))))
+                    if len(fields)==28 and fields[0]=='S351':lifecycle.append(dict(zip(('mono_us','pid1_alive','supervisor_pid','supervisor_alive','thermal_pid','thermal_alive','startup_pid','startup_alive','logger_pid','logger_alive','input_pid','input_alive','power_pid','power_alive','usb_pid','usb_alive','thermal_sample_us','policy0_operation_us','policy4_operation_us','policy6_operation_us','jobs_at_least','last_record_queued','frame0_blocks_queued','frame1_blocks_queued','frame2_blocks_queued','frame3_blocks_queued','gpu_status'),map(int,fields[1:]))))
+                    if len(fields)==10 and fields[0]=='L351':lifecycle.append(dict(zip(('mono_us','pid','exit_code','signal','source','return_reason','cpufreq_state','handoff','return_source'),map(int,fields[1:]))))
+                except ValueError:continue
+            policies=policies[-4096:];lifecycle=lifecycle[-512:]
+    for row in policies:
+        row['detected_cpus']=[i for i in range(8) if row['detected_cpu_mask']&(1<<i)]
+        for key in ('original_governor','requested_governor','actual_governor'):
+            row[key+'_name']={0:'UNKNOWN/OTHER',1:'ondemand',2:'schedutil'}.get(row[key],'UNKNOWN')
+        row['result_name']={0:'CONFIRMED/NO_WRITE',1:'OPEN_ERROR',2:'WRITE_ERROR',3:'SHORT_WRITE',4:'CLOSE_ERROR',5:'READ_ERROR',6:'READBACK_TIMEOUT',7:'SAFE_LOWER_ORIGIN_UNKNOWN',8:'VALIDATION_ERROR'}.get(row['result'],'UNKNOWN')
+    return policies,lifecycle
+
+def power_eligible(logs,identity,build,revision):
+    # No inherited baseline eligibility and no "Android returned => probe passed".
+    runs=sorted((x for x in Path(logs).glob('ni.*') if not x.is_symlink() and (x/'attempt').is_file()),key=lambda x:(x/'attempt').stat().st_mtime_ns,reverse=True)
+    for d in runs:
+        cfg=read(d,'ni03',{})
+        if cfg.get('release')!='NI-03.5.1' or cfg.get('revision')!=revision or cfg.get('build')!=build or cfg.get('mode')!='power':continue
+        if not (d/'result.txt').is_file() or (d/'stop.txt').exists():return False
+        if any(read(d,k,{}).get('id')!=identity for k in ('baseline','android','after')):return False
+        p=read(d,'power-probe',{})
+        return p.get('passed') is True
+    return False
+
+def power_result(policies,lifecycle,perf,verified):
+    by={p:[r for r in policies if r['policy_id']==p] for p in (0,4,6)}
+    duration=min((max(r['mono_us'] for r in rows)-min(r['mono_us'] for r in rows) for rows in by.values() if rows),default=0)
+    masks=[r for r in perf if r.get('kind')=='thermal']
+    states=[r for r in perf if r.get('kind')=='state']
+    passed=(verified and len([x for x in by.values() if x])==3 and duration>=15000000 and
+        all(r['error']==0 and r['actual_max']>0 and r['actual_max']<=r['requested_max'] and r['actual_governor']==2 and r['detected_cpu_mask']=={0:15,4:48,6:192}[r['policy_id']] for r in policies) and
+        bool(masks) and all(not r.get('errors') and not r.get('invalid') and not r.get('limited') for r in masks) and
+        any(r.get('status')==0 for r in states) and any(r.get('return_reason')==1 and r.get('cpufreq_state')==1 for r in lifecycle))
+    return dict(passed=bool(passed),observed_us=duration,policies={str(k):v[-1] if v else None for k,v in by.items()},physical=True)

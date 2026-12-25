@@ -73,7 +73,14 @@ def summarize(d):
     thermal=tail(perf,'thermal')
     proof=load(d,'composition',{})
     reason=outcome([{**(power[-1] if power else {}),**(display[-1] if display else {})}],perf,state.get('status',-1),mode)
-    out=[d.name+' · '+(reason or session.get('phase') or 'Причина не установлена')]
+    from .stability351 import evidence,compact
+    out=[compact(evidence(d)),d.name+' · '+(reason or session.get('phase') or 'Причина не установлена')]
+    operations=load(d,'cpufreq-operations',[])
+    if operations:
+        out.append('policy CPUs original(min/max) requested actual governor result')
+        for policy in (0,4,6):
+            r=next((r for r in reversed(operations) if r['policy_id']==policy),None)
+            if r:out.append(f"{policy:6} {r.get('detected_cpus')} {r['original_min']}/{r['original_max']} {r['requested_max']} {r['actual_max']} {r.get('actual_governor_name')} {r.get('result_name')} error={r['error']}")
     def maximum(key,scale):
         v=max((r[key] for r in power if isinstance(r.get(key),int)),default=None)
         return f'{v/scale:g} °C' if v is not None else '—'

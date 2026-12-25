@@ -1,4 +1,4 @@
-"""NI-03.5 offline regression tests. No client, bus or device access."""
+"""NI-03.5.1 offline regression tests. No client, bus or device access."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import json,struct,subprocess,zlib
@@ -39,9 +39,9 @@ def gates(d):
     (kit/'REVISION').write_text('lab')
     run=d/'ni.fixture';run.mkdir()
     assert 'no trial' in el.explain(d,'test',kit)
-    (run/'attempt').write_text('NI-03.5')
+    (run/'attempt').write_text('NI-03.5.1')
     (run/'ni03.json').write_text('{')
-    assert 'incomplete evidence' in el.explain(d,'test',kit,run)
+    assert 'FAIL · missing or malformed session' in el.explain(d,'test',kit,run)
     assert not gate34.eligible34(d,'test','display','lab')
     utc='2000-01-01T00:00:00+00:00'
     rows=[dict(beat=1,utc=utc,limited=1,reason=0,uptime_ms=52709)]
@@ -60,7 +60,7 @@ def gates(d):
 
 def stabilization(d):
     # Execute the actual shell window with deterministic virtual time and no probe.
-    code=(here/'mobile/startup/nura-diagnostic').read_text().split('echo 10 >')[0]
+    code=(here/'mobile/startup/nura-diagnostic').read_text().split('# The supervisor allows metrics')[0]
     code=code.replace('cd /run/nura','cd "$1"').replace('exec sleep infinity','exit 77')
     code=code.replace('SECONDS','clock').replace('sleep .25','tick').replace('/proc/uptime','uptime')
     code=code.replace('previous=0','''clock=0
@@ -93,4 +93,4 @@ with TemporaryDirectory() as tmp:
     packets()
     gates(Path(tmp))
     stabilization(Path(tmp))
-print('PASS NI-03.5 startup admission, denied, stale, limit, recovery, masks, phases, G33 and gate failures')
+print('PASS NI-03.5.1 startup admission, denied, stale, limit, recovery, masks, phases, G33 and gate failures')

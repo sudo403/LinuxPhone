@@ -50,35 +50,90 @@ static int transition35(struct heat35 *h, int cpu, int gpu, int batt, int other,
   }
   return h->level;
 }
+struct write351 {
+  int operation, open_errno, write_errno, write_bytes, close_errno;
+  int readback_errno, requested, actual, result;
+  uint64_t at;
+  char readback[64];
+};
 struct cluster35 {
-  int id, max, min, current, cap[4], sched, changed;
+  struct write351 frequency_diag,governor_diag;
+  int id, max, min, current, external_max, cap[4], sched, changed;
   char orig[32];
 };
+static int read_errno351;
 static int read35(int id, const char *name, char *out, int len) {
   char path[192];
   snprintf(path, sizeof path, POLICY35 "/policy%d/%s", id, name);
-  if (!line341(path, out, len))
-    return 0;
-  out[strcspn(out, "\n")] = 0;
+  read_errno351=0;
+  int fd=open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+  if(fd<0){read_errno351=errno;return 0;}
+  ssize_t n=read(fd,out,len-1);int er=n<0?errno:n==0?EIO:0;
+  if(close(fd)&&!er)er=errno;
+  if(er){read_errno351=er;return 0;}
+  out[n]=0;
+  out[strcspn(out,"\n")]=0;
   return 1;
 }
 static int val35(int id, const char *name) {
   char b[64], c;
   int n;
-  return read35(id, name, b, sizeof b) && sscanf(b, "%d%c", &n, &c) == 1 &&
-                 n > 0 && n <= 10000000
-             ? n
-             : -1;
+  if(!read35(id,name,b,sizeof b))return -1;
+  if(sscanf(b,"%d%c",&n,&c)!=1||n<=0||n>10000000){read_errno351=EINVAL;return -1;}
+  return n;
 }
+// CPUFreq QoS writes are asynchronous in the pinned kernel. Never rewrite on
+// a readback timeout: observe the original request for at most 100 ms.
+static struct write351 last351;
+#ifndef OPEN351
+#define OPEN351 open
+#endif
+#ifndef WRITE351
+#define WRITE351 write
+#endif
+#ifndef CLOSE351
+#define CLOSE351 close
+#endif
+#ifndef READ351
+#define READ351 read
+#endif
+#ifndef SLEEP351
+#define SLEEP351 usleep
+#endif
 static int set35(int id, const char *name, const char *text) {
-  char path[192], b[64];
-  snprintf(path, sizeof path, POLICY35 "/policy%d/%s", id, name);
-  int fd = open(path, O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_TRUNC);
-  if (fd < 0)
-    return 0;
-  size_t len = strlen(text);
-  int ok = write(fd, text, len) == (ssize_t)len;
-  return !close(fd) && ok && read35(id, name, b, sizeof b) && !strcmp(b, text);
+  char path[192];
+  struct write351 *d=&last351;
+  memset(d,0,sizeof *d);
+  d->at=mono_ns()/1000;
+  d->operation=!strcmp(name,"scaling_max_freq")?1:2;
+  d->requested=d->operation==1?atoi(text):0;
+  d->actual=-1;
+  snprintf(path,sizeof path,POLICY35 "/policy%d/%s",id,name);
+  int fd=OPEN351(path,O_WRONLY|O_CLOEXEC|O_NOFOLLOW);
+  if(fd<0){d->open_errno=errno;d->result=1;return 0;}
+  ssize_t n=WRITE351(fd,text,strlen(text));
+  d->write_bytes=(int)n;
+  if(n<0)d->write_errno=errno;
+  if(CLOSE351(fd))d->close_errno=errno;
+  if(n!=(ssize_t)strlen(text)){d->result=n<0?2:3;return 0;}
+  if(d->close_errno){d->result=4;return 0;}
+  for(int attempt=0;attempt<21;attempt++){
+    int rfd=OPEN351(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+    if(rfd<0){d->readback_errno=errno;d->result=5;return 0;}
+    ssize_t r=READ351(rfd,d->readback,sizeof d->readback-1);
+    int er=r<0?errno:r==0?EIO:0;
+    if(CLOSE351(rfd)&&!er)er=errno;
+    if(er){d->readback_errno=er;d->result=5;return 0;}
+    d->readback[r]=0;d->readback[strcspn(d->readback,"\n")]=0;
+    if(d->operation==1){
+      char end;int actual;
+      if(sscanf(d->readback,"%d%c",&actual,&end)!=1||actual<=0){d->result=5;d->readback_errno=EINVAL;return 0;}
+      d->actual=actual;
+      if(actual<=d->requested){d->result=actual==d->requested?0:7;return 1;}
+    }else if(!strcmp(d->readback,text)){d->result=0;return 1;}
+    if(attempt<20)SLEEP351(5000);
+  }
+  d->result=6;return 0;
 }
 static int init35(struct cluster35 *c, int j) {
   static const int ids[] = {0, 4, 6},
@@ -90,7 +145,8 @@ static int init35(struct cluster35 *c, int j) {
   int id = c->id = ids[j];
   if (!read35(id, "related_cpus", b, sizeof b) || strcmp(b, mask[j]))
     return 1;
-  c->current = c->max = val35(id, "scaling_max_freq");
+  c->external_max = c->current = c->max = val35(id, "scaling_max_freq");
+  if(c->max<1)return 2;
   c->min = val35(id, "scaling_min_freq");
   if (c->min < 1 || c->max < c->min ||
       !read35(id, "scaling_governor", c->orig, sizeof c->orig) ||
@@ -120,22 +176,41 @@ static int init35(struct cluster35 *c, int j) {
   return c->cap[3] ? 0 : 4;
 }
 static int apply35(struct cluster35 *c, int k) {
-  int target = c->cap[k];
-  char b[64];
-  // Never raise an externally lowered ceiling or touch the minimum.
-  if (val35(c->id, "scaling_max_freq") != c->current || target < c->min ||
-      target > c->max || val35(c->id, "scaling_min_freq") != c->min)
+  int actual=val35(c->id,"scaling_max_freq");
+  int max_errno=read_errno351;
+  int minimum=val35(c->id,"scaling_min_freq"), min_errno=read_errno351;
+  // Retain stricter external limits. Relax only a value previously confirmed
+  // as our own, bounded by the original and every observed external ceiling.
+  // Partial failure never triggers an upward rollback.
+  if(actual<minimum||minimum!=c->min||actual>c->current){
+    c->frequency_diag=(struct write351){.at=mono_ns()/1000,.operation=3,.readback_errno=actual<0?max_errno:minimum<0?min_errno:0,.actual=actual,.result=8};
     return 8;
-  if (target != c->current) {
-    snprintf(b, sizeof b, "%d", target);
-    if (!set35(c->id, "scaling_max_freq", b))
-      return 16;
-    c->current = target;
   }
-  if (c->sched && !c->changed && strcmp(c->orig, "schedutil")) {
-    if (!set35(c->id, "scaling_governor", "schedutil"))
-      return 32;
-    c->changed = 1;
+  if(actual<c->current&&actual<c->external_max)c->external_max=actual;
+  c->current=actual;
+  int target=c->cap[k]<c->external_max?c->cap[k]:c->external_max;
+  if(target<c->min)return 8;
+  if(target!=actual){
+    char b[32];snprintf(b,sizeof b,"%d",target);
+    int ok=set35(c->id,"scaling_max_freq",b);
+    c->frequency_diag=last351;
+    c->current=val35(c->id,"scaling_max_freq");
+    if(c->current<0){c->frequency_diag.readback_errno=read_errno351;c->frequency_diag.actual=-1;if(ok)c->frequency_diag.result=5;}
+    else if(ok&&(c->current<c->min||c->current>target)){c->frequency_diag.actual=c->current;c->frequency_diag.result=8;}
+    if(!ok||c->current<c->min||c->current>target)return 16;
+    if(c->current<target&&c->current<c->external_max)c->external_max=c->current;
   }
+  if(!c->sched)return 32;
+  if(!c->changed&&strcmp(c->orig,"schedutil")){
+    int ok=set35(c->id,"scaling_governor","schedutil");
+    c->governor_diag=last351;
+    if(!ok)return 32;
+    c->changed=1;
+  }
+  char gov[32];
+  if(!read35(c->id,"scaling_governor",gov,sizeof gov)){
+    c->governor_diag=(struct write351){.at=mono_ns()/1000,.operation=3,.readback_errno=read_errno351,.result=5};return 32;
+  }
+  if(strcmp(gov,"schedutil")){c->governor_diag=(struct write351){.at=mono_ns()/1000,.operation=3,.result=8};return 32;}
   return 0;
 }

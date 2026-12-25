@@ -57,18 +57,25 @@ static void budget35(struct shared *s, uint64_t now) {
   s->budget35[19] = sysconf(_SC_CLK_TCK);
   s->budget35[0] = now;
 }
+#ifndef THERMAL351
+#define THERMAL351 "/sys/class/thermal"
+#endif
 static void watch35(struct shared *s) {
   cpu_set_t cp;
   CPU_ZERO(&cp);
   for (int i = 0; i < 4; i++)
     CPU_SET(i, &cp);
-  if (sched_setaffinity(0, sizeof cp, &cp))
-    return;
+  if (sched_setaffinity(0, sizeof cp, &cp)) {
+    s->return351_source=4;s->cap351=-1;request(&s->l,SENSOR);return;
+  }
   (void)setpriority(PRIO_PROCESS, 0, 5);
   struct cluster35 c[3] = {0};
   int err[3] = {0}, bad = 0;
-  for (int i = 0; i < 3; i++)
+  struct write351 details[3]={{0}};
+  for (int i = 0; i < 3; i++) {
     bad |= err[i] = init35(&c[i], i);
+    if(err[i])details[i]=(struct write351){.at=mono_ns()/1000,.operation=3,.readback_errno=read_errno351,.result=8};
+  }
   if (bad)
     for (int i = 0; i < 3; i++)
       err[i] |= 64;
@@ -76,13 +83,13 @@ static void watch35(struct shared *s) {
                          "g3d-thermal"};
   char z[4][100] = {{0}}, path[160], b[512];
   for (int i = 0; i < 32; i++) {
-    snprintf(path, sizeof path, "/sys/class/thermal/thermal_zone%d/type", i);
+    snprintf(path, sizeof path, THERMAL351 "/thermal_zone%d/type", i);
     if (!line341(path, b, sizeof b))
       continue;
     b[strcspn(b, "\n")] = 0;
     for (int j = 0; j < 4; j++)
       if (!strcmp(names[j], b))
-        snprintf(z[j], sizeof z[j], "/sys/class/thermal/thermal_zone%d/temp",
+        snprintf(z[j], sizeof z[j], THERMAL351 "/thermal_zone%d/temp",
                  i);
   }
   struct heat35 h = {0};
@@ -109,12 +116,35 @@ static void watch35(struct shared *s) {
                          now);
     int errors = 0, gov = 0;
     for (int i = 0; i < 3; i++) {
-      if (!err[i] && (k != prev || seq % 16 == 0))
+      if (!err[i] && (k != prev || seq % 16 == 0)) {
+        memset(&last351,0,sizeof last351);
         err[i] = apply35(&c[i], k);
+        details[i]=(err[i]&32)?c[i].governor_diag:c[i].frequency_diag;
+      }
       errors |= err[i] << (i * 7);
       if (!err[i] && (c[i].changed || !strcmp(c[i].orig, "schedutil")))
         gov |= 1 << i;
     }
+    if(seq%4==0||errors||k!=prev)for(int i=0;i<3;i++){
+      unsigned v=atomic_load(&s->seq351[i]);
+      atomic_store(&s->seq351[i],v+1);
+      char detected[64]={0},actualgov[32]={0};
+      read35(c[i].id,"related_cpus",detected,sizeof detected);
+      read35(c[i].id,"scaling_governor",actualgov,sizeof actualgov);
+      unsigned cpumask=0;char *cp=detected,*token;
+      while((token=strsep(&cp," "))){char *end;long cpu=strtol(token,&end,10);if(*token&&!*end&&cpu>=0&&cpu<8)cpumask|=1u<<cpu;}
+      int64_t d[32]={now,c[i].id,c[i].min,c[i].max,c[i].cap[k],
+        val35(c[i].id,"scaling_max_freq"),val35(c[i].id,"scaling_cur_freq"),
+        err[i],details[i].operation,details[i].open_errno,details[i].write_errno,
+        details[i].write_bytes,details[i].close_errno,details[i].readback_errno,details[i].actual,
+        details[i].result,c[i].sched,c[i].changed,k,gov,errors,
+        val35(c[i].id,"cpuinfo_min_freq"),val35(c[i].id,"cpuinfo_max_freq"),details[i].at,cpumask,!strcmp(c[i].orig,"schedutil")?2:!strcmp(c[i].orig,"ondemand")?1:0,2,!strcmp(actualgov,"schedutil")?2:!strcmp(actualgov,"ondemand")?1:0,c[i].frequency_diag.result,c[i].governor_diag.result,seq,l->sensors/1000};
+      // Each policy's own operation record is saved below, not a cache claim.
+      for(int j=0;j<32;j++)atomic_store(&s->policy351[i][j],d[j]);
+      atomic_store(&s->seq351[i],v+2);
+    }
+    s->cap351=errors?-1:1;
+    if(errors){s->return351_source=4;request(l,SENSOR);}
     int fd = open(RUN03 "/.thermal35",
                   O_WRONLY | O_CLOEXEC | O_CREAT | O_NOFOLLOW | O_TRUNC, 0644);
     if (fd >= 0) {
@@ -202,8 +232,9 @@ static void watch35(struct shared *s) {
                    l->limited,
                    l->reason,
                    invalid};
-    for (int i = 0; i < 20; i++)
+    for (int i = 1; i < 20; i++)
       s->heat35[i] = a[i];
+    s->heat35[0]=a[0];
     // Do not wait for a one-second heartbeat on an emergency trip.
     if (!invalid && h.peak >= 90000)
       request(l, SOC_HOT);

@@ -21,6 +21,13 @@ if [[ "$mode" != offline ]];then
  export GDK_DISABLE=vulkan GSK_RENDERER=cairo VK_LOADER_DRIVERS_DISABLE='*panfrost*'
 
 fi
+# Bounded independent CPUFreq admission before any graphics process.
+allowed=0
+for i in {1..60}; do
+ if read -r stamp allowed rest < /run/nura/metrics && (( allowed==1 )); then break; fi
+ sleep .25
+done
+if (( allowed!=1 )); then echo 77 >"$ux/status";exec sleep infinity;fi
 source /usr/local/bin/nura-thermal
 echo 3 >"$ux/phase"
 if ! wait_cool pre "$ux/thermal-stop"; then

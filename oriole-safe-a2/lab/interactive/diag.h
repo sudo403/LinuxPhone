@@ -11,6 +11,14 @@ enum status { UNKNOWN = 0, WAITING = 1, READY = 2, FAILED = 3 };
 #define EVENTS31 512
 struct event31 { _Atomic int ready; int stage,error,line,pct; unsigned bytes,ram; uint64_t at; char fn[36]; char why[32],text[320]; };
 struct shared {
+  _Atomic int thermal351_pid,observer351_pid;
+  _Atomic int return351_source;
+  _Atomic int power351;
+  _Atomic int cap351; // 0 pending, 1 all policies verified, -1 denied
+  _Atomic unsigned seq351[3];
+  _Atomic int64_t policy351[3][32];
+  _Atomic uint64_t life351_at;
+  _Atomic int life351_pid,life351_status,life351_signal,life351_source;
   _Atomic unsigned in35,out35,lost35,burst35;
   int workers35[5];
   _Atomic int64_t heat35[20],top35[20],budget35[20];
