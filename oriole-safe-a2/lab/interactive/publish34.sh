@@ -20,6 +20,7 @@ m="$P/work/ni02/mesa/arm/src"
 cp -L "$m/gbm/libgbm.so.1" "$m/egl/libEGL.so.1" "$m/mesa/glapi/es2api/libGLESv2.so.2" "$V/symbols/"
 id34(){ readelf -n "$1" |awk '/Build ID:/{print $3}'; }
 for f in "$V/symbols/"*;do
+ [[ "$f" != "$V/symbols/BUILD-ID" ]] || continue
  name=$(basename "$f")
  [[ "$name" != dri_gbm.so ]] || name=gbm/dri_gbm.so
  id=$(id34 "$f")
