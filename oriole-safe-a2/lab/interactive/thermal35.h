@@ -61,12 +61,20 @@ enum reason352 { OK352, MIN_CHANGED352, MAX_ABOVE_CONFIRMED352, MAX_ABOVE_REQUES
  MAX_BELOW_MINIMUM352, EXTERNAL_LIMIT352, PENDING_TRANSITION352, READBACK_TIMEOUT352,
  GOVERNOR_CHANGED352, INVALID_VALUE352, POLICY_UNAVAILABLE352, WRITE_ERROR352 };
 #define TIMEOUT352 1000000ULL
+// Invalid chronology stays visible; never wrap unsigned time or clamp to zero.
+static int64_t elapsed036(uint64_t end,uint64_t start){
+ if(!start)return 0;
+ if(end<start || end-start>INT64_MAX)return -1;
+ return (int64_t)(end-start);
+}
 struct cluster35 {
   int previous_confirmed_max,requested_max,observed_max,pending_max,effective_max;
   int direction,transition_state,readback_attempts,first_readback,final_readback;
   int validation_expected,validation_actual,validation_failure_reason;
   int pending_from,superseded_max,cancel_max,cancel_errno;
   uint64_t transition_started_us,transition_deadline_us,last_confirmed_us,last_validation_us;
+  int64_t transition_duration_us;
+  uint64_t transition_completed_us;
   struct write351 last_request;
   struct write351 frequency_diag,governor_diag;
   int id, max, min, current, external_max, cap[4], sched, changed;
@@ -215,6 +223,7 @@ static int fail352(struct cluster35*c,int reason,int error,uint64_t now){
  c->pending_max=0;return error;
 }
 static void confirmed352(struct cluster35*c,int actual,uint64_t now){
+ if(c->pending_max){c->transition_duration_us=elapsed036(now,c->transition_started_us);c->transition_completed_us=now;}
  c->current=c->effective_max=actual;c->pending_max=0;c->last_confirmed_us=now;
  c->transition_state=CONFIRMED352;c->validation_failure_reason=OK352;
  c->last_request.result=0;c->last_request.actual=actual;
@@ -225,6 +234,7 @@ static int start352(struct cluster35*c,int target,int observed,uint64_t now){
  c->requested_max=c->pending_max=target;c->pending_from=observed;
  c->direction=target>observed?1:target<observed?-1:0;
  c->transition_started_us=now;c->transition_deadline_us=now+TIMEOUT352;
+ c->transition_duration_us=0;c->transition_completed_us=0;
  c->readback_attempts=0;c->first_readback=-1;c->final_readback=-1;
  c->validation_expected=target;c->validation_actual=observed;
  char text[32];snprintf(text,sizeof text,"%d",target);
@@ -258,6 +268,7 @@ static int apply35(struct cluster35*c,int k){
  if(c->transition_state==FAILED352)return 8;
  int actual=val35(c->id,"scaling_max_freq"),maxerr=read_errno351;
  int minimum=val35(c->id,"scaling_min_freq"),minerr=read_errno351;
+ now=mono_ns()/1000;c->last_validation_us=now;
  c->observed_max=c->validation_actual=actual;
  c->validation_expected=c->pending_max?c->pending_max:c->current;
  if(actual<0||minimum<0){
@@ -278,6 +289,7 @@ static int apply35(struct cluster35*c,int k){
   c->governor_diag=(struct write351){.operation=3,.at=now,.readback_errno=read_errno351,.result=8};
   return fail352(c,GOVERNOR_CHANGED352,32,now);
  }
+ now=mono_ns()/1000;c->last_validation_us=now;
  int target=c->cap[k]<c->external_max?c->cap[k]:c->external_max;
  if(target<c->min)return fail352(c,MAX_BELOW_MINIMUM352,8,now);
  if(c->pending_max){
@@ -305,5 +317,6 @@ static int apply35(struct cluster35*c,int k){
  // One immediate read; subsequent observations are separate thermal iterations.
  int readback=val35(c->id,"scaling_max_freq");
  if(readback<0){c->frequency_diag.readback_errno=read_errno351;return fail352(c,POLICY_UNAVAILABLE352,8,now);}
+ now=mono_ns()/1000;c->last_validation_us=now;
  return observe352(c,readback,now);
 }

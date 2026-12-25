@@ -357,15 +357,15 @@ static int pump(struct stream *w, struct shared *s, const struct link_state *u,
       }else n=0;
     }else n=0;
     if(!n&&chosen>=0){
-      int j=chosen;unsigned a=s->seq351[j];int64_t d[32],x[28];
+      int j=chosen;unsigned a=s->seq351[j];int64_t d[32],x[32];
       for(int z=0;z<32;z++)d[z]=s->policy351[j][z];
-      for(int z=0;z<28;z++)x[z]=s->policy352[j][z];
+      for(int z=0;z<32;z++)x[z]=s->policy352[j][z];
       if(!(a&1)&&a==s->seq351[j]){
         n=snprintf(w->data,sizeof w->data,"C351");
         for(int z=0;z<32;z++)n+=snprintf(w->data+n,sizeof w->data-n," %lld",(long long)d[z]);
         w->data[n++]='\n';
-        n+=snprintf(w->data+n,sizeof w->data-n,"X352");
-        for(int z=0;z<28;z++)n+=snprintf(w->data+n,sizeof w->data-n," %lld",(long long)x[z]);
+        n+=snprintf(w->data+n,sizeof w->data-n,"X036");
+        for(int z=0;z<32;z++)n+=snprintf(w->data+n,sizeof w->data-n," %lld",(long long)x[z]);
         w->data[n++]='\n';policyat351[j]=d[0];
       }
     }

@@ -1,8 +1,8 @@
 """Power Probe presentation. Software return source is not hardware reset origin."""
 import json
 from pathlib import Path
-if __package__:from .stability351 import read,power_result,COLUMNS,X_COLUMNS352,REASONS352
-else:from stability351 import read,power_result,COLUMNS,X_COLUMNS352,REASONS352
+if __package__:from .stability351 import read,power_result,COLUMNS,X_COLUMNS352,X_COLUMNS036,REASONS352
+else:from stability351 import read,power_result,COLUMNS,X_COLUMNS352,X_COLUMNS036,REASONS352
 
 def summary(d,verified=None,require352=None):
     policy=read(d,'cpufreq-operations',[]);life=read(d,'lifecycle',[]);perf=read(d,'performance',[])
@@ -36,8 +36,8 @@ class Progress:
                     if len(self.rows)==3 and all(r['actual_governor']==2 for r in self.rows.values()):self.once('gov','Power · schedutil активирован')
                     if r['error']:
                         self.once(('error',r['policy_id']),f"Power · CPUFreq validation failed · Policy {r['policy_id']} · requested {r['requested_max']/1000:g} MHz · observed {r['actual_max']/1000:g} MHz")
-                if parts[0]=='X352' and len(parts)==29:
-                    r=dict(zip(X_COLUMNS352,map(int,parts[1:])));reason=r['validation_failure_reason']
+                if (parts[0]=='X352' and len(parts)==29) or (parts[0]=='X036' and len(parts)==33):
+                    r=dict(zip(X_COLUMNS036 if parts[0]=='X036' else X_COLUMNS352,map(int,parts[1:])));reason=r['validation_failure_reason']
                     if reason not in (0,5,6):self.once(('detail',r['policy_id'],reason),f"Power · Policy {r['policy_id']} · previous confirmed {r['previous_confirmed_max']/1000:g} MHz · reason {REASONS352[reason] if 0<=reason<len(REASONS352) else 'UNKNOWN'}")
                     self.extensions[r['policy_id']]=r
                     if r['pending_max']:self.flags.discard('confirmed')

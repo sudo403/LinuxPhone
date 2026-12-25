@@ -100,9 +100,10 @@ static void watch35(struct shared *s) {
   unsigned seq = 0;
   int64_t ring[80][20] = {{0}};
   for (; !l->reason && s->handoff == 2;) {
+    uint64_t sensor_us=l->sensors/1000;
     uint64_t now = mono_ns() / 1000;
     int64_t v[64] = {0}, *row = ring[seq % 80];
-    int peak = -1, invalid = now > l->sensors / 1000 + 1500000 ||
+    int peak = -1, invalid = !sensor_us || sensor_us>now || now-sensor_us>1500000 ||
                              l->battery < 0 || l->battery > 100;
     for (int i = 0; i < 4; i++) {
       int t = z[i][0] ? number341(z[i]) : NA;
@@ -127,9 +128,9 @@ static void watch35(struct shared *s) {
       if (!err[i] && (c[i].changed || !strcmp(c[i].orig, "schedutil")))
         gov |= 1 << i;
     }
-    if(seq%4==0||errors||k!=prev||pending||s->pending352!=pending)for(int i=0;i<3;i++){
-      unsigned v=atomic_load(&s->seq351[i]);
-      atomic_store(&s->seq351[i],v+1);
+    if(seq%4==0||errors||k!=prev||pending||s->pending352!=pending){
+     int64_t batch[3][32], extension[3][32];
+     for(int i=0;i<3;i++){
       char detected[64]={0},actualgov[32]={0};
       read35(c[i].id,"related_cpus",detected,sizeof detected);
       read35(c[i].id,"scaling_governor",actualgov,sizeof actualgov);
@@ -140,18 +141,30 @@ static void watch35(struct shared *s) {
         err[i],details[i].operation,details[i].open_errno,details[i].write_errno,
         details[i].write_bytes,details[i].close_errno,details[i].readback_errno,details[i].actual,
         details[i].result,c[i].sched,c[i].changed,k,gov,errors,
-        val35(c[i].id,"cpuinfo_min_freq"),val35(c[i].id,"cpuinfo_max_freq"),details[i].at,cpumask,!strcmp(c[i].orig,"schedutil")?2:!strcmp(c[i].orig,"ondemand")?1:0,2,!strcmp(actualgov,"schedutil")?2:!strcmp(actualgov,"ondemand")?1:0,c[i].frequency_diag.result,c[i].governor_diag.result,seq,l->sensors/1000};
-      // Each policy's own operation record is saved below, not a cache claim.
-      for(int j=0;j<32;j++)atomic_store(&s->policy351[i][j],d[j]);
-      int64_t x[28]={now,c[i].id,c[i].previous_confirmed_max,c[i].current,c[i].requested_max,
+        val35(c[i].id,"cpuinfo_min_freq"),val35(c[i].id,"cpuinfo_max_freq"),details[i].at,cpumask,!strcmp(c[i].orig,"schedutil")?2:!strcmp(c[i].orig,"ondemand")?1:0,2,!strcmp(actualgov,"schedutil")?2:!strcmp(actualgov,"ondemand")?1:0,c[i].frequency_diag.result,c[i].governor_diag.result,seq,0};
+      int64_t x[32]={now,c[i].id,c[i].previous_confirmed_max,c[i].current,c[i].requested_max,
         c[i].observed_max,c[i].effective_max,c[i].external_max,c[i].pending_max,c[i].direction,
-        c[i].transition_state,c[i].transition_started_us?now-c[i].transition_started_us:0,
+        c[i].transition_state,0,
         c[i].readback_attempts,c[i].first_readback,c[i].final_readback,c[i].validation_expected,
         c[i].validation_actual,c[i].validation_failure_reason,c[i].transition_started_us,
         c[i].transition_deadline_us,c[i].last_confirmed_us,c[i].last_validation_us,
-        c[i].cancel_max,c[i].cancel_errno,c[i].last_request.at,c[i].last_request.result,c[i].pending_from,c[i].superseded_max};
-      for(int j=0;j<28;j++)atomic_store(&s->policy352[i][j],x[j]);
-      atomic_store(&s->seq351[i],v+2);
+        c[i].cancel_max,c[i].cancel_errno,c[i].last_request.at,c[i].last_request.result,c[i].pending_from,c[i].superseded_max,
+        c[i].transition_duration_us,c[i].transition_completed_us,0,0};
+      memcpy(batch[i],d,sizeof d);memcpy(extension[i],x,sizeof x);
+     }
+     // Snapshot sensor clock before sampling publication time, after ALL I/O.
+     sensor_us=l->sensors/1000;now=mono_ns()/1000;
+     for(int i=0;i<3;i++){
+      int64_t *d=batch[i],*x=extension[i];
+      d[0]=x[0]=now;d[31]=sensor_us;
+      x[11]=c[i].pending_max?elapsed036(now,c[i].transition_started_us):c[i].transition_duration_us;
+      x[30]=elapsed036(now,c[i].transition_completed_us);
+      x[31]=x[11]<0||x[30]<0||sensor_us>now||c[i].last_validation_us>now||c[i].last_request.at>now;
+      unsigned generation=atomic_load(&s->seq351[i]);
+      atomic_store(&s->seq351[i],generation+1);
+      for(int j=0;j<32;j++){atomic_store(&s->policy351[i][j],d[j]);atomic_store(&s->policy352[i][j],x[j]);}
+      atomic_store(&s->seq351[i],generation+2);
+     }
     }
     s->pending352=pending;
     s->cap351=errors?-1:pending?0:1;
