@@ -31,15 +31,22 @@ def plot(values):
  return ''.join('▁▂▃▄▅▆▇█'[max(0,min(7,int(x*7/100)))] for x in values)
 def activate(app):
  w=Gtk.ApplicationWindow(application=app,title='Nura Monitor',default_width=328,default_height=610)
- head=Gtk.HeaderBar();w.set_titlebar(head)
+ head=Gtk.HeaderBar();head.set_show_title_buttons(False);w.set_titlebar(head)
  stack=Gtk.Stack(vexpand=True,hhomogeneous=False);tabs=Gtk.Box(homogeneous=True,spacing=2);head.set_title_widget(tabs)
+ css=Gtk.CssProvider()
+ css.load_from_string('button.nura-tab { padding-left: 1px; padding-right: 1px; }')
+ Gtk.StyleContext.add_provider_for_display(w.get_display(),css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
  group=None
- for title,caption in zip(('Система','Задачи','Тест','Фон','Сеть'),('Сводка','Задачи','Тест','Фон','Сеть')):
-  tab=Gtk.ToggleButton(label=caption,height_request=44)
+ for title,caption in zip(('Система','Задачи','Тест','Фон','Сеть'),('Обзор','Задачи','Тест','Фон','Сеть')):
+  tab=Gtk.ToggleButton(height_request=44,hexpand=True)
+  title_label=Gtk.Label(ellipsize=Pango.EllipsizeMode.END,max_width_chars=6,hexpand=True)
+  title_label.set_markup('<span size="small">'+caption+'</span>')
+  tab.set_child(title_label)
   tab.add_css_class('flat')
+  tab.add_css_class('nura-tab')
   if group:tab.set_group(group)
   else:group=tab;tab.set_active(True)
-  tab.connect('clicked',lambda b,name=title:stack.set_visible_child_name(name))
+  tab.connect('toggled',lambda b,name=title:stack.set_visible_child_name(name) if b.get_active() else None)
   tabs.append(tab)
  frame=Gtk.Overlay();frame.set_child(stack);w.set_child(frame)
  main=page(stack,'Система');tasks=page(stack,'Задачи');lab=page(stack,'Тест');wall=page(stack,'Фон')

@@ -13,10 +13,18 @@ if sys.argv[3:] not in ([],["--goff"],["--display"],["--fallback"],["--probe"]):
 fallback=sys.argv[3:]==["--fallback"]
 probe=sys.argv[3:] in (["--probe"],["--display"])
 image=Path(sys.argv[2]).resolve()
-q=p/'work/ni035/vm'/sys.argv[1]
+if not image.is_file():raise SystemExit("regular SquashFS file required")
+if not sys.argv[1].isascii() or not sys.argv[1].replace('-','').replace('_','').isalnum():
+    raise SystemExit("invalid VM name")
+q=p/'work/ni036/vm'/sys.argv[1]
 q.mkdir(mode=0o700,exist_ok=False,parents=True)
 a=p/'work/no-ufs-avb/avb/libavb'
 with image.open('rb') as f:digest=hashlib.file_digest(f,'sha256').hexdigest()
+if os.getenv('NI_VM_UI')=='accept36':
+    if (here/'root03.digest').read_text().split()!=[str(image.stat().st_size),digest]:
+        raise SystemExit('STOP VM image does not match release')
+    if not os.getenv('NI_MTT') or not os.getenv('NI_VM_AUTO') or sys.argv[3:]:
+        raise SystemExit('accept36 requires automatic safe mode + multitouch')
 (q/'root03.h').write_text(f'#define ROOT_SIZE {image.stat().st_size}\n#define ROOT_HASH "{digest}"\n')
 src=(here/'receive03.c').read_text()
 src=src[:src.index('  f=open("/dev/ttyGS1"')]+'''  f=open("/dev/vport4p1",O_RDWR|O_CLOEXEC); if(f<0){perror("vport");sleep(2);}else puts("port opened"); fflush(stdout);
@@ -34,6 +42,17 @@ src+='\n'+init[:init.index(' CHECK03(mkdir("/backing"')]+'''
 '''+init[init.index(' return enter03();'):]
 src=src.replace('#include "handoff.h"', '#define _GNU_SOURCE 1\n#include "diag.h"\nstatic void refresh31(struct shared *sh){sh->l.sensors=mono_ns();}\n#include "handoff.h"',1).replace('if(gate31(s,','refresh31(s);if(gate31(s,')
 src=src.replace('#include "root03.h"','#include "root03.h"'+chr(10)+'#include "vm-sample.h"')
+if os.getenv('NI_VM_UI')=='accept36':
+    # RAM fixture only. Exercise the installed helper after chroot under PID 1.
+    src=src.replace(' sample_guest(&s);',r'''
+ CHECK03(put03(ROOT03 "/etc/systemd/system/nura-vm-status.service",
+   "[Unit]\nAfter=nura-desktop.service\n[Service]\nType=oneshot\n"
+   "ExecStart=/usr/local/sbin/nura-packages status\n"
+   "ExecStart=/bin/echo NURA_VM_PACKAGE_STATUS_OK\n"
+   "StandardOutput=journal+console\nStandardError=journal+console\nTimeoutStartSec=40\n"));
+ CHECK03(mkdir(ROOT03 "/etc/systemd/system/nura-desktop.target.wants",0755));
+ CHECK03(symlink("../nura-vm-status.service",ROOT03 "/etc/systemd/system/nura-desktop.target.wants/nura-vm-status.service"));
+ sample_guest(&s);''')
 (q/'guest.c').write_text(('#define VM_FALLBACK_TEST 1\n' if fallback else '')+src)
 sp.run([NDK/'bin/aarch64-linux-android34-clang','-static','-Wall','-Werror','-O2','-DAVB_COMPILATION','-I',here,'-I',a,'-I',a/'crypto',q/'guest.c',a/'crypto/sha256_impl.c','-o',q/'init'],check=True)
 (q/'initrd').write_bytes(cpio({'init':(q/'init').read_bytes()}))
@@ -65,6 +84,13 @@ try:
         sys.argv=['touch',saved[1],'up','wait=2','auth','wait=9','home']
         if os.getenv('NI_VM_UI')=='firefox':
             sys.argv.extend(['click=.625,.145','wait=24','browser','wait=24','browser2'])
+        if os.getenv('NI_VM_UI')=='network36':
+            sys.argv.extend(['click=.375,.145','wait=15','monitor','click=.90,.06','wait=6','network'])
+        if os.getenv('NI_VM_UI')=='accept36':
+            sys.argv.extend(['click=.625,.145','wait=52','firefox-home',
+                             'finger=.42,.40,.42,.40','wait=18','browser-lab',
+                             'finger=.25,.59,.25,.59','wait=3','tapped',
+                             'hold=.74,.78,.74,.32','wait=4','canvas-touch'])
         if os.getenv('NI_VM_UI')=='settings35':
             sys.argv.extend(['finger=.125,.14,.125,.14','wait=21','text=gnome-control-center background','key=ret','wait=39','panel'])
         if os.getenv('NI_VM_UI')=='thermal35':
@@ -76,6 +102,8 @@ try:
         exec((here/'touch32.py').read_text(),dict(code=code))
         sys.argv=saved
     print('RAM QEMU waiting',flush=True)
+    if os.getenv('NI_VM_UI')=='accept36' and os.getenv('NOTIFY_SOCKET'):
+        sp.run(['systemd-notify','--ready'],check=True)
     while vm.poll() is None:
         if (q/'retry').exists() and not (probe or fallback):
             (q/'retry').unlink()

@@ -1,7 +1,7 @@
 """Production C chronology and strict admission, offline no device access."""
 import copy,json,os,re,resource,subprocess,tempfile,time
 from pathlib import Path
-from stability351 import power_result,read,wire_records,X_COLUMNS036
+from stability351 import power_result,power_eligible,read,wire_records,X_COLUMNS036
 here=Path(__file__).resolve().parent
 old=subprocess.check_output(['git','show','a011924052b4fd01ff1b203bec42f4278ac50809:oriole-safe-a2/lab/interactive/flight35.h'],text=True)
 expression=re.search(r'c\[i\].transition_started_us\?now-c\[i\].transition_started_us:0',old).group()
@@ -23,10 +23,28 @@ for key,value,want in [('sensor_us',2000001,'SENSOR_TIMESTAMP'),('last_request_u
  r=copy.deepcopy(rows);r[0][key]=value;q=proof(r);assert not q['passed'] and any(want in x['reason'] for x in q['rejections']),q
 r=copy.deepcopy(rows);r[0].update(transition_state='PENDING',transition_age_us=-439,pending_max=100,pending_from=100,superseded_max=0)
 assert not proof(r)['passed']
+r[0].update(transition_age_us=1)
+assert any(x['reason']=='PENDING_AGE_MISMATCH' for x in proof(r)['rejections'])
 assert not proof(l=[])['passed'] and not proof(p=[])['passed']
 r=copy.deepcopy(rows)
 for x in r:x['diagnostic_version']='NI-03.5.2'
 assert not proof(r)['passed'] # no inherited eligibility
+with tempfile.TemporaryDirectory() as tmp:
+ root=Path(tmp);d=root/'ni.fixture';d.mkdir();(d/'attempt').write_text('NI-03.6');(d/'result.txt').write_text('verified')
+ def put(name,data):(d/(name+'.json')).write_text(json.dumps(data))
+ put('ni03',dict(release='NI-03.6',build='fixture-build',revision='fixture-revision',mode='power'))
+ for name in ('baseline','android','after'):put(name,{'id':'fixture-identity'})
+ put('power-probe',dict(passed=True,diagnostic_version='NI-03.5.2'))
+ assert not power_eligible(root,'fixture-identity','fixture-build','fixture-revision')
+ put('power-probe',dict(passed=True,diagnostic_version='NI-03.6'))
+ assert power_eligible(root,'fixture-identity','fixture-build','fixture-revision')
+ assert not power_eligible(root,'other','fixture-build','fixture-revision')
+ assert not power_eligible(root,'fixture-identity','other','fixture-revision')
+ assert not power_eligible(root,'fixture-identity','fixture-build','other')
+ (d/'attempt').write_text('NI-03.5.2')
+ assert not power_eligible(root,'fixture-identity','fixture-build','fixture-revision')
+ (d/'attempt').write_text('NI-03.6')
+ (d/'stop.txt').touch();assert not power_eligible(root,'fixture-identity','fixture-build','fixture-revision')
 if os.environ.get('NI036_LOG'):
  d=Path(os.environ['NI036_LOG']);before={p.name:p.read_bytes() for p in d.glob('*.json')}
  result=power_result(read(d,'cpufreq-operations',[]),read(d,'lifecycle',[]),read(d,'performance',[]),True,True)

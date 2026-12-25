@@ -26,6 +26,15 @@ static int line03(int f,char *s,size_t n){
  return -1;
 }
 static int reply31=-1;
+// /upper is outside the desktop chroot. Expose only an empty, read-only
+// directory on that tmpfs for statvfs, never the overlay data or work dirs.
+static int upper_stats36(void){
+ CHECK03(mkdir("/upper/stats",0700));
+ CHECK03(mkdir(RUN03 "/upper-stats",0700));
+ CHECK03(mount("/upper/stats",RUN03 "/upper-stats",NULL,MS_BIND,NULL));
+ CHECK03(mount(NULL,RUN03 "/upper-stats",NULL,MS_REMOUNT|MS_BIND|MS_RDONLY|SAFE03,NULL));
+ return 0;
+}
 static int transfer03(struct shared*s){
  char id[37]={0},buf[256],mode[12]={0},pin[8]={0},key[100]={0},prev[128]={0};
  ctx31=s;
@@ -114,6 +123,7 @@ static int transfer03(struct shared*s){
  for(int i=0;i<32;i++)snprintf(buf+2*i,3,"%02x",digest[i]);
  if(strcmp(buf,ROOT_HASH))return FAIL31(s,SHA31,"DiskHash",0);
  CHECK03(handoff03(mode,pin,key));
+ if(!s->power351 && s->gpu32!=2)CHECK03(upper_stats36());
  if(gate31(s,INIT31))return -1;
  EMIT31(s,INIT31);
  // The ACM00 journal also confirms handoff if the last ACM02 ACK is lost.

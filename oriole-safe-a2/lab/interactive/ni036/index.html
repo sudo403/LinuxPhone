@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nura Linux · NI-03.6 · Результаты испытаний</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;background:#0b1322;color:#dfeafa;font:17px/1.6 system-ui}
+main{max-width:1100px;margin:auto;padding:5vw}
+h1{font-size:clamp(34px,6vw,64px);line-height:1.1;max-width:18ch}
+small{letter-spacing:.12em;color:#72d9c2}
+h2{color:#90bafa;line-height:1.25;margin-top:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:18px}
+article,section{background:#152139;border:1px solid #2a3c58;border-radius:20px;padding:22px;margin:18px 0}
+article{margin:0}strong{color:#70dfb5}.warning{border-left:4px solid #ffc883}
+.warning h2{color:#ffc883}a{color:#95cbff;text-underline-offset:4px}a:hover{color:white}
+nav a{display:block;padding:8px;border-bottom:1px solid #2a3c58}
+img{max-width:100%;max-height:520px;border-radius:14px}footer{color:#b4c1d6;margin-top:32px}
+</style>
+<main>
+<small>NURA LINUX / PIXEL 6 / NI-03.6</small>
+<h1>Что проверено в RAM и на виртуальном диске</h1>
+<p>Сборка для временного сеанса на Google Pixel 6 (oriole). Телефон не использовался.
+Драйвер UFS отключён, физические разделы и слоты не менялись.</p>
+<div class="grid">
+<article><h2>CPUFreq</h2><strong>60 записей X036</strong>
+<p>Три политики получили единое время публикации. В модели ошибок хронологии нет.
+Старый Power Probe сохранил статус INCOMPLETE: пять отказов по возрасту перехода.</p></article>
+<article><h2>Phosh и Firefox</h2><strong>QEMU ARM64</strong>
+<p>Проверены жесты, экранная клавиатура, Canvas 2D, программный WebGL и вкладка
+«Сеть» без подключения. В RAM работает проверка памяти и места для пакетов.</p></article>
+<article><h2>Связь и запуск</h2><strong>27 тестов с имитацией</strong>
+<p>Проверены временный профиль, очистка и защита основного маршрута.
+ARM64 curl получил HTTP 200 через сеть хоста. USB-интернет Pixel ещё не испытан.</p></article>
+</div>
+<section><h2>Хранение данных</h2>
+<p>На отдельном файловом ext4 после перезагрузки и смены совместимого SquashFS
+сохранились документ, настройки фона и подписанный пакет. Установку на телефон,
+автономную загрузку и восстановление после обновления ещё предстоит исследовать.</p>
+<a href="../../../../research/permanent-installation/index.html">Исследование постоянной установки →</a>
+</section>
+<section class="warning"><h2>Физический допуск отсутствует</h2>
+<p>Для NI-03.6 нужен отдельный Power Probe с согласия владельца и проверкой возврата
+в Android. Затем отдельно проверяются GS101, Mali, экран, сенсорный ввод и температура.</p>
+<p>Первый Desktop — только offline. В QEMU у гостя не запустились nftables и
+файловый портал. Блокировка модулей сохранена. Работа Wi-Fi, Bluetooth и звука
+на этой сборке не подтверждена.</p></section>
+<section><h2>Отчёты и инструкции</h2>
+<nav class="grid">
+<a href="REPORT-036.md">Результаты NI-03.6</a>
+<a href="TEST_REPORT.md">Проверки и воспроизведение</a>
+<a href="KNOWN_LIMITATIONS.md">Ограничения</a>
+<a href="CPUFREQ_TELEMETRY_FIX.md">Телеметрия CPUFreq</a>
+<a href="USB_NETWORKING.md">USB и маршруты</a>
+<a href="NETWORK_MANAGER.md">NetworkManager</a>
+<a href="PACKAGE_MANAGER.md">Пакеты в RAM</a>
+<a href="FIREFOX_REPORT.md">Firefox</a>
+<a href="WIFI_RESEARCH.md">Исследование Wi-Fi</a>
+<a href="WIFI_SUPPORT.md">Поддержка Wi-Fi</a>
+<a href="BLUETOOTH_RESEARCH.md">Bluetooth</a>
+<a href="AUDIO_RESEARCH.md">Звук</a>
+<a href="FIRST_TRIAL.md">Первое испытание</a>
+<a href="RECOVERY.md">Возврат и восстановление</a>
+</nav></section>
+<footer>Ревизия и целостность локального комплекта: REVISION и SHA256SUMS.</footer>
+</main></html>

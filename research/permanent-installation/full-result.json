@@ -1,0 +1,47 @@
+{
+  "virtual_only": true,
+  "physical_gs101": false,
+  "signed_root_update": false,
+  "external_kernel": true,
+  "upper_partition_bytes": 536870912,
+  "source_disk_immutable": true,
+  "document_gsettings_tree_persisted": true,
+  "boots": [
+    {
+      "root_sha256": "f59e90d6f1c006820006d2114d22c73a323058e3c20beefbd496fb559c1f14e0",
+      "stage": 1,
+      "independent_copy": false,
+      "seconds": 126.564,
+      "functional_marker": true,
+      "orderly_poweroff": true,
+      "desktop_rgb_matches_below_row_70": true
+    },
+    {
+      "root_sha256": "f59e90d6f1c006820006d2114d22c73a323058e3c20beefbd496fb559c1f14e0",
+      "stage": 2,
+      "independent_copy": false,
+      "seconds": 119.497,
+      "functional_marker": true,
+      "orderly_poweroff": true,
+      "desktop_rgb_matches_below_row_70": true
+    },
+    {
+      "root_sha256": "6c975beac838d25d6f524ef355367bcc1fcb52d36059d4fc7239930f9b13907d",
+      "stage": 2,
+      "independent_copy": true,
+      "seconds": 182.656,
+      "functional_marker": true,
+      "orderly_poweroff": true,
+      "desktop_rgb_matches_below_row_70": true
+    },
+    {
+      "root_sha256": "501bd287984fa9a6582d168817c9c6a5ad485db048edd5b13e4db950b37a8b02",
+      "stage": 2,
+      "independent_copy": true,
+      "seconds": 180.155,
+      "functional_marker": true,
+      "orderly_poweroff": true,
+      "desktop_rgb_matches_below_row_70": true
+    }
+  ]
+}

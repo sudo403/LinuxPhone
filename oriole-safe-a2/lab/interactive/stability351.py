@@ -115,11 +115,12 @@ def power_eligible(logs,identity,build,revision):
     runs=sorted((x for x in Path(logs).glob('ni.*') if not x.is_symlink() and (x/'attempt').is_file()),key=lambda x:(x/'attempt').stat().st_mtime_ns,reverse=True)
     for d in runs:
         cfg=read(d,'ni03',{})
-        if cfg.get('release')!='NI-03.5.2' or cfg.get('revision')!=revision or cfg.get('build')!=build or cfg.get('mode')!='power':continue
+        if cfg.get('release')!='NI-03.6' or cfg.get('revision')!=revision or cfg.get('build')!=build or cfg.get('mode')!='power':continue
+        if (d/'attempt').is_symlink() or (d/'attempt').read_text().strip()!='NI-03.6':return False
         if not (d/'result.txt').is_file() or (d/'stop.txt').exists():return False
         if any(read(d,k,{}).get('id')!=identity for k in ('baseline','android','after')):return False
         p=read(d,'power-probe',{})
-        return p.get('passed') is True and p.get('diagnostic_version')=='NI-03.5.2'
+        return p.get('passed') is True and p.get('diagnostic_version')=='NI-03.6'
     return False
 
 def power_result(policies,lifecycle,perf,verified,require352=False,require036=False):
@@ -153,12 +154,17 @@ def power_result(policies,lifecycle,perf,verified,require352=False,require036=Fa
         elif r['actual_max']>r['requested_max']:reject('ACTUAL_ABOVE_REQUEST',r)
         if r.get('diagnostic_version')=='NI-03.6':
             if r.get('timing_error') or r.get('transition_age_us',-1)<0:reject('MONOTONIC_CHRONOLOGY_INVALID',r)
+            if r.get('transition_state')=='PENDING' and (not r.get('transition_started_us') or
+                    r['transition_age_us']!=r['mono_us']-r['transition_started_us']):
+                reject('PENDING_AGE_MISMATCH',r)
             for key in ('transition_started_us','last_confirmed_us','last_validation_us','last_request_us','transition_completed_us'):
                 if not 0<=r.get(key,-1)<=r['mono_us']:reject('EVENT_TIMESTAMP_INVALID:'+key,r)
             completed=r.get('transition_completed_us',0)
             if completed:
                 expected=completed-r.get('transition_started_us',0)
                 if expected<0 or expected!=r.get('transition_duration_us'):reject('COMPLETED_DURATION_MISMATCH',r)
+                if expected>1000000:reject('COMPLETED_DURATION_OUT_OF_BOUNDS',r)
+                if r.get('transition_state')!='PENDING' and r.get('transition_age_us')!=r.get('transition_duration_us'):reject('COMPLETED_AGE_MISMATCH',r)
                 if r.get('since_completion_us')!=r['mono_us']-completed:reject('COMPLETION_AGE_MISMATCH',r)
     if modern:
         for rows in by.values():

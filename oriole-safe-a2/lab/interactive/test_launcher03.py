@@ -136,13 +136,30 @@ class Network(unittest.TestCase):
         self.assertNotIn('sensitive',(self.d/'desktop.log').read_text())
 
     def test_mode_mapping(self):
-        for flag,value in [([], 'software'),(['--desktop-software'],'software'),
+        for flag,value in [(['--power-probe'],'power'),(['--desktop-software'],'software'),
+                           (['--desktop-gpu-online'],'gpu'),
                            (['--desktop-gpu'],'gpu'),(['--desktop-offline'],'offline'),
                            (['--desktop-gpu-offline'],'goff'),(['--desktop-safe'],'safe'),(['--gpu-probe'],'probe'),(['--gpu-display-probe'],'display'),
                            (['--diagnostics'],'diagnostics')]:
             with patch.object(launcher.sys,'argv',['nura-run','boot',*flag]),patch.object(launcher,'trial') as trial:
                 launcher.main()
                 self.assertEqual(trial.call_args.args[2],value)
+
+    def test_explicit_boot_mode(self):
+        with patch.object(launcher.sys,'argv',['nura-run','boot']),patch.object(launcher,'trial') as trial:
+            with self.assertRaisesRegex(launcher.Stop,'режим явно'):
+                launcher.main()
+            trial.assert_not_called()
+
+    def test_power_required_before_desktop(self):
+        (self.d/'REVISION').write_text('fixture')
+        with patch.object(launcher,'V',self.d),patch.object(launcher,'read',return_value={'id':'fixture'}), \
+             patch.object(launcher,'build34',return_value='fixture'),patch.object(launcher,'detect') as detect, \
+             patch('lab.interactive.stability351.power_eligible',return_value=False):
+            for mode in ('software','safe','offline','gpu','goff','probe','display'):
+                with self.assertRaisesRegex(launcher.Stop,'Power Probe'):
+                    launcher.locked_trial(None,False,mode)
+            detect.assert_not_called()
 
 
 if __name__=='__main__':

@@ -2,7 +2,7 @@
 
 ## Фактический результат
 
-Реализовано в исходниках и проверено 25 лёгкими mock-регрессиями: временная сеть NM, закрытие её D-Bus lease, возврат DNS после пропадания uplink, защита default route, pinning SSH, ошибки и исчезновение кабеля. Отдельный новый user/network namespace проверил veth, IPv4-адреса, MTU, TCP и удаление маршрутов. **Это не физическое подтверждение интернет-доступа Pixel 6.** На устройстве NI-03.6 ещё не запускалась; физические устройства, ADB и Fastboot в этой работе не использовались.
+В 27 тестах с имитацией сети и запуска проверены временная сеть NM, закрытие её D-Bus lease, возврат DNS после пропадания uplink, защита default route, pinning SSH, ошибки и исчезновение кабеля. Отдельный новый user/network namespace проверил veth, IPv4-адреса, MTU, TCP и удаление маршрутов. **Интернет на Pixel 6 не проверен.** На устройстве NI-03.6 ещё не запускалась; физические устройства, ADB и Fastboot в этой работе не использовались.
 
 Полный путь NM shared → Wi-Fi ноутбука → публичные DNS/HTTPS, настоящий cable unplug, SIGKILL процесса с настоящим NM и работа firewall требуют отдельного испытания владельцем. Mock-тесты не доказывают их физическую работу. Первый физический запуск версии остаётся Power Probe, сетевой desktop запускается отдельно после допуска.
 
@@ -35,6 +35,12 @@
 
 ## Firewall и безопасность хоста
 
+Гостевой firewall требует отдельного решения. В RAM QEMU команда nft сообщила
+`Not supported`. В конфигурациях виртуального и диагностического ядер
+`CONFIG_NF_TABLES=m`; дополнительные модули заблокированы. В этом испытании
+виртуальная сеть отключена (`-nic none`), сетевые профили хоста не создавались.
+До проверки фильтрации первый Desktop должен оставаться офлайн.
+
 Нельзя обещать «firewall вообще не меняется»: NM shared по назначению временно создаёт собственные правила NAT/forwarding и DNS/DHCP для USB-подсети. Это штатные scoped-правила NetworkManager. Скрипт не отключает firewall глобально, не очищает таблицы, не открывает внешние порты и не правит sysctl вручную. Очисткой этих правил владеет NM. В разработке настоящий NM/firewall ноутбука не менялся; полную до/после проверку реального NM ещё необходимо выполнить владельцу.
 
 Основной Wi-Fi-профиль ноутбука не читается, не отключается и не пересохраняется. В USB-профиле нет upstream gateway/DNS, он не может назначаться default через настройки NM. Самостоятельно исправлять общий маршрут запрещено. `nura-sshd.conf` уже ограничивает источник/IP и отключает forwarding, tunnelling, root/password login; эти ограничения сохранены.
@@ -56,7 +62,7 @@ python3 -B oriole-safe-a2/lab/interactive/network36_namespace.py
 
 Фактический fixture: PASS, 0.032 с; MTU1500, .1/.2, TCP, default route до/после отсутствует, cleanup удалил оба интерфейса/маршруты. Первые попытки fixture с выключенным loopback дали ping/TCP timeout; они не засчитаны. Исправлен только fixture (`lo up`). Никаких реальных сетевых интерфейсов затронуто не было.
 
-25 unit-тестов прошли за 1.044 с. Среди них исходные тесты доставки/offline/pinning и новые: IPv6/multipath USB default, close-before-join/idempotence, stale lease, cancelled/cable-changed probes, timeout/TLS/redaction, DNS failure→recovery, invalid route cleanup, UI field whitelist, IPv6 parsing, reenumeration/counter reset, cached Wi-Fi signal без scan.
+Первый набор из 25 тестов прошёл за 1,044 с. Среди них исходные тесты доставки/offline/pinning и новые: IPv6/multipath USB default, close-before-join/idempotence, stale lease, cancelled/cable-changed probes, timeout/TLS/redaction, DNS failure→recovery, invalid route cleanup, UI field whitelist, IPv6 parsing, reenumeration/counter reset, cached Wi-Fi signal без scan. Финальный набор из 27 тестов (1,682 с) проверяет также отказ при отсутствии явного режима и блокировку Desktop до успешного Power Probe.
 
 ## Сборка и будущая проверка
 

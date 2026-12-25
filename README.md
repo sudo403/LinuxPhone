@@ -2,7 +2,9 @@
 
 LinuxPhone is an experimental port of Nura / postmarketOS to the Google Pixel 6 (`oriole`, Google Tensor GS101). The first goal is to boot a minimal Linux system from RAM and confirm that its first userspace process, PID 1, runs on the phone. The longer-term goal is a live Phosh desktop that leaves internal storage untouched.
 
-> **Research prototype for Android 17 build `CP3A.261005.002.A2`.** The development build has been tested in QEMU. On the physical phone, the bootloader acknowledged the test image with `Booting OKAY`, then the phone returned to Android. That response alone cannot confirm that the kernel started or that PID 1 ran. A working Phosh session on the phone remains unverified.
+> **NI-03.6 Connectivity & Installation Research.** Предыдущие физические испытания подтвердили RAM Linux, экран/touch, Phosh, Firefox, Mali/Panfrost и управление тремя CPUFreq policy. Новый NI-03.6 ещё не испытывался на Pixel: первым отдельным запуском должен быть Power Probe. Постоянная установка не готова.
+
+Новая версия: [отчёт NI-03.6](oriole-safe-a2/lab/interactive/ni036/REPORT-036.md), [первое испытание](oriole-safe-a2/lab/interactive/ni036/FIRST_TRIAL.md), [USB-сеть](oriole-safe-a2/lab/interactive/ni036/USB_NETWORKING.md). Независимое [исследование постоянной установки](research/permanent-installation/INSTALLATION_FEASIBILITY.md) и [HTML](research/permanent-installation/index.html) отделяют реальные виртуальные проверки от недоказанной готовности UFS/Pixel.
 
 **Do not use this repository as an installation guide for your daily phone.** Historical scripts can erase data. You can run the checks below without connecting a phone, unlocking its bootloader or flashing partitions.
 

@@ -37,9 +37,12 @@ Monitor импортирует helper из `/usr/local/lib/nura`. Поэтому
 
 ## Проверено и что остаётся
 
-25 mock unit tests (включая старый launcher suite), shell syntax и isolated namespace veth fixture пройдены. Проверена whitelist полей, отказ от secret/name полей, invalid IP/interface, IPv6, speed reset/ifindex, cached Wi-Fi signal `--rescan no`, bounded TLS check без `-k`, ошибки отсутствующих программ и timeout. Namespace проверяет только локальную IPv4-механику и cleanup, не публичный Internet/NM/Phosh.
+Пройдены 27 тестов сети и запуска с имитацией, проверка синтаксиса shell и опыт с veth в изолированном сетевом пространстве имён. Проверены допустимые поля, отказ от secret/name полей, invalid IP/interface, IPv6, speed reset/ifindex, cached Wi-Fi signal `--rescan no`, bounded TLS check без `-k`, ошибки отсутствующих программ и timeout. Опыт с veth проверяет только локальный IPv4 и удаление временных интерфейсов.
 
-Нужны интеграционные ARM64 QEMU/Phosh тесты, сенсорная раскладка пяти вкладок на целевом экране, работа secret-agent/экранной клавиатуры и последующее физическое испытание владельца. Скриншота или подтверждения реального сетевого интерфейса Pixel этот отчёт не подменяет. CPU/RAM физических устройств не измерялись.
+В Phosh на ARM64 QEMU при разрешении 720×1600 открыта пятая вкладка «Сеть».
+Подтверждён вывод об отсутствии подключения и интерфейса USB NCM в изолированной VM.
+Работа с реальным интерфейсом, secret-agent, ввод пароля и нагрузка на физический
+Pixel остаются непроверенными. Ограничение гостевого firewall описано в USB_NETWORKING.md.
 
 Управление пакетами остаётся отдельным RAM-only механизмом `nura-packages`; Monitor не вызывает привилегированную установку скрыто.
 

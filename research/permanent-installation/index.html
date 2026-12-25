@@ -1,4 +1,9 @@
-<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nura · Постоянная система</title><style>:root{color-scheme:dark;font:16px/1.65 system-ui;background:#101725;color:#d7e1ef}*{box-sizing:border-box}body{margin:0}header{padding:8vw 7vw 5vw;background:radial-gradient(ellipse at 85% 0,#255c67,transparent 65%),#142137}h1{font-size:clamp(2.5rem,7vw,5.4rem);line-height:1.05;max-width:900px;letter-spacing:-.05em;margin:.4em 0}small,.eyebrow{letter-spacing:.17em;color:#8fe4cb;text-transform:uppercase}.lead{font-size:1.25rem;max-width:780px}.badge{display:inline-block;padding:.5rem .9rem;border:1px solid #567276;border-radius:24px;color:#9ce9d4}.layout{display:grid;grid-template-columns:250px 1fr;gap:4vw;padding:4vw 7vw}nav{position:sticky;top:1rem;align-self:start}a{color:#8fe4cb;text-decoration:none}nav a{display:block;padding:.5em 0;font-size:.85rem}section{scroll-margin-top:2rem;padding:1.8rem 0 3rem;border-bottom:1px solid #2c3a4c}h2{font-size:1.8rem;line-height:1.2}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;color:#bdcbdc}.metrics{display:flex;gap:3rem;flex-wrap:wrap;padding-top:1rem}.metric b{display:block;font-size:2.3rem;color:#9ce9d4}.warning{border-left:3px solid #e2aa68;padding:1rem 1.5rem;background:#251f21;max-width:880px}footer{padding:4vw 7vw;color:#94a7bd}@media(max-width:850px){.layout{display:block}nav{position:static;columns:2}header{padding-top:3rem}.metrics{gap:1.5rem}}table{display:block;overflow:auto;border-collapse:collapse;font-size:.86rem}th,td{padding:.75rem;border:1px solid #354258;text-align:left;min-width:135px}th{background:#1b2b41;color:#a5e9d6}code{font-size:.9em;color:#aedbd3}img{max-width:100%;height:auto;border-radius:12px}li{margin:.4em 0}h1{font-size:2rem}header h1{font-size:clamp(2.5rem,7vw,5.4rem)}</style><header><div class="eyebrow">NI-03.6 · инженерное исследование</div><h1>Nura вне RAM.<br>Путь к постоянной системе.</h1><p class="lead">От безопасного временного сеанса к автономному карманному компьютеру на Pixel 6. Архитектура, границы готовности и исполненный виртуальный опыт.</p><span class="badge">Физическая установка не выполнялась</span><div class="metrics"><div class="metric"><b>3 / 3</b>виртуальные загрузки PASS</div><div class="metric"><b>65 MiB</b>синтетический FILE-диск</div><div class="metric"><b>512 MiB</b>RAM виртуальной машины</div></div><p class="warning">Это минимальный storage/app fixture, не полноценный Desktop disk-root. UFS остаётся выключен. Отрисовка обоев/GSettings, signed root update и восстановление Pixel ещё требуют проверки.</p></header><div class="layout"><nav><a href="#INSTALLATION_FEASIBILITY">Возможность постоянной Nura на Pixel 6</a><a href="#BOOT_ARCHITECTURE">Загрузочная архитектура</a><a href="#PARTITION_MAP">Карта разделов и границы знания</a><a href="#UFS_RESEARCH">UFS GS101</a><a href="#STORAGE_ARCHITECTURE">Будущая структура хранения</a><a href="#FILESYSTEM_COMPARISON">Выбор файловой системы</a><a href="#PERSISTENT_ROOTFS">Постоянный rootfs и apk</a><a href="#UPDATE_STRATEGY">Обновления Nura</a><a href="#RECOVERY_STRATEGY">Восстановление</a><a href="#VIRTUAL_PROTOTYPE">Исполненный виртуальный прототип</a><a href="#INSTALLATION_ROADMAP">Дорожная карта</a><a href="#HARDWARE_READINESS">Аппаратная готовность карманного компьютера</a><a href="#BLOCKERS">Открытые блокеры</a></nav><main><section id="INSTALLATION_FEASIBILITY"><h1>Возможность постоянной Nura на Pixel 6</h1>
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nura · Постоянная система</title><style>:root{color-scheme:dark;font:16px/1.65 system-ui;background:#101725;color:#d7e1ef}*{box-sizing:border-box}body{margin:0}header{padding:8vw 7vw 5vw;background:radial-gradient(ellipse at 85% 0,#255c67,transparent 65%),#142137}h1{font-size:clamp(2.5rem,7vw,5.4rem);line-height:1.05;max-width:900px;letter-spacing:-.05em;margin:.4em 0}small,.eyebrow{letter-spacing:.17em;color:#8fe4cb;text-transform:uppercase}.lead{font-size:1.25rem;max-width:780px}.badge{display:inline-block;padding:.5rem .9rem;border:1px solid #567276;border-radius:24px;color:#9ce9d4}.layout{display:grid;grid-template-columns:250px 1fr;gap:4vw;padding:4vw 7vw}nav{position:sticky;top:1rem;align-self:start}a{color:#8fe4cb;text-decoration:none}nav a{display:block;padding:.5em 0;font-size:.85rem}section{scroll-margin-top:2rem;padding:1.8rem 0 3rem;border-bottom:1px solid #2c3a4c}h2{font-size:1.8rem;line-height:1.2}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;color:#bdcbdc}.metrics{display:flex;gap:3rem;flex-wrap:wrap;padding-top:1rem}.metric b{display:block;font-size:2.3rem;color:#9ce9d4}.warning{border-left:3px solid #e2aa68;padding:1rem 1.5rem;background:#251f21;max-width:880px}footer{padding:4vw 7vw;color:#94a7bd}@media(max-width:850px){.layout{display:block}nav{position:static;columns:2}header{padding-top:3rem}.metrics{gap:1.5rem}}table{display:block;overflow:auto;border-collapse:collapse;font-size:.86rem}th,td{padding:.75rem;border:1px solid #354258;text-align:left;min-width:135px}th{background:#1b2b41;color:#a5e9d6}code{font-size:.9em;color:#aedbd3}img{max-width:100%;height:auto;border-radius:12px}li{margin:.4em 0}h1{font-size:2rem}header h1{font-size:clamp(2.5rem,7vw,5.4rem)}</style><header><div class="eyebrow">NI-03.6 · инженерное исследование</div><h1>Nura вне RAM.<br>Путь к постоянной системе.</h1><p class="lead">От безопасного временного сеанса к автономному карманному компьютеру на Pixel 6. Архитектура, границы готовности и исполненный виртуальный опыт.</p><span class="badge">Физическая установка не выполнялась</span><div class="metrics">
+<div class="metric"><b>3 / 3</b>минимальные загрузки, включая восстановление после SIGKILL</div>
+<div class="metric"><b>512 МиБ</b>виртуальный ext4 для Phosh</div>
+<div class="metric"><b>GSettings</b>обои сохранены после перезагрузки</div></div>
+<p class="warning">Проверены отдельные файловые образы QEMU с внешним ядром.
+UFS выключен. Подписанное обновление базовой системы, загрузка и восстановление Pixel не проверены.</p></header><div class="layout"><nav><a href="#INSTALLATION_FEASIBILITY">Возможность постоянной Nura на Pixel 6</a><a href="#BOOT_ARCHITECTURE">Загрузочная архитектура</a><a href="#PARTITION_MAP">Карта разделов и границы знания</a><a href="#UFS_RESEARCH">UFS GS101</a><a href="#STORAGE_ARCHITECTURE">Будущая структура хранения</a><a href="#FILESYSTEM_COMPARISON">Выбор файловой системы</a><a href="#PERSISTENT_ROOTFS">Постоянный rootfs и apk</a><a href="#UPDATE_STRATEGY">Обновления Nura</a><a href="#RECOVERY_STRATEGY">Восстановление</a><a href="#VIRTUAL_PROTOTYPE">Исполненный виртуальный прототип</a><a href="#INSTALLATION_ROADMAP">Дорожная карта</a><a href="#HARDWARE_READINESS">Аппаратная готовность карманного компьютера</a><a href="#BLOCKERS">Открытые блокеры</a></nav><main><section id="INSTALLATION_FEASIBILITY"><h1>Возможность постоянной Nura на Pixel 6</h1>
 <p>Постоянная Nura технически правдоподобна как отдельный инженерный этап, но сейчас <strong>не готова к физической установке</strong>. Рабочая RAM-система и наличие UFS-драйвера в дереве Linux не доказывают сохранность Android, автономную загрузку или надёжное восстановление.</p>
 <p>Проверенная база: Google Pixel 6/oriole, Tensor GS101, 8GiB RAM; сведения владельца об Android CP3A.261005.002.A2, активном A и небезопасном B рассматриваются как ограничения, а не как разрешение менять слоты. Пользователь разблокировал загрузчик; это не отменяет AVB, зависимостей firmware или rollback policy.</p>
 <h2>Пять архитектур</h2>
@@ -402,7 +407,7 @@
 <p>Факты из текущего root reference351: <code>/etc/os-release</code> сообщает Nura edge, ID=nura, ID_LIKE=alpine. Interpreter <code>/lib/ld-musl-aarch64.so.1</code>; native <code>/sbin/apk</code> сообщает apk-tools3.0.14-r0/aarch64. Это не Debian/Ubuntu и не glibc root. Репозитории: Nura postmarketos main, systemd extra-repo и Alpine edge main/community. Смешение веток не расширяется: сохраняем текущую конфигурацию и штатные ключи, не добавляем произвольные репозитории.</p>
 <p>В текущей RAM-системе upper <code>/upper/data</code> на tmpfs; приложения/настройки исчезнут после сеанса. Новый <code>nura-packages</code> допускает только этот режим и простые имена, проверяет RAM/overlay, использует apk3 solver, фиксирует все уже установленные версии и exact versions новых зависимостей. Новые файлы до64MiB; нет upgrade, unsigned flags или произвольных URL. Это admin-terminal helper, а не законченный графический магазин.</p>
 <p>Постоянная версия должна хранить apk database/world вместе с соответствующим приложенческим root, а не отдельно от файлов. Несовместимое обновление musl/systemd/Mesa/Phoc/Phosh не решается пользовательским <code>apk upgrade</code>: оно входит в проверенный системный image. На immutable <code>/usr</code> обычная установка требует отдельного слоя/образа или выделенного app root; это ещё не реализованный полноценный transactional package system.</p>
-<p>VM проверил реальный apk install musl+tree с подписью/зависимостью, выполнение tree, сохранение после перезапуска/kill и удаление. VM использовал маленький отдельный target, <strong>не весь351Desktop</strong>. UI-helper admission проверен6 synthetic cases; network update/search и физическая установка в текущий RAM-сеанс остаются отдельной runtime проверкой после интеграции сети.</p>
+<p>В минимальной VM проверены установка подписанных musl и tree, запуск, сохранение после перезапуска и принудительной остановки, удаление. В отдельном полном сеансе Phosh проверены штатный <code>apk --no-network</code>, запуск <code>tree</code> после перезагрузки и повторное чтение файла и GSettings с виртуального ext4. Для этого использован локальный подписанный APK. Помощник <code>nura-packages</code> рассчитан исключительно на RAM и не разрешает изменения ext4. Его проверки и границы описаны в <code>PACKAGE_MANAGER.md</code> комплекта NI-03.6.</p>
 <p><a href="https://docs.alpinelinux.org/user-handbook/latest/Installing/manual.html">Официальное руководство Alpine</a> описывает repositories/keys; в этой работе ключи не заменялись.</p>
 <p>Статус NI-03.6: исследование и FILE-only виртуальный опыт. Физический Pixel 6 не использовался; постоянная установка и запись UFS не разрешены. RAM-сборка остаётся UFS-off. Данные Android, ключи и сырые личные журналы не публикуются.</p><a href="PERSISTENT_ROOTFS.md">Markdown ↗</a></section><section id="UPDATE_STRATEGY"><h1>Обновления Nura</h1>
 <p>Цель: отделить immutable base от пользовательских данных и не выдавать marker test за готовый updater.</p>
@@ -447,8 +452,69 @@
 <h2>Воспроизведение</h2>
 <p>Сначала получить подписанные APKINDEX/tree/musl штатным репозиторием и сохранить имена в <code>downloads/{tree,musl}.filename</code>; сохранить provenance/hashes для повтора. Затем вызвать <code>scripts/run-file-prototype.py --workspace НОВЫЙ_PRIVATE_WORK --root-reference ROOT351 --kernel VIRT_IMAGE --hostdb QEMU_ROOT --qemu-modules QEMU_MODULE_DIR --cc STATIC_ARM64_CLANG</code>. Runner отказывается перезаписывать существующие disk.img/partition.ext4. Не менять путь на <code>/dev/*</code> и не добавлять host devices.</p>
 <p>Исходник <code>scripts/persistent-init.c</code>; aggregate <code>virtual-result.json</code>. Диски/serial/initrd/APK остаются в ignored work/ni036/persistent, не в Git. Использовалось около8 секунд собственно VM execution; каждый boot ограничен45s. Потребление RAM задаётся512MiB guest, но total host RSS не измерялось; сравнительной оценки нагрузки Desktop нет.</p>
-<h2>Непроверенные требования</h2>
-<p>Фактически сохранён точный wallpaper URI file:///usr/share/backgrounds/nura/nura-0.png в settings.ini и подтверждено наличие реального публичного PNG из root351. URI сохранён после reboot и forcedkill. GNOME/GSettings и визуальный Desktop не запускались. GUI screenshots «до/после» отсутствуют — console-only VM не выдаётся за графический тест. Нет полноценной системы с disk root, самостоятельного загрузчика Pixel, UFS/PHY/AVB, шифрования, реального base-image update или battery/powerfail test. Marker update — только проверка atomic filesystem protocol. Следующий этап должен загрузить полный immutable351 clone, проверить настоящие GSettings/обои и signed root switch; этот этап не заявлен выполненным.</p>
+<h2>Границы минимального опыта</h2>
+<p>В <code>settings.ini</code> сохранился URI <code>file:///usr/share/backgrounds/nura/nura-0.png</code>.
+В минимальной VM не было графической оболочки. Маркеры A/B проверяют только
+атомарную замену файла. SIGKILL в одной контрольной точке не моделирует все
+варианты потери питания.</p>
+<h2>Полный сеанс Phosh на виртуальном диске</h2>
+<p>Второй опыт использует ARM64 <code>virt</code>, 8 vCPU, 3584 МиБ RAM, виртуальный GPU,
+<code>-nic none</code> и изолированный <code>bwrap</code>. Файл SquashFS передаётся только для чтения,
+копируется в RAM и становится нижним слоем OverlayFS. Верхний слой — раздел
+ext4 размером 512 МиБ в отдельном файле. Изменённый <code>handoff.h</code> создаётся
+только в закрытом каталоге VM. Никаких монтирований этого диска на хосте нет.
+Датчики и допуск температуры имитируются только тестовой программой гостя.</p>
+<ol>
+<li>На образе <code>f59e90d6…</code> первая загрузка (126,564 с) записала документ от
+   пользователя рабочего стола, обе настройки фона через GSettings и поставила
+   локальный подписанный пакет <code>tree</code> через <code>apk --no-network</code>.</li>
+<li>Вторая загрузка (119,497 с) проверила содержимое документа, URI для обеих
+   тем, наличие пакета и запуск <code>tree --version</code>. На снимках до и после
+   перезагрузки видны обои «Заря». На снимке с именем <code>boot2-network.png</code>
+   осталась «Сводка»: подтверждением работы вкладки он не служит.</li>
+<li>После исправления перезаписи переменной с путём к исходной VM запущена
+   <strong>копия</strong> её диска с другим SquashFS <code>6c975bea…</code> (182,656 с). Состояние
+   сохранилось, на снимке открыта «Сеть» без подключения. Совпадение SHA-256
+   исходного диска и исходного отчёта проверено до и после опыта.</li>
+<li>Для финальной проверки <code>501bd287…</code> создана ещё одна независимая копия
+   двухзагрузочного диска. После входа в Phosh пиксели рабочего стола ниже
+   верхних 70 строк (включая фон) совпали с первой загрузкой. Сравнение
+   проводилось по RGB для всех четырёх кадров 720×1600; верхняя строка с
+   часами исключена. Это дополнение к проверке сохранённых значений GSettings.
+   За 180,155 с гость подтвердил документ, настройки и запуск <code>tree</code>,
+   открыл «Сеть» со всеми пятью читаемыми вкладками и штатно выключился.
+   Хеши исходного диска и отчёта не изменились. Служба хоста использовала
+   до 2,8 ГиБ памяти, swap 0 и 224,211 с процессорного времени.</li>
+</ol>
+<p>Сводка четырёх загрузок Phosh: <a href="full-result.json">full-result.json</a>.
+Отдельный результат минимального опыта: <a href="virtual-result.json">virtual-result.json</a>.</p>
+<p>Время включает автоматизацию интерфейса и ожидание штатного выключения.
+Опыты не проверяют автономную загрузку с диска, подпись обновления системы,
+миграцию несовместимого верхнего слоя, восстановление Pixel или шифрование.
+Данные APK и профиля в этой VM сохраняются независимо от ограничений
+<code>nura-packages</code>: этот помощник доступен только с верхним слоем в RAM.</p>
+<h3>Повторение только на файловых образах</h3>
+<p>Из корня рабочего дерева NI-03.6, с уже подготовленными локальными входными
+файлами, под ограничениями службы пользователя (5 ГиБ RAM, swap 0, 400% CPU,
+256 задач, до 480 с на загрузку). Не запускать одновременно с другой тяжёлой VM.</p>
+<pre><code class="language-bash">python3 -B research/permanent-installation/scripts/run-full-persistent.py \
+  --workspace ../persistent/НОВЫЙ_КАТАЛОГ \
+  --interactive-source oriole-safe-a2/lab/interactive \
+  --squashfs ../nura.sqfs --expected-sha256 &quot;$(cut -d' ' -f2 oriole-safe-a2/lab/interactive/root03.digest)&quot; \
+  --kernel &quot;$PWD/../../ni03/virtual/arch/arm64/boot/Image&quot; \
+  --hostdb &quot;$PWD/../../build2/hostdb&quot; --qemu-modules &quot;$PWD/../../ni03/qmods/usr/lib/qemu&quot; \
+  --cc /opt/android-sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang \
+  --tree-apk ../persistent/downloads/tree-2.3.2-r0.apk --capture-network
+</code></pre>
+<p>Без <code>--reuse-passed-workspace</code> создаётся новый диск и выполняются две загрузки.
+Для смены нижнего слоя добавить этот параметр с путём к закрытому каталогу
+двух успешных загрузок на другом SquashFS. Новый каталог должен отсутствовать.
+Использовать только собственные доверенные файлы: хеширование проверяет
+неизменность локальных данных, но не аутентифицирует их источник. Диски,
+initrd, временные исходники с кодом входа и serial остаются локальными.</p>
+<p><code>python3 -B research/permanent-installation/scripts/test_full_persistent.py</code>
+проверяет пять отказов до запуска VM: несовпадение хеша, отсутствие успешного
+отчёта, символическая ссылка, занятый каталог назначения и неизвестный APK.</p>
 <p>Статус NI-03.6: исследование и FILE-only виртуальный опыт. Физический Pixel 6 не использовался; постоянная установка и запись UFS не разрешены. RAM-сборка остаётся UFS-off. Данные Android, ключи и сырые личные журналы не публикуются.</p>
 <h2>Визуализации фактического serial-журнала</h2>
 <p><img alt="До перезагрузки — фактический serial" src="assets/before-reboot.png" /></p>
@@ -484,9 +550,9 @@
 </tr>
 <tr>
 <td>4. Virtual persistent</td>
-<td>Три file-only boots, file/settings/apk/crash checkpoint PASS</td>
-<td>Полный root/Desktop/GSettings/image update/recovery proof</td>
-<td>Нынешний marker/minimal target недостаточен; вернуть предыдущий FILE image</td>
+<td>Минимальный тест с SIGKILL; полный Phosh, GSettings, пакет и смена совместимого SquashFS на копии ext4</td>
+<td>Подписанное обновление образа, откат и восстановление данных</td>
+<td>Не переносить результат теста маркеров на загрузчик; исходный виртуальный диск хранить отдельно</td>
 </tr>
 <tr>
 <td>5. Исследование железа</td>
@@ -591,12 +657,12 @@
 <li>Нет подтверждённой физической partition map/OTA merge state/free space; неизвестные размеры нельзя заполнять догадкой.</li>
 <li>Текущий kernel сознательно UFS-off; GS101 source/DT присутствуют, но read-safe аппаратный путь не доказан.</li>
 <li>Нет самостоятельной проверенной boot chain и независимой recovery; Android slot B небезопасен по исходному контексту.</li>
-<li>VM — минимальный target/storage fixture: не Desktop/systemd disk-root, не GSettings/отрисовка обоев/screenshots, не signed base update.</li>
+<li>В QEMU проверены systemd, Phosh, GSettings, пакет и смена совместимого SquashFS на копии ext4. Загрузка всё ещё требует внешнего ядра и initrd. Подписанное обновление базовой системы, миграция данных и откат всей системы после обрыва питания не проверены.</li>
 <li>Реальные произвольные crash points, interrupted update/low-space/fault injection, filesystem comparative tests ещё нужны.</li>
 <li>Native apk trust/dependency/run/persistence подтверждены маленьким guest; network index/search и RAM-session helper ещё требуют end-to-end проверки вместе с USB интернетом.</li>
 <li>Восстановление Android/own Linux encryption, ключевая политика и backup restore должны быть отдельно утверждены и испытаны; Android encrypted data не трогаем.</li>
 <li>Charge/battery/thermal/suspend/wakeup/kernel admission до автономного использования остаётся общесистемным обязательством; не выводить PASS из одного приложения.</li>
 </ol>
 <p>Не блокирует исследование: отсутствие cellular/camera для computer edition, отсутствие физического корпуса/трекбола. Не объявлять blocker только потому, что нет идеального dualboot: конечная replacement архитектура допустима после решения владельца.</p>
-<p>Ни один пункт не разрешает physical writes. Для следующего шага нужен полный VM root clone с настоящим config/app persistence; для storage hardware — новое конкретное разрешение владельца и независимый rollback plan.</p>
+<p>Следующий шаг исследования — проверить на копиях виртуальных образов подписанное обновление и восстановление при несовместимых данных. Физический доступ к накопителю этим этапом не разрешён.</p>
 <p>Статус NI-03.6: исследование и FILE-only виртуальный опыт. Физический Pixel 6 не использовался; постоянная установка и запись UFS не разрешены. RAM-сборка остаётся UFS-off. Данные Android, ключи и сырые личные журналы не публикуются.</p><a href="BLOCKERS.md">Markdown ↗</a></section></main></div><footer>Локальные аппаратные исходники + официальные источники AOSP/Linux/Alpine. Образы, ключи, личные журналы и серийные номера исключены.</footer></html>

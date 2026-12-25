@@ -1,5 +1,16 @@
 # Pixel 6 – Verlauf (Status-Details)
 
+## LinuxPhone NI-03.6 · 2026-12-25 · nur offline und QEMU
+
+Die separate RAM-Variante mit deaktiviertem UFS wurde unter ARM64 QEMU
+mit Phosh, Firefox und der Speicherprüfung des Pakethelfers getestet.
+Der Monitor zeigt im isolierten Gast alle fünf Reiter. Auf einer Kopie
+des virtuellen ext4 blieben Datei, GSettings und `tree` beim Wechsel des
+SquashFS erhalten. nftables und das Dokumentenportal starteten im Gast
+nicht. Der ältere Power Probe bleibt unvollständig. Kein Geräteversuch.
+[Bericht](../lab/interactive/ni036/REPORT-036.md) ·
+[Virtueller Prototyp](../../research/permanent-installation/VIRTUAL_PROTOTYPE.md)
+
 Ausführlicher Stand je Phase: Befunde, Ursachen, Patches, Abbilder, Zwischenstände. Der Kurzstand steht in `CLAUDE.md` → „Status“ (eine Zeile je Phase). Neue Einträge kommen hier in den passenden Abschnitt (chronologisch); in `CLAUDE.md` werden nur die Tabellenzeile und „Handy jetzt“ angepasst. Geräteversuche weiterhin in `logbuch.md`.
 
 Die Einträge bis 2026-10-25 sind unverändert aus der früheren `CLAUDE.md` übernommen (Umbau 2026-11-10). Angaben wie „geflasht noch rXX“ oder „Handy-Zustand“ beschreiben den damaligen Zwischenstand, nicht den heutigen.

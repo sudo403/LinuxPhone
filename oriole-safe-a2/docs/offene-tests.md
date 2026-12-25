@@ -1,5 +1,14 @@
 # Offene Tests – Pixel 6 (postmarketOS)
 
+## LinuxPhone NI-03.6 · separate RAM-Variante, 2026-12-25
+
+Nur mit gesonderter Zustimmung des Eigentümers, ohne Zugriff auf UFS.
+Es gelten die [Freigabebedingungen für NI-03.6](../lab/interactive/ni036/FIRST_TRIAL.md).
+
+- [ ] Power Probe dieser Revision mit bestätigter Rückkehr zu Android.
+- [ ] Erst nach Freigabe: GPU, Anzeige, Offline-Desktop, Touch und Temperatur.
+- [ ] Erst nach Klärung der Filterung im Gast: USB NCM, NAT, DNS, HTTPS, Paketinstallation und Bereinigung nach Verbindungsabbruch.
+
 Stand 2026-12-19 (Überblick: [README](../README.md)). Erledigtes abhaken (`[x]`) und das Ergebnis mit Datum dahinterschreiben; Geräteversuche
 zusätzlich ins `logbuch.md`. Am 2026-12-17 neu geschrieben: Überholtes ist gestrichen, siehe [Was gestrichen wurde](#was-gestrichen-wurde). Die alte,
 ausführliche Liste steht im [Archiv](offene-tests-archiv.md).

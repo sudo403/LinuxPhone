@@ -4,7 +4,7 @@ M=importlib.machinery.SourceFileLoader('packages',str(pathlib.Path(__file__).wit
 class Packages(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory();self.root=pathlib.Path(self.tmp.name);self.calls=[]
-  for n,s in {'etc/os-release':'ID="nura"\n','proc/mounts':'overlay / overlay rw,upperdir=/upper/data 0 0\ntmpfs /upper tmpfs rw 0 0\n','etc/apk/keys/stock.pub':'fixture','run/.keep':''}.items():
+  for n,s in {'etc/os-release':'ID="nura"\n','proc/mounts':'overlay / overlay rw,upperdir=/upper/data 0 0\ntmpfs /run/nura/upper-stats tmpfs ro,nosuid,nodev,noexec 0 0\n','etc/apk/keys/stock.pub':'fixture','run/.keep':''}.items():
    p=self.root/n;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(s)
   self.patches=[patch.object(M,'P',lambda p:self.root/str(p).lstrip('/')),patch.object(M.os,'geteuid',lambda:0),patch.object(M.os,'statvfs',lambda p:types.SimpleNamespace(f_bavail=1024*1024,f_frsize=4096)),patch.object(M,'available',lambda:1024<<20),patch.object(M.subprocess,'check_output',lambda *a,**k:'aarch64\n'),patch('builtins.open',self.open),patch.object(M,'run',self.apk_run)]
   self.realopen=open
@@ -39,4 +39,21 @@ class Packages(unittest.TestCase):
   with self.assertRaises(SystemExit):self.call('install','tree')
  def test_low_memory_refused(self):
   with patch.object(M,'available',lambda:128<<20),self.assertRaises(SystemExit):self.call('install','tree')
+ def test_stats_mount_required(self):
+  f=self.root/'proc/mounts';original=f.read_text()
+  for bad in ('rw,nosuid,nodev,noexec','ro','ro,nodev,noexec'):
+   f.write_text(original.replace('ro,nosuid,nodev,noexec',bad))
+   with self.assertRaises(SystemExit):self.call('status')
+  f.write_text(original.replace(' tmpfs ',' ext4 '))
+  with self.assertRaises(SystemExit):self.call('status')
+ def test_options_refused(self):
+  for name in ('-v','--help','..'):
+   with self.assertRaises(SystemExit):self.call('search',name)
+  self.assertEqual(self.calls,[])
+ def test_invalid_plan(self):
+  for self.size in (None,-1):
+   with self.assertRaises(SystemExit):self.call('install','tree')
+  self.size=1
+  with self.assertRaises(SystemExit):self.call('install','other')
+  self.assertFalse(any(x[0]=='add' for x in self.calls))
 if __name__=='__main__':unittest.main()

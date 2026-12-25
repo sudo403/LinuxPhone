@@ -27,5 +27,5 @@ since_completion_us отдельно. Возраст завершённого п
 
 Проверки: clang ASan/UBSan production expression; 1000 циклов/25 сценариев
 существующего test352.c; строгие sensor/future timestamp/completion/freshness
-регрессии. 10000 новых проверок admission: ~0,125 с CPU, локально; не замер
+регрессии. 10000 новых проверок admission: ~0,16 с CPU, локально; не замер
 реального телефона. Физический Power Probe NI-03.6 ещё не выполнялся.

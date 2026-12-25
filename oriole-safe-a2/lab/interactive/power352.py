@@ -7,18 +7,23 @@ else:from stability351 import read,power_result,COLUMNS,X_COLUMNS352,X_COLUMNS03
 def summary(d,verified=None,require352=None):
     policy=read(d,'cpufreq-operations',[]);life=read(d,'lifecycle',[]);perf=read(d,'performance',[])
     if verified is None:verified=read(d,'session-status',{}).get('android_verified',False)
-    if require352 is None:require352=read(d,'ni03',{}).get('release')=='NI-03.5.2'
-    proof=power_result(policy,life,perf,verified,require352)
+    current=read(d,'ni03',{}).get('release')=='NI-03.6'
+    if require352 is None:require352=current or read(d,'ni03',{}).get('release')=='NI-03.5.2'
+    proof=power_result(policy,life,perf,verified,require352,current)
     failed=any(r.get('error') for r in policy)
     source=next((r.get('return_source') for r in reversed(life) if r.get('return_source')),None)
     heat=read(d,'power-report',[])
     thermal=any(r.get('reason') in (3,4) for r in heat) or any(r.get('return_reason') in (3,4) for r in life)
     state='PASS' if proof['passed'] else 'FAIL' if failed or source in (4,5,6) else 'INCOMPLETE'
     cpu='VALIDATION ERROR' if any(r.get('error',0)&8 for r in policy) else 'ERROR' if failed else 'CONFIRMED' if proof['passed'] else 'INCOMPLETE'
-    return dict(power_state=state,cpufreq=cpu,return_requested_by={1:'Nura probe completion',4:'CPUFreq controller',5:'worker monitor',6:'waitpid monitor'}.get(source,'UNKNOWN'),thermal_shutdown='YES' if thermal else 'NO' if heat else 'UNKNOWN',android_return='VERIFIED' if verified else 'UNKNOWN',hardware_reset_origin='UNKNOWN',observed_us=proof['observed_us'])
+    return dict(power_state=state,cpufreq=cpu,return_requested_by={1:'Nura probe completion',4:'CPUFreq controller',5:'worker monitor',6:'waitpid monitor'}.get(source,'UNKNOWN'),thermal_shutdown='YES' if thermal else 'NO' if heat else 'UNKNOWN',android_return='VERIFIED' if verified else 'UNKNOWN',hardware_reset_origin='UNKNOWN',observed_us=proof['observed_us'],rejection_count=proof['rejection_count'],rejections=proof['rejections'])
 
 def compact(result):
-    return '\n'.join((f"Power Probe — {result['power_state']}",f"CPUFreq — {result['cpufreq']}",f"Return requested by — {result['return_requested_by']}",f"Thermal shutdown — {result['thermal_shutdown']}",f"Android return — {result['android_return']}",f"Hardware reset mechanism — {result['hardware_reset_origin']}",f"Delivered observation — {result['observed_us']/1e6:.3f} s"))
+    lines=[f"Power Probe — {result['power_state']}",f"CPUFreq — {result['cpufreq']}",f"Return requested by — {result['return_requested_by']}",f"Thermal shutdown — {result['thermal_shutdown']}",f"Android return — {result['android_return']}",f"Hardware reset mechanism — {result['hardware_reset_origin']}",f"Delivered observation — {result['observed_us']/1e6:.3f} s"]
+    for r in result.get('rejections',[]):
+        lines.append('Admission rejected — '+r['reason']+(f" · policy{r['policy_id']} · {r['mono_us']} us" if r.get('policy_id') is not None else ''))
+    if result.get('rejection_count',0)>len(result.get('rejections',[])):lines.append('Дополнительные отказы: '+str(result['rejection_count']-len(result['rejections'])))
+    return '\n'.join(lines)
 
 class Progress:
     def __init__(self,record):self.record=record;self.rows={};self.extensions={};self.flags=set();self.level=None;self.start=None;self.second=-1;self.status=-1

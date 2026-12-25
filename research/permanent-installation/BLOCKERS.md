@@ -3,7 +3,7 @@
 1. Нет подтверждённой физической partition map/OTA merge state/free space; неизвестные размеры нельзя заполнять догадкой.
 2. Текущий kernel сознательно UFS-off; GS101 source/DT присутствуют, но read-safe аппаратный путь не доказан.
 3. Нет самостоятельной проверенной boot chain и независимой recovery; Android slot B небезопасен по исходному контексту.
-4. VM — минимальный target/storage fixture: не Desktop/systemd disk-root, не GSettings/отрисовка обоев/screenshots, не signed base update.
+4. В QEMU проверены systemd, Phosh, GSettings, пакет и смена совместимого SquashFS на копии ext4. Загрузка всё ещё требует внешнего ядра и initrd. Подписанное обновление базовой системы, миграция данных и откат всей системы после обрыва питания не проверены.
 5. Реальные произвольные crash points, interrupted update/low-space/fault injection, filesystem comparative tests ещё нужны.
 6. Native apk trust/dependency/run/persistence подтверждены маленьким guest; network index/search и RAM-session helper ещё требуют end-to-end проверки вместе с USB интернетом.
 7. Восстановление Android/own Linux encryption, ключевая политика и backup restore должны быть отдельно утверждены и испытаны; Android encrypted data не трогаем.
@@ -11,6 +11,6 @@
 
 Не блокирует исследование: отсутствие cellular/camera для computer edition, отсутствие физического корпуса/трекбола. Не объявлять blocker только потому, что нет идеального dualboot: конечная replacement архитектура допустима после решения владельца.
 
-Ни один пункт не разрешает physical writes. Для следующего шага нужен полный VM root clone с настоящим config/app persistence; для storage hardware — новое конкретное разрешение владельца и независимый rollback plan.
+Следующий шаг исследования — проверить на копиях виртуальных образов подписанное обновление и восстановление при несовместимых данных. Физический доступ к накопителю этим этапом не разрешён.
 
 Статус NI-03.6: исследование и FILE-only виртуальный опыт. Физический Pixel 6 не использовался; постоянная установка и запись UFS не разрешены. RAM-сборка остаётся UFS-off. Данные Android, ключи и сырые личные журналы не публикуются.

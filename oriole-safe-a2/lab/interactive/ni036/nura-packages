@@ -2,6 +2,7 @@
 """RAM-only apk3 frontend. Stock repositories/keys remain authoritative."""
 import fcntl, json, os, pathlib, re, resource, signal, subprocess, sys, time
 P=pathlib.Path
+STATS='/run/nura/upper-stats'
 CRITICAL=re.compile(r'^(linux|kernel|musl|busybox|apk-tools|systemd|mesa|phoc|phosh|wlroots|libdrm|wayland|nura|postmarketos)(-|$)')
 def fail(s):raise SystemExit('Nura: '+s)
 def available():
@@ -32,12 +33,13 @@ def main():
  if not re.search(r'^ID="?nura"?$',P('/etc/os-release').read_text(),re.M):fail('ожидалась Nura')
  mounts=[x.split() for x in P('/proc/mounts').read_text().splitlines()]
  if not any(x[1]=='/' and x[2]=='overlay' and 'upperdir=/upper/data' in x[3].split(',') for x in mounts):fail('нужен RAM overlay /upper/data')
- if not any(x[1]=='/upper' and x[2]=='tmpfs' for x in mounts):fail('верхний слой не tmpfs')
+ if not any(x[1]==STATS and x[2]=='tmpfs' and {'ro','nodev','nosuid','noexec'}<=set(x[3].split(',')) for x in mounts):fail('нет защищённой статистики tmpfs')
  if not list(P('/etc/apk/keys').glob('*.pub')):fail('нет штатных ключей apk')
  if subprocess.check_output(['apk','--print-arch'],text=True).strip()!='aarch64':fail('ожидалась aarch64')
  if len(sys.argv)==2 and sys.argv[1]=='status':
-  print('RAM available bytes:',available());print('Overlay free bytes:',os.statvfs('/upper').f_bavail*os.statvfs('/upper').f_frsize);return
- if len(sys.argv)!=3 or sys.argv[1] not in ('search','install','remove') or not re.fullmatch('[a-zA-Z0-9+_.-]+',sys.argv[2]):fail('nura-packages status | search NAME | install NAME | remove NAME')
+  fs=os.statvfs(STATS)
+  print('RAM available bytes:',available());print('Overlay free bytes:',fs.f_bavail*fs.f_frsize);return
+ if len(sys.argv)!=3 or sys.argv[1] not in ('search','install','remove') or not re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9+_.-]*',sys.argv[2]):fail('nura-packages status | search NAME | install NAME | remove NAME')
  action,name=sys.argv[1:]
  with open('/run/nura-packages.lock','w') as lock:
   try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -49,7 +51,7 @@ def main():
    if not (state/name).is_file():fail('удалять можно лишь установленное этим помощником')
    run(['del',name]);(state/name).unlink();return
   if available()<512<<20:fail('нужно хотя бы 512MiB свободной RAM')
-  fs=os.statvfs('/upper')
+  fs=os.statvfs(STATS)
   if fs.f_bavail*fs.f_frsize<256<<20:fail('нужно хотя бы 256MiB свободного overlay')
   before={x['name']:x for x in packages(['--installed','*'])}
   if name in before:fail('пакет уже установлен; системные пакеты не обновляем')
@@ -58,7 +60,9 @@ def main():
   new=[x for x in selected if x['name'] not in before]
   if any(CRITICAL.match(x['name']) for x in new):fail('зависимости затрагивают критическую основу')
   if any(x['name'] in before and x['version']!=before[x['name']]['version'] for x in selected):fail('план меняет установленную версию')
-  size=sum(int(x.get('installed-size',0)) for x in new)
+  if not any(x['name']==name for x in new):fail('нет точного имени пакета в плане')
+  if any(type(x.get('installed-size')) is not int or x['installed-size']<0 for x in new):fail('неизвестен размер пакета')
+  size=sum(x['installed-size'] for x in new)
   if not new or size>64<<20:fail('разрешены небольшие установки до 64MiB распакованных новых файлов')
   selected_pins=[x['name']+'='+x['version'] for x in new]
   print('Новые пакеты:',', '.join(selected_pins),'байт:',size,flush=True)

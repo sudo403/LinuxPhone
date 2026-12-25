@@ -5,7 +5,7 @@
 |1. RAM stability|Предыдущие физические данные; исправление telemetry NI03.6 проверяется отдельно|Новый ограниченный сеанс без gate violations|Нельзя переносить допуск старого лога на новый kernel; штатный возврат Android|
 |2. Сеть/окружение|USB network и native apk проектируются NI03.6|DNS/HTTPS/CA/cleanup, реальное small install/run/remove в RAM|Не менять host default route; offline остаётся доступен|
 |3. Storage source|GS101 UFS/PHY/DT найдены|Полная source/config/dependency карта, owner read-only scope|Не включать UFS в RAM release; отсутствие карты/consent = STOP|
-|4. Virtual persistent|Три file-only boots, file/settings/apk/crash checkpoint PASS|Полный root/Desktop/GSettings/image update/recovery proof|Нынешний marker/minimal target недостаточен; вернуть предыдущий FILE image|
+|4. Virtual persistent|Минимальный тест с SIGKILL; полный Phosh, GSettings, пакет и смена совместимого SquashFS на копии ext4|Подписанное обновление образа, откат и восстановление данных|Не переносить результат теста маркеров на загрузчик; исходный виртуальный диск хранить отдельно|
 |5. Исследование железа|Не выполнялось|Только отдельное owner разрешение, bounded read-only probe и recovery|Неизвестные записи/температура/link errors/неподтверждённая карта = STOP|
 |6. Autonomous boot|Концепция boot chain|Cold boot без хоста, fail-closed image selection|Не считать Android B безопасным; вернуться согласованным recovery|
 |7. Recovery|Проект и VM checkpoint|Независимая система, backup restore, совместимость firmware|Нет доказанного восстановления — запрет permanent install|
