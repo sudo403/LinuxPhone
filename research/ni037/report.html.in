@@ -1,0 +1,84 @@
+<!doctype html><html lang="ru"><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Nura Linux · Приёмка и испытания</title>
+<style>
+:root{color-scheme:dark;--dim:#afc6c4;--sea:#60e8c9;--coral:#ffb287;--line:#2d4147}
+*{box-sizing:border-box}body{margin:auto;max-width:1220px;padding:0 4vw 60px;background:#0b171c;color:#f1f7f5;font:16px/1.55 system-ui,sans-serif}
+header,nav,.head,.stats{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{padding:28px 0;border-bottom:1px solid var(--line)}header strong,small,output,label{color:var(--sea);font:600 14px/1.55 monospace}
+h1{font-size:clamp(34px,5.3vw,72px);letter-spacing:-.05em;line-height:1.06;margin:42px 0 18px;max-width:950px}
+h2{font-size:26px;letter-spacing:-.03em;margin:6px 0 14px}h3{margin:0;font-size:1.05rem}
+p,figcaption{color:var(--dim);max-width:76ch}a{color:var(--sea);text-underline-offset:4px}nav a{font-size:14px}
+.stats{align-items:stretch;margin:32px 0}.stats div{flex:1 1 185px;padding:16px 0;border-top:2px solid var(--sea);color:var(--dim)}
+.stats div:first-child{border-color:var(--coral)}.stats b{font-size:26px;display:block;color:white}.stats div:first-child b{color:var(--coral)}
+section{margin-top:35px;padding:24px;background:#112329;border:1px solid var(--line);border-radius:16px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.grid section{min-width:0}
+svg{width:100%;display:block;overflow:visible}input{width:100%;accent-color:var(--sea)}.bar{height:9px;border-radius:5px;background:#253d45;margin:5px 0 12px}
+.bar i{display:block;height:100%;background:var(--sea);border-radius:inherit}
+.row{display:flex;justify-content:space-between;font-size:14px;gap:8px}.bad{color:var(--coral)}
+button,select{font:inherit;color:inherit;border:1px solid #496267;border-radius:8px;background:#102026;padding:8px;cursor:pointer}button:hover,button:focus{border-color:var(--sea)}
+#gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin-top:16px}
+#gallery button{text-align:left;font-size:14px}#gallery img{width:100%;height:225px;object-fit:contain;background:#081215}
+dialog{background:#102026;color:white;border:1px solid var(--line);max-width:96vw;border-radius:12px}dialog img{display:block;max-height:79vh;max-width:85vw;margin:auto}
+dialog::backdrop{background:#000c}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px}td,th{text-align:left;vertical-align:top;padding:12px 8px;border-bottom:1px solid var(--line);min-width:140px}
+td:nth-child(2){color:var(--sea);font:600 13px monospace}td:nth-child(2).bad{color:var(--coral)}ul{columns:2;padding-left:20px}li{margin-bottom:8px}footer{margin-top:25px;color:var(--dim)}
+@media(max-width:750px){.grid{display:block}section{padding:15px;margin-top:20px}ul{columns:1}.stats div{flex-basis:42%}#gallery{grid-template-columns:1fr 1fr}#gallery img{height:200px}}
+</style>
+<header><strong>NURA / ORIOLE　 03.6.1 + 03.7</strong><nav><a href="#power">Power</a><a href="#vm">Хранение</a><a href="#shots">Экраны</a><a href="#matrix">Матрица</a></nav></header>
+<main><h1>Данные пережили перезапуск ARM64‑системы в QEMU</h1>
+<p>В ARM64 QEMU с моделью virt сохранились файл, настройки Phosh и приложение tree. Для Pixel 6 подготовлена только проверка питания. Телефон не подключали. Автономная установка и сетевой режим закрыты.</p>
+<div class="stats"><div><b>INCOMPLETE</b>Старый Power Probe</div><div><b>1 909 / 1 909</b>Записи комплекта</div><div><b>3 загрузки</b>Phosh с постоянным слоем</div><div><b>0 запусков</b>Новая сборка на Pixel</div></div>
+<div class="grid">
+<section id="power"><small>01 / АРХИВ PIXEL · 03.5.2</small><h2>Ошибка в метке времени</h2>
+<p>93 записи за 26,370 с. Для пяти PENDING время публикации оказалось раньше начала. Ещё три CONFIRMED не влияли на прежний вердикт.</p>
+<label>Переход <select id="phase"><option>PENDING</option><option>CONFIRMED</option></select></label><p>Возраст, мкс · общая шкала −30 203…0</p><div id="ages"></div>
+<a href="CPUFREQ_AUDIT.md">Все причины отказа</a></section>
+<section id="vm"><small>02 / QEMU · EXT4</small><h2>Три старта с диска</h2><p>Секунды от старта гостя до проверки настроек и приложения. Полный цикл включает 150 с наблюдения и выключение.</p><div id="boots"></div>
+<p>Проверены возврат к предыдущей базе, восстановление из копии и отказ при несовместимой метке ABI. Диск виртуальный, ядро передаёт хост.</p>
+<a href="PERSISTENT_STORAGE_REPORT.md">Границы испытаний</a></section></div>
+<section><small>03 / QEMU · RAM</small><h2>Доступная память гостя</h2>
+<p>MemAvailable в МиБ, шкала от 0 до 3 500. Шаг 10 с от начала измерений. Phosh готов на отметке гостя 103,59 с. Наблюдатель запуска использовал около 0,71% одного виртуального ядра.</p>
+<svg id="chart" viewBox="0 0 940 180" role="img" aria-label="Доступная память за 340 секунд"></svg>
+<label for="tick">Время наблюдения</label>　<output id="point"></output><input id="tick" type="range" min="0" max="34" value="29">
+</section>
+<section id="shots"><small>04 / СНИМКИ ЭКРАНА</small><div class="head"><h2>Рабочий стол в ARM64</h2><select id="source" aria-label="Набор снимков"><option value="">Все серии</option></select></div>
+<p>Нажмите на снимок для увеличения. Программный WebGL не подтверждает работу Mali‑G78. Аппаратная графика этой версии ещё не проверена.</p><div id="gallery"></div></section>
+<section id="matrix"><small>05 / ПРОВЕРКА ТРЕБОВАНИЙ</small><div class="head"><h2>Подтверждения и пробелы</h2><select aria-label="Статус" id="status"><option value="">Все статусы</option></select></div><p>HARDWARE VERIFIED относится только к прошлым сеансам 03.4.2 и 03.5.2. REGRESSION отмечает исправленную ошибку допуска.</p>
+<div class="scroll"><table><thead><tr><th>Требование</th><th>Статус</th><th>Реализация</th><th>Проверка</th><th>Ограничение</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<section><h2>Материалы приёмки</h2><ul>@@LINKS@@</ul><a href="SHA256SUMS">Контрольные суммы</a></section></main>
+<footer>26 декабря 2026 · Исследовательский стенд NI‑03.7 · Локальный отчёт без внешних запросов</footer>
+<dialog id="zoom"><form method="dialog"><button>Закрыть ×</button>　<span id="title"></span></form><img id="large" alt=""></dialog>
+<script>
+const data=@@DATA@@;
+const $=id=>document.getElementById(id);
+function bars(id,rows,max,negative=false){
+ $(id).innerHTML=rows.map(([label,value,units])=>'<div class="row"><span>'+label+'</span><b>'+value.toLocaleString('ru-RU')+' '+units+'</b></div><div class="bar"><i style="width:'+Math.abs(value)*100/max+'%;'+(negative?'margin-left:auto;background:var(--coral)':'')+'"></i></div>').join('')
+}
+function ages(){bars('ages',data.negatives.filter(r=>r[3]===$('phase').value).map(([t,c,v])=>[(t/1e6).toFixed(3)+' с · policy '+c,v,'мкс']),30203,true)}
+$('phase').onchange=ages; ages();
+bars('boots',data.boots.map(([n,x])=>[n,x,'с']),80);
+const points=data.samples.map(([t,k])=>[t/340*940,178-176*k/1024/3500]);
+function chart(){
+ let i=+$('tick').value,[x,y]=points[i],[t,k,ready]=data.samples[i];
+ $('chart').innerHTML=[2,90,178].map(y=>'<path stroke="#355259" d="M0 '+y+'h940"/>').join('')+'<polygon fill="#60e8c919" points="0,178 '+points.join(' ')+' 940,178"/><polyline fill="none" stroke="#60e8c9" stroke-width="3" points="'+points.join(' ')+'"/><path stroke="#ffb287" d="M'+x+' 0V178"/><circle fill="#ffb287" cx="'+x+'" cy="'+y+'" r="6"/>';
+ $('point').textContent=t+' с · '+(k/1024).toFixed(1)+' МиБ · '+(ready?'Рабочий стол':'Загрузка')
+}
+$('tick').oninput=chart;chart();
+function filter(id,items,fn){for(let v of new Set(items))$(id).add(new Option(v,v));$(id).onchange=fn;fn()}
+filter('status',data.matrix.map(r=>r[1]),()=>{
+ $('rows').replaceChildren();
+ for(let row of data.matrix.filter(r=>!$('status').value||r[1]===$('status').value)){
+ let tr=$('rows').insertRow();for(let value of row){let td=tr.insertCell();td.textContent=value;if(['REGRESSION','MISSING','PARTIAL'].includes(value))td.className='bad'}
+ }
+});
+filter('source',data.images.map(r=>r[0]),()=>{
+ $('gallery').replaceChildren();
+ for(let [group,file,name] of data.images.filter(r=>!$('source').value||r[0]===$('source').value)){
+ let b=document.createElement('button'),img=new Image(),tag=document.createElement('small');img.src='screenshots/'+file+'.png';img.alt=name;tag.textContent=group;
+ b.append(img,tag,document.createElement('br'),name);
+ b.onclick=()=>{$('large').src=img.src;$('large').alt=name;$('title').textContent=name;$('zoom').showModal()};
+ $('gallery').append(b)
+ }
+});
+</script></html>
