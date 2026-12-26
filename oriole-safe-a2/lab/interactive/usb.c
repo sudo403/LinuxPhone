@@ -310,8 +310,9 @@ static int raw_output(int fd) {
 // and snapshots preempt the next kmsg packet. Repeat the retained log so that
 // a late reader can recover offset zero. A write is never a host receipt.
 struct stream {
+  unsigned windows,offered,fault_sent;size_t used;char reply[64];
   unsigned sent_heartbeat, offset, part, live_seq;
-  uint64_t shot_at;
+  uint64_t shot_at,window_at;
   uint64_t replay_at, info_at, total;
   size_t pos, len;
   char data[18432];
@@ -319,6 +320,7 @@ struct stream {
 #include "stats.h"
 #include "perf32.h"
 #include "wire33.h"
+#include "ni039/wire392.h"
 // Observation only: kill(pid,0) sends no signal. Unknown errno stays unknown.
 static int alive351(int pid){if(pid<=0)return 0;if(!kill(pid,0))return 1;return errno==ESRCH?0:-errno;}
 static int snapshot351(char *out,size_t cap,struct shared*s,struct tx33*t,uint64_t now){
@@ -352,7 +354,7 @@ static int pump(struct stream *w, struct shared *s, const struct link_state *u,
       if(life!=lastlife351||s->l.reason!=finalreason351){
         lastlife351=life;finalreason351=s->l.reason;
         n=snprintf(w->data,sizeof w->data,"L351 %llu %d %d %d %d %d %d %d %d\n",
-          (unsigned long long)(now/1000),s->life351_pid,s->life351_status,s->life351_signal,
+          (unsigned long long)(mono_ns()/1000),s->life351_pid,s->life351_status,s->life351_signal,
           s->life351_source,s->l.reason,s->cap351,s->handoff,s->return351_source);
       }else n=0;
     }else n=0;
@@ -368,6 +370,16 @@ static int pump(struct stream *w, struct shared *s, const struct link_state *u,
         for(int z=0;z<32;z++)n+=snprintf(w->data+n,sizeof w->data-n," %lld",(long long)x[z]);
         w->data[n++]='\n';policyat351[j]=d[0];
       }
+    }
+    // Best effort only. The emergency path never waits for pump().
+    if(!n&&!w->fault_sent&&s->finish.failure){
+      w->fault_sent=1;
+      n=snprintf(w->data,sizeof w->data,"E392 %d %d %llu\n",
+                 s->finish.failure,s->l.reason,(unsigned long long)(now/1000));
+    }
+    if(!n&&w->offered){
+      n=ack392(w,s,fd,now);
+      if(!n)return 0;
     }
     if(n>0){ // bounded critical diagnostic record already prepared
     } else if (count > w->sent_heartbeat) {
@@ -398,6 +410,17 @@ static int pump(struct stream *w, struct shared *s, const struct link_state *u,
       unsigned last=s->fault31?s->fault31:s->latest31;
       if(last&&n>0&&(size_t)n+330<sizeof w->data)
         n+=snprintf(w->data+n,sizeof w->data-n,"%s\n",s->events31[last-1].text);
+    } else if(s->gpu32==2&&!s->power351&&s->handoff==2&&
+              now>=w->window_at&&(w->window_at=now+10*MS,(n=windows392(w))>0)){
+      w->window_at=0;
+    } else if(s->finish.finalbeat&&w->sent_heartbeat>=s->finish.finalbeat&&
+              s->finish.phase==RETURNING392&&s->l.reason==CONFIRM&&
+              policyat351[0]==s->finish.batch&&policyat351[1]==s->finish.batch&&
+              policyat351[2]==s->finish.batch){
+      n=snprintf(w->data,sizeof w->data,"F392 %llu %llu %llu %u %u\n",
+       (unsigned long long)s->finish.requested,(unsigned long long)s->finish.batch,
+       (unsigned long long)s->finish.committed,w->sent_heartbeat,w->windows);
+      w->offered=1;
     } else if(w->live_seq<EVENTS31&&s->events31[w->live_seq].ready){
       n=snprintf(w->data,sizeof w->data,"\n%s\n",s->events31[w->live_seq++].text);
     } else if (s->l.g.log.out!=s->l.g.log.in || s->l.p.log.out!=s->l.p.log.in) {
@@ -494,7 +517,7 @@ void usb_worker(struct shared *s) {
   signal(SIGPIPE, SIG_IGN);
   for (int i = 4; i <= 7; i++)
     s->usb[i] = WAITING;
-  s->usb[10] = UNKNOWN; // One-way telemetry. Only the host can prove receipt.
+  s->usb[10] = UNKNOWN; // Only the closing packet has a fixed receipt.
   if (attr("/proc/sys/kernel/random/boot_id", u.id, sizeof(u.id)) < 0)
     strcpy(u.id, "unknown");
   snapshot(s, &u);
@@ -533,7 +556,7 @@ void usb_worker(struct shared *s) {
     }
     if (online && fd < 0 && now >= open_after) {
       fd = open(u.tty,
-                O_WRONLY | O_NOCTTY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+                O_RDWR | O_NOCTTY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
       if (fd < 0 || raw_output(fd) < 0) {
         s->l.tx_errors++;
         s->usb_error = errno;

@@ -94,6 +94,26 @@ static pid_t spawn(struct shared *s, void (*work)(struct shared *),
 }
 
 #include "ni039/guard391.h"
+// Publish only already collected data. A 1 Hz heartbeat can otherwise be
+// nearly two sensor periods old immediately before its next refresh.
+static void gate392(struct shared*s,struct cap391 c){
+  static uint64_t stamp,sample;
+  static int permit;
+  if(s->gpu32!=2||s->power351)return;
+  struct live*l=&s->l;
+  uint64_t sensors=l->sensors;
+  int allow=s->finish.phase==RUNNING392&&!s->mask341&&!c.pending&&
+    !denial391(s,c,sensors,l->limited,l->temp,l->peak)&&
+    s->heat35[1]<THROTTLE35&&!s->heat35[19]&&!s->lost35;
+  if(sensors==stamp&&c.sample==sample&&permit==allow)return;
+  int g=open(RUN03 "/.gate392",O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC,0644);
+  if(g<0){request(l,SENSOR);return;}
+  int cpu=l->zone[0];for(int i=1;i<3;i++)if(l->zone[i]>cpu)cpu=l->zone[i];
+  int n=dprintf(g,"%llu %d %d %d %d %d\n",(unsigned long long)(sensors/1000),
+                cpu,l->zone[3],l->temp,l->p.cooling,allow);
+  if(close(g)||n<=0||rename(RUN03 "/.gate392",RUN03 "/gate392"))request(l,SENSOR);
+  stamp=sensors;sample=c.sample;permit=allow;
+}
 static void beat(struct shared *s, uint64_t now) {
   char b[256];
   snprintf(b, sizeof b,
@@ -270,6 +290,7 @@ int main(void) {
     }
     if(s->handoff==2) {
       struct cap391 caps=readcap391(s);
+      gate392(s,caps);
       if(now>entered+3*SEC&&!confirmed391(caps)&&!pending391(caps)){s->return351_source=4;s->cap351=-1;request(l,SENSOR);}
       l->out=l->in;
       if(!ready && s->gpu32!=2){
@@ -303,10 +324,11 @@ int main(void) {
             FAIL31(s,COMP31,"Stalled",ETIMEDOUT);request(l,GUI);
           }
         }
-        if((s->gpu32==2||state==57||state==58||state==64||state==72)&&state>=0&&state!=10){
+        if(state>=0&&state!=10&&state!=0)request(l,GUI);
+        if(s->gpu32==2&&state==0){
           static uint64_t completed;
           if(!completed)completed=now;
-          if(now>completed+5*SEC){s->return351_source=1;request(l,CONFIRM);}
+          if(now>completed+5*SEC){begin392(&s->finish,now/1000);}
         }
       }
       if(!ready&&now>=next){
@@ -318,7 +340,12 @@ int main(void) {
         static uint64_t ready39;
         if(!ready39)ready39=now;
         if(l->limited||now>l->sensors+1500000000ULL)request(l,SENSOR);
-        if(now-ready39>=(uint64_t)s->bounded39*SEC)request(l,CONFIRM);
+        if(now-ready39>=(uint64_t)s->bounded39*SEC)begin392(&s->finish,now/1000);
+      }
+      if(ready&&!s->bounded39&&s->gpu32==1){
+        long long intent=0;
+        if(sample32(UX32 "return39",&intent,1)&&intent>0&&(uint64_t)intent<=now/1000)
+          begin392(&s->finish,now/1000);
       }
       if(!access(RUN03 "/fallback",F_OK)) {
         FAIL31(s,phosh31?PHOSH31:COMP31,"Fallback",0);
@@ -338,14 +365,47 @@ int main(void) {
     }
     if (killed && now > killed + 3 * SEC)
       request(l, GUI);
+    if(!l->reason&&s->finish.phase!=RUNNING392){
+      struct cap391 c=readcap391(s);
+      uint64_t sensors=l->sensors,check=mono_ns();
+      if(!sensors||check<sensors||check-sensors>1500000000ULL||l->limited||s->mask341||
+         s->logger_dead||s->kmsg_error||l->g.fault||s->usb_dead){
+        abort392(&s->finish,s->usb_dead?ACM392:SENSOR392);request(l,SENSOR);
+      }else{
+        int rc=commit392(&s->finish,check/1000,confirmed391(c)&&!c.pending&&
+                         c.sample/1000==s->finish.batch);
+        if(rc<0)request(l,SENSOR);
+        if(rc>0){s->return351_source=1;request(l,CONFIRM);}
+      }
+    }
+    if(l->reason)break;
     if (now >= next) {
       beat(s, now);
       next = now + SEC;
     }
-    usleep(50000);
+    usleep(s->finish.phase==RUNNING392?50000:2000);
   }
-  if(!s->fault31&&s->latest31&&!ready&&l->reason!=CONFIRM)FAIL31(s,s->events31[s->latest31-1].stage,"SafetyStop",0);
-  beat(s, mono_ns());
-  usleep(250000); // bounded opportunity for a final ACM record
+  // A fault never waits for readback, serial I/O, a log flush or an ACK.
+  if(l->reason!=CONFIRM||s->finish.phase!=RETURNING392){
+    abort392(&s->finish,WORKER392);
+    finish_timer(start);
+  }
+  beat(s,mono_ns());
+  s->finish.finalbeat=s->heartbeat;
+  while(l->reason==CONFIRM&&s->finish.phase==RETURNING392&&!s->finish.tx){
+    int status;
+    pid_t pid=waitpid(-1,&status,WNOHANG);
+    if(pid>0&&(pid==thermal351||pid==power||pid==usb||pid==log||pid==inp||
+       critical351(s,pid,status,thermal351,observer351))){
+      abort392(&s->finish,WORKER392);request(l,SENSOR);break;
+    }
+    uint64_t sensors=l->sensors,now=mono_ns();
+    if(!sensors||now<sensors||now-sensors>1500000000ULL||l->limited||s->mask341||
+       s->logger_dead||s->l.g.fault){abort392(&s->finish,SENSOR392);break;}
+    if(s->usb_dead||now/1000>=s->finish.committed+1000000){
+      abort392(&s->finish,ACM392);break;
+    }
+    usleep(2000);
+  }
   finish_timer(start);
 }

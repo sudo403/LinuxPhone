@@ -33,6 +33,9 @@ int main(int argc,char**argv){
  for(int j=0;j<5;j++)s->workers35[j]=getpid();
  s->l.sensors=mono_ns();
  pid_t thermal=fork();assert(thermal>=0);if(!thermal){watch35(s);_exit(0);}
+#ifdef FINISH_TEST392
+ #include "ni039/integration392.h"
+#endif
  pid_t observer=fork();assert(observer>=0);if(!observer){observe341(s);_exit(0);}
  int fd=open("wire",O_WRONLY|O_CREAT|O_EXCL|O_NONBLOCK,0600);assert(fd>=0);
  struct stream tx={0};struct link_state link={.id="00000000-0000-4000-8000-000000000000",.tty="fixture",.udc="fixture",.state="configured"};

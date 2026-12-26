@@ -7,7 +7,7 @@ static struct ipc02 scratch;
 #ifndef OFFLINE_GL
 #include "round34.h"
 static int devfreq39;
-extern int scene38(int (*permit)(void));
+extern int render392(int,int (*)(void),int (*)(int64_t));
 static int permit39(void) {
  if(!allowed33() || rec.soc<0 || rec.soc>=55000) return 0;
  FILE *f=fopen("/run/nura/metrics","r");
@@ -35,6 +35,7 @@ static long long current39(void) {
  fclose(f);
  return hz;
 }
+#include "windows392.h"
 static int scene39(void){
  int64_t j0,b0,j1,b1;
  long long first=transitions39(),hz=current39();
@@ -45,12 +46,21 @@ static int scene39(void){
  glDisable(GL_SCISSOR_TEST);
  glBindBuffer(GL_ARRAY_BUFFER,0);
  if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)return 78;
- int n=scene38(permit39);
+ out392=open("/run/nura/ux/windows392.tmp",O_WRONLY|O_NOFOLLOW|O_CREAT|O_EXCL,0600);
+ if(out392<0||!start392(0))return 77;
+ int n=render392(0,gateok392,frame392);
+ if(!sample392(1))return 77;
  counters33(&j1,&b1);
  FILE *out=fopen("/run/nura/ux/scene39","wx");
  if(!out)return 78;
  fprintf(out,"%lld %lld %lld %lld %lld %lld %d %lld %lld %lld %lld\n",(long long)t,(long long)us(),(long long)j0,(long long)j1,(long long)b0,(long long)b1,n,first,transitions39(),hz,current39());
- if(fclose(out)||n!=60||j0<0||j1<=j0||b0<0||b1<=b0||!permit39())return 77;
+ if(fclose(out)||n!=60||j0<0||j1<=j0||b0<0||b1<=b0||!gateok392())return 77;
+ for(int step=1;step<=3&&!scaled392;step++){
+  if(us()-t>4400000||!start392(step)||w392.hz0!=151000000||active392()!=1)return 77;
+  if(render392(step,gateok392,frame392)<1||!sample392(1))return 77;
+ }
+ if(close(out392)||!gateok392()||us()-t>5100000||
+    rename("/run/nura/ux/windows392.tmp","/run/nura/ux/windows392"))return 77;
  return 0;
 }
 #endif

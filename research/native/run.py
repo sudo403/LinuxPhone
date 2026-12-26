@@ -24,7 +24,7 @@ case = args.case
 if args.qualification:
     if case != 'native' or not args.bundle:
         p.error('qualification requires native --bundle')
-    work = project/('work/ni039' if args.qualification=='ni039' else 'work/ni038')
+    work = project/('work/ni0392' if args.qualification=='ni039' else 'work/ni038')
 upgrade = case == 'upgrade'
 if upgrade != bool(args.from_base):
     p.error('upgrade requires --from-base only')
@@ -55,7 +55,7 @@ kernel_pin = 'cb603c0306e777cdbb9926c1f32e8d6e9b7217fb85ac91910151dd279120871d'
 if args.qualification=='ni039':
     runner = runner.replace('time.monotonic()-start<480','time.monotonic()-start<840')
     image = work/'nura.sqfs'
-    kernel = work/'virtual/arch/arm64/boot/Image'
+    kernel = project/'work/ni039/virtual/arch/arm64/boot/Image'
     digest = (interactive/'root03.digest').read_text().split()[1]
     kernel_pin = (interactive/'ni039/vm.sha256').read_text().strip()
 if case != 'preview':

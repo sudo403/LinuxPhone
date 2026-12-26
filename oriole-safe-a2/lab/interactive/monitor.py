@@ -157,6 +157,10 @@ class ACMReader:
             return False
         self.max_delay_ns=max(self.max_delay_ns,time.monotonic_ns()-stamp)
         wire.ingest(chunk,False,stamp)
+        if wire.ack392:
+            ack,wire.ack392=wire.ack392,b''
+            if os.write(self.fd,ack)!=len(ack):raise OSError('short ACK392')
+            wire.log.write('receipt392',ack.decode().strip())
         return True
 
     def close(self,wire):
@@ -184,6 +188,7 @@ class Wire:
         self.sent=False
         self.reset()
     def reset(self):
+        self.ack392=None
         self.stage='listen'
         self.buf=b''
         self.out=b''
@@ -220,6 +225,11 @@ class Wire:
                 if line!=getattr(self,'last_live',None):
                     self.log.write('desktop',line.decode('ascii'))
                     self.last_live=line
+            # Only acknowledge a closing record after Log.write has synced
+            # the entire preceding raw stream. No host-command channel.
+            final=re.fullmatch(rb'F392 (\d{1,18}) (\d{1,18}) (\d{1,18}) (\d{1,10}) (\d{1,2})',line)
+            if final and self.heartbeat is not None and self.ack392 is None:
+                self.ack392=b'ACK392 '+final[2]+b'\n'
             r=READY.fullmatch(line)
             match=BEAT.match(line)
             if match:
@@ -355,7 +365,7 @@ def main():
                 else:
                     path,model=found[0]
                     allow=model in ('Oriole Live v1','test')
-                    try: fd=open_port(path,bool(a.test_pty),allow and bool(img) and not wire.sent)
+                    try: fd=open_port(path,bool(a.test_pty),True)
                     except (OSError,termios.error,ValueError) as exc:
                         if status!=str(exc):log.write('event','open error '+str(exc))
                         status=str(exc)

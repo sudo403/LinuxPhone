@@ -5,7 +5,7 @@ from pathlib import Path
 
 root=Path(sys.argv[1])
 src=Path(__file__).resolve().parent
-assert root.resolve()==Path.home()/'Apps/LinuxPhone/work/ni039/final/root'
+assert root.resolve()==Path.home()/'Apps/LinuxPhone/work/ni0392/final/root'
 units=root/'etc/systemd/system'
 lib=root/'usr/local/lib/ni039'
 lib.mkdir()
@@ -47,10 +47,14 @@ edit(diag,' sleep 18',''' if [[ -e trial39 && $(<trial39) == therm* ]];then
   sleep 18
  fi''')
 edit(diag,'rc=0','rc=0\nif [[ $mode == probe && -e trial39 && $(<trial39) == devfreq ]];then mode=devfreq;fi')
-edit(root/'usr/local/bin/nura-return',"    subprocess.run(['systemctl','reboot'],check=True)", """    # Record the owner's intent before systemd shuts down the desktop.
+edit(root/'usr/local/bin/nura-return',"    subprocess.run(['systemctl','reboot'],check=True)", """    # Only Supervisor may commit an attended return.
     import os,time
     with open('/run/nura/ux/return39.tmp','x') as f:
         print(time.monotonic_ns()//1000,file=f)
     os.rename('/run/nura/ux/return39.tmp','/run/nura/ux/return39')
-    time.sleep(2.2)
-    subprocess.run(['systemctl','reboot'],check=True)""")
+    d.set_sensitive(False)
+    d.format_secondary_text("Проверка ограничений CPU и сохранение журнала…")
+    while True:
+        while Gtk.events_pending():
+            Gtk.main_iteration()
+        time.sleep(.1)""")

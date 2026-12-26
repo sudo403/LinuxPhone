@@ -4,12 +4,12 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 p=$HOME/Apps/LinuxPhone
-w=$p/work/ni0391
+w=$p/work/ni0392
 [[ $PWD == "$w/src/oriole-safe-a2/lab/interactive" ]]
-[[ $(git branch --show-current) == codex/nura-interactive-03.9.1 && -z $(git status --porcelain) ]]
+[[ $(git branch --show-current) == codex/nura-interactive-03.9.2 && -z $(git status --porcelain) ]]
 base=$(cat "$w/passed")
-[[ $base == "$w"/repack.*/oriole-interactive-03.9.1 ]]
-out=$p/outputs/oriole-interactive-03.9.1
+[[ $base == "$w"/repack.*/oriole-interactive-03.9.2 ]]
+out=$p/outputs/oriole-interactive-03.9.2
 [[ ! -e $out && ! -L $out ]]
 v=$(mktemp -d "$p/outputs/.ni039.XXXXXXXX")
 cp -a --reflink=auto "$base"/. "$v/"
@@ -45,3 +45,4 @@ sha256sum --strict --quiet -c SHA256SUMS
 sha256sum boot.img nura.sqfs Image SHA256SUMS
 mv -T --no-clobber "$v" "$out"
 test ! -e "$v"
+sha256sum "$out/SHA256SUMS" | cut -d' ' -f1 > "$w/RELEASE_SHA256"

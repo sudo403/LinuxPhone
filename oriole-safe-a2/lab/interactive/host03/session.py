@@ -243,7 +243,7 @@ class Session:
         # Avoid leaking a session credential into redirected console logs.
         with open('/dev/tty', 'w') as terminal:
             print('Временный PIN lab ·', self.pin, '· не записывайте экран ноутбука', file=terminal, flush=True)
-        self.record("PROGRESS · ожидание приёмника NI-03.9.1")
+        self.record("PROGRESS · ожидание приёмника NI-03.9.2")
         self.worker = threading.Thread(target=self.work, daemon=True)
         self.worker.start()
 

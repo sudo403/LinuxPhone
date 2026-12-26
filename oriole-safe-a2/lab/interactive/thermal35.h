@@ -1,6 +1,7 @@
 // The supervisor's read-only /sys is unchanged. Only the desktop's CPUFreq
 // knobs for the three validated GS101 policies may be written by this worker.
 #pragma once
+#include "ni039/finish392.h"
 #ifndef POLICY35
 #define POLICY35 "/newroot/sys/devices/system/cpu/cpufreq"
 #endif
@@ -262,7 +263,7 @@ static int observe352(struct cluster35*c,int actual,uint64_t now){
  c->transition_state=PENDING352;c->validation_failure_reason=PENDING_TRANSITION352;
  c->frequency_diag.result=9;c->frequency_diag.actual=actual;return 0;
 }
-static int apply35(struct cluster35*c,int k){
+static int apply392(struct cluster35*c,int k,struct finish392 *f){
  uint64_t now=mono_ns()/1000;
  c->last_validation_us=now;c->frequency_diag=(struct write351){.operation=3,.at=now};
  if(c->transition_state==FAILED352)return 8;
@@ -309,6 +310,7 @@ static int apply35(struct cluster35*c,int k){
   c->last_confirmed_us=now;
   target=c->cap[k]<c->external_max?c->cap[k]:c->external_max;
  }
+ target=ceiling392(target,c->pending_max,actual,f&&f->phase!=RUNNING392);
  if(target==actual){
   c->requested_max=target;c->frequency_diag.actual=actual;c->frequency_diag.result=0;
   c->last_confirmed_us=now;return 0;
@@ -320,3 +322,5 @@ static int apply35(struct cluster35*c,int k){
  now=mono_ns()/1000;c->last_validation_us=now;
  return observe352(c,readback,now);
 }
+
+static inline int apply35(struct cluster35*c,int k){return apply392(c,k,NULL);}

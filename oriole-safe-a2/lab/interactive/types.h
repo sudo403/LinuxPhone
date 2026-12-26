@@ -42,7 +42,8 @@ struct live {
 };
 static inline void request(struct live *l, int why) {
   int empty = 0;
-  atomic_compare_exchange_strong(&l->reason, &empty, why);
+  if(!atomic_compare_exchange_strong(&l->reason,&empty,why)&&empty==CONFIRM&&why!=CONFIRM)
+    atomic_compare_exchange_strong(&l->reason,&empty,why);
 }
 struct shared;
 void input_worker(struct shared *);

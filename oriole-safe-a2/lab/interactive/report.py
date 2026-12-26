@@ -696,7 +696,7 @@ def one(path,out,*,expected=None):
         context=json.loads(meta.read_text(),object_pairs_hook=unique_metadata)
         if not isinstance(context,dict):raise ValueError('invalid metadata')
         if context:
-            requested=context.get('release') in ('NI-03.3','NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5','NI-03.5.1','NI-03.5.2','NI-03.6','NI-03.6.1','NI-03.9.1') and context.get('mode') in ('probe','display','goff','gpu')
+            requested=context.get('release') in ('NI-03.3','NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5','NI-03.5.1','NI-03.5.2','NI-03.6','NI-03.6.1','NI-03.9.2') and context.get('mode') in ('probe','display','goff','gpu')
     if expected is not None and context!=expected:
         raise ValueError('metadata changed during replay')
     data,kmsg,shots,events,fb,times,summary=parse(path,gpu) if path.is_file() else parse_events([])
@@ -770,7 +770,7 @@ def one(path,out,*,expected=None):
     perf=performance32(path,collect,context.get('mode'))
     reasons=sorted({r.get('reason') for r in data if isinstance(r.get('reason'),int) and r['reason']})
     android_ok=(root/'result.txt').is_file() and not (root/'result.txt').is_symlink()
-    if context.get('release') in ('NI-03.6.1','NI-03.9.1') and context.get('mode')=='power':
+    if context.get('release') in ('NI-03.6.1','NI-03.9.2') and context.get('mode')=='power':
         android_ok=android_ok and not (root/'stop.txt').exists() and bool((root/'result.txt').read_text().strip())
     phase='нет сведений'
     for line in extra.splitlines():
@@ -811,10 +811,10 @@ def one(path,out,*,expected=None):
     merged=evidence351(out,android_ok,mode)
     write('stability.json',json.dumps(merged,ensure_ascii=False,indent=2)+'\n')
     if mode=='power':
-        write('power-probe.json',json.dumps(power_result(policy351,life351,parsed,android_ok,context.get('release') in ('NI-03.5.2','NI-03.6','NI-03.6.1','NI-03.9.1'),context.get('release') in ('NI-03.6','NI-03.6.1','NI-03.9.1')),indent=2)+'\n')
+        write('power-probe.json',json.dumps(power_result(policy351,life351,parsed,android_ok,context.get('release') in ('NI-03.5.2','NI-03.6','NI-03.6.1','NI-03.9.2'),context.get('release') in ('NI-03.6','NI-03.6.1','NI-03.9.2')),indent=2)+'\n')
         if __package__:from .power352 import summary as power_summary,compact as power_compact
         else:from power352 import summary as power_summary,compact as power_compact
-        power_out=power_summary(out,android_ok,context.get('release') in ('NI-03.5.2','NI-03.6','NI-03.6.1','NI-03.9.1'),context.get('release') in ('NI-03.6','NI-03.6.1','NI-03.9.1'))
+        power_out=power_summary(out,android_ok,context.get('release') in ('NI-03.5.2','NI-03.6','NI-03.6.1','NI-03.9.2'),context.get('release') in ('NI-03.6','NI-03.6.1','NI-03.9.2'))
         write('power-summary.json',json.dumps(power_out,indent=2)+'\n')
         phase='Power Probe '+power_out['power_state']+' · '+power_out['cpufreq']
         gpu_html=''

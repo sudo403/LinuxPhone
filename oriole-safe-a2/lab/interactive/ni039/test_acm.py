@@ -93,7 +93,7 @@ class TestCapture(unittest.TestCase):
         d=self.root/'fixture'
         with patch.object(ev.report,'one'):
             path=test_suite.synthetic(d,False)
-        path.write_text(''.join(x for x in path.read_text().splitlines(True) if 'L351' not in x))
+        path.write_text(path.read_text().replace('L351','Z351'))
         ev.report.one(path,d)
         with self.assertRaisesRegex(suite.Stop,'Supervisor L351.*CONFIRMED_SOFTWARE_RETURN_MISSING'):
             ev.verify(d,'power','f'*64,'mock')

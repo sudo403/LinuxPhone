@@ -29,7 +29,7 @@ HINTS={'goff':DESKTOP,'gpu':DESKTOP+' После HTTPS откройте брау
 
 def program(app):
     kits={}
-    for release,root in [('NI-03.6.1',app.V.with_name('oriole-interactive-03.6.1')),('NI-03.9.1',app.V)]:
+    for release,root in [('NI-03.6.1',app.V.with_name('oriole-interactive-03.6.1')),('NI-03.9.2',app.V)]:
         rev=(root/'REVISION').read_text().strip()
         require(re.fullmatch('[a-f0-9]{40}',rev) and (release!='NI-03.6.1' or rev==ev.PREV),'revision')
         names=('images.json','root03.digest','SHA256SUMS','nura-run')
@@ -202,7 +202,7 @@ def legacy(app):
 
 
 def prompts(stage):
-    release='NI-03.6.1' if stage=='power361' else 'NI-03.9.1'
+    release='NI-03.6.1' if stage=='power361' else 'NI-03.9.2'
     mode=ev.PLAN[stage][0]
     timing='Автовозврат через 180 с после READY.' if stage=='netprobe' else 'Автовозврат после пробы, возможен отказ.' if mode in ('power','probe','display') else 'Нет таймера возврата.'
     return [(FIRST,'ДА'),(f'{release} · {mode}, одна временная загрузка. {timing} Разрешаете?','RAM '+release)]
@@ -227,7 +227,7 @@ def child(app,stage,plan,permit,stopfile,device):
         check()
         require(not expected,'не завершены проверки допуска')
         # Also catch same-size substitution since the offline check.
-        pins=plan['kits']['NI-03.6.1' if stage=='power361' else 'NI-03.9.1']['sha256']
+        pins=plan['kits']['NI-03.6.1' if stage=='power361' else 'NI-03.9.2']['sha256']
         for name,sha in pins.items():
             require(ev.sha(api.V/name)==sha,'изменён '+name)
         check()
@@ -303,6 +303,9 @@ def launch(app,stage,plan,permit,journal,device):
     require(not cancel.exists(),'отмена текущего запуска')
     if code and run and (run/'stop.txt').is_file():
         raise Stop('проверка launcher остановлена · '+run.name+'/stop.txt')
+    if code and run and (run/'result.txt').is_file():
+        # Preserve the concrete refusal even if a child failed during replay.
+        ev.verify(run,stage,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-03.9.2']['revision'])
     require(code==0 and run and observer,'неполный запуск или STOP · проверьте исходный журнал и возврат Android')
     return run
 
@@ -316,7 +319,7 @@ def sources(run):
 
 
 def history(logs):
-    return [d for d in ev.history(logs) if (d/'attempt').read_text().strip() in ('NI-03.6.1','NI-03.9.1')]
+    return [d for d in ev.history(logs) if (d/'attempt').read_text().strip() in ('NI-03.6.1','NI-03.9.2')]
 
 
 def restore(logs,prior,plan,identity,revision):
@@ -413,17 +416,11 @@ def main(app,args):
     group=parser.add_mutually_exclusive_group()
     for arg in ('status','report','resume','dry-run'):
         group.add_argument('--'+arg,action='store_true')
-    recovery=parser.add_mutually_exclusive_group()
-    recovery.add_argument('--review-acm',action='store_true',
-                          help='только офлайн-проверка исходного STOP Devfreq')
-    recovery.add_argument('--resume-display',action='store_true',
-                          help='повторно проверить Display из исходного STOP и продолжить с Devfreq')
-    recovery.add_argument('--recover-thermb',action='store_true',
-                        help='новая квалификация Supervisor после проверенного STOP 77 NI-03.9')
+    parser.add_argument('--requalify',action='store_true',help='проверить исходный STOP и повторить с Power NI-03.9.2')
     parser.add_argument('--only-devfreq',action='store_true',help='с --resume провести только Devfreq')
     a=parser.parse_args(args)
     require(not a.only_devfreq or a.resume,'одна проба требует --resume')
-    require(not (a.recover_thermb or a.resume_display or a.review_acm) or not (a.resume or a.report or a.status),'несовместимые параметры')
+    require(not a.requalify or not (a.resume or a.report or a.status),'несовместимые параметры')
     logs=app.P/'logs'
     prior=recent(logs)
     if a.status or a.report:
@@ -439,7 +436,7 @@ def main(app,args):
             if prior:
                 plan=program(app)
                 try:
-                    restore(logs,prior,plan,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-03.9.1']['revision'])
+                    restore(logs,prior,plan,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-03.9.2']['revision'])
                 except Exception as exc:
                     print('INCOMPLETE · исходные данные не перепроверены ·',exc)
                     print(target/'REPORT.html')
@@ -454,37 +451,19 @@ def main(app,args):
         prior=recent(logs)
         plan=program(app)
         identity=ev.load(app.BASE/'baseline.json')['id']
-        rev=plan['kits']['NI-03.9.1']['revision']
+        rev=plan['kits']['NI-03.9.2']['revision']
         offline(app)
         require(plan==program(app),'программа изменена во время проверки')
         prefix=[]
         repair=None
-        acm_reviewed=False
-        if a.review_acm or (a.resume and prior and ev.load(prior/'suite.json')['program']!=plan):
-            from . import acm_review
-            require(prior,'нет программы для проверки')
-            prefix=acm_review.review(prior,plan,identity)
-            if a.review_acm:
-                return
-            acm_reviewed=True
-        if a.resume_display:
-            from .display_replay import replay
-            require(prior,'нет исходной программы')
-            prefix,repair=replay(app,prior,plan,identity)
-            print('STOP сохранён. Новое согласие только на Devfreq → Offline → G → USB Network → Online.')
-            if a.dry_run:
-                overview(plan,len(prefix))
-                return
-        if a.recover_thermb:
-            from .recovery391 import requalify
-            require(prior,'нет предшествующей программы')
+        if a.requalify:
+            from .requalify392 import requalify,inventory
             prefix,repair=requalify(app,prior,plan,identity,rev)
-            print('Проверена исходная остановка thermB · 77. Исправлен порядок чтения времени. '
-                  'Точная причина старого отказа не записана. Новый boot.img требует повторной '
-                  'проверки Power и A перед B. Будут сохранены все старые результаты. '
-                  'Согласие охватывает повтор thermB только на исправленном комплекте.')
+            print(repair['previous_review'],'Переносится только неизменённый Power NI-03.6.1.')
         if a.dry_run:
             overview(plan,len(prefix))
+            if repair:
+                return
             j=Journal(logs,plan,True)
             j.data.update(status='SKIPPED',repair=repair,reason='Только офлайн-проверка комплектов. Телефон и питание не проверялись.')
             j.render()
@@ -494,8 +473,7 @@ def main(app,args):
         review=False
         if a.resume:
             require(prior,'нет физической программы')
-            if not acm_reviewed:
-                prefix=restore(logs,prior,plan,identity,rev)
+            prefix=restore(logs,prior,plan,identity,rev)
             require(len(prefix)<len(ORDER),'программа завершена')
             review=True
         elif not repair:
@@ -524,11 +502,8 @@ def main(app,args):
             raise
         require(not permit.stopped and plan==program(app) and prior==recent(logs),
                 'отмена или изменение программы во время подготовки ноутбука')
-        if a.resume_display:
-            from .display_replay import inventory
+        if a.requalify:
             require(inventory(prior)==repair['inputs_sha256'],'изменение исходных материалов')
-        if acm_reviewed:
-            require(acm_review.inventory(prior)==acm_review.INPUTS,'изменение исходных материалов ACM')
         j=Journal(logs,plan)
         def halt(*_):
             permit.stopped=True
@@ -542,15 +517,12 @@ def main(app,args):
             j.data['status']='RUNNING'
             j.data['authorized_steps']=list(ORDER[permit.index:permit.end])
             j.event('RUNNING','согласовано '+permit.digest+' · '+', '.join(j.data['authorized_steps']))
-            if acm_reviewed:
-                j.data['acm_review']=dict(previous=prior.name,previous_status='STOP',
-                        inputs_sha256=acm_review.INPUTS,previous_host=acm_review.OLD_HOST)
             if review:
                 j.event('WAITING','разбор '+prior.name+' '+resolution[:500])
             for stage,run,proof,shadow in prefix:
                 j.attach(stage,run)
                 dest=j.folder/shadow.name
-                if a.resume_display or acm_reviewed:
+                if a.requalify:
                     check=ev.load(shadow.parent/'suite.json')['steps'][stage]
                     require(ev.sha(shadow)==check['shadow_sha256'] and sources(run)==check['sources']
                             and ev.sha(ev.stream(run))==proof['stream_sha256'],'изменение после проверки')

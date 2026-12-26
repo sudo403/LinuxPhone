@@ -18,7 +18,7 @@ def synthetic(d,legacy):
     (d/'stream').mkdir(parents=True)
     def put(name,data):
         (d/(name+'.json')).write_text(json.dumps(data))
-    label='NI-03.6.1' if legacy else 'NI-03.9.1'
+    label='NI-03.6.1' if legacy else 'NI-03.9.2'
     put('ni03',dict(mode='power',release=label,transport='physical-usb',wire39='power',
                     revision=ev.PREV if legacy else 'mock',build=ev.OLD_BUILD if legacy else ev.gate34.build34()))
     ident='f'*64
@@ -42,7 +42,10 @@ def synthetic(d,legacy):
     path=d/'stream/events.jsonl'
     lines=[]
     def event(txt,src='phone'):
-        lines.append(json.dumps(dict(source=src,text=txt,monotonic_ns=len(lines),utc='2026-01-01T00:00:00Z'))+'\n')
+        row=dict(source=src,text=txt,monotonic_ns=len(lines),utc='2026-01-01T00:00:00Z')
+        if src=='phone' and not legacy:
+            row['acm_rx_ns']=len(lines)
+        lines.append(json.dumps(row)+'\n')
     event('connected fixture','event')
     for i in range(2,20):
         t=i*1000000
@@ -58,13 +61,20 @@ def synthetic(d,legacy):
             event(row,'ni039')
         for policy,mask in ((0,15),(4,48),(6,192)):
             vals=dict(mono_us=t,policy_id=policy,actual_max=100,requested_max=100,actual_governor=2,
-                      detected_cpu_mask=mask,sensor_us=t-1,cached_current=100,effective_max=100,
+                      detected_cpu_mask=mask,sensor_us=t-1,cached_current=100,effective_max=100,validation_observed_max=100,
                       transition_age_us=100,transition_started_us=1000000,transition_completed_us=1000100,
                       transition_duration_us=100,since_completion_us=t-1000100,transition_deadline_us=2000000,
                       last_confirmed_us=1000100,last_validation_us=t-1,last_request_us=1000000)
             for name,cols in [('C351',st.COLUMNS),('X036',st.X_COLUMNS036)]:
                 event(name+' '+' '.join(str(vals.get(k,0)) for k in cols)+'\n')
     event('L351 19000100 1000 0 0 1 1 1 2 1\n')
+    if not legacy:
+        put('ni03',dict(ev.load(d/'ni03.json'),acm_reader=1))
+        event('F392 18999990 19000000 19000050 19 0\n')
+        event('ACK392 19000000','receipt392')
+        event('R392 19000000 19000300\n')
+        size=sum(len(r['text'].encode()) for r in map(json.loads,lines) if r['source']=='phone')
+        event(json.dumps(dict(end='tty EOF',bytes=size,last_ns=len(lines)-1,end_ns=len(lines))),'acm-rx')
     event('disconnected fixture','event')
     event('session-stop','event')
     path.write_text(''.join(lines))
@@ -139,19 +149,19 @@ class Suite(unittest.TestCase):
             rec.old_boundary(self.logs,j.folder,'fixture')
 
     def test_host_auth_failure_leaves_checkpoint(self):
-        from lab.interactive.ni039 import recovery391 as rec
+        from lab.interactive.ni039 import requalify392 as rec
         self.app.BASE=self.root
         (self.root/'baseline.json').write_text('{"id":"fixture"}')
         prior=self.logs/'hardware-suite-20000101-000001'
         prior.mkdir()
-        self.plan['kits']={'NI-03.9.1':{'revision':'mock'}}
+        self.plan['kits']={'NI-03.9.2':{'revision':'mock'}}
         self.app.prepare_usb.side_effect=PermissionError('host only')
-        with patch.object(rec,'requalify',return_value=([],{'mock':True})),patch.multiple(
+        with patch.object(rec,'requalify',return_value=([],{'previous_review':'mock'})),patch.multiple(
                 s,program=lambda _:self.plan,offline=Mock(),overview=Mock(),laptop=Mock(),run_steps=Mock()),patch(
                 'builtins.input',return_value='RAM '+s.key(self.plan)[:12]),patch.object(
                 s.sys.stdin,'isatty',return_value=True),patch.object(s.sys.stdout,'isatty',return_value=True):
             with self.assertRaises(PermissionError):
-                s.main(self.app,['--recover-thermb'])
+                s.main(self.app,['--requalify'])
             s.run_steps.assert_not_called()
         self.assertEqual(s.recent(self.logs),prior)
         self.assertTrue((s.recent(self.logs,False)/'offline').exists())
@@ -231,23 +241,23 @@ class Suite(unittest.TestCase):
         self.assertEqual(j.rows['goff']['status'],'BLOCKED')
 
     def test_review_does_not_grant_consent(self):
-        from lab.interactive.ni039 import acm_review
+        from lab.interactive.ni039 import requalify392
         self.app.BASE=self.root
         (self.root/'baseline.json').write_text('{"id":"fixture"}')
         prior=self.logs/'hardware-suite-20000101-000001'
         prior.mkdir()
         (prior/'suite.json').write_text('{"program":{}}')
-        self.plan['kits']={'NI-03.9.1':{'revision':'mock'}}
-        with patch.object(acm_review,'review',return_value=[None]*8),patch.multiple(
+        self.plan['kits']={'NI-03.9.2':{'revision':'mock'}}
+        with patch.object(requalify392,'requalify',return_value=([None],{'previous_review':'mock'})),patch.multiple(
                 s,program=lambda _:self.plan,offline=Mock(),overview=Mock(),show=Mock(),laptop=Mock(),
                 run_steps=Mock()),patch('builtins.input',return_value='') as question,patch.object(
                 s.sys.stdin,'isatty',return_value=True),patch.object(s.sys.stdout,'isatty',return_value=True):
-            s.main(self.app,['--review-acm'])
+            s.main(self.app,['--requalify','--dry-run'])
             question.assert_not_called()
             s.laptop.assert_not_called()
-            with self.assertRaisesRegex(s.Stop,'не подтверждён разбор'):
+            with self.assertRaisesRegex(s.Stop,'смена программы'):
                 s.main(self.app,['--resume'])
-            self.assertIn('УСТРАНЕНО',question.call_args.args[0])
+            question.assert_not_called()
             self.app.prepare_usb.assert_not_called()
             s.run_steps.assert_not_called()
 

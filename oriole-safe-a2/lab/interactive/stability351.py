@@ -116,7 +116,7 @@ def wire_records(path):
         row['result_name']={0:'CONFIRMED/NO_WRITE',1:'OPEN_ERROR',2:'WRITE_ERROR',3:'SHORT_WRITE',4:'CLOSE_ERROR',5:'READ_ERROR',6:'READBACK_TIMEOUT',7:'SAFE_LOWER_ORIGIN_UNKNOWN',8:'VALIDATION_ERROR',9:'PENDING_TRANSITION'}.get(row['result'],'UNKNOWN')
     return policies,lifecycle
 
-def verified_power(d,identity,release='NI-03.9.1'):
+def verified_power(d,identity,release='NI-03.9.2'):
     """Re-decode the unique original stream. A cached verdict alone is never evidence."""
     if __package__:from .report import performance32
     else:from report import performance32
@@ -155,9 +155,9 @@ def power_eligible(logs,identity,build,revision):
                     key=lambda x:(x/'attempt').stat().st_mtime_ns,reverse=True)
         for d in runs:
             if (d/'attempt').is_symlink():return False
-            if (d/'attempt').read_text().strip()!='NI-03.9.1':continue
+            if (d/'attempt').read_text().strip()!='NI-03.9.2':continue
             cfg=read(d,'ni03',{})
-            if cfg.get('release')!='NI-03.9.1' or not cfg.get('mode'):return False
+            if cfg.get('release')!='NI-03.9.2' or not cfg.get('mode'):return False
             if cfg['mode']!='power':continue
             return cfg.get('revision')==revision and cfg.get('build')==build and verified_power(d,identity)
     except (OSError,ValueError,TypeError,AttributeError):

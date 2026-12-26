@@ -7,6 +7,7 @@ import sys
 import tempfile
 import zlib
 from pathlib import Path
+from . import protocol392
 from safe.installer import require, BUILD, BL, RADIO
 from safe.ram_preflight import VBMETA, unique, review, SLOTS, slot_errors
 from lab.interactive import report, gate34, stability351
@@ -22,7 +23,7 @@ OLD_BUILD='e31c5095141f23557d0abb1e0d2fdcb3d1e3302da60bdc966b4a7912a04166ea'
 # GPU scene and owner-driven offline interaction, H is checked after every boot.
 PLAN={
  'power361':('power','NI-03.6.1 Power Probe'),
- 'power':('power','NI-03.9.1 Power Probe'),
+ 'power':('power','NI-03.9.2 Power Probe'),
  'thermA':('power','A · покой'),
  'thermB':('power','B · датчики и свежесть'),
  'thermC':('power','C · привязки и IRQ'),
@@ -229,7 +230,7 @@ def scene_evidence(scene,snapshots,samples,marks,flight):
 def verify(d,stage,identity,revision,*,export=None):
     mode=PLAN[stage][0]
     prev=stage=='power361'
-    release='NI-03.6.1' if prev else 'NI-03.9.1'
+    release='NI-03.6.1' if prev else 'NI-03.9.2'
     cfg=load(d/'ni03.json')
     require(not d.is_symlink() and cfg['transport']=='physical-usb' and cfg['release']==release
             and cfg['mode']==mode and cfg['revision']==(PREV if prev else revision)
@@ -287,10 +288,7 @@ def verify(d,stage,identity,revision,*,export=None):
                 all(0<b['mono_us']-a['mono_us']<=2000000 for a,b in zip(rows,rows[1:])),
                 'нет непрерывного подтверждения policy'+str(policy))
     checks=stability351.power_result(policies,life,perf,True,True,True)
-    # A desktop exits via systemd, not the probe's return_source=1.
     exempt={'OBSERVATION_UNDER_15_SECONDS'}
-    if mode in ('gpu','goff'):
-        exempt.update(('BAD_FINAL_RETURN','CONFIRMED_SOFTWARE_RETURN_MISSING'))
     failures=sorted({r['reason'] for r in checks['rejections']}-exempt)
     if failures:
         detail=' / '.join(failures)
@@ -303,6 +301,10 @@ def verify(d,stage,identity,revision,*,export=None):
     require(not any(r.get('return_reason',0) not in (0,1) for r in life),'аварийный supervisor')
     require(not any(r.get('fault') or r.get('lost') or r.get('invalid') or r.get('errors')
                     for r in perf if r['kind'] in ('boot','thermal')),'ошибка GPU / thermal')
+    closing=None
+    if not prev:
+        require(capture,'нет приёмника ACM')
+        closing,windows=protocol392.confirm(path,policies,life,stage=='devfreq')
     if mode=='power':
         require(stability351.verified_power(d,identity,release),'X036 Power Probe INCOMPLETE')
     else:
@@ -336,14 +338,17 @@ def verify(d,stage,identity,revision,*,export=None):
         with path.open() as f:
             flight=[r for x in records(f) if 'loss' not in x for r in x['telemetry'].get('flight',[])]
         window=scene_evidence(scenes[0],snapshots,samples,load(d/'gpu-diagnostics.json')['marks'],flight)
-        scaling=('есть переходы в окне GLES' if window['transitions_delta'] else
-                 'переходов в окне нет, причина неизвестна')
+        adaptive=protocol392.analyze(windows,scenes[0],{v*1000 for v in snapshots[0]['opp_khz']['g3d']},
+                                     load(d/'gpu-diagnostics.json')['marks'][0]['mono_us'])
+        window['adaptive']=adaptive
+        require(adaptive['active_upshift'],'INCOMPLETE · G78 и G33 подтверждены, нет активного повышения OPP · '+adaptive['demand'])
+        scaling='активное повышение cur_freq и trans_stat в одном окне GLES'
     net=None
     if mode=='gpu':
         net=load(d/'network39.json')
         require(net.get('dns') and net.get('https') and net.get('shared') and net.get('closed')
                 and (stage!='netprobe' or net.get('recovered')),'USB Network Probe не подтверждён')
-    return dict(stage=stage,acm=capture,source='physical-usb',android=True,update_engine=ota,stream_sha256=sha(path),
+    return dict(stage=stage,finalization=closing,acm=capture,source='physical-usb',android=True,update_engine=ota,stream_sha256=sha(path),
                 peaks_mC={k:max(row[1][k] for row in samples) for k in samples[0][1]},
                 samples=samples,snapshots=snapshots,scene=scenes,unverified=findings,
                 network=net,scaling=scaling,devfreq_window=window,gpu='G78 + G33' if mode!='power' else 'SKIPPED',
@@ -360,7 +365,7 @@ def chain(logs,identity,rev,until=None):
     for d in history(logs):
         label=(d/'attempt').read_text().strip()
         require(not (d/'attempt').is_symlink(),'подмена attempt')
-        if label not in ('NI-03.9.1','NI-03.6.1'):
+        if label not in ('NI-03.9.2','NI-03.6.1'):
             continue
         stage='power361' if label=='NI-03.6.1' else load(d/'ni03.json')['wire39']
         require(stage in PLAN,'неизвестный режим')

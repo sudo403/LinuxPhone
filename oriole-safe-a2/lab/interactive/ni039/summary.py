@@ -110,6 +110,19 @@ class Journal:
                     if r['last_guards'] and not r['last_guards'][-1]['denied']:
                         r['guard_note']='Последний допуск выдан. Время чтения metrics клиентом неизвестно.'
                     dump(self.folder/(stage+'.samples.json'),json.dumps(rows))
+                    if stage!='power361':
+                        try:
+                            frames,windows=ev.protocol392.read(path)
+                            r['unverified_frames']=frames
+                            r['closure_recorded']=[v[0] for v in frames]==['F392','ACK392','R392']
+                        except Exception as exc:
+                            r['closure_error']=str(exc)[:200]
+                            raise
+                    if stage=='devfreq':
+                        snapshots,scenes,_=ev.extra(path)
+                        marks=ev.load(folder/'gpu-diagnostics.json')['marks']
+                        r['unverified_windows']=ev.protocol392.analyze(windows,scenes[0],
+                            {v*1000 for v in snapshots[0]['opp_khz']['g3d']},marks[0]['mono_us'])
                 except Exception:
                     r['partial']='INCOMPLETE'
         for row in self.rows.values():
@@ -121,7 +134,7 @@ class Journal:
     def render(self):
         d=self.data
         dump(self.folder/'suite.json',json.dumps(d,ensure_ascii=False,indent=2)+'\n')
-        md=['# NI-03.9.1 · '+d['status']+' · '+d['source'],d.get('reason',''),
+        md=['# NI-03.9.2 · '+d['status']+' · '+d['source'],d.get('reason',''),
             'PASS означает проверку этапа. Разрешения на смену политики нет. Shadow — анализ, EM и аварийные IRQ требуют отдельного доказательства.']
         if d.get('repair'):
             md.append('Источник · '+d['repair']['previous']+' · '+d['repair']['previous_review'])
@@ -141,7 +154,7 @@ class Journal:
             if file.exists():
                 plots[k]=ev.load(file)
         dump(self.folder/'REPORT.md','\n\n'.join(md)+'\n')
-        header='<meta charset=utf-8><title>NI-03.9.1</title><style>body{font:16px system-ui;background:#102338;color:#def;max-width:970px;margin:2em auto}a{color:#6ee}details,select{padding:10px}summary{cursor:pointer}pre{overflow:auto}canvas{width:100%}</style>'
+        header='<meta charset=utf-8><title>NI-03.9.2</title><style>body{font:16px system-ui;background:#102338;color:#def;max-width:970px;margin:2em auto}a{color:#6ee}details,select{padding:10px}summary{cursor:pointer}pre{overflow:auto}canvas{width:100%}</style>'
         page=header+'<h1>'+escape(md[0])+'</h1><p>'+escape(md[1]+' '+md[2])+'</p>'
         if d.get('repair'):
             page+='<p>'+escape(md[3])+'</p>'

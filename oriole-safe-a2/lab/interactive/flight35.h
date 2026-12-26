@@ -99,7 +99,12 @@ static void watch35(struct shared *s) {
   int prev = -1, pass = -1, lastTouch = l->contacts;
   unsigned seq = 0;
   int64_t ring[80][20] = {{0}};
-  for (; !l->reason && s->handoff == 2;) {
+  for (; (!l->reason||(l->reason==CONFIRM&&s->finish.phase==RETURNING392)) && s->handoff == 2;) {
+    int phase=enter392(&s->finish);
+    if(phase==EMERGENCY_STOP392)break;
+    int finishing=phase==FINALIZING392;
+    int returning=phase==RETURNING392;
+    int complete=1;
     uint64_t sensor_us=l->sensors/1000;
     uint64_t now = mono_ns() / 1000;
     int64_t v[64] = {0}, *row = ring[seq % 80];
@@ -118,9 +123,11 @@ static void watch35(struct shared *s) {
                          now);
     int errors = 0, gov = 0, pending = 0;
     for (int i = 0; i < 3; i++) {
-      if (!err[i] && (k != prev || seq % 16 == 0 || c[i].pending_max || c[i].requested_max!=(c[i].cap[k]<c[i].external_max?c[i].cap[k]:c[i].external_max))) {
+      if (!err[i] && (finishing || returning || k != prev || seq % 16 == 0 || c[i].pending_max || c[i].requested_max!=(c[i].cap[k]<c[i].external_max?c[i].cap[k]:c[i].external_max))) {
         memset(&last351,0,sizeof last351);
-        err[i] = apply35(&c[i], k);
+        int old=c[i].current;
+        err[i] = apply392(&c[i], k,&s->finish);
+        if(returning&&(c[i].pending_max||c[i].current!=old))complete=0;
         details[i]=(err[i]&32)?c[i].governor_diag:c[i].frequency_diag;
       }
       errors |= err[i] << (i * 7);
@@ -128,7 +135,18 @@ static void watch35(struct shared *s) {
       if (!err[i] && (c[i].changed || !strcmp(c[i].orig, "schedutil")))
         gov |= 1 << i;
     }
-    if(seq%4==0||errors||k!=prev||pending||s->pending352!=pending){
+    // Do not wait for a one-second heartbeat on an emergency trip.
+    if (!invalid && h.peak >= 90000)
+      request(l, SOC_HOT);
+    else if (!invalid && h.peak >= 70000 && s->gpu32)
+      request(l, SENSOR);
+    if(l->reason&&l->reason!=CONFIRM){
+      abort392(&s->finish,SENSOR392);return;
+    }
+    if(returning&&(invalid||errors||!complete||l->limited||h.peak>=70000||l->temp>=420)){
+      abort392(&s->finish,invalid?SENSOR392:POLICY392);request(l,SENSOR);return;
+    }
+    if(!returning&&(finishing||seq%4==0||errors||k!=prev||pending||s->pending352!=pending)){
      int64_t batch[3][32], extension[3][32];
      for(int i=0;i<3;i++){
       char detected[64]={0},actualgov[32]={0};
@@ -160,14 +178,23 @@ static void watch35(struct shared *s) {
       x[11]=c[i].pending_max?elapsed036(now,c[i].transition_started_us):c[i].transition_duration_us;
       x[30]=elapsed036(now,c[i].transition_completed_us);
       x[31]=x[11]<0||x[30]<0||sensor_us>now||c[i].last_validation_us>now||c[i].last_request.at>now;
+      if(d[5]!=c[i].current||d[4]!=c[i].current||d[27]!=2||x[31]||d[6]<0||
+         x[5]!=c[i].current||!sensor_us||now-sensor_us>1500000)complete=0;
       unsigned generation=atomic_load(&s->seq351[i]);
       atomic_store(&s->seq351[i],generation+1);
       for(int j=0;j<32;j++){atomic_store(&s->policy351[i][j],d[j]);atomic_store(&s->policy352[i][j],x[j]);}
       atomic_store(&s->seq351[i],generation+2);
      }
     }
+    if(returning){
+      usleep(20000);
+      continue;
+    }
     s->pending352=pending;
     s->cap351=errors?-1:pending?0:1;
+    if(finishing&&(errors||invalid||l->limited)){
+      abort392(&s->finish,errors?POLICY392:SENSOR392);request(l,SENSOR);return;
+    }
     if(errors){s->return351_source=4;request(l,SENSOR);}
     int fd = open(RUN03 "/.thermal35",
                   O_WRONLY | O_CLOEXEC | O_CREAT | O_NOFOLLOW | O_TRUNC, 0644);
@@ -259,14 +286,10 @@ static void watch35(struct shared *s) {
     for (int i = 1; i < 20; i++)
       s->heat35[i] = a[i];
     s->heat35[0]=a[0];
-    // Do not wait for a one-second heartbeat on an emergency trip.
-    if (!invalid && h.peak >= 90000)
-      request(l, SOC_HOT);
-    else if (!invalid && h.peak >= 70000 && s->gpu32)
-      request(l, SENSOR);
+    if(finishing&&!l->reason)publish392(&s->finish,now,complete&&!pending&&gov==7);
     prev = k;
     seq++;
-    struct timespec t = {0, 250000000};
+    struct timespec t = {0, finishing&&pending?25000000:250000000};
     while (nanosleep(&t, &t) && errno == EINTR) {
     }
   }
