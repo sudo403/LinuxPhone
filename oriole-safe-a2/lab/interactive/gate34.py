@@ -38,10 +38,10 @@ def eligible34(logs,identity,mode,revision,issues=None):
                 key=lambda x:(x/'attempt').stat().st_mtime_ns,reverse=True)
     for d in runs:
         try:
-            if (d/'attempt').read_text().strip()!='NI-03.9':continue
+            if (d/'attempt').read_text().strip()!='NI-03.9.1':continue
             cfg=data(d,'ni03.json')
             if cfg['build']!=build34() or cfg['revision']!=revision:continue
-            if cfg.get('release')!='NI-03.9':return deny('release mismatch')
+            if cfg.get('release')!='NI-03.9.1':return deny('release mismatch')
             if cfg.get('wire39')=='devfreq':continue  # separate GLES evidence in ni039.chain
             if cfg['mode'] not in ('probe','display','gpu','goff'):continue
             if not (d/'result.txt').is_file() or (d/'stop.txt').exists():return deny(d.name+' · Android return / STOP')
@@ -55,4 +55,4 @@ def eligible34(logs,identity,mode,revision,issues=None):
             if want=='probe':return True
             want='probe'
         except (OSError,ValueError,KeyError,AttributeError,IndexError,TypeError):return deny(d.name+' · incomplete evidence')
-    return deny('missing matching NI-03.9 '+want)
+    return deny('missing matching NI-03.9.1 '+want)

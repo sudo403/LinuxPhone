@@ -22,7 +22,7 @@ OLD_BUILD='e31c5095141f23557d0abb1e0d2fdcb3d1e3302da60bdc966b4a7912a04166ea'
 # GPU scene and owner-driven offline interaction, H is checked after every boot.
 PLAN={
  'power361':('power','NI-03.6.1 Power Probe'),
- 'power':('power','NI-03.9 Power Probe'),
+ 'power':('power','NI-03.9.1 Power Probe'),
  'thermA':('power','A · покой'),
  'thermB':('power','B · датчики и свежесть'),
  'thermC':('power','C · привязки и IRQ'),
@@ -153,7 +153,7 @@ def baseline(d,identity):
 def verify(d,stage,identity,revision):
     mode=PLAN[stage][0]
     prev=stage=='power361'
-    release='NI-03.6.1' if prev else 'NI-03.9'
+    release='NI-03.6.1' if prev else 'NI-03.9.1'
     cfg=load(d/'ni03.json')
     require(not d.is_symlink() and cfg['transport']=='physical-usb' and cfg['release']==release
             and cfg['mode']==mode and cfg['revision']==(PREV if prev else revision)
@@ -189,6 +189,8 @@ def verify(d,stage,identity,revision):
     require(prev or (snapshots and all(r['wire']==stage and r['index']==i and
             r['start_us']<=r['us'] and (i==0 or snapshots[i-1]['us']<r['start_us'])
             for i,r in enumerate(snapshots))),'нет привязанных снимков N39')
+    guard=[] if prev else admissions(path)
+    require(prev or (guard and any(not row['denied'] for row in guard)), 'нет подтверждения G391')
     perf=load(d/'performance.json')
     policies,life=stability351.wire_records(path)
     require(policies and all(p['diagnostic_version']=='NI-03.6' and not p.get('timing_error') and
@@ -254,7 +256,7 @@ def verify(d,stage,identity,revision):
                 peaks_mC={k:max(row[1][k] for row in samples) for k in samples[0][1]},
                 samples=samples,snapshots=snapshots,scene=scenes,unverified=findings,
                 network=net,scaling=scaling,gpu='G78 + G33' if mode!='power' else 'SKIPPED',
-                power_control_qualified=False)
+                power_control_qualified=False,guard_count=len(guard),last_guard=guard[-1] if guard else None)
 
 
 def history(logs):
@@ -267,7 +269,7 @@ def chain(logs,identity,rev,until=None):
     for d in history(logs):
         label=(d/'attempt').read_text().strip()
         require(not (d/'attempt').is_symlink(),'подмена attempt')
-        if label not in ('NI-03.9','NI-03.6.1'):
+        if label not in ('NI-03.9.1','NI-03.6.1'):
             continue
         stage='power361' if label=='NI-03.6.1' else load(d/'ni03.json')['wire39']
         require(stage in PLAN,'неизвестный режим')
@@ -279,3 +281,33 @@ def chain(logs,identity,rev,until=None):
     for stage,d in matches[:need]:
         verify(d,stage,identity,rev)
     return matches
+
+
+def admissions(path):
+    """Read only full G391 lines from raw ACM, with explicit units."""
+    flags=('CPUFreq не подтверждён','возраст worker','logger/kmsg','limited','возврат',
+           'ошибка GPU','аккумулятор','пик SoC','RAM','возраст датчика','запись metrics')
+    tail=''
+    out=[]
+    with path.open() as f:
+        for line in f:
+            row=json.loads(line,object_pairs_hook=unique)
+            if row['source']!='phone':
+                continue
+            data=base64.b64decode(row['raw'],validate=True).decode(errors='replace') if 'raw' in row else row['text']
+            parts=(tail+data).split('\n')
+            tail=parts.pop()[-4096:]
+            for part in parts:
+                if part.startswith('G391 '):
+                    now,worker,sensors,mask,start,pending=map(int,part.split()[1:])
+                    require(0<=mask<2048 and 0<=start<=now and 0<=pending<=3,'пакет допуска G391')
+                    point=dict(stamp_us=now,worker_us=worker,sensor_us=sensors,loop_us=start,
+                               worker_age_us=now-worker,sensor_age_us=now-sensors,pending=pending,
+                               denied=[s for i,s in enumerate(flags) if mask&(1<<i)])
+                    if out and out[-1]==point:
+                        continue
+                    require(not out or out[-1]['stamp_us']<now,'хронология G391')
+                    if not mask:
+                        require(0<=now-worker<=1500000 and 0<=now-sensors<=3000000,'возраст G391')
+                    out.append(point)
+    return out

@@ -18,7 +18,7 @@ def synthetic(d,legacy):
     (d/'stream').mkdir(parents=True)
     def put(name,data):
         (d/(name+'.json')).write_text(json.dumps(data))
-    label='NI-03.6.1' if legacy else 'NI-03.9'
+    label='NI-03.6.1' if legacy else 'NI-03.9.1'
     put('ni03',dict(mode='power',release=label,transport='physical-usb',wire39='power',
                     revision=ev.PREV if legacy else 'mock',build=ev.OLD_BUILD if legacy else ev.gate34.build34()))
     ident='f'*64
@@ -50,6 +50,8 @@ def synthetic(d,legacy):
         for row in [f'N32 limits 0 0 0 {t}',f'N32 thermal {t} 0 0 0 0 0 100 100 100 7 100 0 100 1 242 35000 35000 0 0 0','N32 state 2 0 0 151 0 35000 6000000 0']:
             event(row+'\n')
             event(row,'performance')
+        if not legacy:
+            event(f'G391 {t} {t-10} {t-12} 0 {t-20} 0\n')
         if i==3 and not legacy:
             row='N39 meta 0 '+base64.b64encode(zlib.compress(json.dumps(dict(index=0,wire='power',start_us=t-1,us=t)).encode())).decode()
             event(row+'\n')
@@ -104,6 +106,55 @@ class Suite(unittest.TestCase):
             (d/'after.json').unlink()
             with self.assertRaises(s.Stop):
                 verify()
+
+    def test_guard(self):
+        d=self.logs/'ni.new'
+        path=synthetic(d,False)
+        points=ev.admissions(path)
+        self.assertEqual(len(points),18)
+        self.assertEqual(points[-1]['worker_age_us'],10)
+        self.assertEqual(points[-1]['denied'],[])
+        raw=path.read_text()
+        path.write_text(raw.replace('G391 2000000 1999990','G391 2000000 2000010'))
+        with self.assertRaises(s.Stop):
+            ev.admissions(path)
+        path.write_text(raw.replace('1999988 0 1999980','1999988 2 1999980'))
+        self.assertEqual(ev.admissions(path)[0]['denied'],['возраст worker'])
+
+    def test_recovery_boundary(self):
+        from lab.interactive.ni039 import recovery391 as rec
+        j=s.Journal(self.logs,self.plan)
+        j.stop('thermB','STOP')
+        with self.assertRaises(s.Stop):
+            rec.old_boundary(self.logs,j.folder,'fixture')
+        for k in s.ORDER[:3]:
+            j.rows[k]['status']='PASS'
+        self.plan['kits']={'NI-03.9':dict(revision=rec.BASE_REV,sha256={'boot.img':'changed'})}
+        j.render()
+        with self.assertRaisesRegex(s.Stop,'NI-03.9'):
+            rec.old_boundary(self.logs,j.folder,'fixture')
+        self.plan['kits']['NI-03.9']['sha256']['boot.img']=rec.BASE_BOOT
+        j.render()
+        with self.assertRaisesRegex(s.Stop,'испытаний'):
+            rec.old_boundary(self.logs,j.folder,'fixture')
+
+    def test_host_auth_failure_leaves_checkpoint(self):
+        from lab.interactive.ni039 import recovery391 as rec
+        self.app.BASE=self.root
+        (self.root/'baseline.json').write_text('{"id":"fixture"}')
+        prior=self.logs/'hardware-suite-20000101-000001'
+        prior.mkdir()
+        self.plan['kits']={'NI-03.9.1':{'revision':'mock'}}
+        self.app.prepare_usb.side_effect=PermissionError('host only')
+        with patch.object(rec,'requalify',return_value=([],{'mock':True})),patch.multiple(
+                s,program=lambda _:self.plan,offline=Mock(),overview=Mock(),laptop=Mock(),run_steps=Mock()),patch(
+                'builtins.input',return_value='RAM '+s.key(self.plan)[:12]),patch.object(
+                s.sys.stdin,'isatty',return_value=True),patch.object(s.sys.stdout,'isatty',return_value=True):
+            with self.assertRaises(PermissionError):
+                s.main(self.app,['--recover-thermb'])
+            s.run_steps.assert_not_called()
+        self.assertEqual(s.recent(self.logs),prior)
+        self.assertTrue((s.recent(self.logs,False)/'offline').exists())
 
     def test_authorization(self):
         with patch.object(s,'adb',side_effect=['devices\nx unauthorized','devices\nx device']),patch.object(s.time,'sleep'):

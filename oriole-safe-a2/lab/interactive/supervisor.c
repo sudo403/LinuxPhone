@@ -93,33 +93,41 @@ static pid_t spawn(struct shared *s, void (*work)(struct shared *),
   return p;
 }
 
-static int capfresh351(struct shared*s,uint64_t now){
- uint64_t at=(uint64_t)s->heat35[0]*1000;
- return s->cap351==1&&at&&now>=at&&now-at<=1500000000ULL;
-}
-static int pendingfresh352(struct shared*s,uint64_t now){
- uint64_t at=(uint64_t)s->heat35[0]*1000;
- return s->pending352>0&&s->pending352<=3&&s->cap351==0&&at&&now>=at&&now-at<=1500000000ULL;
-}
+#include "ni039/guard391.h"
 static void beat(struct shared *s, uint64_t now) {
   char b[256];
   snprintf(b, sizeof b,
            "NURA NI-03 SUP=1 beat=%u uptime_ms=%llu free_kb=%d screen=%d "
            "respawns=%d reason=%d\n",
-           ++s->heartbeat, (unsigned long long)(now / 1000000), s->l.avail,
+           s->heartbeat+1, (unsigned long long)(now / 1000000), s->l.avail,
            s->screen, s->l.respawns, s->l.reason);
   note(b);
   if(s->handoff==2){
     struct live *l=&s->l;
-    int allowed=capfresh351(s,now)&&!s->logger_dead&&!s->kmsg_error&&!l->limited&&!l->reason&&!l->g.fault&&l->battery>20&&l->temp!=NA&&l->temp<400&&
-      l->peak!=NA&&l->peak<65000&&l->avail>=524288&&now<=l->sensors+3*SEC;
+    uint64_t sensors=l->sensors;
+    int limited=l->limited,temp=l->temp,peak=l->peak;
+    struct cap391 c=readcap391(s);
+    unsigned mask=denial391(s,c,sensors,limited,temp,peak);
     int fd=open(RUN03 "/.metrics",O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC,0644);
+    int ok=0;
     if(fd>=0){
-      dprintf(fd,"%llu %d %d %d %d %d %d %d\n",(unsigned long long)(now/1000),allowed,l->temp,l->peak,l->p.busy,l->p.mw,l->gfreq,l->limited);
-      close(fd);
-      rename(RUN03 "/.metrics", RUN03 "/metrics");
+      int n=dprintf(fd,"%llu %d %d %d %d %d %d %d\n",(unsigned long long)(c.now/1000),!mask,temp,peak,l->p.busy,l->p.mw,l->gfreq,limited);
+      ok=close(fd)==0 && n>0 && !rename(RUN03 "/.metrics",RUN03 "/metrics");
+    }
+    if(!ok){mask|=1024;request(l,SENSOR);}
+    // Preserve the last admission decision across the final shutdown beat.
+    if(!l->reason || !ok){
+      s->guard_seq391++;
+      s->guard391[0]=c.now/1000;
+      s->guard391[1]=c.sample/1000;
+      s->guard391[2]=sensors/1000;
+      s->guard391[3]=mask;
+      s->guard391[4]=now/1000;
+      s->guard391[5]=c.pending;
+      s->guard_seq391++;
     }
   }
+  ++s->heartbeat;
 }
 static int running31(const char*name){
  DIR*d=opendir("/proc");if(!d)return 0;
@@ -261,7 +269,8 @@ int main(void) {
       if(gui<=0)request(l,GUI);
     }
     if(s->handoff==2) {
-      if(now>entered+3*SEC&&!capfresh351(s,now)&&!pendingfresh352(s,now)){s->return351_source=4;s->cap351=-1;request(l,SENSOR);}
+      struct cap391 caps=readcap391(s);
+      if(now>entered+3*SEC&&!confirmed391(caps)&&!pending391(caps)){s->return351_source=4;s->cap351=-1;request(l,SENSOR);}
       l->out=l->in;
       if(!ready && s->gpu32!=2){
         admission342(s,now);
@@ -282,7 +291,8 @@ int main(void) {
         long long state=-1,frame[20];
         sample32(UX32 "status",&state,1);
         if(s->logger_dead||s->kmsg_error||s->l.g.fault||state==77||state==78||state>=124){
-          FAIL31(s,COMP31,"GpuStop",0);request(l,GUI);
+          if(s->power351 && state==77){FAIL31(s,INIT31,"ProbeAdmission",0);request(l,SENSOR);}
+          else {FAIL31(s,COMP31,"GpuStop",0);request(l,GUI);}
         }
         if(state==10||state==0){
           if(!since)since=now;

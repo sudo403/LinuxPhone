@@ -29,7 +29,7 @@ HINTS={'goff':DESKTOP,'gpu':DESKTOP+' После HTTPS откройте брау
 
 def program(app):
     kits={}
-    for release,root in [('NI-03.6.1',app.V.with_name('oriole-interactive-03.6.1')),('NI-03.9',app.V)]:
+    for release,root in [('NI-03.6.1',app.V.with_name('oriole-interactive-03.6.1')),('NI-03.9.1',app.V)]:
         rev=(root/'REVISION').read_text().strip()
         require(re.fullmatch('[a-f0-9]{40}',rev) and (release!='NI-03.6.1' or rev==ev.PREV),'revision')
         names=('images.json','root03.digest','SHA256SUMS','nura-run')
@@ -185,7 +185,7 @@ def legacy(app):
 
 
 def prompts(stage):
-    release='NI-03.6.1' if stage=='power361' else 'NI-03.9'
+    release='NI-03.6.1' if stage=='power361' else 'NI-03.9.1'
     mode=ev.PLAN[stage][0]
     timing='Автовозврат через 180 с после READY.' if stage=='netprobe' else 'Автовозврат после пробы, возможен отказ.' if mode in ('power','probe','display') else 'Нет таймера возврата.'
     return [(FIRST,'ДА'),(f'{release} · {mode}, одна временная загрузка. {timing} Разрешаете?','RAM '+release)]
@@ -202,7 +202,7 @@ def child(app,stage,plan,permit,stopfile,device):
         require(expected and expected.pop(0)==(question,token),'изменился запрос программы')
         if token=='ДА':
             require(api.detect('adb',api.read(api.BASE/'baseline.json')['id'])==device,'смена порта')
-        print('В рамках согласованной программы ·',question,flush=True)
+        print('Согласовано ·',stage,'·',('переход в загрузчик' if token=='ДА' else 'одна RAM-загрузка'),flush=True)
     # The original checks, OS prompts, locks, monitor and return path remain in effect.
     api.yes=authorize
     original=api.transmit
@@ -210,7 +210,7 @@ def child(app,stage,plan,permit,stopfile,device):
         check()
         require(not expected,'не завершены проверки допуска')
         # Also catch same-size substitution since the offline check.
-        pins=plan['kits']['NI-03.6.1' if stage=='power361' else 'NI-03.9']['sha256']
+        pins=plan['kits']['NI-03.6.1' if stage=='power361' else 'NI-03.9.1']['sha256']
         for name,sha in pins.items():
             require(ev.sha(api.V/name)==sha,'изменён '+name)
         check()
@@ -277,6 +277,10 @@ def launch(app,stage,plan,permit,journal,device):
         time.sleep(.25)
     if observer:
         observer.close()
+    if run and (run/'session-status.json').is_file():
+        status=ev.load(run/'session-status.json')
+        if status.get('power_status')==77:
+            raise Stop('Отказ допуска Power/Thermal (77). См. G391 и последние метки в отчёте.')
     if fault:
         raise fault
     require(not cancel.exists(),'отмена текущего запуска')
@@ -293,7 +297,7 @@ def sources(run):
 
 
 def history(logs):
-    return [d for d in ev.history(logs) if (d/'attempt').read_text().strip() in ('NI-03.6.1','NI-03.9')]
+    return [d for d in ev.history(logs) if (d/'attempt').read_text().strip() in ('NI-03.6.1','NI-03.9.1')]
 
 
 def restore(logs,prior,plan,identity,revision):
@@ -383,7 +387,10 @@ def main(app,args):
     group=parser.add_mutually_exclusive_group()
     for arg in ('status','report','resume','dry-run'):
         group.add_argument('--'+arg,action='store_true')
+    parser.add_argument('--recover-thermb',action='store_true',
+                        help='новая квалификация Supervisor после проверенного STOP 77 NI-03.9')
     a=parser.parse_args(args)
+    require(not a.recover_thermb or not (a.resume or a.report or a.status),'несовместимые параметры')
     logs=app.P/'logs'
     prior=recent(logs)
     if a.status or a.report:
@@ -399,7 +406,7 @@ def main(app,args):
             if prior:
                 plan=program(app)
                 try:
-                    restore(logs,prior,plan,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-03.9']['revision'])
+                    restore(logs,prior,plan,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-03.9.1']['revision'])
                 except Exception as exc:
                     print('INCOMPLETE · исходные данные не перепроверены ·',exc)
                     print(target/'REPORT.html')
@@ -414,25 +421,34 @@ def main(app,args):
         prior=recent(logs)
         plan=program(app)
         identity=ev.load(app.BASE/'baseline.json')['id']
-        rev=plan['kits']['NI-03.9']['revision']
+        rev=plan['kits']['NI-03.9.1']['revision']
         offline(app)
         require(plan==program(app),'программа изменена во время проверки')
+        prefix=[]
+        repair=None
+        if a.recover_thermb:
+            from .recovery391 import requalify
+            require(prior,'нет предшествующей программы')
+            prefix,repair=requalify(app,prior,plan,identity,rev)
+            print('Проверена исходная остановка thermB · 77. Исправлен порядок чтения времени. '
+                  'Точная причина старого отказа не записана. Новый boot.img требует повторной '
+                  'проверки Power и A перед B. Будут сохранены все старые результаты. '
+                  'Согласие охватывает повтор thermB только на исправленном комплекте.')
         if a.dry_run:
-            overview(plan,0)
+            overview(plan,len(prefix))
             j=Journal(logs,plan,True)
-            j.data.update(status='SKIPPED',reason='Только офлайн-проверка комплектов. Телефон и питание не проверялись.')
+            j.data.update(status='SKIPPED',repair=repair,reason='Только офлайн-проверка комплектов. Телефон и питание не проверялись.')
             j.render()
             show(j.folder)
             return
         require(sys.stdin.isatty() and sys.stdout.isatty(),'только локальный интерактивный терминал')
-        prefix=[]
         review=False
         if a.resume:
             require(prior,'нет физической программы')
             prefix=restore(logs,prior,plan,identity,rev)
             require(len(prefix)<len(ORDER),'программа завершена')
             review=True
-        else:
+        elif not repair:
             require(not history(logs) and not prior,'предыдущая программа или попытка · проверьте --status и --resume')
         laptop()
         with (logs/'.ni-lock').open('a') as guard:
@@ -448,6 +464,16 @@ def main(app,args):
             refused=Journal(logs,plan,True)
             refused.stop(None,'Программа не согласована. Физических действий не было.')
             raise
+        # This preflight only verifies the local udev rule and logind session.
+        # Authentication failure before a boot must not consume a physical slot.
+        try:
+            app.prepare_usb()
+        except (Exception,KeyboardInterrupt):
+            failed=Journal(logs,plan,True)
+            failed.stop(None,'Нет допуска ноутбука (sudo, udev или logind). Телефон не использован.')
+            raise
+        require(not permit.stopped and plan==program(app) and prior==recent(logs),
+                'отмена или изменение программы во время подготовки ноутбука')
         j=Journal(logs,plan)
         def halt(*_):
             permit.stopped=True
@@ -455,6 +481,9 @@ def main(app,args):
         for sig in (signal.SIGINT,signal.SIGHUP,signal.SIGTERM):
             signal.signal(sig,halt)
         try:
+            if repair:
+                j.data['repair']=repair
+                j.event('WAITING','Новая квалификация после STOP · '+repair['previous_review'])
             j.data['status']='RUNNING'
             j.event('RUNNING','согласовано '+permit.fingerprint+' с '+ORDER[permit.index])
             if review:
@@ -466,7 +495,6 @@ def main(app,args):
                 j.rows[stage]['sources']=sources(run)
                 j.result(stage,proof,dest)
             require(not permit.stopped,'отмена')
-            app.prepare_usb()
             run_steps(app,plan,permit,j,identity,rev)
         except BaseException as exc:
             reason=str(exc) if isinstance(exc,(Stop,RuntimeError)) else type(exc).__name__

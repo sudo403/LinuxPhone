@@ -16,6 +16,8 @@ struct shared {
   _Atomic int64_t policy352[3][32];
   _Atomic int return351_source;
   _Atomic int power351, bounded39;
+  _Atomic unsigned guard_seq391;
+  _Atomic uint64_t guard391[6];
   _Atomic int cap351; // 0 pending, 1 all policies verified, -1 denied
   _Atomic unsigned seq351[3];
   _Atomic int64_t policy351[3][32];

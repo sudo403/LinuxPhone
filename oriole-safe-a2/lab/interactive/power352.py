@@ -7,7 +7,7 @@ else:from stability351 import read,power_result,COLUMNS,X_COLUMNS352,X_COLUMNS03
 def summary(d,verified=None,require352=None,require036=None):
     policy=read(d,'cpufreq-operations',[]);life=read(d,'lifecycle',[]);perf=read(d,'performance',[])
     if verified is None:verified=read(d,'session-status',{}).get('android_verified',False)
-    current=read(d,'ni03',{}).get('release') in ('NI-03.6','NI-03.6.1','NI-03.9')
+    current=read(d,'ni03',{}).get('release') in ('NI-03.6','NI-03.6.1','NI-03.9.1')
     if require036 is not None:current=require036
     if require352 is None:require352=current or read(d,'ni03',{}).get('release')=='NI-03.5.2'
     proof=power_result(policy,life,perf,verified,require352,current)

@@ -1,8 +1,10 @@
-# NI-03.9 · Integrated Native Hardware Candidate
+# NI-03.9.1 · Integrated Native Hardware Candidate
 
-Ветка codex/nura-interactive-03.9, точная ревизия в REVISION, SHA-256 в SHA256SUMS. Основа b1f0beed → 7cb3c96e → d53ac743 и результаты исследования 4590c62d. Рабочее дерево ~/Apps/LinuxPhone/work/ni039/src, комплект ~/Apps/LinuxPhone/outputs/oriole-interactive-03.9. Не переносить отдельно от рабочего дерева, recovery и NI-03.6.1. Первый физический кандидат — неизменённая NI-03.6.1.
+Ветка codex/nura-interactive-03.9.1, точная ревизия в REVISION, SHA-256 в SHA256SUMS. Основа b1f0beed → 7cb3c96e → d53ac743 и результаты исследования 4590c62d. Рабочее дерево ~/Apps/LinuxPhone/work/ni0391/src, комплект ~/Apps/LinuxPhone/outputs/oriole-interactive-03.9.1. Не переносить отдельно от рабочего дерева, recovery и NI-03.6.1. Первый физический кандидат — неизменённая NI-03.6.1.
 
 [Порядок владельца](PHYSICAL_TEST_PLAN.md) · [проверки](REGRESSION_REPORT.md) · [остановка](RECOVERY.md).
+
+Для исходного STOP 77 на B используйте `./nura-run test-all --recover-thermb`. Не нужно утверждать, что причина известна. Исправлена воспроизводимая ошибка проверки времени в Supervisor. При записи metrics используется время после чтения метки worker. Устаревшие и будущие метки по-прежнему запрещены. Если при повторе Power или Thermal возникнет код 77, изучите last_guards и G391 в ACM. Поля в порядке записи — время решения, метка worker, время датчиков, маска отказа, начало цикла, количество pending. Время в мкс CLOCK_MONOTONIC. Расшифровка в evidence.admissions. Отсутствие отказа на последней переданной метке не гарантирует своевременное чтение клиентом. Старая сборка не передавала G391.
 
 В oriole-safe-a2/lab/interactive/ni039 находятся kernel.sh (physical и virtual), build-root.sh, repack.sh, release.sh, suite.py, live.py, evidence.py и test_suite.py. Упаковка рассчитана на локальные проверенные зависимости и пустой выходной каталог. Скрипт research/native/run.py native --bundle --qualification ni039 использует только виртуальное ядро.
 

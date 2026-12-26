@@ -2,6 +2,11 @@
 #include "supervisor.c"
 #undef main
 #include <assert.h>
+static struct cap391 sample(struct shared*s,uint64_t now){
+ return (struct cap391){s->heat35[0]*1000,now,s->cap351,s->pending352};
+}
+#define capfresh351(s,t) confirmed391(sample(s,t))
+#define pendingfresh352(s,t) pending391(sample(s,t))
 int main(void){
  static struct shared s;
  s.cap351=1;s.heat35[0]=1000000;

@@ -13,7 +13,7 @@ def put(file,data):
 def item(file):return [digest(file.read_bytes()),file.stat().st_size]
 def avb(*args):return run(sys.executable,B/'avb/avbtool.py',*args)
 def main():
-    require(V.name=='oriole-interactive-03.9' and files(Path(os.environ['Z']),display_fix=True)==67108864,'output or kernel')
+    require(V.name=='oriole-interactive-03.9.1' and files(Path(os.environ['Z']),display_fix=True)==67108864,'output or kernel')
     require(files(T,timer=7)==67108864,'reference timer')
     require(run('git','-C',B/'avb','rev-parse','HEAD').strip()==b'0008bdd99e5fb385dfdc1d94c84e065eed271fc9','AVB rev')
     sp.run(['git','-C',B/'avb','diff','--quiet','HEAD','--','avbtool.py','libavb'],check=True)

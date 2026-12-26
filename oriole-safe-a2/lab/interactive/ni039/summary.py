@@ -94,9 +94,12 @@ class Journal:
                 try:
                     path=ev.stream(self.folder.parent/r['run'])
                     rows=[[x['us'],x['zones'],x['telemetry']['MHz'],x['telemetry']['gpu_MHz'],x['linux']['cooling']]
-                          for x in ev.records(path.open()) if not x.get('loss') and
+                          for x in ev.records(path.open()) if not x.get('loss') and not x['proxy'] and
                           all(type(z) is int for z in x['zones'].values())]
                     r['unverified_partial']=metrics(rows)
+                    r['last_guards']=ev.admissions(path)[-4:]
+                    if r['last_guards'] and not r['last_guards'][-1]['denied']:
+                        r['guard_note']='Последний допуск выдан. Время чтения metrics клиентом неизвестно.'
                     dump(self.folder/(stage+'.samples.json'),json.dumps(rows))
                 except Exception:
                     r['partial']='INCOMPLETE'
@@ -109,8 +112,10 @@ class Journal:
     def render(self):
         d=self.data
         dump(self.folder/'suite.json',json.dumps(d,ensure_ascii=False,indent=2)+'\n')
-        md=['# NI-03.9 · '+d['status']+' · '+d['source'],d.get('reason',''),
+        md=['# NI-03.9.1 · '+d['status']+' · '+d['source'],d.get('reason',''),
             'PASS означает проверку этапа. Разрешения на смену политики нет. Shadow — анализ, EM и аварийные IRQ требуют отдельного доказательства.']
+        if d.get('repair'):
+            md.append('Источник · '+d['repair']['previous']+' · '+d['repair']['previous_review'])
         blocks=[]
         plots={}
         for k,r in self.rows.items():
@@ -125,8 +130,10 @@ class Journal:
             if file.exists():
                 plots[k]=ev.load(file)
         dump(self.folder/'REPORT.md','\n\n'.join(md)+'\n')
-        header='<meta charset=utf-8><title>NI-03.9</title><style>body{font:16px system-ui;background:#102338;color:#def;max-width:970px;margin:2em auto}a{color:#6ee}details,select{padding:10px}summary{cursor:pointer}pre{overflow:auto}canvas{width:100%}</style>'
+        header='<meta charset=utf-8><title>NI-03.9.1</title><style>body{font:16px system-ui;background:#102338;color:#def;max-width:970px;margin:2em auto}a{color:#6ee}details,select{padding:10px}summary{cursor:pointer}pre{overflow:auto}canvas{width:100%}</style>'
         page=header+'<h1>'+escape(md[0])+'</h1><p>'+escape(md[1]+' '+md[2])+'</p>'
+        if d.get('repair'):
+            page+='<p>'+escape(md[3])+'</p>'
         page+='<select id="stage"></select> <select id="field"></select> <output id="value"></output><canvas width="940" height="230"></canvas>'
         page+=''.join(blocks)+'<a href="suite.json">JSON · IRQ, топология и SHA256</a>'
         page+='<script>const data='+json.dumps(plots).replace('<','\\u003c')+SCRIPT

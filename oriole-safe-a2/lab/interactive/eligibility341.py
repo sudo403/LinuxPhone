@@ -111,7 +111,7 @@ def timeline(d,rows,perf):
 def details(d,identity,kit):
     cfg=data(d,'ni03')
     marker=(d/'attempt').read_text().strip()
-    if marker not in ('NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5','NI-03.5.1','NI-03.5.2','NI-03.6','NI-03.9'):raise ValueError
+    if marker not in ('NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5','NI-03.5.1','NI-03.5.2','NI-03.6','NI-03.9.1'):raise ValueError
     old=kit.parent/('oriole-interactive-'+marker[3:])
     digest=hashlib.sha256((old/'images.json').read_bytes()+(old/'root03.digest').read_bytes()).hexdigest()
     out=[d.name+' · '+marker]
@@ -120,12 +120,12 @@ def details(d,identity,kit):
         except ERRORS:ok=False
         out.append(f'{name:25}'+('PASS' if ok else 'FAIL'))
     check('Build identity',lambda:cfg['build']==digest and cfg['revision']==(old/'REVISION').read_text().strip())
-    check('Current build match',lambda:marker=='NI-03.9' and cfg['build']==build34() and cfg['revision']==(kit/'REVISION').read_text().strip())
+    check('Current build match',lambda:marker=='NI-03.9.1' and cfg['build']==build34() and cfg['revision']==(kit/'REVISION').read_text().strip())
     check('Device identity',lambda:all(data(d,k)['id']==identity for k in ('baseline','android','after')))
     check('Android return',lambda:(d/'result.txt').is_file() and not (d/'stop.txt').exists() and data(d,'after')['id']==identity)
     if cfg.get('mode')=='power':
         from .stability351 import verified_power
-        check('Power Probe',lambda:marker=='NI-03.9' and verified_power(d,identity))
+        check('Power Probe',lambda:marker=='NI-03.9.1' and verified_power(d,identity))
         return out
     diag=data(d,'gpu-diagnostics',{})
     perf=data(d,'performance',[])
@@ -159,13 +159,13 @@ def details(d,identity,kit):
     return out
 
 def explain(logs,identity,kit,run=None):
-    lines=['Offline eligibility · NI-03.9']
+    lines=['Offline eligibility · NI-03.9.1']
     if run is None:
         trials=sorted((d for d in logs.glob('ni.*') if not d.is_symlink() and (d/'attempt').is_file()),
                       key=lambda d:(d/'attempt').stat().st_mtime_ns,reverse=True)
         for d in trials:
             try:
-                if (d/'attempt').read_text().strip() not in ('NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5','NI-03.5.1','NI-03.5.2','NI-03.6','NI-03.9'):continue
+                if (d/'attempt').read_text().strip() not in ('NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5','NI-03.5.1','NI-03.5.2','NI-03.6','NI-03.9.1'):continue
                 if data(d,'ni03')['mode'] in ('power','probe','display','gpu','goff'):
                     run=d
                     break

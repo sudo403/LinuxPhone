@@ -51,6 +51,15 @@ static inline int data32(char*buf,size_t cap,struct shared*s){
    buf[n++]='\n';
   }
  }
+ if(n>0&&(size_t)n+180<cap){
+  unsigned seq=s->guard_seq391;
+  if(seq && !(seq&1)){
+   unsigned long long g[6];
+   for(int i=0;i<6;i++)g[i]=s->guard391[i];
+   if(seq==s->guard_seq391)
+    n+=snprintf(buf+n,cap-n,"G391 %llu %llu %llu %llu %llu %llu\n",g[0],g[1],g[2],g[3],g[4],g[5]);
+  }
+ }
  if(n>0&&(size_t)n+4200<cap){
   if(sample32(UX32 "return39",fields,1))n+=snprintf(buf+n,cap-n,"N39 intent %lld\n",fields[0]);
   n+=append39(buf+n,cap-n);
