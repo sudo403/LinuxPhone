@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Тепловые события · Nura / oriole</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f5;color:#142f3e;font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main,header>div{max-width:1220px;margin:auto;padding:24px}header{background:#112f40;color:white}
+h1{font-size:clamp(24px,4vw,40px);letter-spacing:-.035em;margin:6px 0}h2{font-size:17px;margin:0}p{margin:7px 0}
+small,.note{color:#506779;font-size:13px}header small{color:#87dfcf;letter-spacing:.12em}
+nav,.controls,.legend,.cards{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+select,button{border:1px solid #b8cacc;background:white;color:#163845;padding:8px 12px;border-radius:7px;font:inherit;cursor:pointer;max-width:100%}
+button:hover,button.on{background:#146459;color:white}input{accent-color:#146459}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr))}
+article,.card,details{background:white;border:1px solid #d7e2e4;border-radius:12px;padding:16px;margin:12px 0}
+.card{margin:0}strong{display:block;font-size:23px}.legend label{font-size:13px;cursor:pointer}
+canvas{width:100%;height:205px;display:block;touch-action:pan-y}summary{cursor:pointer;font-weight:bold}
+.output{min-height:22px;color:#25465a;font-size:13px}.controls{position:sticky;top:0;background:#f2f5f5ef;z-index:2;padding:7px 0}
+#cursor{flex:1;min-width:80px}#story{border-left:4px solid #d6802e;background:#fff7e9;padding:12px}
+#compare{overflow:auto}table{border-collapse:collapse;white-space:nowrap;font-size:13px;width:100%}td,th{padding:6px 10px;text-align:right;border-bottom:1px solid #e5eeee}td:first-child,th:first-child{text-align:left}
+@media(max-width:650px){main,header>div{padding:12px}article,details{padding:10px}.controls{position:static}canvas{height:190px}.card{padding:10px}}
+</style>
+<header><div><small>NURA LINUX  /  PIXEL 6  /  GS101</small><h1>Температура и частоты под нагрузкой</h1>
+Архив испытаний · декабрь 2026 · автономный отчёт</div></header>
+<main>
+<nav><select id="session" aria-label="Сеанс"></select><button id="p73">Скачок 73 °C</button><button id="p92">Пик 92 °C</button><button id="power">Power Probe</button></nav>
+<div id="cards" class="cards"></div><p id="story"></p>
+<div class="controls"><button id="all">Весь сеанс</button><button id="peak">У пика</button><button id="last">Конец</button><input id="cursor" aria-label="Отсчёт" type="range" min="0" value="0"><b id="time"></b></div>
+<p class="note">Ось X в секундах Linux. Наведите курсор на график или выберите точку ползунком. Метки — отсчёты. Линии только связывают соседние точки, разрывы свыше 1,5 с оставлены пустыми. Нажатие на легенду скрывает ряд.</p>
+<div id="charts"></div>
+<article><h2>Когда возник бы запрос на остановку</h2><div id="compare"></div>
+<p class="note">Время первого события по доступным отсчётам. Прочерк означает, что условие не замечено. Модель не меняет нагрузку и не достраивает траекторию. События за первым срабатыванием — анализ чувствительности.</p></article>
+<div id="secondary"></div>
+<details><summary>Как читать сравнение</summary>
+<p>A — переходы thermal35 на основном ряду, включая время до запуска работника. Показаны расчётные потолки и уровни 0 NORMAL, 1 WARM, 2 THROTTLE, 3 CRITICAL. Для A GPU отдельно смоделирован активный режим на всей записи. Фактический режим менялся.</p>
+<p>B и D показывают 0 ниже включения, 1 вход в PI, 2 достижение цели. B — CPU/GPU Nura, D добавляет TPU. D тёплый предполагает активный LIGHT. Это не измеренные ограничения и не полная модель Android. Температуры корпуса и голосов HAL нет.</p>
+<p>C — эксперимент с EMA, скоростью, выдержкой и гистерезисом. Независимая граница Nura 90 °C SoC или 46 °C АКБ остаётся во всех исследуемых сценариях Nura. Применять эти расчёты для управления устройством нельзя.</p>
+<p>Время sensor_us при наличии, иначе uptime_ms. Средние дискретные, по окну (t−W, t], без заполнения пропусков. Полный алгоритм и допущения в THERMAL_POLICY_COMPARISON.md и replay.py.</p></details>
+</main>
+<script>
+const sessions=/*DATA*/;
+const $=id=>document.getElementById(id),fmt=x=>x==null?'—':String(+x.toFixed(3));
+const colors=['#cf4228','#1568bb','#0a806f','#883ac0','#af6502','#657482','#be397b','#272b62','#027f99'];
+let r,s,idx,lo,hi,plots=[],peak;
+const selector=$('session');
+sessions.forEach(d=>selector.add(new Option(d.version+' · '+d.mode+' · '+d.id,d.id)));
+const max=k=>Math.max(...s.map(b=>b[k]??-Infinity));
+function chart(title,units,series,notes='',domain=null,points=false,refs=[]){
+ const box=document.createElement('article');
+ $(domain?'secondary':'charts').append(box);
+ box.innerHTML='<h2>'+title+' · '+units+'</h2><div class="legend"></div><canvas></canvas><div class="output"></div><p class="note">'+notes+'</p>';
+ const cv=box.querySelector('canvas'),out=box.querySelector('.output'),legend=box.querySelector('.legend');
+ const lines=series.map(([label,field,off],i)=>{
+   const data=typeof field==='string'?s.map(b=>[b.t,b[field]]):field;
+   const color=colors[i%colors.length],l=document.createElement('label');
+   l.innerHTML='<input type="checkbox" style="accent-color:'+color+'" '+(off?'':'checked')+'><b style="color:'+color+'">'+label+'</b>';
+   legend.append(l);l.firstChild.onchange=draw;
+   return {label,color,data,check:l.firstChild};
+ });
+ const ctx=cv.getContext('2d');let a,z;
+ function draw(){
+  const w=cv.clientWidth,h=cv.clientHeight,m=42,dpr=window.devicePixelRatio||1;
+  cv.width=w*dpr;cv.height=h*dpr;ctx.scale(dpr,dpr);
+  [a,z]=domain||[s[lo].t,s[hi].t];
+  const visible=lines.filter(l=>l.check.checked);
+  const vals=visible.flatMap(l=>l.data.filter(([t,v])=>t>=a&&t<=z&&v!=null).map(x=>x[1]));
+  if(!vals.length){ctx.fillText('Нет измерений в этом интервале',m,50);out.textContent='';return}
+  let low=Math.min(...vals),high=Math.max(...vals);
+  const pad=Math.max((high-low)*.09,.5);low-=pad;high+=pad;
+  const X=t=>m+(w-m-24)*(t-a)/(z-a||1),Y=v=>h-28-(h-42)*(v-low)/(high-low);
+  ctx.font='11px system-ui';ctx.fillStyle='#496273';ctx.textAlign='right';
+  for(let i=0;i<=4;i++){
+    const v=low+(high-low)*i/4;
+    ctx.fillText(+v.toFixed(high-low<6?2:1),m-6,Y(v)+4);ctx.fillStyle='#e4ecee';ctx.fillRect(m,Y(v),w-m-24,1);ctx.fillStyle='#496273';
+  }
+  ctx.textAlign='center';const count=w<560?4:8;
+  for(let i=0;i<=count;i++){let t=a+(z-a)*i/count;ctx.fillText(+t.toFixed(1),X(t),h-6)}
+  for(const v of refs)if(v>=low&&v<=high){
+    ctx.fillStyle='#b6612c';ctx.fillText(v,X(z)+12,Y(v)+3);
+    for(let x=m;x<X(z);x+=8)ctx.fillRect(x,Y(v),4,1)
+  }
+  if(!domain){ctx.fillStyle='#16364366';ctx.fillRect(X(s[idx].t),10,1,h-36)}
+  for(const l of visible){
+    ctx.strokeStyle=ctx.fillStyle=l.color;ctx.lineWidth=1.45;let last=null;
+    for(const [t,v] of l.data){
+      if(t<a||t>z||v==null){last=null;continue}
+      if(!points&&last&&t-last[0]<=1.5){ctx.beginPath();ctx.moveTo(X(last[0]),Y(last[1]));ctx.lineTo(X(t),Y(v));ctx.stroke()}
+      ctx.beginPath();ctx.arc(X(t),Y(v),!domain&&t===s[idx].t?4:points?2.7:1.7,0,Math.PI*2);ctx.fill();last=[t,v]
+    }
+  }
+  values(domain?z:s[idx].t)
+ }
+ function values(t){
+   out.textContent=lines.filter(l=>l.check.checked).map(l=>{
+     const near=l.data.reduce((p,b)=>Math.abs(b[0]-t)<Math.abs(p[0]-t)?b:p);
+     return l.label+' '+(near[0]===t||domain?fmt(near[1])+(domain?' @ '+fmt(near[0]):''):'—')
+   }).join('   ·   ');
+ }
+ cv.onpointermove=cv.onpointerdown=e=>{
+   const t=a+Math.max(0,Math.min(1,(e.offsetX-42)/(cv.clientWidth-66)))*(z-a);
+   if(domain)values(t);else select(s.reduce((j,b,i)=>Math.abs(b.t-t)<Math.abs(s[j].t-t)?i:j,idx))
+ };
+ plots.push(draw)
+}
+function select(i){
+ idx=Math.max(lo,Math.min(hi,i));$('cursor').value=idx;
+ $('time').textContent=fmt(s[idx].t)+' с · '+(s[idx].sensor?'sensor':'beat');
+ plots.forEach(f=>f())
+}
+function range(mode){
+ const t=mode==='peak'?s[peak].t:s.at(-1).t;
+ lo=mode==='all'?0:s.findIndex(b=>b.t>=t-15);
+ hi=mode==='peak'?s.findLastIndex(b=>b.t<=t+8):s.length-1;
+ $('cursor').min=lo;$('cursor').max=hi;
+ for(const id of ['peak','last','all'])$(id).classList.toggle('on',mode===id);
+ select(mode==='last'?hi:peak)
+}
+function show(id,zoom='all'){
+ selector.value=id;r=sessions.find(x=>x.id===id);s=r.s;peak=s.findIndex(b=>b.p===max('p'));
+ $('cards').innerHTML=[['Макс. Big',max('big')+' °C'],['Макс. GPU',max('g3d')+' °C'],['Макс. АКБ',max('bat')+' °C'],['Макс. X1',Math.max(...s.map(b=>b.freq[6]))+' МГц'],['Отсчёты',s.length],['Код возврата',r.end]].map(([t,v])=>'<div class="card"><small>'+t+'</small><strong>'+v+'</strong></div>').join('');
+ $('story').textContent=({pati_ndl:'73 °C на Big, GPU 37 °C, АКБ 28,2 °C. Возврат при limited в GPU-сеансе. Длительность и охлаждение неизвестны.',
+ aabkkf2n:'Pixman. За несколько секунд нагрелись три кластера. Возврат по SOC_HOT. Последняя скорость по сообщениям завышает оценку по повторным чтениям.',
+ wbwhg9c0:'Защитный выход при ошибке проверки CPUFreq. Температурная авария не зарегистрирована.',
+ yp4p4qi4:'Ошибки операций CPUFreq. Последний heartbeat не содержит причины выхода.',
+ hg_j9byf:'Статус графической пробы 139. Температура не установлена как причина выхода.',
+ yw7ylmwo:'Отказ допуска GPU, статус 77. Последний код GUI.',
+ i9jev0qs:'Наблюдалось охлаждение после 76 °C. Конечная причина отсутствует.'})[id]||
+ (r.version==='NI-03.5.2'?'Power Probe завершён. Отрицательный возраст переходов CPUFreq оставляет результат INCOMPLETE.':'Для интерпретации события учитывайте режим запуска. Код 1 соответствует CONFIRM.');
+ $('charts').innerHTML=$('secondary').innerHTML='';plots=[];
+ const pairs=(fn)=>s.map(b=>[b.t,fn(b)]),chips=['Little','Mid','Big'],zones=['Big','Mid','Little','GPU','ISP','TPU','АКБ'],keys=['big','mid','little','g3d','isp','tpu','bat'];
+ chart('Измерения','°C',keys.map((k,i)=>[zones[i],k]),'Пунктир 70 и 90 относится к логике SoC Nura. Он не применим к аккумулятору.',null,false,[70,90]);
+ chart('Максимум шести зон и фильтры','°C',[['Пик','p'],... [1,3,5,10,30,60].map(w=>[w+' с','m'+w,![3,10].includes(w)]),['EMA','ema'],['Макс. 5 с','max5',true]],'Средние за 30 и 60 с исчезают при недостаточном покрытии.',null,false,[70,90]);
+ chart('Изменение температуры','°C/с',[['Big','db'],['Пик зон','dp']],'Конечная разность, включая задержки выборки. Пунктир 6 и 12 — пороги работника.',null,false,[6,12]);
+ chart('Частоты и модель A','МГц',[...[0,4,6].map((j,i)=>[chips[i],pairs(b=>b.freq[j])]),['GPU','gpu_MHz'],['Потолок X1 · модель',pairs(b=>b.cap[2])]],'Срезы scaling_cur_freq и GPU cur_freq. Расчётный потолок не доказывает запись в CPUFreq.',null,true);
+ chart('Загрузка','%',[...chips.map((k,i)=>[k,pairs(b=>b.load[i])]),['GPU','gpu_busy']],'Пропущенные значения не заменены нулём.');
+ chart('Ограничения и режимы','уровень',[['A','A'],['C','C'],['B','B',true],['D','D',true],['D тёплый','hotD',true],['limited · факт','limited'],['cooling · факт','cooling']],'Значения B/D обозначают вход и достижение цели PI. Равные значения перекрываются.',null,true);
+ const cases=[['A GPU · условно','gpuStop'],['B · аварийный','hard'],['C · выдержка','Cstop'],['D · только общий резерв Nura','hard']];
+ chart('Условия остановки','ряд',cases.map(([name,k],i)=>[name,pairs(b=>b[k]?4-i:null)]).concat([['Возврат · факт',pairs(b=>b.reason?0:null)]]),'4 → 1 в порядке легенды. 0 — сообщение с ненулевым reason, включая штатное завершение. D без показаний поверхности неполон.',null,true);
+ $('compare').innerHTML='<table><tr><th>Сценарий</th><th>Время, с</th><th>Пик зон, °C</th><th>АКБ, °C</th></tr>'+cases.map(([name,k])=>{let b=s.find(x=>x[k]);return '<tr><td>'+name+'</td><td>'+fmt(b?.t)+'</td><td>'+fmt(b?.p)+'</td><td>'+fmt(b?.bat)+'</td></tr>'}).join('')+'</table>';
+ chart('Пиковая температура и удержание','с',[['Серия ≥70 °C','span']],'Размах последовательности от первого срабатывания. У одиночного отсчёта ноль, физическая длительность неизвестна.',null,true);
+ chart('Мощность на АКБ','мВт',[['V × I','mW']],'Знак сохранён. USB и зарядный тракт не позволяют получить отсюда мощность SoC.');
+ chart('Питание','код',[['Внешнее питание','online'],['Статус АКБ','charging']],'Питание 0/1. Статус 0 — нет зарядки, 1 — зарядка, 2 — полный, 3 — разряд.',null,true);
+ function separate(title,unit,series,notes){
+   const times=series.flatMap(l=>l[1].map(x=>x[0]));if(times.length)chart(title,unit,series,notes,[Math.min(...times),Math.max(...times)],true)
+ }
+ const map=(arr,i)=>arr.map(x=>[x[0],x[i]]);
+ if(r.flight.length){
+   separate('Работник · N32 flight','°C',zones.slice(0,4).map((k,i)=>[k,map(r.flight,i+1)]),'Отдельная шкала Linux. Неполный поток, с дедупликацией кольцевого буфера. Курсор показывает ближайшие точки.');
+   separate('Работник · факт','уровень',[['Состояние',map(r.flight,9)]],'0…3 по thermal35. Сопоставляйте с CPUFreq ниже.');
+   separate('Работник · частоты','МГц',[...chips,'GPU'].map((k,i)=>[k,map(r.flight,i+5)]),'Измерения в цикле работника.');
+   separate('Работник · нагрузка','%',chips.map((k,i)=>[k,map(r.flight,i+12)]),'Среднее по ядрам, неполные группы пропущены.')
+ }
+ if(r.heat.length){
+   separate('Дополнительные снимки N32 thermal','°C',[['Макс. CPU',r.heat.map(h=>[h[0],h[10]/1000])],['GPU',r.heat.map(h=>[h[0],h[11]/1000])],['АКБ',r.heat.map(h=>[h[0],h[9]/10])]],'Время цикла Linux. АКБ из последнего опубликованного значения power_worker.');
+   separate('Скорость в цикле работника','°C/с',[['flight',map(r.flight,10)],['thermal',r.heat.map(h=>[h[0],h[4]/1000])]],'Скорость из самого работника, включая интервалы, для которых не дошла предыдущая точка.')
+ }
+ if(r.ops.length)separate('CPUFreq · проверка потолка','МГц',[0,4,6].flatMap((j,i)=>[2,3].map(k=>[chips[i]+(k===2?' запрос':' чтение'),map(r.ops.filter(x=>x[1]===j),k)])),'C351, время пакета. Совпадающие точки накладываются. Чтение может отставать от записи.');
+ if(r.progress.length)separate('События запуска','°C',[['SoC',map(r.progress,1)],['АКБ',map(r.progress,2)]],'NI031, время события Linux. Может повторять последнее показание.');
+ const detail=k=>r.detail.filter(x=>x[1]===k).map(x=>[x[0],x[2]]);
+ if(r.detail.length){
+   separate('Повторные чтения DETAIL','°C',keys.map((k,i)=>[zones[i],detail(k)]),'Секунды приёмника от первого блока phone. Самостоятельная шкала. Время измерения не записано.');
+   separate('Cooling devices · DETAIL','state',['cpufreq-cpu0','cpufreq-cpu4','cpufreq-cpu6','devfreq-1c500000.gpu'].map(k=>[k,detail(k)]),'Время приёмника. Редкий снимок каждого устройства примерно раз в 10 циклов. Нулевые состояния совпадают.')
+ }
+ range(zoom)
+}
+selector.onchange=()=>show(selector.value);
+for(const id of ['all','last','peak'])$(id).onclick=()=>range(id);
+$('cursor').oninput=e=>select(+e.target.value);
+for(const [k,id] of Object.entries({p73:'pati_ndl',p92:'aabkkf2n',power:'80j8hujh'})){
+ $(k).disabled=!sessions.some(d=>d.id===id);$(k).onclick=()=>show(id,k==='power'?'last':'peak')
+}
+window.onresize=()=>select(idx);
+show(sessions.find(d=>d.id==='pati_ndl')?.id||sessions[0].id,'peak')
+</script></html>
