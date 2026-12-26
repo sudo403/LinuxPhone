@@ -96,7 +96,7 @@ class Tests(unittest.TestCase):
 
     def test_shadow_crash(self):
         # Independent process with no shared descriptors for control.
-        p=subprocess.Popen([sys.executable,'-IB','shadow.py'],stdin=subprocess.PIPE,
+        p=subprocess.Popen([sys.executable,'-IB',Path(__file__).resolve().with_name('shadow.py')],stdin=subprocess.PIPE,
                            stdout=subprocess.PIPE)
         with p:
             p.stdin.write(b'{}\n')

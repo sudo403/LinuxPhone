@@ -100,16 +100,20 @@ def extra(path):
             buf=dec.decompress(base64.b64decode(data[1],validate=True),32768)
             require(dec.eof and not dec.unused_data and index not in meta,'повреждение снимка')
             meta[index]=json.loads(buf,object_pairs_hook=unique)
+            require(meta[index].get('index')==index,'индекс N39')
         elif kind=='scene':
             scenes.add(tuple(map(int,data)))
         elif kind=='intent':
             intents.add(int(data[0]))
+        else:
+            raise ValueError('unknown N39')
     return [meta[k] for k in sorted(meta)],sorted(scenes),sorted(intents)
 
 
 def series(path):
     result=[]
     seen=False
+    last_publication=-1
     with path.open() as f:
         for frame in records(f):
             if 'loss' in frame:
@@ -120,6 +124,8 @@ def series(path):
                 continue
             seen=True
             t=frame['us']
+            require(frame['now_us']>last_publication,'повтор или откат часов публикации')
+            last_publication=frame['now_us']
             require(0<t and 0<=frame['now_us']-t<=1500000,'просроченный пакет')
             z=frame['zones']
             require(all(type(v) is int and (-40000<=v<42000 if k=='bat' else 0<=v<70000)
@@ -150,7 +156,53 @@ def baseline(d,identity):
                 'fingerprint '+k)
 
 
-def verify(d,stage,identity,revision):
+def check_mode(stage,cfg,snapshots,scenes):
+    # stage comes from the ordered program, not from ni03.json.
+    require(stage in PLAN and cfg.get('mode')==PLAN[stage][0],'режим вне плана')
+    if stage=='power361':
+        require(not snapshots and not scenes and cfg.get('wire39') in (None,'power'),'N39 в старой пробе')
+        return
+    require(cfg.get('wire39')==stage and snapshots and len(snapshots)<=3 and
+            all(r['wire']==stage and type(r['index']) is int and r['index']==i and
+                0<r['start_us']<=r['us'] and (i==0 or snapshots[i-1]['us']<r['start_us'])
+                for i,r in enumerate(snapshots)),'нет привязанных снимков N39')
+    require(len(scenes)==int(stage=='devfreq'),'сцена не соответствует этапу')
+
+
+def ota_status(d):
+    states=[]
+    for name in ('android','after'):
+        extra=load(d/(name+'-details.json'))
+        state=extra['update_engine']
+        require(state in (None,'UPDATE_STATUS_IDLE'),'активное или неоднозначное OTA')
+        record=load(d/(name+'.json'))['ota']
+        require(record==('idle' if name=='android' or state else None),'противоречивый статус OTA')
+        states.append(state or 'UNKNOWN')
+    return states
+
+
+def scene_evidence(scene,snapshots,samples,marks,flight):
+    # scene39 brackets 60 glFinish calls. Its frequency fields are endpoints,
+    # not extrema. Only the counter can reveal transitions between them.
+    a,b,j0,j1,u0,u1,n,start,end,hz0,hz1=scene
+    opp={v*1000 for v in snapshots[0]['opp_khz']['g3d']}
+    require(n==60 and 0<a<b and 0<b-a<=3100000 and j1>j0>=0 and u1>u0>=0 and
+            end>=start>=0 and hz0 in opp and hz1 in opp and
+            samples[0][0]<=a and b<=samples[-1][0] and b<=marks[0]['mono_us'],
+            'неполное окно GLES / Devfreq')
+    # Flight stamps are worker iteration timestamps, not per-frame GPU clocks.
+    inside={}
+    for row in flight:
+        t,hz=row[0],row[8]
+        if a<t<b:
+            require(hz in opp and inside.setdefault(t,hz)==hz,'конфликт частот N32 flight')
+    require(inside,'нет прямого чтения cur_freq в окне GLES')
+    return dict(flight_us_hz=sorted(inside.items()),window_us=[a,b],frames=n,jobs_delta=j1-j0,busy_delta_ns=u1-u0,
+                transitions_delta=end-start,endpoint_hz=[hz0,hz1],
+                sensor_batches=[dict(us=r[0],cached_MHz=r[3]) for r in samples if a<=r[0]<=b])
+
+
+def verify(d,stage,identity,revision,*,export=None):
     mode=PLAN[stage][0]
     prev=stage=='power361'
     release='NI-03.6.1' if prev else 'NI-03.9.1'
@@ -170,25 +222,27 @@ def verify(d,stage,identity,revision):
             'смена baseline')
     baseline(d,identity)
     path=stream(d)
+    snapshots,scenes,intents=extra(path)
+    check_mode(stage,cfg,snapshots,scenes)
+    ota=ota_status(d)
     # Rebuild reports independently and compare the evidence used for admission.
     with tempfile.TemporaryDirectory() as tmp:
         import contextlib
         with open(os.devnull,'w') as sink, contextlib.redirect_stdout(sink):
-            report.one(path,Path(tmp))
+            report.one(path,Path(tmp),expected=cfg)
         keys=['cpufreq-operations','lifecycle','performance','power-report','display-report',
               'graphics-report','touch-report','session-status']
         if mode!='power':
             keys+=['gpu-diagnostics']
         for k in keys:
             require(load(d/(k+'.json'))==load(Path(tmp)/(k+'.json')),'расхождение '+k)
+        if export is not None:
+            import shutil
+            shutil.copytree(tmp,export)
     status=load(d/'session-status.json')
     require(status['android_verified'] and gate34.thermal_ok(load(d/'display-report.json')),
             'тепловая защита, потеря телеметрии или возврат')
     samples=series(path)
-    snapshots,scenes,intents=extra(path)
-    require(prev or (snapshots and all(r['wire']==stage and r['index']==i and
-            r['start_us']<=r['us'] and (i==0 or snapshots[i-1]['us']<r['start_us'])
-            for i,r in enumerate(snapshots))),'нет привязанных снимков N39')
     guard=[] if prev else admissions(path)
     require(prev or (guard and any(not row['denied'] for row in guard)), 'нет подтверждения G391')
     perf=load(d/'performance.json')
@@ -215,7 +269,7 @@ def verify(d,stage,identity,revision):
     if mode=='power':
         require(stability351.verified_power(d,identity,release),'X036 Power Probe INCOMPLETE')
     else:
-        require(status['gpu_status']==0 and gate34.accepted34(load(d/'gpu-diagnostics.json'),perf,mode=='display'),
+        require(status['gpu_status']==0 and status['gpu_state']=='PASS' and gate34.accepted34(load(d/'gpu-diagnostics.json'),perf,mode=='display'),
                 'GPU / G78 / G33 не подтверждены')
         if mode in ('goff','gpu'):
             require(report.composition342(perf)['correlated'],'нет подтверждения Panfrost')
@@ -240,22 +294,22 @@ def verify(d,stage,identity,revision):
         if stage=='thermG':
             require(max(samples[-1][1][k] for k in ('big','mid','little','g3d'))<55000
                     and samples[-1][1]['bat']<40000,'нет восстановления')
-    scaling=None
+    scaling=window=None
     if stage=='devfreq':
-        require(len(scenes)==1,'нет GLES-окон')
-        a,b,j0,j1,u0,u1,n,start,end,hz0,hz1=scenes[0]
-        require(n==60 and 0<b-a<=3100000 and j1>j0>=0 and u1>u0>=0 and
-                end>=start>=0 and min(hz0,hz1)>0,'неполный GLES / Devfreq')
-        scaling='есть переходы в окне GLES' if end>start else 'переходов в окне нет, причина неизвестна'
+        with path.open() as f:
+            flight=[r for x in records(f) if 'loss' not in x for r in x['telemetry'].get('flight',[])]
+        window=scene_evidence(scenes[0],snapshots,samples,load(d/'gpu-diagnostics.json')['marks'],flight)
+        scaling=('есть переходы в окне GLES' if window['transitions_delta'] else
+                 'переходов в окне нет, причина неизвестна')
     net=None
     if mode=='gpu':
         net=load(d/'network39.json')
         require(net.get('dns') and net.get('https') and net.get('shared') and net.get('closed')
                 and (stage!='netprobe' or net.get('recovered')),'USB Network Probe не подтверждён')
-    return dict(stage=stage,source='physical-usb',android=True,stream_sha256=sha(path),
+    return dict(stage=stage,source='physical-usb',android=True,update_engine=ota,stream_sha256=sha(path),
                 peaks_mC={k:max(row[1][k] for row in samples) for k in samples[0][1]},
                 samples=samples,snapshots=snapshots,scene=scenes,unverified=findings,
-                network=net,scaling=scaling,gpu='G78 + G33' if mode!='power' else 'SKIPPED',
+                network=net,scaling=scaling,devfreq_window=window,gpu='G78 + G33' if mode!='power' else 'SKIPPED',
                 power_control_qualified=False,guard_count=len(guard),last_guard=guard[-1] if guard else None)
 
 

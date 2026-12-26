@@ -19,9 +19,10 @@ def read(d,name,default):
     except (ValueError,OSError):return default
 
 def evidence(d,android=None,mode=None):
-    if mode is None:mode=read(d,'ni03',{}).get('mode')
+    explicit=mode is not None
+    if not explicit:mode=read(d,'ni03',{}).get('mode')
     perf=read(d,'performance',[]);startup=read(d,'startup',[])
-    gpu=read(d,'gpu-diagnostics',{});session=read(d,'session-status',{})
+    gpu=read(d,'gpu-diagnostics',{});session={} if explicit else read(d,'session-status',{})
     records=gpu.get('records',[])
     # Preserve each source's own clock. Never overwrite a positive observation
     # with an older/later missing sample from another source.
@@ -41,7 +42,7 @@ def evidence(d,android=None,mode=None):
     try:
         if __package__:from .gate34 import accepted34
         else:from gate34 import accepted34
-        passed=accepted34(gpu,perf,read(d,'ni03',{}).get('mode')=='display')
+        passed=mode in ('display','probe','gpu','goff') and accepted34(gpu,perf,mode=='display')
     except (KeyError,TypeError,ValueError,IndexError):passed=False
     started=bool(records or any(r.get('status')==10 or r.get('jobs',0)>0 for r in states))
     verified=android if android is not None else session.get('android_verified',False)

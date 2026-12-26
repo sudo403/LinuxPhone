@@ -21,12 +21,29 @@ def save(p,data):
     with p.open('x') as h:h.write(data);h.flush();os.fsync(h.fileno())
 def yes(prompt,token):
     require(sys.stdin.isatty() and input(prompt+'  ['+token+'] ')==token,'отменено')
-def check():
+def host_revision():
+    def git(*args):
+        return sp.check_output(['git',*args],cwd=F,text=True).strip()
+    require(not git('status','--porcelain','--untracked-files=normal'),'изменено дерево хоста')
+    return git('rev-parse','HEAD')
+
+
+def check_host():
     rev=(V/'REVISION').read_text().strip()
-    require(sp.check_output(['git','rev-parse','HEAD'],cwd=F,text=True).strip()==rev and not
-            sp.check_output(['git','status','--porcelain','--untracked-files=normal'],cwd=F),'revision or dirty tree')
+    from lab.interactive.ni039.display_replay import BASE
+    pin=F.parents[1]/'HOST_REVISION'
+    require(rev==BASE and not pin.is_symlink() and host_revision()==pin.read_text().strip() and
+            sp.run(['git','merge-base','--is-ancestor',BASE,'HEAD'],cwd=F).returncode==0,
+            'несовместимая ревизия анализатора')
+    require(evidence.sha(V/'SHA256SUMS')=='e6d6c9afbe248d68530203973c8d4f66bee7d8d063d0f26aeb8a5b8817157cbc',
+            'изменён комплект NI-03.9.1')
     for name in ('monitor.py','host-log.sh','host-check.sh','nura-run','70-nura-pixel6.rules'):
         require((V/name).read_bytes()==(F/'lab/interactive'/name).read_bytes(),'host tool '+name)
+    return rev
+
+
+def check():
+    rev=check_host()
     for d in (V,P/'recovery'):
         sp.run(['sha256sum','--quiet','--strict','-c','SHA256SUMS'],cwd=d,check=True)
     verify_file(P/'recovery/oriole-cp3a.261005.002.a2-factory-3213dfd8.zip',
@@ -488,6 +505,10 @@ def locked_trial(attempt, manual, mode):
                 if name=='android':
                     # The preflight requires an independent owner attestation at ДА.
                     require(extra['update_engine'] in (None,'UPDATE_STATUS_IDLE'),'активное обновление Android')
+                    # Preflight field includes the owner's explicit attestation.
+                    # Preserve the machine outcome separately, including UNKNOWN.
+                    save(r/'ota-source.txt',('UpdateEngine' if extra['update_engine'] else
+                         'Owner attestation, UpdateEngine UNKNOWN')+'\n')
                     d['ota']='idle'
                 else:
                     d['ota']='idle' if extra['update_engine']=='UPDATE_STATUS_IDLE' else extra['update_engine']

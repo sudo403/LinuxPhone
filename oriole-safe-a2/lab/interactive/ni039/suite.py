@@ -42,7 +42,7 @@ def program(app):
             require(re.fullmatch('[a-f0-9]{64}',sha) and (root/name).stat().st_size==size,'образ '+name)
             digests[name]=sha
         kits[release]=dict(revision=rev,sha256=digests)
-    return dict(kits=kits,baseline=ev.sha(app.BASE/'baseline.json'),stock=ev.sha(app.BASE/'stock.json'),
+    return dict(kits=kits,host_revision=app.host_revision(),baseline=ev.sha(app.BASE/'baseline.json'),stock=ev.sha(app.BASE/'stock.json'),
                 steps=[[k,*ev.PLAN[k],HINTS.get(k,'')] for k in ORDER])
 
 
@@ -52,6 +52,10 @@ def key(plan):
 
 def overview(plan,start):
     print('ПРОГРАММА',key(plan))
+    print('Анализатор ноутбука',plan['host_revision'])
+    print('До согласия проверьте в Android, что OTA не загружается, не ставится и не ожидает '
+          'перезагрузки. Без такой проверки при недоступном UpdateEngine начинать нельзя. '
+          'Подтверждение RAM включает эту проверку. При смене статуса отмените продолжение.')
     for name,kit in plan['kits'].items():
         print(name,kit['revision'])
         for f,h in kit['sha256'].items():
@@ -80,6 +84,7 @@ def offline(app):
     require(importlib.util.find_spec('dbus'),'python-dbus')
     for root in (app.V.with_name('oriole-interactive-03.6.1'),app.V):
         sp.run([root/'nura-run','check'],cwd=root,check=True)
+    app.check_host()
     sp.run([ev.TOOLS/'observe'],stdin=sp.DEVNULL,check=True,timeout=10)
 
 
@@ -291,9 +296,11 @@ def launch(app,stage,plan,permit,journal,device):
 
 
 def sources(run):
-    return {name:ev.sha(run/name) for name in ('baseline.json','stock.json','ni03.json','android.json',
-            'android-details.json','before.json','now.json','after.json','after-details.json',
-            'attempt','result.txt','fb.raw')}
+    names=['baseline.json','stock.json','ni03.json','android.json','android-details.json',
+           'before.json','now.json','after.json','after-details.json','attempt','result.txt','fb.raw']
+    if os.path.lexists(run/'ota-source.txt'):
+        names.append('ota-source.txt')
+    return {name:ev.sha(run/name) for name in names}
 
 
 def history(logs):
@@ -387,10 +394,13 @@ def main(app,args):
     group=parser.add_mutually_exclusive_group()
     for arg in ('status','report','resume','dry-run'):
         group.add_argument('--'+arg,action='store_true')
-    parser.add_argument('--recover-thermb',action='store_true',
+    recovery=parser.add_mutually_exclusive_group()
+    recovery.add_argument('--resume-display',action='store_true',
+                          help='повторно проверить Display из исходного STOP и продолжить с Devfreq')
+    recovery.add_argument('--recover-thermb',action='store_true',
                         help='новая квалификация Supervisor после проверенного STOP 77 NI-03.9')
     a=parser.parse_args(args)
-    require(not a.recover_thermb or not (a.resume or a.report or a.status),'несовместимые параметры')
+    require(not (a.recover_thermb or a.resume_display) or not (a.resume or a.report or a.status),'несовместимые параметры')
     logs=app.P/'logs'
     prior=recent(logs)
     if a.status or a.report:
@@ -426,6 +436,14 @@ def main(app,args):
         require(plan==program(app),'программа изменена во время проверки')
         prefix=[]
         repair=None
+        if a.resume_display:
+            from .display_replay import replay
+            require(prior,'нет исходной программы')
+            prefix,repair=replay(app,prior,plan,identity)
+            print('STOP сохранён. Новое согласие только на Devfreq → Offline → G → USB Network → Online.')
+            if a.dry_run:
+                overview(plan,len(prefix))
+                return
         if a.recover_thermb:
             from .recovery391 import requalify
             require(prior,'нет предшествующей программы')
@@ -474,6 +492,9 @@ def main(app,args):
             raise
         require(not permit.stopped and plan==program(app) and prior==recent(logs),
                 'отмена или изменение программы во время подготовки ноутбука')
+        if a.resume_display:
+            from .display_replay import inventory
+            require(inventory(prior)==repair['inputs_sha256'],'изменение исходных материалов')
         j=Journal(logs,plan)
         def halt(*_):
             permit.stopped=True
@@ -491,6 +512,10 @@ def main(app,args):
             for stage,run,proof,shadow in prefix:
                 j.attach(stage,run)
                 dest=j.folder/shadow.name
+                if a.resume_display:
+                    check=ev.load(shadow.parent/'suite.json')['steps'][stage]
+                    require(ev.sha(shadow)==check['shadow_sha256'] and sources(run)==check['sources']
+                            and ev.sha(ev.stream(run))==proof['stream_sha256'],'изменение после проверки')
                 shutil.copyfile(shadow,dest)
                 j.rows[stage]['sources']=sources(run)
                 j.result(stage,proof,dest)

@@ -33,9 +33,13 @@ def metrics(samples):
 
 
 class Journal:
-    def __init__(self,logs,plan,dry=False):
-        self.folder=logs/time.strftime('hardware-suite-%Y%m%d-%H%M%S')
-        self.folder.mkdir(mode=0o700)
+    def __init__(self,logs,plan,dry=False,*,folder=None):
+        self.folder=folder or logs/time.strftime('hardware-suite-%Y%m%d-%H%M%S')
+        if folder is None:
+            self.folder.mkdir(mode=0o700)
+        else:
+            ev.require(dry and folder.parent==logs and not folder.is_symlink() and
+                       not any(folder.iterdir()),'нужен новый каталог офлайн-проверки')
         self.data=dict(source='offline' if dry else 'physical-program',program=plan,
                        status='WAITING',steps={s:dict(status='SKIPPED' if dry else 'WAITING') for s in ev.ORDER})
         self.rows=self.data['steps']
@@ -125,6 +129,8 @@ class Journal:
             link=''
             if 'run' in r:
                 link=f'<a href="{k}/session-report.html">ACM и графики</a> · <a href="{k}.shadow.jsonl">Shadow</a>'
+                if d['source']=='offline-replay':
+                    link+=f' · <a href="decoded-{k}/session-report.html">Пересобранный отчёт</a>'
             blocks.append(f'<details><summary>{escape(title)}</summary>{link}<pre>{escape(details)}</pre></details>')
             file=self.folder/(k+'.samples.json')
             if file.exists():

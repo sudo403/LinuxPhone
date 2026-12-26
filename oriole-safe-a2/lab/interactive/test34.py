@@ -11,7 +11,7 @@ def proof():
     diag=dict(stages=dict.fromkeys('ABCDEFGH','PASS'),invalid_packets=0,conflicts=[],process_status=0,
       frames={str(n):dict(complete=True,agrees=True) for n in (1,2,3)},
       gl=['GL_RENDERER=Mali-G78 (Panfrost)'],
-      records=[dict(code=0,admitted=1,limited=0,jobs0=i,jobs1=i+1) for i in range(24)])
+      records=[dict(test=i,mismatches=0,code=0,admitted=1,limited=0,jobs0=i,jobs1=i+1) for i in range(24)])
     perf=[dict(kind='proof',frames=12,jobs_after=35,jobs_before=2)]
     for display in (True,False):
         diag['marks']=[dict(step=s,event=e,index=i,signal=0,rc=0)
@@ -23,7 +23,7 @@ def proof():
                 d=logs/('ni.'+mode);d.mkdir()
                 (d/'attempt').write_text('NI-03.9.1')
                 (d/'result.txt').write_text('OK')
-                for name,value in [('ni03',dict(release='NI-03.9.1',build=gate34.build34(),revision='lab',mode=mode)),
+                for name,value in [('ni03',dict(release='NI-03.9.1',build=gate34.build34(),revision='lab',mode=mode,wire39=mode)),
                   ('gpu-diagnostics',dict(diag,marks=marks)),('performance',perf),('display-report',[dict(reason=1,limited=0)])]:
                     (d/(name+'.json')).write_text(json.dumps(value))
                 for key in ('baseline','android','after'):(d/(key+'.json')).write_text(json.dumps(dict(id='fixture')))

@@ -29,7 +29,7 @@ def synthetic(d,legacy):
     put('stock',dict(android,locked=True,vbstate='locked',verified='green'))
     for k in ('android','after'):
         put(k,android)
-        put(k+'-details',{'ro.build.fingerprint':'fixture'})
+        put(k+'-details',{'ro.build.fingerprint':'fixture','update_engine':'UPDATE_STATUS_IDLE'})
     fb=dict(base,transport='fastboot',locked=False,slot_count=2,userspace='no',snapshot='none',
             successfula='yes',successfulb='yes',unbootablea='no',unbootableb='no',max_download=100000000,
             **{'retry-counta':'0','retry-countb':'0'})
@@ -178,6 +178,10 @@ class Suite(unittest.TestCase):
 
     def simulate(self,fail=None):
         j=s.Journal(self.logs,self.plan)
+        # Simulate a reverified prefix in the temporary test tree only.
+        prior=list(s.ORDER[:self.permit.index])
+        for k in prior:
+            j.rows[k].update(status='PASS',run='ni.'+k,sources={},stream_sha256='test')
         def launch(app,k,plan,permit,journal,device):
             self.calls.append(k)
             if k==fail:
@@ -190,7 +194,7 @@ class Suite(unittest.TestCase):
                 permit.stopped=True
             return d
         def chain(*args):
-            return [(k,self.logs/('ni.'+k)) for k in self.calls]
+            return [(k,self.logs/('ni.'+k)) for k in prior+self.calls]
         def proof(*args):
             return dict(samples=[],stream_sha256='test',android=True)
         with patch.multiple(s,program=lambda _:self.plan,cool=Mock(return_value=('fixture','port')),
@@ -211,6 +215,19 @@ class Suite(unittest.TestCase):
             s.restore(self.logs,j.folder,{},'fixture','mock')
         with self.assertRaises(s.Stop):
             s.restore(self.logs,j.folder,self.plan,'fixture','mock')
+
+    def test_five_after_verified_display(self):
+        self.permit=s.Permit(self.plan,8,lambda _:'RAM '+s.key(self.plan)[:12])
+        j=self.simulate()
+        self.assertEqual(j.data['status'],'PASS')
+        self.assertEqual(self.calls,['devfreq','goff','thermG','netprobe','gpu'])
+
+    def test_first_stop_after_display(self):
+        self.permit=s.Permit(self.plan,8,lambda _:'RAM '+s.key(self.plan)[:12])
+        j=self.simulate('devfreq')
+        self.assertEqual(j.data['status'],'STOP')
+        self.assertEqual(self.calls,['devfreq'])
+        self.assertEqual(j.rows['goff']['status'],'BLOCKED')
 
     def test_loss(self):
         j=self.simulate('thermC')

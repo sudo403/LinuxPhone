@@ -673,7 +673,13 @@ def performance32(path,write,mode=None):
         lines.append(p+' CPU % одного ядра '+span([r[p+'_permille'] for r in group('tasks')],10))
     return '<h2>Рабочий стол · DRM flip</h2><pre>'+html.escape('\n'.join(lines))+'</pre>'
 
-def one(path,out):
+def one(path,out,*,expected=None):
+    # Never infer the mode from the output directory or from the number of marks.
+    # Only the admission verifier supplies expected, after checking the wire.
+    def unique_metadata(pairs):
+        obj=dict(pairs)
+        if len(obj)!=len(pairs):raise ValueError('duplicate metadata key')
+        return obj
     if path.is_symlink() or path.parent.is_symlink() or out.is_symlink():
         raise ValueError('symlink refused')
     root=path.parent.parent
@@ -685,11 +691,14 @@ def one(path,out):
     requested=False
     context={}
     meta=root/'ni03.json'
-    if meta.is_file() and not meta.is_symlink():
-        try:
-            context=json.loads(meta.read_text())
+    if meta.is_symlink():raise ValueError('symlink metadata')
+    if meta.is_file():
+        context=json.loads(meta.read_text(),object_pairs_hook=unique_metadata)
+        if not isinstance(context,dict):raise ValueError('invalid metadata')
+        if context:
             requested=context.get('release') in ('NI-03.3','NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5','NI-03.5.1','NI-03.5.2','NI-03.6','NI-03.6.1','NI-03.9.1') and context.get('mode') in ('probe','display','goff','gpu')
-        except (OSError,ValueError,AttributeError):pass
+    if expected is not None and context!=expected:
+        raise ValueError('metadata changed during replay')
     data,kmsg,shots,events,fb,times,summary=parse(path,gpu) if path.is_file() else parse_events([])
     out.mkdir(exist_ok=True)
     def write(name,b):

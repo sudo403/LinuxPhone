@@ -7,17 +7,29 @@ def build34():
     return hashlib.sha256((root/'images.json').read_bytes()+(root/'root03.digest').read_bytes()).hexdigest()
 
 def accepted34(diag,perf,display):
+    if type(display) is not bool:return False
+    try:
+        return _accepted34(diag,perf,display)
+    except (KeyError,IndexError,TypeError,ValueError,AttributeError):
+        return False
+
+def _accepted34(diag,perf,display):
     steps=list(range(1,28 if display else 17))+[30]
     expected=[(s,event) for s in steps for event in (0,1)]+[(0,4)]
     marks=diag['marks']
+    if any(type(m[k]) is not int for m in marks for k in ('step','event','signal','rc','index')):return False
     if [(m['step'],m['event']) for m in marks]!=expected:return False
+    if any('mono_us' in m for m in marks):
+        times=[m['mono_us'] for m in marks]
+        if any(type(t) is not int or t<=0 for t in times) or times!=sorted(times):return False
     if any(m['signal'] or m['rc'] or m['index']!=i for i,m in enumerate(marks)):return False
     if diag['process_status']!=0 or diag['conflicts'] or diag['invalid_packets']:return False
     if any(diag['stages'][s]!='PASS' for s in 'ABCDEFGH'):return False
     if not all(diag['frames'][str(j)]['complete'] and diag['frames'][str(j)]['agrees'] for j in (1,2,3)):return False
     if not any('G78' in line and 'Panfrost' in line and 'GL_RENDERER=' in line for line in diag['gl']):return False
     records=diag['records']
-    if len(records)!=24 or any(r['code'] or not r['admitted'] or r['limited'] for r in records):return False
+    if [r['test'] for r in records]!=list(range(24)):return False
+    if any(r['code'] or r['admitted']!=1 or r['limited'] or r['mismatches'] for r in records):return False
     if records[22]['jobs1']-records[11]['jobs0']<12:return False
     return any(r['kind']=='proof' and r['frames']==12 and r['jobs_after']-r['jobs_before']>=12 for r in perf)
 
@@ -42,7 +54,10 @@ def eligible34(logs,identity,mode,revision,issues=None):
             cfg=data(d,'ni03.json')
             if cfg['build']!=build34() or cfg['revision']!=revision:continue
             if cfg.get('release')!='NI-03.9.1':return deny('release mismatch')
-            if cfg.get('wire39')=='devfreq':continue  # separate GLES evidence in ni039.chain
+            wire=cfg.get('wire39')
+            if wire=='devfreq' and cfg['mode']!='probe':return deny('devfreq mode')
+            if cfg['mode'] in ('display','probe') and wire not in (cfg['mode'],'devfreq'):return deny('wire/mode')
+            if wire=='devfreq':continue  # separate GLES evidence in ni039.chain
             if cfg['mode'] not in ('probe','display','gpu','goff'):continue
             if not (d/'result.txt').is_file() or (d/'stop.txt').exists():return deny(d.name+' · Android return / STOP')
             if any(data(d,k+'.json')['id']!=identity for k in ('baseline','android','after')):return deny(d.name+' · device identity')

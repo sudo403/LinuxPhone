@@ -64,6 +64,7 @@ class Shadow:
     def __init__(self):
         self.last = self.now = -1
         self.series = {}
+        self.previous = None
 
     def step(self, frame):
         # Never mix host receipt time with device uptime.
@@ -71,7 +72,13 @@ class Shadow:
         if any(type(x) is not int or not 0 <= x < 2**63 for x in (t, now)):
             raise ValueError('clock')
         errors = []
-        if t <= self.last or now < self.now or now < t:
+        # A new heartbeat may carry the same sensor batch on shutdown.
+        # Reuse statistics, never advance integration, extrema or dwell time.
+        repeat=(t==self.last and self.previous is not None and now>self.now and
+                frame.get('proxy') is False and frame.get('unit')=='mC' and
+                frame['zones']==self.previous and
+                all(type(frame['zones'].get(k)) is int for k in ZONES))
+        if t < self.last or (t==self.last and not repeat) or now < self.now or now < t:
             errors.append('chronology')
         if now-t > GAP:
             errors.append('stale')
@@ -80,6 +87,7 @@ class Shadow:
         if frame.get('unit') != 'mC':
             errors.append('units')
         if errors:
+            self.previous=None
             self.series.clear()
         valid_time = not {'chronology', 'stale', 'units'}.intersection(errors)
         if valid_time:
@@ -97,7 +105,10 @@ class Shadow:
                 hard.append(name)
             if not valid_time:
                 continue
-            s = self.series.setdefault(name, Series()).step(t, x, threshold)
+            if repeat:
+                s=dict(self.cached[name])
+            else:
+                s=self.series.setdefault(name, Series()).step(t, x, threshold)
             s['age_us'] = None if frame.get('proxy') else now-t
             values[name] = s
             if s['latched']:
@@ -106,13 +117,20 @@ class Shadow:
                 slow.append(name)
             if (s['dC_s'] or 0) >= 6:
                 fast.append(name)
+        if not errors and frame.get('proxy') is False:
+            self.previous=dict(frame['zones'])
+            self.cached={k:dict(v) for k,v in values.items()}
+        else:
+            self.previous=None
         # Clock domain of logged worker decisions is independent of the batch.
         nura = frame.get('nura')
         if nura:
             nura = dict(nura, relative_us=now-nura['us'])
         action = ('STOP' if hard else 'INVALID' if errors else 'SUSTAINED' if slow
                   else 'HOLD' if hot or frame.get('limited') else 'WATCH' if fast else 'NATIVE')
-        return dict(us=t, now_us=now, action=action, faults=errors,
+        if repeat and not errors and not hard and not frame.get('limited'):
+            action='REPEAT'
+        return dict(us=t, now_us=now, action=action, faults=errors, repeated=repeat and not errors,
                     clock='heartbeat-proxy' if frame.get('proxy') else 'batch',
                     hard=hard, hot=hot, slow=slow, fast=fast,
                     limited=frame.get('limited'), zones=values,

@@ -58,8 +58,7 @@ class Live:
               f" · Shadow {row['action']}",flush=True)
         # Only the actual controller and stream faults can veto advancement.
         if (row['limited'] or t['reason'] not in (0,1) or row['policy_alerts'] or
-                (row['clock']=='batch' and ('stale' in row['faults'] or
-                  any(x.startswith('invalid:') for x in row['faults'])))):
+                (row['clock']=='batch' and row['faults'])):
             raise RuntimeError('защита/CPUFreq/датчики · дождитесь Android')
 
     def close(self):
