@@ -14,9 +14,9 @@ with tempfile.TemporaryDirectory() as tmp:
 rows=[]
 for at in (2000000,18000000):
  for policy,mask in ((0,15),(4,48),(6,192)):
-  rows.append(dict(mono_us=at,policy_id=policy,actual_max=100,requested_max=100,actual_governor=2,detected_cpu_mask=mask,error=0,sensor_us=at-10,diagnostic_version='NI-03.6',transition_state='CONFIRMED',pending_max=0,cached_current=100,effective_max=100,transition_age_us=250000,transition_started_us=1000000,transition_completed_us=1250000,transition_duration_us=250000,since_completion_us=at-1250000,timing_error=0,last_confirmed_us=1250000,last_validation_us=at-1,last_request_us=1000000))
+  rows.append(dict(mono_us=at,policy_id=policy,actual_max=100,requested_max=100,actual_governor=2,detected_cpu_mask=mask,error=0,sensor_us=at-10,diagnostic_version='NI-03.6',transition_state='CONFIRMED',pending_max=0,cached_current=100,effective_max=100,transition_age_us=250000,transition_started_us=1000000,transition_deadline_us=2000000,transition_completed_us=1250000,transition_duration_us=250000,since_completion_us=at-1250000,timing_error=0,last_confirmed_us=1250000,last_validation_us=at-1,last_request_us=1000000))
 perf=[dict(kind='thermal',errors=0,invalid=0,limited=0),dict(kind='state',status=0)]
-life=[dict(return_reason=1,cpufreq_state=1)]
+life=[dict(return_reason=1,return_source=1,cpufreq_state=1)]
 def proof(r=rows,l=life,p=perf):return power_result(r,l,p,True,True,True)
 assert proof()['passed']
 for key,value,want in [('sensor_us',2000001,'SENSOR_TIMESTAMP'),('last_request_us',2000001,'EVENT_TIMESTAMP'),('transition_duration_us',0,'COMPLETED_DURATION'),('since_completion_us',0,'COMPLETION_AGE'),('timing_error',1,'MONOTONIC')]:
@@ -30,20 +30,20 @@ r=copy.deepcopy(rows)
 for x in r:x['diagnostic_version']='NI-03.5.2'
 assert not proof(r)['passed'] # no inherited eligibility
 with tempfile.TemporaryDirectory() as tmp:
- root=Path(tmp);d=root/'ni.fixture';d.mkdir();(d/'attempt').write_text('NI-03.6');(d/'result.txt').write_text('verified')
+ root=Path(tmp);d=root/'ni.fixture';d.mkdir();(d/'attempt').write_text('NI-03.6.1');(d/'result.txt').write_text('verified')
  def put(name,data):(d/(name+'.json')).write_text(json.dumps(data))
- put('ni03',dict(release='NI-03.6',build='fixture-build',revision='fixture-revision',mode='power'))
+ put('ni03',dict(release='NI-03.6.1',build='fixture-build',revision='fixture-revision',mode='power'))
  for name in ('baseline','android','after'):put(name,{'id':'fixture-identity'})
  put('power-probe',dict(passed=True,diagnostic_version='NI-03.5.2'))
  assert not power_eligible(root,'fixture-identity','fixture-build','fixture-revision')
  put('power-probe',dict(passed=True,diagnostic_version='NI-03.6'))
- assert power_eligible(root,'fixture-identity','fixture-build','fixture-revision')
+ assert not power_eligible(root,'fixture-identity','fixture-build','fixture-revision')
  assert not power_eligible(root,'other','fixture-build','fixture-revision')
  assert not power_eligible(root,'fixture-identity','other','fixture-revision')
  assert not power_eligible(root,'fixture-identity','fixture-build','other')
  (d/'attempt').write_text('NI-03.5.2')
  assert not power_eligible(root,'fixture-identity','fixture-build','fixture-revision')
- (d/'attempt').write_text('NI-03.6')
+ (d/'attempt').write_text('NI-03.6.1')
  (d/'stop.txt').touch();assert not power_eligible(root,'fixture-identity','fixture-build','fixture-revision')
 if os.environ.get('NI036_LOG'):
  d=Path(os.environ['NI036_LOG']);before={p.name:p.read_bytes() for p in d.glob('*.json')}

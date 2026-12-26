@@ -97,7 +97,7 @@ int policy(struct live *l) {
       l->limited = 1;
   return NONE;
 }
-static void sample(struct live *l) {
+static void sample(struct live *l, struct zone_snapshot *snapshot) {
   char path[512], b[128];
   l->temp = number(FG "temp", -400, 1000, 1);
   l->mv = number(FG "voltage_now", 2000000, 4700000, 1000);
@@ -110,8 +110,7 @@ static void sample(struct live *l) {
                 : !strcmp(b, "Discharging")    ? 3
                 : !strcmp(b, "Not charging")   ? 0
                                                : NA;
-  const char *names[] = {"big-thermal", "mid-thermal", "little-thermal",
-                         "g3d-thermal", "isp-thermal", "tpu-thermal"};
+  memset(snapshot, 0, sizeof *snapshot);
   int z[6] = {NA, NA, NA, NA, NA, NA}, peak = NA;
   DIR *d = opendir("/sys/class/thermal");
   if (d) {
@@ -123,9 +122,12 @@ static void sample(struct live *l) {
       if (!get(path, b, sizeof b))
         continue;
       for (int i = 0; i < 6; i++)
-        if (!strcmp(names[i], b)) {
+        if (!strcmp(zone_names[i], b)) {
           snprintf(path, sizeof path, "/sys/class/thermal/%s/temp", e->d_name);
           z[i] = number(path, -40000, 200000, 1);
+          // Only reuse this reading for logging, never for another policy pass.
+          if (strlen(e->d_name) < sizeof snapshot->node[i])
+            strcpy(snapshot->node[i], e->d_name);
           if (z[i] > peak)
             peak = z[i];
         }
@@ -150,7 +152,8 @@ void power_worker(struct shared *s) {
   unsigned known = 0, miss = 0;
   for (;;) {
     uint64_t next = mono_ns() + SEC;
-    sample(l);
+    struct zone_snapshot snapshot;
+    sample(l, &snapshot);
     int reason = policy(l);
     if (reason)
       request(l, reason);
@@ -165,7 +168,7 @@ void power_worker(struct shared *s) {
     } else
       miss = 0;
     system_stats(l);
-    extra_power(l);
+    extra_power(l, &snapshot);
     l->sensors = mono_ns();
     struct timespec until = {next / SEC, next % SEC};
     while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &until, NULL) ==

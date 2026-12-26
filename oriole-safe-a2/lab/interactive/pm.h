@@ -29,7 +29,24 @@ static void fuel(struct power02 *p) {
   p->target_ma = number(CH "constant_charge_current_max", 0, 4000000, 1000);
   p->target_mv = number(CH "constant_charge_voltage_max", 3800, 4500, 1);
 }
-static void extra_power(struct live *l) {
+static const char *const zone_names[6] = {
+  "big-thermal", "mid-thermal", "little-thermal",
+  "g3d-thermal", "isp-thermal", "tpu-thermal"
+};
+struct zone_snapshot { char node[6][64]; };
+
+// Local to power_worker and to this one iteration. Preserve NA on failed
+// reads. Reassigned, unknown and additional zones get their own reading.
+static int logged_temp(const struct live *l, const struct zone_snapshot *snapshot,
+                       const char *node, const char *name, const char *path) {
+  for (int i = 0; i < 6; i++)
+    if (snapshot->node[i][0] && !strcmp(node, snapshot->node[i]) &&
+        !strcmp(name, zone_names[i]))
+      return l->zone[i];
+  return number(path, -40000, 200000, 1);
+}
+
+static void extra_power(struct live *l, const struct zone_snapshot *snapshot) {
   struct power02 *p = &l->p;
   static unsigned samples, at;
   static uint64_t last;
@@ -103,7 +120,8 @@ static void extra_power(struct live *l) {
         continue;
       snprintf(path, sizeof path, "/sys/class/thermal/%s/%s", e->d_name,
                zone ? "temp" : "cur_state");
-      int n = number(path, zone ? -40000 : 0, zone ? 200000 : 1000000, 1);
+      int n = zone ? logged_temp(l, snapshot, e->d_name, name, path)
+                   : number(path, 0, 1000000, 1);
       if (!zone && n != NA)
         cooling = n ? 1 : cooling == 1 ? 1 : 0;
       if (detail || zone)

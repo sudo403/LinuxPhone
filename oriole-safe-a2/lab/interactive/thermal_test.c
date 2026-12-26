@@ -3,6 +3,16 @@
 #include <stdio.h>
 int main(void) {
   struct live l = {0};
+  struct zone_snapshot snapshot = {0};
+  for (int z = 0; z < 6; z++) {
+    snprintf(snapshot.node[z], sizeof snapshot.node[z], "thermal_zone%d", z);
+    l.zone[z] = 40000 + z;
+    assert(logged_temp(&l, &snapshot, snapshot.node[z], zone_names[z], "/dev/null") == 40000 + z);
+    assert(logged_temp(&l, &snapshot, snapshot.node[z], "other", "/dev/null") == NA);
+    assert(logged_temp(&l, &snapshot, "thermal_zone91", zone_names[z], "/dev/null") == NA);
+  }
+  l.zone[1] = NA;
+  assert(logged_temp(&l, &snapshot, snapshot.node[1], zone_names[1], "/dev/null") == NA);
   for (int z = 0; z < 6; z++)
     l.zone[z] = 40000;
   l.temp = 419;

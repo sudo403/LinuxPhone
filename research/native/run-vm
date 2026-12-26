@@ -1,0 +1,8 @@
+#!/bin/bash
+# Same workstation only. Deliberately no handset transport.
+set -euo pipefail
+cd "$HOME/Apps/LinuxPhone/outputs/oriole-interactive-03.7-native"
+sha256sum --quiet -c SHA256SUMS
+src=$HOME/Apps/LinuxPhone/work/ni037n/src
+test "$(git -C "$src" rev-parse HEAD)" = "$(cat REVISION)"
+exec bash "$src/research/native/launch.sh" native --bundle

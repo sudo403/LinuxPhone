@@ -78,6 +78,7 @@ def wire_records(path):
         for raw in stream:
             try:r=json.loads(raw)
             except ValueError:continue
+            if not isinstance(r,dict):continue
             if r.get('source')=='event' and str(r.get('text','')).startswith('disconnected'):pending='';continue
             if r.get('source')!='phone' or not isinstance(r.get('text'),str):continue
             pending+=r.get('text','')
@@ -86,7 +87,10 @@ def wire_records(path):
                 fields=line.strip().split()
                 try:
                     if (len(fields)==29 and fields[0]=='X352') or (len(fields)==33 and fields[0]=='X036'):
-                        x=dict(zip(X_COLUMNS036 if fields[0]=='X036' else X_COLUMNS352,map(int,fields[1:])));extensions[(x['mono_us'],x['policy_id'])]=x
+                        x=dict(zip(X_COLUMNS036 if fields[0]=='X036' else X_COLUMNS352,map(int,fields[1:])))
+                        key=(x['mono_us'],x['policy_id'])
+                        if key in extensions and extensions[key]!=x:x['wire_conflict']=True
+                        extensions[key]=x
                     if len(fields)==33 and fields[0]=='C351':policies.append(dict(zip(COLUMNS,map(int,fields[1:]))))
                     if len(fields)==28 and fields[0]=='S351':lifecycle.append(dict(zip(('mono_us','pid1_alive','supervisor_pid','supervisor_alive','thermal_pid','thermal_alive','startup_pid','startup_alive','logger_pid','logger_alive','input_pid','input_alive','power_pid','power_alive','usb_pid','usb_alive','thermal_sample_us','policy0_operation_us','policy4_operation_us','policy6_operation_us','jobs_at_least','last_record_queued','frame0_blocks_queued','frame1_blocks_queued','frame2_blocks_queued','frame3_blocks_queued','gpu_status'),map(int,fields[1:]))))
                     if len(fields)==10 and fields[0]=='L351':lifecycle.append(dict(zip(('mono_us','pid','exit_code','signal','source','return_reason','cpufreq_state','handoff','return_source'),map(int,fields[1:]))))
@@ -96,6 +100,7 @@ def wire_records(path):
     for row in policies:
         extension=extensions.get((row['mono_us'],row['policy_id']))
         if extension:
+            if row['requested_max']!=extension['requested_max']:row['wire_conflict']=True
             row.update(extension);row['observed_max']=row['actual_max']
             row['validation_failure_reason']=REASONS352[row['validation_failure_reason']] if 0<=row['validation_failure_reason']<len(REASONS352) else 'UNKNOWN'
             row['transition_state']=STATES352[row['transition_state']] if 0<=row['transition_state']<len(STATES352) else 'UNKNOWN'
@@ -110,17 +115,52 @@ def wire_records(path):
         row['result_name']={0:'CONFIRMED/NO_WRITE',1:'OPEN_ERROR',2:'WRITE_ERROR',3:'SHORT_WRITE',4:'CLOSE_ERROR',5:'READ_ERROR',6:'READBACK_TIMEOUT',7:'SAFE_LOWER_ORIGIN_UNKNOWN',8:'VALIDATION_ERROR',9:'PENDING_TRANSITION'}.get(row['result'],'UNKNOWN')
     return policies,lifecycle
 
-def power_eligible(logs,identity,build,revision):
-    # No inherited baseline eligibility and no "Android returned => probe passed".
-    runs=sorted((x for x in Path(logs).glob('ni.*') if not x.is_symlink() and (x/'attempt').is_file()),key=lambda x:(x/'attempt').stat().st_mtime_ns,reverse=True)
-    for d in runs:
-        cfg=read(d,'ni03',{})
-        if cfg.get('release')!='NI-03.6' or cfg.get('revision')!=revision or cfg.get('build')!=build or cfg.get('mode')!='power':continue
-        if (d/'attempt').is_symlink() or (d/'attempt').read_text().strip()!='NI-03.6':return False
-        if not (d/'result.txt').is_file() or (d/'stop.txt').exists():return False
+def verified_power(d,identity):
+    """Re-decode the unique original stream. A cached verdict alone is never evidence."""
+    if __package__:from .report import performance32
+    else:from report import performance32
+    try:
+        if read(d,'ni03',{}).get('transport')!='physical-usb':return False
+        if not identity or any((d/name).is_symlink() for name in ('attempt','result.txt','stop.txt')):return False
+        if (d/'attempt').read_text().strip()!='NI-03.6.1' or (d/'stop.txt').exists():return False
+        if not (d/'result.txt').read_text().strip():return False
         if any(read(d,k,{}).get('id')!=identity for k in ('baseline','android','after')):return False
-        p=read(d,'power-probe',{})
-        return p.get('passed') is True and p.get('diagnostic_version')=='NI-03.6'
+        android,after=read(d,'android',{}),read(d,'after',{})
+        if after.get('boot_completed')!='1' or after['ota'] not in (None,'idle'):return False
+        if any(android.get(k)!=after.get(k) for k in android.keys()|after.keys() if k not in ('battery','ota')):return False
+        path,=d.glob('*/events.jsonl')
+        if path.parent.is_symlink() or path.is_symlink() or not path.is_file():return False
+        rows,life=wire_records(path)
+        perf=[]
+        def collect(name,raw):
+            if name=='performance.json':perf.extend(json.loads(raw))
+        performance32(path,collect,'power')
+        if any(read(d,key,None)!=data for key,data in (
+                ('cpufreq-operations',rows),('lifecycle',life),('performance',perf))):return False
+        proof=power_result(rows,life,perf,True,True,True)
+        session=read(d,'session-status',{})
+        summary=read(d,'power-summary',{})
+        return (proof['passed'] and proof==read(d,'power-probe',{}) and
+                summary.get('power_state')=='PASS' and summary.get('cpufreq')=='CONFIRMED' and
+                summary.get('rejections')==[] and summary.get('observed_us')==proof['observed_us'] and
+                session.get('android_verified') is True and session.get('power_status')==0 and
+                all(session.get(k)==v for k,v in summary.items()))
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,IndexError,OverflowError):
+        return False
+
+def power_eligible(logs,identity,build,revision):
+    try:
+        runs=sorted((x for x in Path(logs).glob('ni.*') if not x.is_symlink() and (x/'attempt').is_file()),
+                    key=lambda x:(x/'attempt').stat().st_mtime_ns,reverse=True)
+        for d in runs:
+            if (d/'attempt').is_symlink():return False
+            if (d/'attempt').read_text().strip()!='NI-03.6.1':continue
+            cfg=read(d,'ni03',{})
+            if cfg.get('release')!='NI-03.6.1' or not cfg.get('mode'):return False
+            if cfg['mode']!='power':continue
+            return cfg.get('revision')==revision and cfg.get('build')==build and verified_power(d,identity)
+    except (OSError,ValueError,TypeError,AttributeError):
+        return False
     return False
 
 def power_result(policies,lifecycle,perf,verified,require352=False,require036=False):
@@ -153,6 +193,17 @@ def power_result(policies,lifecycle,perf,verified,require352=False,require036=Fa
             if r['actual_max'] not in (r['pending_from'],r['pending_max'],r['superseded_max']):reject('UNEXPECTED_PENDING_READBACK',r)
         elif r['actual_max']>r['requested_max']:reject('ACTUAL_ABOVE_REQUEST',r)
         if r.get('diagnostic_version')=='NI-03.6':
+            state=r.get('transition_state')
+            if state not in ('PENDING','CONFIRMED','EXTERNAL_LIMIT'):reject('INVALID_TRANSITION_STATE',r)
+            start=r.get('transition_started_us',0)
+            if start and r.get('transition_deadline_us')!=start+1000000:reject('INVALID_DEADLINE',r)
+            if state=='PENDING':
+                if r.get('transition_completed_us') or r.get('transition_duration_us') or r.get('since_completion_us'):
+                    reject('PENDING_ALREADY_COMPLETED',r)
+                if r.get('pending_max')!=r.get('requested_max'):reject('PENDING_TARGET_CONFLICT',r)
+            elif r.get('pending_max') or (start and not r.get('transition_completed_us')):
+                reject('INCOMPLETE_CONFIRMATION',r)
+            if r.get('wire_conflict'):reject('WIRE_CONFLICT',r)
             if r.get('timing_error') or r.get('transition_age_us',-1)<0:reject('MONOTONIC_CHRONOLOGY_INVALID',r)
             if r.get('transition_state')=='PENDING' and (not r.get('transition_started_us') or
                     r['transition_age_us']!=r['mono_us']-r['transition_started_us']):
@@ -166,6 +217,18 @@ def power_result(policies,lifecycle,perf,verified,require352=False,require036=Fa
                 if expected>1000000:reject('COMPLETED_DURATION_OUT_OF_BOUNDS',r)
                 if r.get('transition_state')!='PENDING' and r.get('transition_age_us')!=r.get('transition_duration_us'):reject('COMPLETED_AGE_MISMATCH',r)
                 if r.get('since_completion_us')!=r['mono_us']-completed:reject('COMPLETION_AGE_MISMATCH',r)
+    if current:
+        for rows in by.values():
+            if any(b['mono_us']<=a['mono_us'] for a,b in zip(rows,rows[1:])):reject('NON_MONOTONIC_SAMPLE')
+        if len({tuple(r['mono_us'] for r in rows) for rows in by.values()})!=1:reject('PARTIAL_POLICY_BATCH')
+        states=[r['status'] for r in perf if r.get('kind')=='state' and r.get('status')!=-1]
+        if not states or states[-1]!=0 or any(n not in (0,10) for n in states):reject('BAD_FINAL_STATUS')
+        exits=[r for r in lifecycle if r.get('return_reason')]
+        if not exits or any(r['return_reason']!=1 or r.get('cpufreq_state')!=1 or
+                            r.get('return_source')!=1 or r.get('signal') or r.get('exit_code') for r in exits):
+            reject('BAD_FINAL_RETURN')
+        if any(r.get('kind')=='thermal' and (r.get('lost') or r.get('reason') not in (None,0,1)) for r in perf):
+            reject('THERMAL_LOSS_OR_STOP')
     if modern:
         for rows in by.values():
             if not rows:continue
@@ -178,5 +241,5 @@ def power_result(policies,lifecycle,perf,verified,require352=False,require036=Fa
             if r.get(key):reject('THERMAL_'+key.upper(),r)
     if not any(r.get('kind')=='state' and r.get('status')==0 for r in perf):reject('SUCCESSFUL_POWER_STATUS_MISSING')
     if not any(r.get('return_reason')==1 and r.get('cpufreq_state')==1 for r in lifecycle):reject('CONFIRMED_SOFTWARE_RETURN_MISSING')
-    return dict(passed=not rejected,observed_us=duration,policies={str(k):v[-1] if v else None for k,v in by.items()},physical=True,
+    return dict(passed=not rejected,observed_us=duration,policies={str(k):v[-1] if v else None for k,v in by.items()},physical=None,
         diagnostic_version='NI-03.6' if current else 'NI-03.5.2' if modern else 'NI-03.5.1',rejection_count=len(rejected),rejections=rejected[:256])
