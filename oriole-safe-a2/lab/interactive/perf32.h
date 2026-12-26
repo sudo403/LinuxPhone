@@ -19,6 +19,7 @@ static inline int sample32(const char*path,long long*out,int count){
  }
  return *p=='\n'&&!p[1];
 }
+#include "ni039/metadata.h"
 static inline int data32(char*buf,size_t cap,struct shared*s){
  if(s->handoff!=2||cap<3200)return 0;
  long long fields[32],rc=-1;
@@ -47,6 +48,15 @@ static inline int data32(char*buf,size_t cap,struct shared*s){
   for(int i=0;i<3;i++){
    n+=snprintf(buf+n,cap-n,"N32 %s",i==2?"budget":i?"leaders":"thermal");
    for(int j=0;j<20;j++)n+=snprintf(buf+n,cap-n," %lld",(long long)(i==2?s->budget35[j]:i?s->top35[j]:s->heat35[j]));
+   buf[n++]='\n';
+  }
+ }
+ if(n>0&&(size_t)n+4200<cap){
+  if(sample32(UX32 "return39",fields,1))n+=snprintf(buf+n,cap-n,"N39 intent %lld\n",fields[0]);
+  n+=append39(buf+n,cap-n);
+  if(sample32(UX32 "scene39",fields,11)){
+   n+=snprintf(buf+n,cap-n,"N39 scene");
+   for(int j=0;j<11;j++)n+=snprintf(buf+n,cap-n," %lld",fields[j]);
    buf[n++]='\n';
   }
  }

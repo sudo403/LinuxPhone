@@ -243,7 +243,7 @@ class Session:
         # Avoid leaking a session credential into redirected console logs.
         with open('/dev/tty', 'w') as terminal:
             print('Временный PIN lab ·', self.pin, '· не записывайте экран ноутбука', file=terminal, flush=True)
-        self.record("PROGRESS · ожидание приёмника NI-03.6.1")
+        self.record("PROGRESS · ожидание приёмника NI-03.9")
         self.worker = threading.Thread(target=self.work, daemon=True)
         self.worker.start()
 
@@ -252,7 +252,7 @@ class Session:
         try:
             from lab.interactive.delivery import Journal
             journal=Journal(self.run,self.record)
-            self.send(self.port, self.image, self.mode, self.public, self.cancel, self.pin,journal)
+            self.send(self.port, self.image, getattr(self,"wire39",self.mode), self.public, self.cancel, self.pin,journal)
             end=time.monotonic()+425
             while not self.cancel.is_set() and journal.poll()!='READY':
                 status=getattr(journal.power,'status',-1) if self.mode=='power' and hasattr(journal,'power') else getattr(journal,'gpu_status',-1)
@@ -290,11 +290,16 @@ class Session:
 
     def network(self, journal):
         import dbus
+        stage=getattr(self,'wire39',None)
+        self.net39={}
+        relink=None
         events, = self.run.glob('*/events.jsonl')
         while not self.cancel.wait(.8):
             dev = interface(self.port)
             if not dev:
                 continue
+            if relink:
+                require(dev==relink and not ready(dev[0]),'смена NCM при восстановлении')
             bus = dbus.SystemBus(private=True)
             with self.bus_lock:
                 if self.cancel.is_set():
@@ -343,6 +348,26 @@ class Session:
                         connected = True
                     if time.monotonic() >= next_probe:
                         result = internet_probe(self.cancel, self.port, dev)
+                        if stage in ('netprobe','gpu'):
+                            if self.cancel.is_set():
+                                return
+                            ok=result==(('DNS',True),('HTTPS APK',True))
+                            self.net39=dict(dns=ok,https=ok,shared=True,recovered=bool(relink))
+                            require(ok,'DNS/HTTPS STOP')
+                            if stage=='netprobe' and not relink:
+                                self.record('NCM · TLS OK · закрытие временного профиля')
+                                self.net39={}
+                                self.close_lease(bus)
+                                (ROOT/'online').unlink(missing_ok=True)
+                                until=time.monotonic()+12
+                                while ready(dev[0]):
+                                    require(time.monotonic()<until,'маршрут не снят')
+                                    if self.cancel.wait(.25):
+                                        return
+                                relink=dev
+                                break
+                            if stage=='netprobe':
+                                self.record('NCM · восстановление и повторный TLS OK')
                         if result != previous:
                             for step, ok in result:
                                 self.record(step + (' · OK' if ok else ' · нет доступа; повтор через 60 с'))
@@ -350,6 +375,10 @@ class Session:
                         # No restart of Phosh/USB/SSH on loss of laptop uplink.
                         next_probe = time.monotonic() + 60
             except Exception as exc:
+                if stage and not self.cancel.is_set():
+                    self.net39={}
+                    self.record('STOP · ошибка USB-сети, дождитесь возврата')
+                    return
                 if not self.cancel.is_set():
                     self.record('NCM · ' + type(exc).__name__ + ' · профиль закрывается; offline и возврат доступны')
                     # A same-cable configuration failure is terminal for this
@@ -359,12 +388,17 @@ class Session:
             finally:
                 self.close_lease(bus)
                 (ROOT / 'online').unlink(missing_ok=True)
+            if stage and (not relink or self.net39 or self.cancel.is_set()):
+                return
 
     def close(self):
         self.cancel.set()
         self.close_lease()
         if self.worker:
             self.worker.join(timeout=20)
+        if getattr(self,'wire39',None) in ('netprobe','gpu'):
+            closed=bool(self.worker and not self.worker.is_alive() and self.bus is None)
+            write(self.run/'network39.json',json.dumps(dict(getattr(self,'net39',{}),closed=closed)))
         if self.owns:
             # Never delete keys still being read by a bounded worker. The
             # stopped lease already removed sharing; clean after worker exit.

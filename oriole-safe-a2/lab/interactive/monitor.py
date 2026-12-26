@@ -122,11 +122,13 @@ class Wire:
                 break
         self.log.write('phone',b)
         lines=data.split(b'\n')
-        self.buf=lines.pop()[-2048:]
+        self.buf=lines.pop()[-4096:]
         for raw in lines:
             line=raw.rstrip(b'\r')
             if re.fullmatch(rb'(?:X036(?: -?[0-9]{1,20}){32}|X352(?: -?[0-9]{1,20}){28}|C351(?: -?[0-9]{1,20}){32}|L351(?: -?[0-9]{1,20}){9}|S351(?: -?[0-9]{1,20}){27})',line):
                 self.log.write('stability',line.decode('ascii'))
+            if re.fullmatch(rb'N39 (?:meta [012] [a-zA-Z0-9+/=]{1,3600}|intent [0-9]{1,20}|scene(?: -?[0-9]{1,20}){11})',line):
+                self.log.write('ni039',line.decode('ascii'))
             if re.fullmatch(rb'N32 (?:state|lat|tasks|proof|frame|layer|sched|worst|pending|kms|motion|boot|limits|counters|thermal|flight|leaders|budget)(?: -?[0-9]{1,20}){3,20}',line):
                 self.log.write('performance',line.decode('ascii'))
             if re.fullmatch(rb'NI031 (?:PROGRESS|VERIFYING|COOLING|READY|ERROR) stage=[A-Za-z0-9]+ code=[A-Za-z0-9]+_[0-9]+ fn=[a-zA-Z0-9_]+ errno=-?\d+ soc_mC=-?\d+ batt_dC=-?\d+ limited=\d+ reason=\d+ ram_KiB=-?\d+ bytes=\d+ mono_ms=\d+ pct=-?\d+ rate_KiBs=\d+',line):

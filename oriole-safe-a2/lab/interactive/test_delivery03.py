@@ -17,6 +17,7 @@ def test(corrupt=False,interrupt=False,low=False,stored=False):
     source=source.replace(' CHECK03(handoff03(mode,pin,key));',' if(strcmp(mode,"offline")||*key)return -1;')
     # PTY only: no mounts on the host. vmwire03 exercises the real bind in QEMU.
     source=source.replace('CHECK03(upper_stats36());','(void)0;')
+    source=source.replace('RUN03 "/trial39"','"trial39"')
     source=source.replace('if(gate31(s,','s->l.sensors=mono_ns();if(gate31(s,')
     if stored:
         source=source.replace(' off_t end=', ' unsigned char byte;pread(file,&byte,1,0);byte^=1;pwrite(file,&byte,1,0); off_t end=')
@@ -49,6 +50,7 @@ def test(corrupt=False,interrupt=False,low=False,stored=False):
     try:
         delivery.send('fixture',path,'offline','',stop,str(100000+__import__('secrets').randbelow(900000)))
         assert not corrupt and not low and (d/'result').read_bytes()==blob
+        assert (d/'trial39').read_text()=='offline'
     except RuntimeError:
         assert (corrupt or stored or low) and proc.returncode==1
         line=proc.stdout.read()

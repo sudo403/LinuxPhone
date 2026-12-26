@@ -18,13 +18,13 @@ p = argparse.ArgumentParser()
 p.add_argument('case', choices=['base', 'native', 'upgrade', 'network', 'preview'])
 p.add_argument('--from-base', type=Path)
 p.add_argument('--bundle', action='store_true', help='read the pinned files from outputs')
-p.add_argument('--qualification', choices=['baseline','shadow'])
+p.add_argument('--qualification', choices=['baseline','shadow','ni039'])
 args = p.parse_args()
 case = args.case
 if args.qualification:
     if case != 'native' or not args.bundle:
         p.error('qualification requires native --bundle')
-    work = project/'work/ni038'
+    work = project/('work/ni039' if args.qualification=='ni039' else 'work/ni038')
 upgrade = case == 'upgrade'
 if upgrade != bool(args.from_base):
     p.error('upgrade requires --from-base only')
@@ -51,9 +51,16 @@ if args.bundle:
     if args.qualification == 'shadow':
         bundle = project/'outputs/oriole-interactive-03.8-thermal'
     kernel, image = bundle/'Image', bundle/'nura.sqfs'
+kernel_pin = 'cb603c0306e777cdbb9926c1f32e8d6e9b7217fb85ac91910151dd279120871d'
+if args.qualification=='ni039':
+    runner = runner.replace('time.monotonic()-start<480','time.monotonic()-start<840')
+    image = work/'nura.sqfs'
+    kernel = work/'virtual/arch/arm64/boot/Image'
+    digest = (interactive/'root03.digest').read_text().split()[1]
+    kernel_pin = (interactive/'ni039/vm.sha256').read_text().strip()
 if case != 'preview':
     with kernel.open('rb') as f:
-        if hashlib.file_digest(f,'sha256').hexdigest() != 'cb603c0306e777cdbb9926c1f32e8d6e9b7217fb85ac91910151dd279120871d':
+        if hashlib.file_digest(f,'sha256').hexdigest() != kernel_pin:
             raise SystemExit('unexpected research kernel')
 
 
@@ -63,6 +70,11 @@ def edit(text, before, after):
     return text.replace(before, after)
 
 
+if args.qualification=='ni039':
+    guest = edit(guest, 'copy_file("/fixture.sh"', '''
+ CHECK03(put03(ROOT03 "/run/nura/trial39","virtual"));
+ CHECK03(chmod(ROOT03 "/run/nura/trial39",0644));
+ copy_file("/fixture.sh"'''.rstrip())
 # Exercise the existing network-eligible CPU renderer mode, never remove the mask.
 guest = edit(guest, 'handoff03("safe",', 'handoff03("software",')
 guest = edit(guest, 'TimeoutStartSec=300', 'TimeoutStartSec=420')
@@ -120,6 +132,9 @@ runner = edit(runner, 'current NI036 Phosh/systemd', case+' NI037 lab Phosh/syst
 script = 'case_name='+case+'\n'+(src/'guest.sh').read_text()
 for name in ('profile.py', 'network.sh'):
     script = edit(script, '# INCLUDE '+name, (src/name).read_text())
+if args.qualification=='ni039':
+    script=edit(script,' profile idle',(interactive/'ni039/guest.sh').read_text()+'\n profile idle')
+    subprocess.run(['bash','-n'],input=script,text=True,check=True)
 if args.qualification == 'shadow':
     ni = src.parent/'ni038'
     extra = (ni/'guest.sh').read_text()
@@ -151,6 +166,8 @@ if case in ('native', 'network'):
         required.add('CAPTURE_active!')
     if args.qualification == 'shadow':
         required.add('SHADOW38_PASS')
+    if args.qualification=='ni039':
+        required.update({'FILTER39_OK','SNAPSHOT39_OK','PORTAL39_MOUNTED','TLS_NAT_OK'})
     missing = required.difference(lines)
     if missing:
         raise SystemExit('Incomplete integration: ' + ', '.join(sorted(missing)))

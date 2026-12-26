@@ -96,8 +96,8 @@ class Journal:
         return self.state
 
 def send(port,path,mode,public_key,cancel,pin,journal=None):
-    if mode not in ('power','software','offline','gpu','goff','probe','display','safe') or not re.fullmatch('[0-9]{6}',pin):raise ValueError('mode/pin')
-    if public_key and mode not in ("software","gpu"):raise ValueError("offline key")
+    if mode not in ('thermA','thermB','thermC','thermD','thermG','devfreq','daily','netprobe','power','software','offline','gpu','goff','probe','display','safe') or not re.fullmatch('[0-9]{6}',pin):raise ValueError('mode/pin')
+    if public_key and mode not in ("software","gpu","netprobe"):raise ValueError("offline key")
     if public_key and not re.fullmatch(r'ssh-ed25519 [a-zA-Z0-9+/]{68}',public_key):raise ValueError('public key')
     with path.open('rb') as f:
         digest=hashlib.file_digest(f,'sha256').hexdigest()

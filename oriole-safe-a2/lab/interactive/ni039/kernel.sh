@@ -1,0 +1,30 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+p=$HOME/Apps/LinuxPhone
+w=$p/work/ni039
+k=$p/work/ni03/linux
+ref=$p/work/ni02/kbuild-reference
+ndk=/opt/android-sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64
+case "$1" in
+ physical) old=$p/work/ni03/kbuild;extra=(exynos/google/gs101-oriole.dtb modules drivers/power/supply/max77759_fg_model.i);;
+ virtual) old=$p/work/ni037n/kernel;extra=();;
+ *) exit 2;;
+esac
+out=$w/$1
+if [[ ! -d $out ]]; then
+ mkdir "$out"
+ rsync -a --exclude='signing_key.pem' --exclude='modules-root' "$old/" "$out/"
+fi
+opts=(FUSE_FS NF_CONNTRACK NF_NAT NF_TABLES NF_TABLES_INET NFT_CT NFT_NAT NFT_MASQ NFT_REJECT NFT_REJECT_INET NFT_REJECT_IPV4 NFT_REJECT_IPV6)
+for opt in "${opts[@]}";do "$k/scripts/config" --file "$out/.config" -e "$opt";done
+bind=()
+if [[ $1 == physical ]];then bind+=(--ro-bind "$ref/certs/signing_key.pem" /out/certs/signing_key.pem);else bind+=(--ro-bind "$old/certs/signing_key.pem" /out/certs/signing_key.pem);fi
+run(){
+ bwrap --unshare-all --new-session --die-with-parent --clearenv --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 --dev /dev --proc /proc --tmpfs /tmp --ro-bind "$ndk" /llvm --ro-bind "$k" /linux --bind "$out" /out --chdir /linux --setenv PATH /usr/bin:/llvm/bin:/tools --setenv LC_ALL C --setenv HOME /tmp --setenv KBUILD_BUILD_TIMESTAMP @0 --ro-bind "$p/work/bc" /tools/bc "${bind[@]}" --ro-bind /etc/ssl/openssl.cnf /etc/ssl/openssl.cnf make -s -j5 O=/out ARCH=arm64 LLVM=1 LD=/llvm/bin/ld.lld HOSTCC=gcc HOSTCXX=g++ KBUILD_BUILD_VERSION=1 KBUILD_BUILD_USER=pmos KBUILD_BUILD_HOST=oriole "$@"
+}
+run olddefconfig
+for key in "${opts[@]}" USB_CONFIGFS_NCM USB_CONFIGFS_ACM;do grep -qx "CONFIG_$key=y" "$out/.config" || { echo "missing $key";exit 1; };done
+if grep -E '^CONFIG_.*UFS.*=[ym]' "$out/.config";then exit 1;fi
+run Image "${extra[@]}"
+sha256sum "$out/arch/arm64/boot/Image"

@@ -6,6 +6,53 @@ static struct ipc02 scratch;
 
 #ifndef OFFLINE_GL
 #include "round34.h"
+static int devfreq39;
+extern int scene38(int (*permit)(void));
+static int permit39(void) {
+ if(!allowed33() || rec.soc<0 || rec.soc>=55000) return 0;
+ FILE *f=fopen("/run/nura/metrics","r");
+ unsigned long long t=0;
+ if(!f)return 0;
+ int ok=fscanf(f,"%llu",&t)==1;
+ fclose(f);
+ uint64_t now=us();
+ return ok && now>=t && now-t<1500000;
+}
+static long long transitions39(void) {
+ FILE *f=fopen("/sys/class/devfreq/1c500000.gpu/trans_stat","r");
+ if(!f)return -1;
+ char line[512];
+ long long n=-1;
+ while(fgets(line,sizeof line,f))if(sscanf(line,"Total transition : %lld",&n)==1)break;
+ fclose(f);
+ return n;
+}
+static long long current39(void) {
+ FILE *f=fopen("/sys/class/devfreq/1c500000.gpu/cur_freq","r");
+ if(!f)return -1;
+ long long hz=-1;
+ if(fscanf(f,"%lld",&hz)!=1)hz=-1;
+ fclose(f);
+ return hz;
+}
+static int scene39(void){
+ int64_t j0,b0,j1,b1;
+ long long first=transitions39(),hz=current39();
+ counters33(&j0,&b0);
+ uint64_t t=us();
+ glBindFramebuffer(GL_FRAMEBUFFER,fbo[0]);
+ glDisable(GL_BLEND);
+ glDisable(GL_SCISSOR_TEST);
+ glBindBuffer(GL_ARRAY_BUFFER,0);
+ if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)return 78;
+ int n=scene38(permit39);
+ counters33(&j1,&b1);
+ FILE *out=fopen("/run/nura/ux/scene39","wx");
+ if(!out)return 78;
+ fprintf(out,"%lld %lld %lld %lld %lld %lld %d %lld %lld %lld %lld\n",(long long)t,(long long)us(),(long long)j0,(long long)j1,(long long)b0,(long long)b1,n,first,transitions39(),hz,current39());
+ if(fclose(out)||n!=60||j0<0||j1<=j0||b0<0||b1<=b0||!permit39())return 77;
+ return 0;
+}
 #endif
 static int execute33(void){
  box=&scratch;
@@ -44,6 +91,7 @@ static int execute33(void){
  if(reason33)return reason33;
  if(rc!=2||software)return software?24:23;
 #ifndef OFFLINE_GL
+ if(devfreq39){int err=scene39();if(err)return err;}
  if(!roundtrip34())return reason33;
  if(probe_display){int dr=display34();if(dr)return dr;}
  if(!mark34(30,0,0))return 28;
@@ -77,6 +125,7 @@ int main(void){return child34();}
 #else
 int main(int argc,char**argv){
  if(!getuid()||mkdir(BASE33,0700))return 28;
+ devfreq39=argc==2&&!strcmp(argv[1],"devfreq");
  probe_display=argc==2&&!strcmp(argv[1],"display");
  return guard34(child34);
 }

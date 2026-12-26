@@ -1,4 +1,4 @@
-"""Local release checks, one attended NI-03.6.1 boot, or offline reports."""
+"""Local release checks, one attended NI-03.9 boot, or offline reports."""
 import argparse, errno, fcntl, hashlib, json, os, re, shutil, signal, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 F=Path(__file__).resolve().parents[2]
@@ -9,8 +9,9 @@ from safe.ram_preflight import VBMETA
 from lab.interactive.report import report,one
 from lab.interactive.gate34 import build34,eligible34
 from lab.interactive.host03 import session
+from lab.interactive.ni039 import evidence
 P=F.parents[3]
-V=P/'outputs/oriole-interactive-03.6.1'
+V=P/'outputs/oriole-interactive-03.9'
 BASE=P/'logs/first.atvDR5eW'
 FB='/usr/bin/fastboot'
 ADB='/usr/bin/adb'
@@ -36,7 +37,7 @@ def check():
     verify_file(V/'nura.sqfs',digest,int(size))
     require(files(V,interactive=True)==67108864,'images')
     require(read(BASE/'stock.json')['id']==read(BASE/'baseline.json')['id'],'baseline')
-    print('NI-03.6.1 · offline OK',rev)
+    print('NI-03.9 · offline OK',rev)
 
 USB = Path('/sys/bus/usb/devices')
 CLIENT_ENV = {'PATH': '/usr/bin', 'LC_ALL': 'C'}
@@ -290,7 +291,7 @@ def watch_return(proc, r, s, port, identity, android_pid, boot_number, records, 
         if mode=='linux':
             require(fb_return is None and android_deadline is None, 'повторное появление Linux после возврата')
             if not linux:
-                trace('Linux USB на исходном порту. Завершите пробу вручную через меню Nura.')
+                trace('Linux USB на исходном порту. Для проб ждите автовозврат. Интерактивный стол завершайте через меню Nura.')
                 linux=True
                 desktop.start()
             # No session timeout for Linux. The observer logs loss of heartbeat separately.
@@ -391,7 +392,7 @@ class Attempt:
         return 'STOP до передачи образов · образы не отправлены'+detail+' · '+reason
 
 def transmit(r,s,gate,attempt):
-    save(r/'attempt','NI-03.6.1\n')
+    save(r/'attempt','NI-03.9\n')
     pipe=os.open(r/'fb.pipe',os.O_WRONLY|os.O_NONBLOCK|os.O_NOFOLLOW)
     try:
         for op,name,sec in [('stage','ram-overlays.img',15),('stage','vendor_boot.img',15),('boot','boot.img',45)]:
@@ -418,19 +419,29 @@ def trial(attempt, manual=False, mode='software'):
     sp.run(['bash',V/'host-check.sh'],check=True)
     with (P/'logs/.ni-lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        locked_trial(attempt, manual, mode)
+        return locked_trial(attempt, manual, mode)
 
 def eligibility_report(identity,run=None):
-    from lab.interactive.eligibility341 import explain
-    return explain(P/'logs',identity,V,run)
+    try:
+        prefix=evidence.chain(P/'logs',identity,(V/'REVISION').read_text().strip())
+        return 'Проверено '+str(len(prefix))+' · далее '+(evidence.ORDER[len(prefix)] if len(prefix)<len(evidence.ORDER) else 'конец')
+    except Exception as exc:
+        return 'STOP · '+str(exc)
 
 def locked_trial(attempt, manual, mode):
     require(shutil.disk_usage(P).free>1024**3,'мало места под журналы')
     identity=read(BASE/'baseline.json')['id']
+    wire=mode
+    mode=evidence.PLAN.get(wire,(wire,))[0]
     if mode not in ('power','diagnostics'):
         from lab.interactive.stability351 import power_eligible
         require(power_eligible(P/'logs',identity,build34(),(V/'REVISION').read_text().strip()),'Сначала требуется успешная Power Probe этой сборки с проверенным возвратом Android')
-    require(mode not in ('gpu','software'),'Сетевой режим закрыт до проверки фильтрации. Используйте offline после допуска.')
+    if mode!='diagnostics':
+        require(wire in evidence.ORDER[1:],'Сетевой или устаревший режим недоступен')
+        try:
+            evidence.chain(P/'logs',identity,(V/'REVISION').read_text().strip(),wire)
+        except Exception as exc:
+            raise Stop(('Сетевой режим закрыт · ' if mode=='gpu' else 'допуск · ')+str(exc)) from exc
     if mode in ('display','gpu','goff'):
         if not eligible34(P/'logs',identity,mode,(V/'REVISION').read_text().strip()):
             print(eligibility_report(identity))
@@ -452,8 +463,10 @@ def locked_trial(attempt, manual, mode):
     print('Сеанс',r,flush=True)
     proc=None
     desktop=session.Session(r,port,mode,V/'nura.sqfs')
+    desktop.wire39=wire
+    observer=None
     try:
-        save(r/'ni03.json',json.dumps(dict(release='NI-03.6.1',transport='physical-usb',build=build34(),revision=(V/'REVISION').read_text().strip() if (V/'REVISION').is_file() else '',mode=mode,port=port,pid=android_pid)))
+        save(r/'ni03.json',json.dumps(dict(release='NI-03.9',transport='physical-usb',build=build34(),revision=(V/'REVISION').read_text().strip() if (V/'REVISION').is_file() else '',mode=mode,wire39=wire,port=port,pid=android_pid)))
         desktop.prepare()
         for n in ('stock.json','baseline.json'):shutil.copyfile(BASE/n,r/n)
         require(read(r/'baseline.json')['id']==identity, 'смена baseline')
@@ -501,6 +514,9 @@ def locked_trial(attempt, manual, mode):
                 print(f'Ожидаю KERNEL READY и udev · {elapsed}/15 с',flush=True)
                 shown=elapsed
             time.sleep(.1)
+        if getattr(attempt,'standalone',False) and wire in evidence.PLAN:
+            from lab.interactive.ni039.live import Live
+            observer=Live(evidence.stream(r),r/'shadow.jsonl',wire)
         start=wait_bootloader(proc,r,s,port,identity,manual,attempt)
         def gate():
             same('fastboot')
@@ -516,8 +532,8 @@ def locked_trial(attempt, manual, mode):
             gate()
             return records
         records=preflight()
-        timing='Автовозврат после пробы, возможен отказ.' if mode in ('power','probe','display') else 'Нет таймера возврата.'
-        yes(f'NI-03.6.1 · {mode}, одна временная загрузка. {timing} Разрешаете?','RAM NI-03.6.1')
+        timing='Автовозврат через 180 с после READY.' if wire=='netprobe' else 'Автовозврат после пробы, возможен отказ.' if mode in ('power','probe','display') else 'Нет таймера возврата.'
+        yes(f'NI-03.9 · {mode}, одна временная загрузка. {timing} Разрешаете?','RAM NI-03.9')
         sp.run(['bash',V/'host-check.sh'],check=True)
         print('Повторно проверяю Fastboot перед передачей',flush=True)
         records=preflight()
@@ -549,9 +565,16 @@ def locked_trial(attempt, manual, mode):
         old=signal.signal(signal.SIGINT,signal.SIG_IGN)
         try:
             try:desktop.close()
-            finally:finish(proc,r)
+            finally:
+                finish(proc,r)
+                if observer:
+                    observer.close()
         finally:
             signal.signal(signal.SIGINT,old)
+    if observer:
+        evidence.verify(r,wire,identity,(V/'REVISION').read_text().strip())
+        print('PASS ·',wire,r)
+    return r
 
 
 def finish(proc,r):
@@ -587,10 +610,10 @@ def latest():
     paths=[x for x in (P/'logs').glob('ni.*') if x.is_dir() and not x.is_symlink() and
            (x/'ni03.json').is_file() and not (x/'ni03.json').is_symlink()]
     def current(x):
-        try:return read(x/'ni03.json').get('release')=='NI-03.6.1'
+        try:return read(x/'ni03.json').get('release')=='NI-03.9'
         except (OSError,ValueError,AttributeError):return False
     paths=list(filter(current,paths))
-    require(paths,'нет локального сеанса NI-03.6.1')
+    require(paths,'нет локального сеанса NI-03.9')
     return max(paths,key=lambda x:(x/'ni03.json').stat().st_mtime_ns)
 
 
@@ -600,7 +623,7 @@ def verify_return():
     with (P/'logs/.ni-lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         r=latest()
-        require((r/'attempt').read_text().strip()=='NI-03.6.1','не было передачи')
+        require((r/'attempt').read_text().strip()=='NI-03.9','не было передачи')
         identity=read(BASE/'baseline.json')['id']
         before=read(r/'android.json')
         config=read(r/'ni03.json')
@@ -647,11 +670,16 @@ def prepare_usb():
 def main():
     os.umask(0o077)
     require(os.geteuid()!=0,'не запускайте от root')
+    if sys.argv[1:2]==['test-all']:
+        from lab.interactive.ni039 import suite
+        return suite.main(sys.modules[__name__],sys.argv[2:])
     ap=argparse.ArgumentParser(allow_abbrev=False)
     ap.add_argument('--manual-fastboot',action='store_true',
                     help='только для boot — войти вручную без команды перезагрузки ADB')
     modes=ap.add_mutually_exclusive_group()
-    for flag,mode in [('diagnostics','diagnostics'),('desktop-software','software'),
+    modes.add_argument('--thermal-stage',choices=['therm'+k for k in 'ABCDG'],type=lambda k:'therm'+k,dest='mode',metavar='A|B|C|D|G')
+    for flag,mode in [('gpu-devfreq-probe','devfreq'),('usb-network-probe','netprobe'),
+                      ('native-desktop-offline','goff'),('native-desktop-online','gpu'),('diagnostics','diagnostics'),('desktop-software','software'),
                       ('desktop-gpu-online','gpu'),('desktop-gpu-offline','goff'),('power-probe','power'),('gpu-probe','probe'),('gpu-display-probe','display'),('desktop-safe','safe'),('desktop-gpu','gpu'),('desktop-offline','offline')]:
         modes.add_argument('--'+flag,dest='mode',action='store_const',const=mode)
     ap.add_argument('--speed', action='store_true', help='только status — короткий ограниченный iperf3')
@@ -708,10 +736,16 @@ def main():
                 for line in (run/item).read_text().splitlines()[-4:]:print(line)
         if a.speed:session.speed()
     elif a.op=='boot':
-        require(a.mode is not None,'укажите режим явно; первая проба NI-03.6.1 — --power-probe')
+        require(a.mode is not None,'укажите режим явно; первая проба NI-03.9 — --power-probe')
         attempt=Attempt()
+        attempt.standalone=True
         try:
-            trial(attempt,a.manual_fastboot,a.mode)
+            if a.mode in evidence.PLAN:
+                with (P/'logs/.suite39.lock').open('a') as guard:
+                    fcntl.flock(guard,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    trial(attempt,a.manual_fastboot,a.mode)
+            else:
+                trial(attempt,a.manual_fastboot,a.mode)
         except (Exception,KeyboardInterrupt) as exc:
             sys.exit(attempt.stop(exc))
     else:

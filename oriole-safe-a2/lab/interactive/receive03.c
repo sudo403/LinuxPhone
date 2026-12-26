@@ -62,7 +62,13 @@ static int transfer03(struct shared*s){
   if(io03(f,buf,strlen(buf),1,2000)||line03(f,buf,sizeof buf))continue;
   reply31=f;
   char enc[69],extra;
-  if(sscanf(buf,"%11s %7s %68s%c",mode,pin,enc,&extra)!=3||
+  if(sscanf(buf,"%11s %7s %68s%c",mode,pin,enc,&extra)!=3)return FAIL31(s,RX31,"Session",0);
+  if(!strcmp(mode,"thermA")||!strcmp(mode,"thermB")||!strcmp(mode,"thermC")||
+     !strcmp(mode,"thermD")||!strcmp(mode,"thermG"))strcpy(mode,"power");
+  else if(!strcmp(mode,"devfreq"))strcpy(mode,"probe");
+  else if(!strcmp(mode,"daily")){strcpy(mode,"goff");s->bounded39=5;}
+  else if(!strcmp(mode,"netprobe")){strcpy(mode,"gpu");s->bounded39=180;}
+  if(
      (strcmp(mode,"power")&&strcmp(mode,"software")&&strcmp(mode,"offline")&&strcmp(mode,"gpu")&&strcmp(mode,"goff")&&strcmp(mode,"probe")&&strcmp(mode,"display")&&strcmp(mode,"safe"))||
      strlen(pin)!=6||strspn(pin,"0123456789")!=6||
      (strcmp(mode,"software")&&strcmp(mode,"gpu")&&strcmp(enc,"-"))||
@@ -123,6 +129,11 @@ static int transfer03(struct shared*s){
  for(int i=0;i<32;i++)snprintf(buf+2*i,3,"%02x",digest[i]);
  if(strcmp(buf,ROOT_HASH))return FAIL31(s,SHA31,"DiskHash",0);
  CHECK03(handoff03(mode,pin,key));
+ char *sep=strchr(prev,' ');
+ if(!sep)return FAIL31(s,INIT31,"Trial",EINVAL);
+ *sep=0;
+ CHECK03(put03(RUN03 "/trial39",prev));
+ CHECK03(chmod(RUN03 "/trial39",0644));
  if(!s->power351 && s->gpu32!=2)CHECK03(upper_stats36());
  if(gate31(s,INIT31))return -1;
  EMIT31(s,INIT31);

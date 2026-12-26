@@ -5,7 +5,7 @@ umask 077
 cd "$(dirname "$0")"
 export P="$HOME/Apps/LinuxPhone" F="$(realpath ../..)"
 export PYTHONPATH="$PWD:$F" PYTHONDONTWRITEBYTECODE=1
-export X="$(mktemp -d "$P/work/ni0361/run.XXXXXXXX")" NI036_LOG="$P/logs/ni.jrpod4jm"
+export X="$(mktemp -d "$P/work/ni039/run.XXXXXXXX")" NI036_LOG="$P/logs/ni.jrpod4jm"
 echo "$X"
 python3 -B test361.py
 python3 -B test036_timing.py

@@ -1,0 +1,11 @@
+table inet nura39 {
+ chain inbound {
+  type filter hook input priority -10; policy drop;
+  iifname "lo" accept
+  ct state established,related accept
+  ip saddr 10.77.0.1 ip daddr 10.77.0.2 tcp dport 22 accept
+ }
+ chain routed {
+  type filter hook forward priority -10; policy drop;
+ }
+}

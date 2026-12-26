@@ -1,0 +1,10 @@
+[Unit]
+Description=NI-03.9 RAM input policy before NetworkManager
+DefaultDependencies=no
+Before=NetworkManager.service nura-usb.service
+After=systemd-journald.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/nft -f /etc/nura39.nft
+ExecStart=/usr/bin/nft list table inet nura39

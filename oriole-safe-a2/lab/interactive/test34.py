@@ -21,9 +21,9 @@ def proof():
             logs=Path(tmp)
             def fixture(mode,marks):
                 d=logs/('ni.'+mode);d.mkdir()
-                (d/'attempt').write_text('NI-03.6.1')
+                (d/'attempt').write_text('NI-03.9')
                 (d/'result.txt').write_text('OK')
-                for name,value in [('ni03',dict(release='NI-03.6.1',build=gate34.build34(),revision='lab',mode=mode)),
+                for name,value in [('ni03',dict(release='NI-03.9',build=gate34.build34(),revision='lab',mode=mode)),
                   ('gpu-diagnostics',dict(diag,marks=marks)),('performance',perf),('display-report',[dict(reason=1,limited=0)])]:
                     (d/(name+'.json')).write_text(json.dumps(value))
                 for key in ('baseline','android','after'):(d/(key+'.json')).write_text(json.dumps(dict(id='fixture')))
@@ -38,7 +38,7 @@ def proof():
                 assert not gate34.eligible34(logs,'other','gpu','lab')
                 meta=logs/'ni.display/ni03.json'
                 original=meta.read_text()
-                meta.write_text(original.replace('NI-03.6.1','NI-03.5.2'))
+                meta.write_text(original.replace('NI-03.9','NI-03.5.2'))
                 assert not gate34.eligible34(logs,'fixture','gpu','lab')
                 meta.write_text(original)
                 (logs/'ni.display/stop.txt').touch()

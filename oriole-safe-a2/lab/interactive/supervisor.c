@@ -304,6 +304,12 @@ int main(void) {
         if(!phosh31&&running31("phosh\n")){EMIT31(s,PHOSH31);phosh31=1;s->phosh342=1;}
         if(!access(RUN03 "/ready",F_OK)){EMIT31(s,UP31);ready=1;}
       }
+      if(ready&&s->bounded39){
+        static uint64_t ready39;
+        if(!ready39)ready39=now;
+        if(l->limited||now>l->sensors+1500000000ULL)request(l,SENSOR);
+        if(now-ready39>=(uint64_t)s->bounded39*SEC)request(l,CONFIRM);
+      }
       if(!access(RUN03 "/fallback",F_OK)) {
         FAIL31(s,phosh31?PHOSH31:COMP31,"Fallback",0);
         s->handoff=3;s->progress=-1;l->gui=now;

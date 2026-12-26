@@ -30,9 +30,9 @@ r=copy.deepcopy(rows)
 for x in r:x['diagnostic_version']='NI-03.5.2'
 assert not proof(r)['passed'] # no inherited eligibility
 with tempfile.TemporaryDirectory() as tmp:
- root=Path(tmp);d=root/'ni.fixture';d.mkdir();(d/'attempt').write_text('NI-03.6.1');(d/'result.txt').write_text('verified')
+ root=Path(tmp);d=root/'ni.fixture';d.mkdir();(d/'attempt').write_text('NI-03.9');(d/'result.txt').write_text('verified')
  def put(name,data):(d/(name+'.json')).write_text(json.dumps(data))
- put('ni03',dict(release='NI-03.6.1',build='fixture-build',revision='fixture-revision',mode='power'))
+ put('ni03',dict(release='NI-03.9',build='fixture-build',revision='fixture-revision',mode='power'))
  for name in ('baseline','android','after'):put(name,{'id':'fixture-identity'})
  put('power-probe',dict(passed=True,diagnostic_version='NI-03.5.2'))
  assert not power_eligible(root,'fixture-identity','fixture-build','fixture-revision')
@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as tmp:
  assert not power_eligible(root,'fixture-identity','fixture-build','other')
  (d/'attempt').write_text('NI-03.5.2')
  assert not power_eligible(root,'fixture-identity','fixture-build','fixture-revision')
- (d/'attempt').write_text('NI-03.6.1')
+ (d/'attempt').write_text('NI-03.9')
  (d/'stop.txt').touch();assert not power_eligible(root,'fixture-identity','fixture-build','fixture-revision')
 if os.environ.get('NI036_LOG'):
  d=Path(os.environ['NI036_LOG']);before={p.name:p.read_bytes() for p in d.glob('*.json')}

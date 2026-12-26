@@ -9,10 +9,10 @@ def check_wire():
         d=Path(tmp)/'ni.fixture'
         (d/'stream').mkdir(parents=True)
         def put(k,v):(d/(k+'.json')).write_text(json.dumps(v))
-        put('ni03',dict(mode='power',release='NI-03.6.1',revision='test',build='fixture'))
+        put('ni03',dict(mode='power',release='NI-03.9',revision='test',build='fixture'))
         for name in ('android','after','baseline'):put(name,dict(id='test',boot_completed='1',ota='idle'))
         (d/'result.txt').write_text('verified')
-        (d/'attempt').write_text('NI-03.6.1')
+        (d/'attempt').write_text('NI-03.9')
         f=d/'stream/events.jsonl'
         def event(v,source='phone'):return json.dumps(dict(source=source,text=v+'\n'))+'\n'
         def encode(tag,cols,values):return event(tag+' '+' '.join(str(values.get(k,0)) for k in cols))
@@ -32,7 +32,7 @@ def check_wire():
         report.one(f,d)
         def verdict():return s.power_eligible(d.parent,'test','fixture','test')
         assert not verdict()  # a successful synthetic report is not physical evidence
-        put('ni03',dict(mode='power',release='NI-03.6.1',revision='test',build='fixture',transport='physical-usb'))
+        put('ni03',dict(mode='power',release='NI-03.9',revision='test',build='fixture',transport='physical-usb'))
         assert verdict(),s.read(d,'power-probe',{}).get('rejections')
         assert 'Power Probe — PASS' in (d/'session-report.html').read_text()
         assert not s.power_eligible(d.parent,'test','fixture','other')
