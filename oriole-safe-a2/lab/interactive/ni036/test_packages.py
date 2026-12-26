@@ -39,6 +39,10 @@ class Packages(unittest.TestCase):
   with self.assertRaises(SystemExit):self.call('install','tree')
  def test_low_memory_refused(self):
   with patch.object(M,'available',lambda:128<<20),self.assertRaises(SystemExit):self.call('install','tree')
+ def test_low_space_refused(self):
+  with patch.object(M.os,'statvfs',return_value=types.SimpleNamespace(f_bavail=100,f_frsize=4096)):
+   with self.assertRaisesRegex(SystemExit,'256MiB'):self.call('install','tree')
+  self.assertFalse(self.calls)
  def test_stats_mount_required(self):
   f=self.root/'proc/mounts';original=f.read_text()
   for bad in ('rw,nosuid,nodev,noexec','ro','ro,nodev,noexec'):

@@ -688,7 +688,7 @@ def one(path,out):
     if meta.is_file() and not meta.is_symlink():
         try:
             context=json.loads(meta.read_text())
-            requested=context.get('release') in ('NI-03.3','NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5','NI-03.5.1','NI-03.5.2','NI-03.6') and context.get('mode') in ('probe','display','goff','gpu')
+            requested=context.get('release') in ('NI-03.3','NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5','NI-03.5.1','NI-03.5.2','NI-03.6','NI-03.6.1') and context.get('mode') in ('probe','display','goff','gpu')
         except (OSError,ValueError,AttributeError):pass
     data,kmsg,shots,events,fb,times,summary=parse(path,gpu) if path.is_file() else parse_events([])
     out.mkdir(exist_ok=True)
@@ -761,6 +761,8 @@ def one(path,out):
     perf=performance32(path,collect,context.get('mode'))
     reasons=sorted({r.get('reason') for r in data if isinstance(r.get('reason'),int) and r['reason']})
     android_ok=(root/'result.txt').is_file() and not (root/'result.txt').is_symlink()
+    if context.get('release')=='NI-03.6.1' and context.get('mode')=='power':
+        android_ok=android_ok and not (root/'stop.txt').exists() and bool((root/'result.txt').read_text().strip())
     phase='нет сведений'
     for line in extra.splitlines():
         if 'NI031 ERROR' in line:
@@ -800,10 +802,10 @@ def one(path,out):
     merged=evidence351(out,android_ok,mode)
     write('stability.json',json.dumps(merged,ensure_ascii=False,indent=2)+'\n')
     if mode=='power':
-        write('power-probe.json',json.dumps(power_result(policy351,life351,parsed,android_ok,context.get('release') in ('NI-03.5.2','NI-03.6'),context.get('release')=='NI-03.6'),indent=2)+'\n')
+        write('power-probe.json',json.dumps(power_result(policy351,life351,parsed,android_ok,context.get('release') in ('NI-03.5.2','NI-03.6','NI-03.6.1'),context.get('release') in ('NI-03.6','NI-03.6.1')),indent=2)+'\n')
         if __package__:from .power352 import summary as power_summary,compact as power_compact
         else:from power352 import summary as power_summary,compact as power_compact
-        power_out=power_summary(out,android_ok,context.get('release') in ('NI-03.5.2','NI-03.6'))
+        power_out=power_summary(out,android_ok,context.get('release') in ('NI-03.5.2','NI-03.6','NI-03.6.1'),context.get('release') in ('NI-03.6','NI-03.6.1'))
         write('power-summary.json',json.dumps(power_out,indent=2)+'\n')
         phase='Power Probe '+power_out['power_state']+' · '+power_out['cpufreq']
         gpu_html=''
