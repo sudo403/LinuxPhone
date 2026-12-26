@@ -251,6 +251,22 @@ class Suite(unittest.TestCase):
             self.app.prepare_usb.assert_not_called()
             s.run_steps.assert_not_called()
 
+    def test_devfreq_only(self):
+        with self.assertRaises(s.Stop):
+            s.Permit(self.plan,8,lambda _:'RAM '+s.key(self.plan)[:12],True)
+        with self.assertRaises(s.Stop):
+            s.Permit(self.plan,9,lambda _:'',True)
+        with self.assertRaises(s.Stop):
+            s.main(self.app,['--only-devfreq'])
+        self.permit=s.Permit(self.plan,8,lambda _:'RAM '+s.scope(self.plan,8,True)[1][:12],True)
+        j=self.simulate()
+        self.assertEqual(self.calls,['devfreq'])
+        self.assertEqual(j.data['status'],'PAUSED')
+        self.assertEqual(j.rows['devfreq']['status'],'PASS')
+        self.assertTrue(all(j.rows[k]['status']=='SKIPPED' for k in s.ORDER[9:]))
+        with self.assertRaises(s.Stop):
+            self.permit.issue(self.plan,'goff')
+
     def test_first_stop_after_display(self):
         self.permit=s.Permit(self.plan,8,lambda _:'RAM '+s.key(self.plan)[:12])
         j=self.simulate('devfreq')

@@ -50,8 +50,18 @@ def key(plan):
     return hashlib.sha256(json.dumps(plan,sort_keys=True).encode()).hexdigest()
 
 
-def overview(plan,start):
-    print('ПРОГРАММА',key(plan))
+def scope(plan,start,only_devfreq):
+    if only_devfreq:
+        require(start==ORDER.index('devfreq'),'ожидался этап Devfreq')
+        return start+1,key(dict(plan,authorized_steps=['devfreq']))
+    return len(ORDER),key(plan)
+
+
+def overview(plan,start,only_devfreq=False):
+    end,digest=scope(plan,start,only_devfreq)
+    print('ПРОГРАММА',digest)
+    if only_devfreq:
+        print('Только GPU Devfreq Probe. После проверки возврата Android программа остановится.')
     print('Анализатор ноутбука',plan['host_revision'])
     print('До согласия проверьте в Android, что OTA не загружается, не ставится и не ожидает '
           'перезагрузки. Без такой проверки при недоступном UpdateEngine начинать нельзя. '
@@ -60,9 +70,9 @@ def overview(plan,start):
         print(name,kit['revision'])
         for f,h in kit['sha256'].items():
             print('  SHA256',h,f)
-    for i,(stage,mode,name,_) in enumerate(plan['steps']):
+    for i,(stage,mode,name,_) in enumerate(plan['steps'][:end]):
         print(i+1,'проверено ранее' if i<start else 'WAITING',stage,name,HINTS.get(stage,''))
-    n=len(ORDER)-start
+    n=end-start
     print(f'{n} временных загрузок, {2*n} перезагрузок (Android → загрузчик и Linux → Android), '
           f'{n} переходов boot в RAM. Ориентир {3*n}–{7*n} минут плюс охлаждение и работа владельца.')
     print('Только stage/boot в RAM. Нет записи образов в разделы, UFS и PHY выключены. '
@@ -70,7 +80,8 @@ def overview(plan,start):
           'Safety Supervisor, schedutil, NORMAL 1803/1999/1745 МГц и более строгие ограничения сохранены. '
           'Аварийный запрос при 70 °C SoC в графических и probe-режимах, контроль батареи и свежести. '
           'STOP при перегреве, потере измерений, ошибке GPU/CPUFreq, USB или возврата. Без повторов.\n'
-          'Последние два этапа используют временный общий интернет NetworkManager и SSH по USB. '
+          + ('Без раздачи сети и рабочего стола. ' if only_devfreq else
+             'Последние два этапа используют временный общий интернет NetworkManager и SSH по USB. ')+
           'Нужны питание ноутбука, резервная копия, проверенный возврат, холодный Pixel, один кабель, '
           'без OTA и других клиентов. Включите видео телефона. Не снимайте PIN на ноутбуке.\n'
           'Ctrl+C отменяет продолжение. Не вынимайте кабель. Дождитесь возврата либо завершите рабочий стол '
@@ -156,18 +167,19 @@ def cool(app,identity,stop,journal):
 
 class Permit:
     """Ephemeral, ordered, single-use. No persisted or CLI authorization."""
-    def __init__(self,plan,start,ask):
+    def __init__(self,plan,start,ask,only_devfreq=False):
+        self.end,self.digest=scope(plan,start,only_devfreq)
         self.fingerprint=key(plan)
         self.index=start
         self.stopped=False
         self.active=False
-        phrase='RAM '+self.fingerprint[:12]
+        phrase='RAM '+self.digest[:12]
         require(ask('Подтверждаю условия и разрешаю всю указанную программу один раз ['+phrase+'] ')==phrase,
                 'отказ владельца')
 
     def issue(self,plan,stage):
         require(not self.active and not self.stopped and key(plan)==self.fingerprint and
-                self.index<len(ORDER) and ORDER[self.index]==stage,'согласие недействительно')
+                self.index<self.end and ORDER[self.index]==stage,'согласие недействительно')
         self.active=True
 
     def advance(self):
@@ -341,7 +353,7 @@ def restore(logs,prior,plan,identity,revision):
 def run_steps(app,plan,permit,journal,identity,revision):
     logs=app.P/'logs'
     previous=None
-    for i in range(permit.index,len(ORDER)):
+    for i in range(permit.index,permit.end):
         stage=ORDER[i]
         row=journal.rows[stage]
         row['status']='WAITING'
@@ -373,7 +385,12 @@ def run_steps(app,plan,permit,journal,identity,revision):
             journal.event('RUNNING','Получены события касания и отметка ручного возврата · '+stage)
         journal.result(stage,proof,journal.folder/(stage+'.shadow.jsonl'))
         permit.advance()
-    journal.data['status']='PASS'
+    if permit.end==len(ORDER):
+        journal.data['status']='PASS'
+    else:
+        journal.data.update(status='PAUSED',reason='Devfreq проверен. Следующие этапы не согласованы.')
+        for stage in ORDER[permit.end:]:
+            journal.rows[stage]['status']='SKIPPED'
     journal.render()
 
 
@@ -403,7 +420,9 @@ def main(app,args):
                           help='повторно проверить Display из исходного STOP и продолжить с Devfreq')
     recovery.add_argument('--recover-thermb',action='store_true',
                         help='новая квалификация Supervisor после проверенного STOP 77 NI-03.9')
+    parser.add_argument('--only-devfreq',action='store_true',help='с --resume провести только Devfreq')
     a=parser.parse_args(args)
+    require(not a.only_devfreq or a.resume,'одна проба требует --resume')
     require(not (a.recover_thermb or a.resume_display or a.review_acm) or not (a.resume or a.report or a.status),'несовместимые параметры')
     logs=app.P/'logs'
     prior=recent(logs)
@@ -484,13 +503,13 @@ def main(app,args):
         laptop()
         with (logs/'.ni-lock').open('a') as guard:
             fcntl.flock(guard,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        overview(plan,len(prefix))
+        overview(plan,len(prefix),a.only_devfreq)
         if review:
             show(prior)
             resolution=input('Разберите причину остановки. Только после устранения введите «УСТРАНЕНО » и описание без личных данных. ')
             require(resolution.startswith('УСТРАНЕНО ') and len(resolution.strip())>20,'не подтверждён разбор')
         try:
-            permit=Permit(plan,len(prefix),input)
+            permit=Permit(plan,len(prefix),input,a.only_devfreq)
         except (Stop,EOFError,KeyboardInterrupt):
             refused=Journal(logs,plan,True)
             refused.stop(None,'Программа не согласована. Физических действий не было.')
@@ -521,7 +540,8 @@ def main(app,args):
                 j.data['repair']=repair
                 j.event('WAITING','Новая квалификация после STOP · '+repair['previous_review'])
             j.data['status']='RUNNING'
-            j.event('RUNNING','согласовано '+permit.fingerprint+' с '+ORDER[permit.index])
+            j.data['authorized_steps']=list(ORDER[permit.index:permit.end])
+            j.event('RUNNING','согласовано '+permit.digest+' · '+', '.join(j.data['authorized_steps']))
             if acm_reviewed:
                 j.data['acm_review']=dict(previous=prior.name,previous_status='STOP',
                         inputs_sha256=acm_review.INPUTS,previous_host=acm_review.OLD_HOST)
