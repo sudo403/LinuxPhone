@@ -1,0 +1,67 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nura • NI-03.8 / Тепловые события</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1160px;background:#f2f4f1;color:#152f32;font:16px/1.55 system-ui;padding:3vw}header{background:#133c40;color:white;padding:28px;border-radius:22px}
+small{letter-spacing:.12em;color:#a2eed3}h1{line-height:1.12;font-size:clamp(26px,4vw,48px);margin:12px 0}
+section,nav{padding:18px;margin:16px 0;border-radius:16px;background:white}select,input{font:inherit;accent-color:#147869;padding:6px;max-width:100%}nav, .grid{display:flex;flex-wrap:wrap;gap:14px;align-items:center}input{width:100%}h2{font-size:20px;margin:0 0 10px}svg{display:block;width:100%;overflow:visible}text{font:14px system-ui;fill:#526768}
+b{font-variant-numeric:tabular-nums}article{flex:1;min-width:180px;border-left:4px solid #168879;padding:8px;background:#eaf5f0}article:last-child{border-color:#db6842}#info{white-space:pre-line}summary{cursor:pointer}a{color:#10645d}
+</style>
+<header><small>NURA LINUX　 /　 ORIOLE　 /　 NI-03.8</small><h1>Температура и решения</h1>
+Исторические измерения Pixel 6 · моделирование без управления устройством</header>
+<section><h2>Границы управления</h2><div class="grid">
+<article>Путь в ядре<br><b>ACPM → TMU → Thermal</b><br>Governor → cooling → QoS → CPUFreq / Devfreq</article>
+<article>Действующий контур<br><b>watch35 → CPUFreq</b><br>Защита → завершение опыта. Профиль не снимает лимиты.</article>
+<article>Только наблюдение<br><b>ACM → журнал → Shadow</b><br>Односторонний поток на ноутбуке. Возвратных команд нет.</article></div></section>
+<nav><label>Опыт <select id="run"></select></label><label>Зона <select id="zone"></select></label><label>Окно <select id="win"></select></label><button id="peak">Перейти к пику</button></nav>
+<section><div id="info"></div><input id="pos" type="range" min="0" aria-label="Номер измерения"><div id="plots"></div></section>
+<section><h2>Как читать</h2>Точки показывают отсчёты без интерполяции. Ось X в секундах монотонного времени Linux. Для выбора точки нажмите на график. При отсутствии sensor_us взято время heartbeat. Сырые частоты по CPU0/4/6 и GPU отражают программную телеметрию. В строке cooling показан только агрегат. Пропуски остаются пустыми.
+<p>Шкала модели Nura от 0 NORMAL до 3 CRITICAL. Отдельные точки flight отражают записанное состояние worker. Они доступны с 03.5. Повтор на секундном ряду не воспроизводит каждый такт worker. Запрос и readback Big показаны по собственным меткам C351.</p>
+<p>Шкала Shadow от 0 до 5. NATIVE — без дополнительного решения, WATCH — быстрый рост, HOLD — удержание защиты, SUSTAINED — длительный нагрев, STOP — мгновенная граница, INVALID — недостаточно достоверных данных. Ступени не являются частотами. Наблюдение заканчивается с последним измерением.</p>
+<a href="THERMAL_REPLAY_REPORT.md">Таблица наблюдений</a> · <a href="THERMAL_QUALIFICATION.md">Условия допуска</a></section>
+<script>
+const data=/*DATA*/;
+const $=k=>document.getElementById(k), run=$('run'),zone=$('zone'),win=$('win'),pos=$('pos');
+const labels=['NATIVE','WATCH','HOLD','SUSTAINED','STOP','INVALID'],windows=[1,3,5,10,30,60];
+const colors=['#126d66','#d64f21','#7c58b4','#3466c8'];
+function options(e,a){a.forEach((v,i)=>e.add(new Option(v,i)))}
+options(run,data.map(x=>x.name)); options(zone,['CPU Big','CPU Mid','CPU Little','GPU','ISP','TPU','АКБ']);options(win,windows.map(x=>x+' с'));
+run.value=String(Math.max(0,data.findIndex(x=>x.name.includes('03.4.2 · goff'))));win.value='2';
+function render(){
+ const {rows:r,flight,policy}=data[run.value],z=+zone.value,w=+win.value,v=x=>x[10][z];
+ const l=r[0][0],h=r.at(-1)[0],q=r[+pos.value],a=v(q),time=t=>64+(t-l)/(h-l||1)*905;
+ $('info').textContent='t = '+q[0]+' с　•　'+a[0]+' °C　•　возраст '+(q[8]===null?'неизвестен':q[8]/1000+' мс')+
+ '\nNura replay '+['NORMAL','WARM','THROTTLE','CRITICAL'][q[1]]+'　/　Shadow '+labels[q[2]]+'　'+q[9]+
+ '\nΔT/Δt '+(a[2]??'—')+' °C/с　•　выше границы '+(a[3]===null?'—':a[3]/1e6+' с')+'　•　limited '+q[4]+'　•　reason '+q[5]+'　•　GPU busy '+(q[7]??'—')+' %';
+ let html='';
+ function plot(title,names,sets){
+  const vals=sets.flat().map(x=>x[1]).filter(Number.isFinite);
+  if(!vals.length)return;
+  const low=Math.floor(Math.min(...vals)),hi=Math.max(low+1,Math.ceil(Math.max(...vals)));
+  const y=b=>132-(b-low)*113/(hi-low);
+  html+='<h3>'+title+'</h3>'+names.map((n,i)=>'<b style="color:'+colors[i]+'">■ '+n+'</b>').join('　　 ')+
+   '<svg viewBox="0 0 1000 163" role="img" aria-label="'+title+'">';
+  for(let j=0;j<3;j++){
+   let n=low+j*(hi-low)/2;
+   html+='<path stroke="#d3e1de" d="M63 '+y(n)+'H970"/><text x="56" text-anchor="end" y="'+(y(n)+4)+'">'+(+n.toFixed(1))+'</text>';
+  }
+  for(let j=0;j<=5;j++)html+='<text text-anchor="middle" x="'+(64+181*j)+'" y="157">'+(l+(h-l)*j/5).toFixed(1)+'</text>';
+  sets.forEach((arr,i)=>{for(const [t,b] of arr)if(Number.isFinite(b))html+='<circle cx="'+time(t)+'" cy="'+y(b)+'" r="'+(i?2.3:3.1)+'" fill="'+colors[i]+'"/>'});
+  html+='<path stroke="#263a3a" stroke-dasharray="3,3" d="M'+time(q[0])+' 7v129"/></svg>';
+ }
+ const series=fn=>r.map(x=>[x[0],fn(x)]);
+ plot('Температура, °C',['датчик','средняя','EMA 3 с','максимум'],[0,4+w,1,10+w].map(i=>series(x=>v(x)[i])));
+ plot('Изменение температуры, °C/с',['разность на интервале'],[series(x=>v(x)[2])]);
+ plot('Частоты, МГц',['Little','Mid','Big','GPU'],[0,1,2,3].map(i=>series(x=>x[6][i])));
+ plot('Решения на двух шкалах',['Nura replay','Shadow','flight Nura'],[series(x=>x[1]),series(x=>x[2]),flight.map(f=>[f[0],f[1]])]);
+ plot('Зафиксированные ограничения',['cooling','limited','Shadow STOP'],[series(x=>x[3]),series(x=>x[4]),series(x=>x[2]===4?2:null)]);
+ const big=policy.filter(x=>x[1]===6);
+ plot('Потолок CPU Big, МГц',['запрос','readback'],[2,3].map(i=>big.map(x=>[x[0],x[i]])));
+ $('plots').innerHTML=html;
+ document.querySelectorAll('svg').forEach(el=>el.onclick=e=>{
+   const rect=el.getBoundingClientRect(),t=l+(h-l)*((e.clientX-rect.left)/rect.width*1000-64)/905;
+   pos.value=r.reduce((best,x,i)=>Math.abs(x[0]-t)<Math.abs(r[best][0]-t)?i:best,0);render();
+ });
+}
+function peak(){const r=data[run.value].rows;pos.max=r.length-1;pos.value=r.reduce((p,x,i)=>x[10][zone.value][0]>r[p][10][zone.value][0]?i:p,0);render()}
+run.onchange=zone.onchange=$('peak').onclick=peak;win.onchange=pos.oninput=render;peak();
+</script></html>

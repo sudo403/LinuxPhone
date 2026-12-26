@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+if (($#)); then echo 'NI-03.8 допускает только QEMU без аргументов' >&2; exit 64; fi
+cd "$HOME/Apps/LinuxPhone/outputs/oriole-interactive-03.8-thermal"
+[[ ! -e boot.img && ! -e nura-run ]]
+sha256sum --strict --quiet -c SHA256SUMS
+src="$HOME/Apps/LinuxPhone/work/ni038/src"
+[[ "$(git -C "$src" rev-parse HEAD)" == "$(cat REVISION)" ]]
+git -C "$src" diff --quiet HEAD -- research oriole-safe-a2/lab/interactive
+exec python3 -Bu "$src/research/native/run.py" native --bundle --qualification shadow

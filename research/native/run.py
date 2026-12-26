@@ -18,8 +18,13 @@ p = argparse.ArgumentParser()
 p.add_argument('case', choices=['base', 'native', 'upgrade', 'network', 'preview'])
 p.add_argument('--from-base', type=Path)
 p.add_argument('--bundle', action='store_true', help='read the pinned files from outputs')
+p.add_argument('--qualification', choices=['baseline','shadow'])
 args = p.parse_args()
 case = args.case
+if args.qualification:
+    if case != 'native' or not args.bundle:
+        p.error('qualification requires native --bundle')
+    work = project/'work/ni038'
 upgrade = case == 'upgrade'
 if upgrade != bool(args.from_base):
     p.error('upgrade requires --from-base only')
@@ -43,6 +48,8 @@ if args.bundle:
     if case != 'native':
         p.error('--bundle requires native')
     bundle = project/'outputs/oriole-interactive-03.7-native'
+    if args.qualification == 'shadow':
+        bundle = project/'outputs/oriole-interactive-03.8-thermal'
     kernel, image = bundle/'Image', bundle/'nura.sqfs'
 if case != 'preview':
     with kernel.open('rb') as f:
@@ -113,6 +120,14 @@ runner = edit(runner, 'current NI036 Phosh/systemd', case+' NI037 lab Phosh/syst
 script = 'case_name='+case+'\n'+(src/'guest.sh').read_text()
 for name in ('profile.py', 'network.sh'):
     script = edit(script, '# INCLUDE '+name, (src/name).read_text())
+if args.qualification == 'shadow':
+    ni = src.parent/'ni038'
+    extra = (ni/'guest.sh').read_text()
+    for module in ('shadow.py', 'arbitration.py', 'topology.py', 'capture.py'):
+        extra = edit(extra, '# INCLUDE '+module, (ni/module).read_text())
+    marker = ' labapp gnome-control-center background'
+    script = edit(script, marker, extra+'\n'+marker)
+    subprocess.run(['bash', '-n'], input=script, text=True, check=True)
 (tools/'full-desktop-fixture.sh').write_text(script)
 cmd = [sys.executable, '-Bu', tools/'run-full-persistent.py', '--workspace', g/'vm',
        '--squashfs', image, '--expected-sha256', digest, '--interactive-source', interactive,
@@ -134,6 +149,8 @@ if case in ('native', 'network'):
                 'KILL_OK upower', 'KILL_OK NetworkManager', 'PHOSH_KILL_OK', 'MOCK_ALIVE37'}
     if case == 'native':
         required.add('CAPTURE_active!')
+    if args.qualification == 'shadow':
+        required.add('SHADOW38_PASS')
     missing = required.difference(lines)
     if missing:
         raise SystemExit('Incomplete integration: ' + ', '.join(sorted(missing)))
