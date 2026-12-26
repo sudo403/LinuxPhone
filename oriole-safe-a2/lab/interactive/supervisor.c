@@ -369,8 +369,8 @@ int main(void) {
       struct cap391 c=readcap391(s);
       uint64_t sensors=l->sensors,check=mono_ns();
       if(!sensors||check<sensors||check-sensors>1500000000ULL||l->limited||s->mask341||
-         s->logger_dead||s->kmsg_error||l->g.fault||s->usb_dead){
-        abort392(&s->finish,s->usb_dead?ACM392:SENSOR392);request(l,SENSOR);
+         s->logger_dead||s->kmsg_error||l->g.fault){
+        abort392(&s->finish,SENSOR392);request(l,SENSOR);
       }else{
         int rc=commit392(&s->finish,check/1000,confirmed391(c)&&!c.pending&&
                          c.sample/1000==s->finish.batch);
@@ -395,16 +395,15 @@ int main(void) {
   while(l->reason==CONFIRM&&s->finish.phase==RETURNING392&&!s->finish.tx){
     int status;
     pid_t pid=waitpid(-1,&status,WNOHANG);
-    if(pid>0&&(pid==thermal351||pid==power||pid==usb||pid==log||pid==inp||
+    if(pid>0&&(pid==thermal351||pid==power||pid==log||pid==inp||
        critical351(s,pid,status,thermal351,observer351))){
       abort392(&s->finish,WORKER392);request(l,SENSOR);break;
     }
     uint64_t sensors=l->sensors,now=mono_ns();
     if(!sensors||now<sensors||now-sensors>1500000000ULL||l->limited||s->mask341||
        s->logger_dead||s->l.g.fault){abort392(&s->finish,SENSOR392);break;}
-    if(s->usb_dead||now/1000>=s->finish.committed+1000000){
-      abort392(&s->finish,ACM392);break;
-    }
+    // One-way best effort only. Missing telemetry cannot veto local return.
+    if(pid==usb||s->usb_dead||now/1000>=s->finish.committed+150000)break;
     usleep(2000);
   }
   finish_timer(start);

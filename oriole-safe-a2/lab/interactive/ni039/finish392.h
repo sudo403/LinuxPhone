@@ -7,7 +7,7 @@ enum failure392 { NOFAULT392, WORKER392, DEADLINE392, SENSOR392, ACM392, POLICY3
 struct finish392 {
  _Atomic int phase,failure;
  _Atomic unsigned finalbeat;
- _Atomic uint64_t requested,batch,committed,receipt,tx;
+ _Atomic uint64_t requested,batch,committed,tx;
 };
 static inline void begin392(struct finish392*f,uint64_t us){
  if(f->phase!=RUNNING392)return;

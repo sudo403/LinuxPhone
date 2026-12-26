@@ -33,5 +33,11 @@ if __name__=='__main__':
     for i,delay in enumerate((0,5,9)):
         time.sleep(delay)
         r=capture(Path('/'))
+        # Kernel counts only. Never read temp or program any cooling state.
+        nodes=list(Path('/sys/bus/platform/drivers/gs101-acpm-tmu').glob('*/ni04_status'))
+        if len(nodes)==1:
+            values=list(map(int,nodes[0].read_text().split()))
+            if len(values)==10:
+                r['native']=dict(actors=values[0],errors=values[1],irq=values[2:4],samples=values[4:])
         r.update(wire=stage,index=i)
         publish(i,r,Path('/run/ni039'))

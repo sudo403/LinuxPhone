@@ -1,5 +1,4 @@
 """Private, incremental evidence index. Cached results never authorize boot."""
-from collections import Counter
 from html import escape
 import json
 import os
@@ -34,7 +33,7 @@ def metrics(samples):
 
 class Journal:
     def __init__(self,logs,plan,dry=False,*,folder=None):
-        self.folder=folder or logs/time.strftime('hardware-suite-%Y%m%d-%H%M%S')
+        self.folder=folder or logs/time.strftime('ni04-suite-%Y%m%d-%H%M%S')
         if folder is None:
             self.folder.mkdir(mode=0o700)
         else:
@@ -61,23 +60,11 @@ class Journal:
         self.event('RUNNING',stage+' · '+str(run))
         self.render()
 
-    def result(self,stage,proof,shadow):
+    def result(self,stage,proof):
         s=self.rows[stage]
         samples=proof.pop('samples')
         s.update(proof,**{k:v for k,v in metrics(samples).items() if k!='peaks_mC'})
-        s.update(shadow_sha256=ev.sha(shadow))
-        counts=Counter()
-        decisions={}
-        with shadow.open() as f:
-            for line in f:
-                row=json.loads(line)
-                counts[row['action']]+=1
-                if row.get('clock')=='batch':
-                    decisions.setdefault(row['us'],[row['action'],(row.get('nura') or {}).get('level')])
-        ev.require(bool(counts) and all(r[0] in decisions for r in samples),'неполный поток Shadow')
-        samples=[r+decisions[r[0]] for r in samples]
-        s['shadow']=dict(counts)
-        if stage in ('goff','gpu'):
+        if stage=='gpu':
             s['manual']='Оценка владельцем тача, клавиатуры и интерфейса отдельно'
         dump(self.folder/(stage+'.samples.json'),json.dumps(samples))
         s['status']='PASS'
@@ -92,7 +79,17 @@ class Journal:
             if 'run' in r:
                 folder=self.folder.parent/r['run']
                 r['android']='проверено launcher' if (folder/'result.txt').is_file() else 'INCOMPLETE'
-                r['verdict']='FAIL' if (folder/'stop.txt').exists() or 'защит' in reason else 'INCOMPLETE'
+                r['verdict']='INCOMPLETE'
+                if (folder/'collector-failed').exists() or (folder/'report-error.txt').exists():
+                    r['category']='diagnostics'
+                elif 'защит' in reason or 'EMERGENCY_STOP' in reason:
+                    r.update(category='safety event',verdict='STOP')
+                elif 'возврат' in reason or 'Android changed' in reason:
+                    r['category']='device state unverified'
+                elif (folder/'stop.txt').exists():
+                    r['category']='launch or OS failure'
+                else:
+                    r['category']='insufficient evidence'
             # Show recorded peaks for aborted runs, never promote partial data.
             if 'run' in r:
                 try:
@@ -110,14 +107,13 @@ class Journal:
                     if r['last_guards'] and not r['last_guards'][-1]['denied']:
                         r['guard_note']='Последний допуск выдан. Время чтения metrics клиентом неизвестно.'
                     dump(self.folder/(stage+'.samples.json'),json.dumps(rows))
-                    if stage!='power361':
-                        try:
-                            frames,windows=ev.protocol392.read(path)
-                            r['unverified_frames']=frames
-                            r['closure_recorded']=[v[0] for v in frames]==['F392','ACK392','R392']
-                        except Exception as exc:
-                            r['closure_error']=str(exc)[:200]
-                            raise
+                    try:
+                        frames,windows=ev.protocol392.read(path)
+                        r['unverified_frames']=frames
+                        r['closure_recorded']=[v[0] for v in frames]==['F04']
+                    except Exception as exc:
+                        r['closure_error']=str(exc)[:200]
+                        raise
                     if stage=='devfreq':
                         snapshots,scenes,_=ev.extra(path)
                         marks=ev.load(folder/'gpu-diagnostics.json')['marks']
@@ -134,8 +130,14 @@ class Journal:
     def render(self):
         d=self.data
         dump(self.folder/'suite.json',json.dumps(d,ensure_ascii=False,indent=2)+'\n')
-        md=['# NI-03.9.2 · '+d['status']+' · '+d['source'],d.get('reason',''),
-            'PASS означает проверку этапа. Разрешения на смену политики нет. Shadow — анализ, EM и аварийные IRQ требуют отдельного доказательства.']
+        try:
+            self.optional_report(d)
+        except Exception as exc:
+            print("Диагностика HTML недоступна",type(exc).__name__)
+
+    def optional_report(self,d):
+        md=['# NI-04 · '+d['status']+' · '+d['source'],d.get('reason',''),
+            'PASS означает проверку этапа. Разрешения на смену политики нет. EM и аварийные IRQ требуют отдельного доказательства.']
         if d.get('repair'):
             md.append('Источник · '+d['repair']['previous']+' · '+d['repair']['previous_review'])
         blocks=[]
@@ -146,7 +148,7 @@ class Journal:
             md+=['## '+title,'    '+details.replace('\n','\n    ')]
             link=''
             if 'run' in r:
-                link=f'<a href="{k}/session-report.html">ACM и графики</a> · <a href="{k}.shadow.jsonl">Shadow</a>'
+                link=f'<a href="{k}/session-report.html">ACM и графики</a>'
                 if d['source']=='offline-replay':
                     link+=f' · <a href="decoded-{k}/session-report.html">Пересобранный отчёт</a>'
             blocks.append(f'<details><summary>{escape(title)}</summary>{link}<pre>{escape(details)}</pre></details>')
@@ -154,7 +156,7 @@ class Journal:
             if file.exists():
                 plots[k]=ev.load(file)
         dump(self.folder/'REPORT.md','\n\n'.join(md)+'\n')
-        header='<meta charset=utf-8><title>NI-03.9.2</title><style>body{font:16px system-ui;background:#102338;color:#def;max-width:970px;margin:2em auto}a{color:#6ee}details,select{padding:10px}summary{cursor:pointer}pre{overflow:auto}canvas{width:100%}</style>'
+        header='<meta charset=utf-8><title>NI-04</title><style>body{font:16px system-ui;background:#102338;color:#def;max-width:970px;margin:2em auto}a{color:#6ee}details,select{padding:10px}summary{cursor:pointer}pre{overflow:auto}canvas{width:100%}</style>'
         page=header+'<h1>'+escape(md[0])+'</h1><p>'+escape(md[1]+' '+md[2])+'</p>'
         if d.get('repair'):
             page+='<p>'+escape(md[3])+'</p>'
@@ -182,5 +184,5 @@ function draw(){
  ctx.fillStyle='#77f0d0';ctx.fillText('max '+peak,10,12);
  for(let [x,v] of pts)ctx.fillRect(x,210-v/peak*185,3,3)
 }
-c.onmousemove=e=>{let p=pts.slice().sort((a,b)=>Math.abs(a[0]-e.offsetX*c.width/c.clientWidth)-Math.abs(b[0]-e.offsetX*c.width/c.clientWidth))[0];if(p)o.value=p[2].toFixed(3)+' s · '+p[1]+(field.value=='cooling'?'':/^(CPU|GPU)/.test(field.value)?' MHz':' °C')+' · Nura '+(p[4]??'—')+' · Shadow '+(p[3]??'—')};
+c.onmousemove=e=>{let p=pts.slice().sort((a,b)=>Math.abs(a[0]-e.offsetX*c.width/c.clientWidth)-Math.abs(b[0]-e.offsetX*c.width/c.clientWidth))[0];if(p)o.value=p[2].toFixed(3)+' s · '+p[1]+(field.value=='cooling'?'':/^(CPU|GPU)/.test(field.value)?' MHz':' °C')};
 stage.onchange=field.onchange=draw;draw()</script>"""

@@ -243,7 +243,7 @@ class Session:
         # Avoid leaking a session credential into redirected console logs.
         with open('/dev/tty', 'w') as terminal:
             print('Временный PIN lab ·', self.pin, '· не записывайте экран ноутбука', file=terminal, flush=True)
-        self.record("PROGRESS · ожидание приёмника NI-03.9.2")
+        self.record("PROGRESS · ожидание приёмника NI-04")
         self.worker = threading.Thread(target=self.work, daemon=True)
         self.worker.start()
 
@@ -354,7 +354,7 @@ class Session:
                             ok=result==(('DNS',True),('HTTPS APK',True))
                             self.net39=dict(dns=ok,https=ok,shared=True,recovered=bool(relink))
                             require(ok,'DNS/HTTPS STOP')
-                            if stage=='netprobe' and not relink:
+                            if not relink:
                                 self.record('NCM · TLS OK · закрытие временного профиля')
                                 self.net39={}
                                 self.close_lease(bus)
@@ -366,7 +366,7 @@ class Session:
                                         return
                                 relink=dev
                                 break
-                            if stage=='netprobe':
+                            if result != previous:
                                 self.record('NCM · восстановление и повторный TLS OK')
                         if result != previous:
                             for step, ok in result:

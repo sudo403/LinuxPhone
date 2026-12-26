@@ -4,26 +4,32 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 p=$HOME/Apps/LinuxPhone
-w=$p/work/ni0392
+w=$p/work/ni04
 [[ $PWD == "$w/src/oriole-safe-a2/lab/interactive" ]]
-[[ $(git branch --show-current) == codex/nura-interactive-03.9.2 && -z $(git status --porcelain) ]]
+[[ $(git branch --show-current) == codex/nura-ni04 && -z $(git status --porcelain) ]]
 base=$(cat "$w/passed")
-[[ $base == "$w"/repack.*/oriole-interactive-03.9.2 ]]
-out=$p/outputs/oriole-interactive-03.9.2
+[[ $base == "$w"/repack.*/oriole-interactive-04 ]]
+out=$p/outputs/oriole-interactive-04
 [[ ! -e $out && ! -L $out ]]
 v=$(mktemp -d "$p/outputs/.ni039.XXXXXXXX")
 cp -a --reflink=auto "$base"/. "$v/"
 cmp images.json "$v/images.json"
 cmp root03.digest "$v/root03.digest"
 cp nura-run host-log.sh host-check.sh monitor.py 70-nura-pixel6.rules report.py gpu_report.py stability351.py power352.py diagnosis35.py "$v/"
-cp ni039/{PHYSICAL_TEST_PLAN,HANDOFF,RECOVERY,REGRESSION_REPORT}.md "$v/"
+cp ni04/{PHYSICAL_TEST_PLAN,HANDOFF,RECOVERY,THERMAL_ARCHITECTURE,CHANGES}.md ni04/policy.json "$v/"
 chmod 755 "$v"/{nura-run,host-log.sh,host-check.sh,monitor.py}
 git rev-parse HEAD > "$v/REVISION"
 test -z "$(find "$v" -type l -print -quit)"
 grep -qx 'CONFIG_FUSE_FS=y' "$v/kernel.config"
-! grep -E '^CONFIG_.*UFS.*=[ym]' "$v/kernel.config"
+if grep -E '^CONFIG_.*UFS.*=[ym]' "$v/kernel.config";then exit 1;fi
+grep -qx CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y "$v/kernel.config"
+grep -qx CONFIG_THERMAL_DEFAULT_GOV_STEP_WISE=y "$v/kernel.config"
+cmp "$w/physical/arch/arm64/boot/Image" "$v/Image"
+cmp "$w/nura.sqfs" "$v/nura.sqfs"
+if grep -aq 'N04 VM' "$v/Image";then exit 1;fi
 if grep -Ei 'ufs|\.ko.*ufs' "$v/checks/modules."*;then exit 1;fi
-"$p/work/ni039/physical/scripts/dtc/dtc" -qq -I dtb -O dts "$v/gs101-oriole.dtb" > "$w/039.dts"
+"$p/work/ni04/physical/scripts/dtc/dtc" -qq -I dtb -O dts "$v/gs101-oriole.dtb" > "$w/039.dts"
+python3 -B ni04/policy.py "$w/039.dts"
 rc=0
 python3 -B "$w/src/research/ni038/topology.py" "$v/kernel.config" --dts "$w/039.dts" > "$v/checks/topology.json" || rc=$?
 [[ $rc == 1 ]]

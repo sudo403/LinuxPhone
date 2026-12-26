@@ -1,3 +1,4 @@
+#include "ni04/limits.h"
 #pragma once
 #include "diag.h"
 #include <fcntl.h>
@@ -44,11 +45,11 @@ static inline int gate31(struct shared*s,int stage){
  struct live*l=&s->l;
  for(;;){
   uint64_t stamp=l->sensors,now=mono_ns();
-  if(l->reason||l->peak>=90000||l->temp>=460||(l->battery!=NA&&l->battery<=15))
+  if(l->reason||l->peak>= NI04_EMERGENCY||l->temp>= NI04_BAT_EMERGENCY||(l->battery!=NA&&l->battery<=15))
     return FAIL31(s,stage,"Emergency",0);
   if(!valid31(l)||!stamp||stamp>now||now-stamp>3*SEC)return FAIL31(s,stage,"Sensors",0);
   if(l->avail<524288)return FAIL31(s,stage,"LowRAM",0);
-  int hot=l->limited||l->temp>=420||l->peak>=70000;
+  int hot=l->limited||l->temp>= NI04_BAT||l->peak>= NI04_GUARD;
   if(!waiting&&!hot)return 0;
   if(!waiting){EMIT31(s,COOL31);waiting=1;}
   if(now-begin>=45*SEC)return FAIL31(s,COOL31,"CoolTimeout",ETIMEDOUT);

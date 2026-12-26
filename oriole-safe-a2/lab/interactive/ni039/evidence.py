@@ -14,27 +14,16 @@ from lab.interactive import report, gate34, stability351
 
 TOOLS=Path(__file__).resolve().parents[4]/'research/ni038'
 sys.path.insert(0,str(TOOLS))
-from topology import runtime
+from lab.interactive.ni04.policy import topology
 from telemetry import records
 
 PREV='b1f0beed33454dec9a4939c0141fa47724b3bbac'
 OLD_BUILD='e31c5095141f23557d0abb1e0d2fdcb3d1e3302da60bdc966b4a7912a04166ea'
-# Each name is an independent physical session. E and F reuse the respective
-# GPU scene and owner-driven offline interaction, H is checked after every boot.
 PLAN={
- 'power361':('power','NI-03.6.1 Power Probe'),
- 'power':('power','NI-03.9.2 Power Probe'),
- 'thermA':('power','A · покой'),
- 'thermB':('power','B · датчики и свежесть'),
- 'thermC':('power','C · привязки и IRQ'),
- 'thermD':('power','D · CPUFreq и QoS'),
- 'probe':('probe','GPU Probe'),
- 'display':('display','GPU Display Probe'),
- 'devfreq':('probe','E · GPU Devfreq + GLES'),
- 'goff':('goff','F · Native Desktop Offline'),
- 'thermG':('power','G · восстановление и контроль Android'),
- 'netprobe':('gpu','USB Network Probe'),
- 'gpu':('gpu','Native Desktop Online')}
+ 'power':('power','Power + TMU, IRQ, cooling, CPUFreq'),
+ 'devfreq':('probe','Mali-G78 + GLES, Devfreq'),
+ 'display':('display','GPU Display'),
+ 'gpu':('gpu','Phosh, обычная работа, USB-интернет и восстановление')}
 ORDER=list(PLAN)
 
 
@@ -184,9 +173,6 @@ def baseline(d,identity):
 def check_mode(stage,cfg,snapshots,scenes):
     # stage comes from the ordered program, not from ni03.json.
     require(stage in PLAN and cfg.get('mode')==PLAN[stage][0],'режим вне плана')
-    if stage=='power361':
-        require(not snapshots and not scenes and cfg.get('wire39') in (None,'power'),'N39 в старой пробе')
-        return
     require(cfg.get('wire39')==stage and snapshots and len(snapshots)<=3 and
             all(r['wire']==stage and type(r['index']) is int and r['index']==i and
                 0<r['start_us']<=r['us'] and (i==0 or snapshots[i-1]['us']<r['start_us'])
@@ -229,13 +215,13 @@ def scene_evidence(scene,snapshots,samples,marks,flight):
 
 def verify(d,stage,identity,revision,*,export=None):
     mode=PLAN[stage][0]
-    prev=stage=='power361'
-    release='NI-03.6.1' if prev else 'NI-03.9.2'
+    release='NI-04'
+    require(not os.path.lexists(d/'collector-failed'),'INCOMPLETE · отказ сборщика ACM')
     cfg=load(d/'ni03.json')
     require(not d.is_symlink() and cfg['transport']=='physical-usb' and cfg['release']==release
-            and cfg['mode']==mode and cfg['revision']==(PREV if prev else revision)
-            and cfg['build']==(OLD_BUILD if prev else gate34.build34())
-            and (prev or cfg['wire39']==stage),'чужая сборка, режим или транспорт')
+            and cfg['mode']==mode and cfg['revision']==revision
+            and cfg['build']==gate34.build34()
+            and cfg['wire39']==stage,'чужая сборка, режим или транспорт')
     require(not (d/'attempt').is_symlink() and (d/'attempt').read_text().strip()==release and
             not os.path.lexists(d/'stop.txt') and not (d/'result.txt').is_symlink() and
             (d/'result.txt').read_text().strip(),'нет подтверждения возврата Android')
@@ -273,8 +259,8 @@ def verify(d,stage,identity,revision,*,export=None):
     require(status['android_verified'] and gate34.thermal_ok(load(d/'display-report.json')),
             'тепловая защита, потеря телеметрии или возврат')
     samples=series(path)
-    guard=[] if prev else admissions(path)
-    require(prev or (guard and any(not row['denied'] for row in guard)), 'нет подтверждения G391')
+    guard=admissions(path)
+    require((guard and any(not row['denied'] for row in guard)), 'нет подтверждения G391')
     perf=load(d/'performance.json')
     policies,life=stability351.wire_records(path)
     require(policies and all(p['diagnostic_version']=='NI-03.6' and not p.get('timing_error') and
@@ -301,38 +287,45 @@ def verify(d,stage,identity,revision,*,export=None):
     require(not any(r.get('return_reason',0) not in (0,1) for r in life),'аварийный supervisor')
     require(not any(r.get('fault') or r.get('lost') or r.get('invalid') or r.get('errors')
                     for r in perf if r['kind'] in ('boot','thermal')),'ошибка GPU / thermal')
-    closing=None
-    if not prev:
-        require(capture,'нет приёмника ACM')
-        closing,windows=protocol392.confirm(path,policies,life,stage=='devfreq')
+    require(capture,'нет приёмника ACM')
+    closing,windows=protocol392.confirm(path,policies,life,stage=='devfreq')
     if mode=='power':
         require(stability351.verified_power(d,identity,release),'X036 Power Probe INCOMPLETE')
     else:
         require(status['gpu_status']==0 and status['gpu_state']=='PASS' and gate34.accepted34(load(d/'gpu-diagnostics.json'),perf,mode=='display'),
                 'GPU / G78 / G33 не подтверждены')
-        if mode in ('goff','gpu'):
+        if mode=='gpu':
             require(report.composition342(perf)['correlated'],'нет подтверждения Panfrost')
-            if stage!='netprobe':
-                require(len(intents)==1 and samples[0][0]<=intents[0]<=samples[-1][0]+1500000,
+            require(len(intents)==1 and samples[0][0]<=intents[0]<=samples[-1][0]+1500000,
                         'нет ручного возврата')
-                require(any((x.get('events') or 0)>0 and (x.get('contacts') or 0)>0 for x in load(d/'touch-report.json')),'нет физических касаний')
-        if stage=='netprobe' or mode in ('probe','display'):
+            require(any((x.get('events') or 0)>0 and (x.get('contacts') or 0)>0 for x in load(d/'touch-report.json')),'нет физических касаний')
+        if mode in ('probe','display'):
             require(any(r.get('return_reason')==1 for r in life),'нештатная перезагрузка')
     findings=[]
-    if snapshots:
-        findings=runtime(snapshots[-1],snapshots[0] if len(snapshots)>1 else None)['faults']
-    if stage.startswith('therm'):
-        require(len(snapshots)==3 and samples[-1][0]-samples[0][0]>=15000000,'короткая проба')
-        if stage in ('thermC','thermD','thermG'):
-            # Passive qualification only. Never infer power control from this.
-            for r in snapshots[1:]:
-                problems=runtime(r,snapshots[0])['faults']
-                hard=[s for s in problems if s.startswith(('sensor:','policy:','binding:','cooling:',
-                      'unbound:','duplicate:','CPUFreq:','GPU Devfreq','IRQ lines','IRQ reset'))]
-                require(not hard,'топология '+str(hard))
-        if stage=='thermG':
-            require(max(samples[-1][1][k] for k in ('big','mid','little','g3d'))<55000
-                    and samples[-1][1]['bat']<40000,'нет восстановления')
+    for r in snapshots:
+        require(r.get('native',{}).get('errors')==0,'нет подтверждения ACPM/TMU')
+    if stage=='power':
+        # Preserve the prior continuous qualification condition without a
+        # second polling loop. Initial handoff and local closing are separate.
+        start=None
+        longest=0
+        last=0
+        for g in guard:
+            t=g['stamp_us']
+            if g['denied'] or t-last>1500000:
+                start=None
+            if not g['denied']:
+                start=start or t
+                longest=max(longest,t-start)
+            last=t
+        require(longest>=15000000,'INCOMPLETE · нет непрерывного допуска Power 15 с')
+        require(samples[-1][0]-samples[0][0]>=15000000,'короткая проба')
+        try:
+            findings=topology(snapshots)
+        except (ValueError,KeyError,TypeError,IndexError) as exc:
+            require(False,'топология · '+str(exc))
+        require(max(samples[-1][1][k] for k in ('big','mid','little','g3d'))<55000
+                and samples[-1][1]['bat']<40000,'нет восстановления')
     scaling=window=None
     if stage=='devfreq':
         with path.open() as f:
@@ -340,14 +333,18 @@ def verify(d,stage,identity,revision,*,export=None):
         window=scene_evidence(scenes[0],snapshots,samples,load(d/'gpu-diagnostics.json')['marks'],flight)
         adaptive=protocol392.analyze(windows,scenes[0],{v*1000 for v in snapshots[0]['opp_khz']['g3d']},
                                      load(d/'gpu-diagnostics.json')['marks'][0]['mono_us'])
+        require(adaptive['active_upshift'] or windows[-1]['step']==3,
+                'INCOMPLETE · не все ступени адаптивного GLES')
         window['adaptive']=adaptive
-        require(adaptive['active_upshift'],'INCOMPLETE · G78 и G33 подтверждены, нет активного повышения OPP · '+adaptive['demand'])
-        scaling='активное повышение cur_freq и trans_stat в одном окне GLES'
+        scaling='PASS · активное повышение cur_freq и trans_stat' if adaptive['active_upshift'] else 'INCOMPLETE · '+adaptive['demand']
+        if not adaptive['active_upshift']:
+            findings.append('GPU scaling')
+            require(not adaptive['high_wall_duty'],'INCOMPLETE · при высокой занятости нет роста OPP')
     net=None
     if mode=='gpu':
         net=load(d/'network39.json')
         require(net.get('dns') and net.get('https') and net.get('shared') and net.get('closed')
-                and (stage!='netprobe' or net.get('recovered')),'USB Network Probe не подтверждён')
+                and net.get('recovered'),'USB Network Probe не подтверждён')
     return dict(stage=stage,finalization=closing,acm=capture,source='physical-usb',android=True,update_engine=ota,stream_sha256=sha(path),
                 peaks_mC={k:max(row[1][k] for row in samples) for k in samples[0][1]},
                 samples=samples,snapshots=snapshots,scene=scenes,unverified=findings,
@@ -365,9 +362,9 @@ def chain(logs,identity,rev,until=None):
     for d in history(logs):
         label=(d/'attempt').read_text().strip()
         require(not (d/'attempt').is_symlink(),'подмена attempt')
-        if label not in ('NI-03.9.2','NI-03.6.1'):
+        if label!='NI-04':
             continue
-        stage='power361' if label=='NI-03.6.1' else load(d/'ni03.json')['wire39']
+        stage=load(d/'ni03.json')['wire39']
         require(stage in PLAN,'неизвестный режим')
         i=ORDER.index(stage)
         require(i<=len(matches),'пропущен обязательный этап')

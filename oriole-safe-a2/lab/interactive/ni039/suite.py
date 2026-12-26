@@ -13,7 +13,6 @@ import subprocess as sp
 import sys
 import time
 from . import evidence as ev
-from .live import Live
 from .summary import Journal
 from safe.installer import require, Stop
 
@@ -23,15 +22,14 @@ FIRST=('Копия и возврат проверены, Pixel холодный,
 DESKTOP=('Проверяйте только пальцем после READY. Прокрутите меню, откройте Настройки '
          'и Системный монитор. Проверьте тач, поиск и экранную клавиатуру. '
          'При сбое нажмите Ctrl+C. Для окончания выберите «Возврат в Android».')
-HINTS={'goff':DESKTOP,'gpu':DESKTOP+' После HTTPS откройте браузер и проверьте интернет.',
-       'netprobe':'Не отключайте USB. Дождитесь двух HTTPS и автовозврата. Рабочий стол не трогайте.'}
+HINTS={'gpu':DESKTOP+' Дождитесь восстановления NCM и второго HTTPS перед возвратом.'}
 
 
 def program(app):
     kits={}
-    for release,root in [('NI-03.6.1',app.V.with_name('oriole-interactive-03.6.1')),('NI-03.9.2',app.V)]:
+    for release,root in [('NI-04',app.V)]:
         rev=(root/'REVISION').read_text().strip()
-        require(re.fullmatch('[a-f0-9]{40}',rev) and (release!='NI-03.6.1' or rev==ev.PREV),'revision')
+        require(re.fullmatch('[a-f0-9]{40}',rev),'revision')
         names=('images.json','root03.digest','SHA256SUMS','nura-run')
         digests={k:ev.sha(root/k) for k in names}
         files=ev.load(root/'images.json')
@@ -81,7 +79,7 @@ def overview(plan,start,only_devfreq=False):
           'Аварийный запрос при 70 °C SoC в графических и probe-режимах, контроль батареи и свежести. '
           'STOP при перегреве, потере измерений, ошибке GPU/CPUFreq, USB или возврата. Без повторов.\n'
           + ('Без раздачи сети и рабочего стола. ' if only_devfreq else
-             'Последние два этапа используют временный общий интернет NetworkManager и SSH по USB. ')+
+             'Последний этап использует временный общий интернет NetworkManager и SSH по USB. ')+
           'Нужны питание ноутбука, резервная копия, проверенный возврат, холодный Pixel, один кабель, '
           'без OTA и других клиентов. Включите видео телефона. Не снимайте PIN на ноутбуке.\n'
           'Ctrl+C отменяет продолжение. Не вынимайте кабель. Дождитесь возврата либо завершите рабочий стол '
@@ -93,10 +91,8 @@ def offline(app):
     for cmd in 'adb fastboot avbtool sha256sum git bwrap sudo udevadm loginctl ip ssh ssh-keygen journalctl nmcli dnsmasq'.split():
         require(shutil.which(cmd,path='/usr/bin'), 'не найден '+cmd)
     require(importlib.util.find_spec('dbus'),'python-dbus')
-    for root in (app.V.with_name('oriole-interactive-03.6.1'),app.V):
-        sp.run([root/'nura-run','check'],cwd=root,check=True)
+    sp.run([app.V/'nura-run','check'],cwd=app.V,check=True)
     app.check_host()
-    sp.run([ev.TOOLS/'observe'],stdin=sp.DEVNULL,check=True,timeout=10)
 
 
 def laptop():
@@ -143,6 +139,19 @@ def cool(app,identity,stop,journal):
     wait_auth(app,s,stop)
     row=app.capture('adb',s,sp.run)
     ev.require_android(row,identity)
+    # A prior collector failure can leave Android return unrecorded. Match
+    # the original identity and fingerprint, never retroactively award PASS.
+    prior=next((d for d in reversed(ev.history(app.P/'logs'))
+                if (d/'attempt').read_text().strip() in ('NI-03.9.2','NI-04')),None)
+    if prior:
+        before=ev.load(prior/'android.json')
+        ev.require_android(before,identity)
+        extra=app.android_extra(s,sp.run)
+        state=extra['update_engine']
+        require(state in (None,'UPDATE_STATUS_IDLE'),'OTA')
+        current=dict(row,fingerprint=extra['ro.build.fingerprint'],ota='idle' if state else None)
+        app.compare_return(before,current)
+        journal.event('WAITING','Android совпадает с последним исходным снимком A2')
     require(70<=row['battery']<=100,'заряд Pixel ниже 70%')
     start=time.monotonic()
     count=0
@@ -188,29 +197,16 @@ class Permit:
         self.index+=1
 
 
-def legacy(app):
-    # Child-only module namespace. Do not mix either release's safe/ or lab/.
-    src=app.P/'work/ni0361/src/oriole-safe-a2/lab/interactive/launcher.py'
-    for name in list(sys.modules):
-        if name.split('.')[0] in ('lab','safe'):
-            del sys.modules[name]
-    spec=importlib.util.spec_from_file_location('ni0361_launcher',src)
-    old=importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(old)
-    require(old.F==src.parents[2] and old.V==app.V.with_name('oriole-interactive-03.6.1'),'NI0361')
-    return old
-
-
 def prompts(stage):
-    release='NI-03.6.1' if stage=='power361' else 'NI-03.9.2'
+    release='NI-04'
     mode=ev.PLAN[stage][0]
-    timing='Автовозврат через 180 с после READY.' if stage=='netprobe' else 'Автовозврат после пробы, возможен отказ.' if mode in ('power','probe','display') else 'Нет таймера возврата.'
+    timing='Автовозврат после пробы, возможен отказ.' if mode in ('power','probe','display') else 'Нет таймера возврата.'
     return [(FIRST,'ДА'),(f'{release} · {mode}, одна временная загрузка. {timing} Разрешаете?','RAM '+release)]
 
 
 def child(app,stage,plan,permit,stopfile,device):
     require(permit.active and ORDER[permit.index]==stage and not permit.stopped,'порядок')
-    api=legacy(app) if stage=='power361' else app
+    api=app
     expected=prompts(stage)
     def check():
         require(not stopfile.exists() and key(program(app))==permit.fingerprint,'отмена или смена комплекта')
@@ -227,7 +223,7 @@ def child(app,stage,plan,permit,stopfile,device):
         check()
         require(not expected,'не завершены проверки допуска')
         # Also catch same-size substitution since the offline check.
-        pins=plan['kits']['NI-03.6.1' if stage=='power361' else 'NI-03.9.2']['sha256']
+        pins=plan['kits']['NI-04']['sha256']
         for name,sha in pins.items():
             require(ev.sha(api.V/name)==sha,'изменён '+name)
         check()
@@ -239,7 +235,7 @@ def child(app,stage,plan,permit,stopfile,device):
         return wait(*args)
     api.wait_bootloader=guarded_wait
     check()
-    api.trial(api.Attempt(),False,'power' if stage=='power361' else stage)
+    api.trial(api.Attempt(),False,stage)
     require(not expected,'неполный запуск')
 
 
@@ -248,7 +244,6 @@ def launch(app,stage,plan,permit,journal,device):
     cancel=folder/'cancel'
     logs=app.P/'logs'
     before=set(logs.glob('ni.*'))
-    start=time.monotonic()
     sys.stdout.flush()
     pid=os.fork()
     if pid==0:
@@ -263,9 +258,7 @@ def launch(app,stage,plan,permit,journal,device):
                   '· не повторяйте загрузку. См. RECOVERY.md',flush=True)
             os._exit(1)
         os._exit(0)
-    observer=None
     run=None
-    last=-10
     fault=None
     while True:
         done,code=os.waitpid(pid,os.WNOHANG)
@@ -278,12 +271,6 @@ def launch(app,stage,plan,permit,journal,device):
                 run=new.pop()
                 require(not run.is_symlink(),'недопустимый журнал')
                 journal.attach(stage,run)
-            if run and not observer and list(run.glob('*/events.jsonl')):
-                observer=Live(ev.stream(run),folder/(stage+'.shadow.jsonl'),stage)
-            elapsed=time.monotonic()-start
-            if observer and elapsed-last>=2:
-                last=elapsed
-                observer.show(elapsed)
         except Exception as exc:
             if not fault:
                 fault=exc
@@ -292,8 +279,6 @@ def launch(app,stage,plan,permit,journal,device):
         if done:
             break
         time.sleep(.25)
-    if observer:
-        observer.close()
     if run and (run/'session-status.json').is_file():
         status=ev.load(run/'session-status.json')
         if status.get('power_status')==77:
@@ -305,8 +290,8 @@ def launch(app,stage,plan,permit,journal,device):
         raise Stop('проверка launcher остановлена · '+run.name+'/stop.txt')
     if code and run and (run/'result.txt').is_file():
         # Preserve the concrete refusal even if a child failed during replay.
-        ev.verify(run,stage,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-03.9.2']['revision'])
-    require(code==0 and run and observer,'неполный запуск или STOP · проверьте исходный журнал и возврат Android')
+        ev.verify(run,stage,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-04']['revision'])
+    require(code==0 and run,'неполный запуск или STOP · проверьте исходный журнал и возврат Android')
     return run
 
 
@@ -319,7 +304,7 @@ def sources(run):
 
 
 def history(logs):
-    return [d for d in ev.history(logs) if (d/'attempt').read_text().strip() in ('NI-03.6.1','NI-03.9.2')]
+    return [d for d in ev.history(logs) if (d/'attempt').read_text().strip()=='NI-04']
 
 
 def restore(logs,prior,plan,identity,revision):
@@ -334,10 +319,9 @@ def restore(logs,prior,plan,identity,revision):
         run=logs/r['run']
         require(run.parent==logs and run in attempts and run.samefile(prior/stage),'замена журнала')
         proof=ev.verify(run,stage,identity,revision)
-        shadow=prior/(stage+'.shadow.jsonl')
-        require(r['stream_sha256']==proof['stream_sha256'] and r['shadow_sha256']==ev.sha(shadow)
+        require(r['stream_sha256']==proof['stream_sha256']
                 and r['sources']==sources(run),'свидетельство изменилось')
-        prefix.append((stage,run,proof,shadow))
+        prefix.append((stage,run,proof))
     require(all(r['status']!='PASS' for s,r in saved['steps'].items() if s not in ORDER[:len(prefix)]),
             'непоследовательный PASS')
     chain=ev.chain(logs,identity,revision,ORDER[len(prefix)] if len(prefix)<len(ORDER) else None)
@@ -381,12 +365,11 @@ def run_steps(app,plan,permit,journal,identity,revision):
         require(not permit.stopped,'отмена владельцем')
         journal.event('WAITING','H · сверка Android, телеметрии и допуска')
         proof=ev.verify(run,stage,identity,revision)
-        if stage!='power361':
-            require(proof.get('acm'),'не подтверждён новый приёмник ACM')
+        require(proof.get('acm'),'не подтверждён новый приёмник ACM')
         row['sources']=sources(run)
         if stage in ('gpu','goff'):
             journal.event('RUNNING','Получены события касания и отметка ручного возврата · '+stage)
-        journal.result(stage,proof,journal.folder/(stage+'.shadow.jsonl'))
+        journal.result(stage,proof)
         permit.advance()
     if permit.end==len(ORDER):
         journal.data['status']='PASS'
@@ -398,7 +381,7 @@ def run_steps(app,plan,permit,journal,identity,revision):
 
 
 def recent(logs,physical=True):
-    return max((d for d in logs.glob('hardware-suite-????????-??????') if not d.is_symlink()
+    return max((d for d in logs.glob('ni04-suite-????????-??????') if not d.is_symlink()
                 and (not physical or not (d/'offline').exists())),default=None)
 
 
@@ -407,8 +390,8 @@ def show(folder):
     print(d['source'],d['status'],d.get('reason',''))
     for k,r in d['steps'].items():
         print(k,r['status'],{a:r[a] for a in ('android','peaks_mC','cpu_peak_MHz','gpu_peak_MHz',
-                'cooling','manual','unverified','unverified_partial','network','gpu','reason') if a in r})
-    print('Смена физической политики не допущена.',folder/'REPORT.html')
+                'cooling','manual','unverified','unverified_partial','network','gpu','scaling','reason') if a in r})
+    print('Смена физической политики не допущена.',folder/'suite.json')
 
 
 def main(app,args):
@@ -416,11 +399,9 @@ def main(app,args):
     group=parser.add_mutually_exclusive_group()
     for arg in ('status','report','resume','dry-run'):
         group.add_argument('--'+arg,action='store_true')
-    parser.add_argument('--requalify',action='store_true',help='проверить исходный STOP и повторить с Power NI-03.9.2')
     parser.add_argument('--only-devfreq',action='store_true',help='с --resume провести только Devfreq')
     a=parser.parse_args(args)
     require(not a.only_devfreq or a.resume,'одна проба требует --resume')
-    require(not a.requalify or not (a.resume or a.report or a.status),'несовместимые параметры')
     logs=app.P/'logs'
     prior=recent(logs)
     if a.status or a.report:
@@ -436,7 +417,7 @@ def main(app,args):
             if prior:
                 plan=program(app)
                 try:
-                    restore(logs,prior,plan,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-03.9.2']['revision'])
+                    restore(logs,prior,plan,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-04']['revision'])
                 except Exception as exc:
                     print('INCOMPLETE · исходные данные не перепроверены ·',exc)
                     print(target/'REPORT.html')
@@ -451,23 +432,12 @@ def main(app,args):
         prior=recent(logs)
         plan=program(app)
         identity=ev.load(app.BASE/'baseline.json')['id']
-        rev=plan['kits']['NI-03.9.2']['revision']
+        rev=plan['kits']['NI-04']['revision']
         offline(app)
         require(plan==program(app),'программа изменена во время проверки')
         prefix=[]
-        repair=None
-        if a.requalify:
-            from .requalify392 import requalify,inventory
-            prefix,repair=requalify(app,prior,plan,identity,rev)
-            print(repair['previous_review'],'Переносится только неизменённый Power NI-03.6.1.')
         if a.dry_run:
-            overview(plan,len(prefix))
-            if repair:
-                return
-            j=Journal(logs,plan,True)
-            j.data.update(status='SKIPPED',repair=repair,reason='Только офлайн-проверка комплектов. Телефон и питание не проверялись.')
-            j.render()
-            show(j.folder)
+            overview(plan,0)
             return
         require(sys.stdin.isatty() and sys.stdout.isatty(),'только локальный интерактивный терминал')
         review=False
@@ -476,7 +446,7 @@ def main(app,args):
             prefix=restore(logs,prior,plan,identity,rev)
             require(len(prefix)<len(ORDER),'программа завершена')
             review=True
-        elif not repair:
+        else:
             require(not history(logs) and not prior,'предыдущая программа или попытка · проверьте --status и --resume')
         laptop()
         with (logs/'.ni-lock').open('a') as guard:
@@ -502,8 +472,6 @@ def main(app,args):
             raise
         require(not permit.stopped and plan==program(app) and prior==recent(logs),
                 'отмена или изменение программы во время подготовки ноутбука')
-        if a.requalify:
-            require(inventory(prior)==repair['inputs_sha256'],'изменение исходных материалов')
         j=Journal(logs,plan)
         def halt(*_):
             permit.stopped=True
@@ -511,24 +479,15 @@ def main(app,args):
         for sig in (signal.SIGINT,signal.SIGHUP,signal.SIGTERM):
             signal.signal(sig,halt)
         try:
-            if repair:
-                j.data['repair']=repair
-                j.event('WAITING','Новая квалификация после STOP · '+repair['previous_review'])
             j.data['status']='RUNNING'
             j.data['authorized_steps']=list(ORDER[permit.index:permit.end])
             j.event('RUNNING','согласовано '+permit.digest+' · '+', '.join(j.data['authorized_steps']))
             if review:
                 j.event('WAITING','разбор '+prior.name+' '+resolution[:500])
-            for stage,run,proof,shadow in prefix:
+            for stage,run,proof in prefix:
                 j.attach(stage,run)
-                dest=j.folder/shadow.name
-                if a.requalify:
-                    check=ev.load(shadow.parent/'suite.json')['steps'][stage]
-                    require(ev.sha(shadow)==check['shadow_sha256'] and sources(run)==check['sources']
-                            and ev.sha(ev.stream(run))==proof['stream_sha256'],'изменение после проверки')
-                shutil.copyfile(shadow,dest)
                 j.rows[stage]['sources']=sources(run)
-                j.result(stage,proof,dest)
+                j.result(stage,proof)
             require(not permit.stopped,'отмена')
             run_steps(app,plan,permit,j,identity,rev)
         except BaseException as exc:

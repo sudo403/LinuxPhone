@@ -1,3 +1,4 @@
+#include "ni04/limits.h"
 // The supervisor's read-only /sys is unchanged. Only the desktop's CPUFreq
 // knobs for the three validated GS101 policies may be written by this worker.
 #pragma once
@@ -27,7 +28,7 @@ static int transition35(struct heat35 *h, int cpu, int gpu, int batt, int other,
   int why = (cpu >= 45000) | ((gpu >= 45000) << 1) | ((batt >= 380) << 2) |
             ((rate >= 6000) << 3) | ((!!invalid) << 4) | ((!!limited) << 5) |
             ((other >= 45000) << 6);
-  int want = invalid || limited || p >= 70000 || batt >= 420 ? 3
+  int want = invalid || limited || p >= NI04_GUARD || batt >= NI04_BAT ? 3
              : p >= 55000 || batt >= 400 || rate >= 12000    ? 2
              : why                                           ? 1
                                                              : 0;
@@ -163,9 +164,7 @@ static int set35(int id,const char *name,const char *text){
 }
 static int init35(struct cluster35 *c, int j) {
   static const int ids[] = {0, 4, 6},
-                   limits[3][4] = {{1803000, 1328000, 1098000, 738000},
-                                   {1999000, 1491000, 1197000, 799000},
-                                   {1745000, 1277000, 851000, 500000}};
+                   limits[3][4] = NI04_LEGACY;
   static const char *mask[] = {"0 1 2 3", "4 5", "6 7"};
   char b[2048], *it, *word;
   int id = c->id = ids[j];
@@ -205,6 +204,7 @@ static int init35(struct cluster35 *c, int j) {
 }
 // Cancel only our outstanding request, toward a previously safe lower value.
 // Return is fail-closed regardless of cancellation success; no upward rollback.
+#include "ni04/native.h"
 static int fail352(struct cluster35*c,int reason,int error,uint64_t now){
  c->validation_failure_reason=reason;c->transition_state=FAILED352;
  if(c->last_request.result==9){c->last_request.result=reason==READBACK_TIMEOUT352?6:8;c->last_request.actual=c->observed_max;}

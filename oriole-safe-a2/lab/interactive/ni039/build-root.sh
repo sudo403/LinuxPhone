@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 p=$HOME/Apps/LinuxPhone
-w=$p/work/ni0392
+w=$p/work/ni04
 [[ $PWD == "$w/src/oriole-safe-a2/lab/interactive" ]]
 old=$p/work/ni037n/final
 echo "f9cb9d26655456a9b9dc09fe07daa919031e8360bcedd5762a33ca02173e3863  $old/native.sqfs" | sha256sum -c -

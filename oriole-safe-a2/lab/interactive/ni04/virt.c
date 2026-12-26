@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-2.0
+// Linked into a diskless QEMU virt kernel only. Abstract test load and
+// quantized cooling states, never GS101 power or measured temperatures.
+#include <linux/init.h>
+#include <linux/reboot.h>
+#include "thermal_core.h"
+
+static int temp;
+static unsigned long state;
+static unsigned int calls;
+static struct thermal_cooling_device *mock;
+
+static bool match(struct thermal_zone_device *tz, const struct thermal_trip *t,
+                  struct thermal_cooling_device *c, struct cooling_spec *spec)
+{
+	return c == mock;
+}
+static int read_temp(struct thermal_zone_device *tz, int *t)
+{
+	*t = temp;
+	return 0;
+}
+static int maximum(struct thermal_cooling_device *c, unsigned long *v)
+{
+	*v = 3;
+	return 0;
+}
+static int get(struct thermal_cooling_device *c, unsigned long *v)
+{
+	*v = state;
+	return 0;
+}
+static int set(struct thermal_cooling_device *c, unsigned long v)
+{
+	state = v;
+	return 0;
+}
+static int demand(struct thermal_cooling_device *c, u32 *p)
+{
+	calls++;
+	*p = 4000;
+	return 0;
+}
+static int decode(struct thermal_cooling_device *c, unsigned long v, u32 *p)
+{
+	*p = 4000 - 1000 * v;
+	return 0;
+}
+static int encode(struct thermal_cooling_device *c, u32 p, unsigned long *v)
+{
+	*v = 4 - clamp(p / 1000, 1U, 4U);
+	return 0;
+}
+static int __init run_zone(bool ipa)
+{
+	static const struct thermal_zone_device_ops ops = {
+		.should_bind = match, .get_temp = read_temp,
+	};
+	static const struct thermal_trip trips[] = {
+		{ .type = THERMAL_TRIP_PASSIVE, .temperature = 70000, .hysteresis = 2000 },
+		{ .type = THERMAL_TRIP_PASSIVE, .temperature = 90000, .hysteresis = 5000 },
+	};
+	struct thermal_zone_params params = { .sustainable_power = 2000 };
+	struct thermal_cooling_device_ops actor = {
+		.get_max_state = maximum, .get_cur_state = get, .set_cur_state = set,
+	};
+	struct thermal_zone_device *tz;
+	char pa[] = "power_allocator";
+	int points[] = { 38000, 40000, 69000, 73000, 90000, 91000, 66000, 39000 };
+	int i, ret = -EINVAL;
+
+	if (ipa) {
+		actor.get_requested_power = demand;
+		actor.power2state = encode;
+		actor.state2power = decode;
+	}
+	temp = 35000;
+	state = calls = 0;
+	mock = thermal_cooling_device_register("ni04-test", NULL, &actor);
+	if (IS_ERR(mock))
+		return PTR_ERR(mock);
+	tz = thermal_zone_device_register_with_trips("ni04-test", trips, 2, NULL,
+						     &ops, &params, 0, 0);
+	if (IS_ERR(tz))
+		goto out;
+	if (thermal_zone_device_enable(tz) || (ipa && thermal_zone_device_set_policy(tz, pa)))
+		goto unregister;
+	if (ipa) {
+		tz->tzp->k_po = tz->tzp->k_pu = 60 * 1024 / 1000;
+		tz->tzp->k_i = 50 * 1024 / 1000;
+		tz->tzp->integral_cutoff = 10000;
+	}
+	for (i = 0; i < ARRAY_SIZE(points); i++) {
+		temp = points[i];
+		thermal_zone_device_update(tz, THERMAL_EVENT_UNSPECIFIED);
+		pr_info("N04 %s T=%d state=%lu calls=%u\n", tz->governor->name, temp, state, calls);
+		if ((i < 3 && state) || (i == 3 && (ipa ? !calls : !state)) ||
+		    (i == 5 && !state) || (i == 7 && state))
+			goto unregister;
+	}
+	ret = 0;
+unregister:
+	thermal_zone_device_unregister(tz);
+out:
+	thermal_cooling_device_unregister(mock);
+	mock = NULL;
+	return ret;
+}
+static int __init ni04_vm(void)
+{
+	int sw = run_zone(false);
+	int pa = run_zone(true);
+
+	pr_info("N04 VM %d %d\n", sw, pa);
+	kernel_power_off();
+	return 0;
+}
+late_initcall_sync(ni04_vm);

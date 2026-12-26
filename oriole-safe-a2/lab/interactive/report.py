@@ -696,7 +696,7 @@ def one(path,out,*,expected=None):
         context=json.loads(meta.read_text(),object_pairs_hook=unique_metadata)
         if not isinstance(context,dict):raise ValueError('invalid metadata')
         if context:
-            requested=context.get('release') in ('NI-03.3','NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5','NI-03.5.1','NI-03.5.2','NI-03.6','NI-03.6.1','NI-03.9.2') and context.get('mode') in ('probe','display','goff','gpu')
+            requested=context.get('release') in ('NI-03.3','NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5','NI-03.5.1','NI-03.5.2','NI-03.6','NI-03.6.1','NI-04') and context.get('mode') in ('probe','display','goff','gpu')
     if expected is not None and context!=expected:
         raise ValueError('metadata changed during replay')
     data,kmsg,shots,events,fb,times,summary=parse(path,gpu) if path.is_file() else parse_events([])
@@ -770,7 +770,7 @@ def one(path,out,*,expected=None):
     perf=performance32(path,collect,context.get('mode'))
     reasons=sorted({r.get('reason') for r in data if isinstance(r.get('reason'),int) and r['reason']})
     android_ok=(root/'result.txt').is_file() and not (root/'result.txt').is_symlink()
-    if context.get('release') in ('NI-03.6.1','NI-03.9.2') and context.get('mode')=='power':
+    if context.get('release') in ('NI-03.6.1','NI-04') and context.get('mode')=='power':
         android_ok=android_ok and not (root/'stop.txt').exists() and bool((root/'result.txt').read_text().strip())
     phase='нет сведений'
     for line in extra.splitlines():
@@ -811,10 +811,10 @@ def one(path,out,*,expected=None):
     merged=evidence351(out,android_ok,mode)
     write('stability.json',json.dumps(merged,ensure_ascii=False,indent=2)+'\n')
     if mode=='power':
-        write('power-probe.json',json.dumps(power_result(policy351,life351,parsed,android_ok,context.get('release') in ('NI-03.5.2','NI-03.6','NI-03.6.1','NI-03.9.2'),context.get('release') in ('NI-03.6','NI-03.6.1','NI-03.9.2')),indent=2)+'\n')
+        write('power-probe.json',json.dumps(power_result(policy351,life351,parsed,android_ok,context.get('release') in ('NI-03.5.2','NI-03.6','NI-03.6.1','NI-04'),context.get('release') in ('NI-03.6','NI-03.6.1','NI-04')),indent=2)+'\n')
         if __package__:from .power352 import summary as power_summary,compact as power_compact
         else:from power352 import summary as power_summary,compact as power_compact
-        power_out=power_summary(out,android_ok,context.get('release') in ('NI-03.5.2','NI-03.6','NI-03.6.1','NI-03.9.2'),context.get('release') in ('NI-03.6','NI-03.6.1','NI-03.9.2'))
+        power_out=power_summary(out,android_ok,context.get('release') in ('NI-03.5.2','NI-03.6','NI-03.6.1','NI-04'),context.get('release') in ('NI-03.6','NI-03.6.1','NI-04'))
         write('power-summary.json',json.dumps(power_out,indent=2)+'\n')
         phase='Power Probe '+power_out['power_state']+' · '+power_out['cpufreq']
         gpu_html=''
@@ -822,13 +822,14 @@ def one(path,out,*,expected=None):
     outcome=dict(android_verified=android_ok,phase=phase,gpu_status=status,session_reasons=reasons,gpu_state=merged['gpu_state'],jobs_at_least=merged['jobs_at_least'],last_confirmed_test=merged['last_confirmed_test'],cpufreq=merged['cpufreq'],reset_origin=merged['reset_origin'])
     if mode=='power':outcome.update(power_out,power_status=status,gpu_status=-1)
     write('session-status.json',json.dumps(outcome,ensure_ascii=False,indent=2)+'\n')
-    headline='Возврат Android '+('подтверждён' if android_ok else 'не подтверждён')+' · '+phase+' · GPU '+merged['gpu_state']+' · exit '+str(status)
+    try:
+        headline='Возврат Android '+('подтверждён' if android_ok else 'не подтверждён')+' · '+phase+' · GPU '+merged['gpu_state']+' · exit '+str(status)
 
-    if mode=='power':headline=power_compact(power_out)
-    report_summary=power_compact(power_out) if mode=='power' else compact(merged)
-    payload=escape(json.dumps(chart_data(enrich(data,parsed)),separators=(',',':')))
-    title='Nura / '+summary.split()[0]
-    write('session-report.html',f"""<!doctype html><html lang="ru"><meta charset=utf-8>
+        if mode=='power':headline=power_compact(power_out)
+        report_summary=power_compact(power_out) if mode=='power' else compact(merged)
+        payload=escape(json.dumps(chart_data(enrich(data,parsed)),separators=(',',':')))
+        title='Nura / '+summary.split()[0]
+        write('session-report.html',f"""<!doctype html><html lang="ru"><meta charset=utf-8>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'sha256-{digest}'; base-uri 'none'">
 <title>{title}</title><style>{CSS}</style>
@@ -857,6 +858,9 @@ def one(path,out,*,expected=None):
 <h2>Драйверы и питание</h2><pre>{escape(diagnostics or "Нет данных")}</pre>
 <h2>Fastboot</h2><pre>{escape(fb)}</pre>
 <div id="stats" hidden>{payload}</div><script>{JS}</script></html>""")
+    except Exception as exc:
+        print('HTML недоступен',type(exc).__name__)
+        return
     print(summary,out/'session-report.html')
 
 def report(run):

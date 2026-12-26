@@ -136,10 +136,8 @@ class Network(unittest.TestCase):
         self.assertNotIn('sensitive',(self.d/'desktop.log').read_text())
 
     def test_mode_mapping(self):
-        for flag,value in [(['--power-probe'],'power'),(['--desktop-software'],'software'),
-                           (['--desktop-gpu-online'],'gpu'),
-                           (['--desktop-gpu'],'gpu'),(['--desktop-offline'],'offline'),
-                           (['--desktop-gpu-offline'],'goff'),(['--desktop-safe'],'safe'),(['--gpu-probe'],'probe'),(['--gpu-display-probe'],'display'),
+        for flag,value in [(['--power-probe'],'power'),(['--native-desktop-online'],'gpu'),
+                           (['--gpu-devfreq-probe'],'devfreq'),(['--gpu-display-probe'],'display'),
                            (['--diagnostics'],'diagnostics')]:
             with patch.object(launcher.sys,'argv',['nura-run','boot',*flag]),patch.object(launcher,'trial') as trial:
                 launcher.main()

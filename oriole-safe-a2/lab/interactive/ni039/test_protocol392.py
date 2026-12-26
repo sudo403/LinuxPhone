@@ -39,9 +39,7 @@ class Protocol(unittest.TestCase):
                     reader.close(wire)
                     log.close()
                     frames,windows=proto.read(log.run/'events.jsonl')
-                    self.assertEqual([x[0] for x in frames],['F392','ACK392','R392'])
-                    self.assertEqual(frames[0][2],frames[1][1])
-                    self.assertEqual(frames[0][2],frames[2][1])
+                    self.assertEqual([x[0] for x in frames],['F04'])
                     self.assertFalse(windows)
                 self.assertEqual(proc.wait(3),0)
                 os.close(slave)
@@ -51,9 +49,8 @@ class Protocol(unittest.TestCase):
         data=path.read_text()
         policies,life=stability351.wire_records(path)
         proto.confirm(path,policies,life,False)
-        for before,after in [('R392','R39'),('R392','E392 4'),('ACK392 19000000','ACK392 19000001'),
-                             ('19000300','20100300'),('18999990','19000001'),
-                             ('F392','F39'),('19000050 19 0','19000050 18 0'),
+        for before,after in [('F04','E392 4'),('19000050','21000000'),('18999990','19000001'),
+                             ('F04','F39'),('19000050 19 0','19000050 18 0'),
                              ('19000050 19 0','19000050 19 1')]:
             path.write_text(data.replace(before,after))
             with self.assertRaises(Stop):

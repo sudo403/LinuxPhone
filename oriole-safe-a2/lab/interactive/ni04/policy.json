@@ -1,0 +1,25 @@
+{
+  "source": "oriole CP3A.261005.002.A2",
+  "mode": "qualification",
+  "limits_kHz": {"little":1803000,"mid":2253000,"big":2802000,"g3d":848000},
+  "qualification": {
+    "guard_mC":70000, "emergency_mC":90000, "battery_dC":420, "battery_emergency_dC":460,
+    "legacy_kHz":[[1803000,1328000,1098000,738000],[1999000,1491000,1197000,799000],[1745000,1277000,851000,500000]]
+  },
+  "fields":["switch_mC","target_mC","hard_mC","pause_mC","hot_mC","mW","k_po","k_pu","k_i","i_max","cutoff_C"],
+  "zones":{
+    "big":[70000,90000,103000,108000,115000,2000,60,60,50,2,10],
+    "mid":[70000,90000,98000,108000,115000,1000,60,60,20,5,20],
+    "little":[70000,95000,null,null,115000,200,20,20,20,5,20],
+    "g3d":[70000,90000,98000,null,115000,200,60,60,20,5,20],
+    "tpu":[70000,90000,98000,108000,115000,200,60,60,20,5,20]
+  },
+  "surface":{
+    "external_mC":[39000,43000,45000,46500,52000,55000],
+    "hysteresis_mC":[1900,1900,1900,1400,1900,1900],
+    "hint_light_mC":37000,"hint_cpu_gpu_mC":[60000,80000]
+  },
+  "battery_android_shutdown_mC":60000,
+  "future_return_mC":{"big":null,"mid":null,"little":null,"g3d":null,"tpu":null,"isp":null},
+  "sensor_failure":"stop"
+}

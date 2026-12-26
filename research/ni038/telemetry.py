@@ -3,7 +3,9 @@ import base64
 import json
 import re
 import sys
-from shadow import ZONES, GAP
+# The wire schema is shared even when no Shadow consumer is installed.
+ZONES = ('big','mid','little','g3d','isp','tpu','bat')
+GAP = 1_500_000
 
 
 def beat(line):

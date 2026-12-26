@@ -1,4 +1,4 @@
-"""Require a bounded round trip for the very same CPU batch. No extrapolation."""
+"""Verify a one-way final record for the very same CPU batch. No extrapolation."""
 import base64
 import json
 import re
@@ -16,9 +16,6 @@ def read(path):
     with path.open() as stream:
         for line in stream:
             event=json.loads(line,object_pairs_hook=unique)
-            if event['source']=='receipt392':
-                require(not tail and re.fullmatch('ACK392 [0-9]{1,18}',event['text']),'повреждён ACK392')
-                frames.append(('ACK392',int(event['text'].split()[1])))
             if event['source']!='phone':
                 continue
             data=base64.b64decode(event['raw'],validate=True) if 'raw' in event else event['text'].encode()
@@ -32,7 +29,7 @@ def read(path):
                     require(False,'EMERGENCY_STOP · '+causes.get(code,'неизвестный код'))
                 if part.startswith(b'ORIOLE HEARTBEAT '):
                     beat=int(part.split()[-1])
-                if part.startswith((b'F392',b'W392',b'R392')):
+                if part.startswith((b'F04',b'W392')):
                     name,*args=part.split()
                     require(all(re.fullmatch(rb'-?[0-9]{1,19}',v) for v in args),'формат ACM392')
                     values=list(map(int,args))
@@ -40,8 +37,7 @@ def read(path):
                         require(not frames and len(values)==len(FIELDS) and len(windows)<96,'порядок W392')
                         windows.append(dict(zip(FIELDS,values)))
                     else:
-                        require((name==b'F392' and len(values)==5 and values[3]==beat and beat>0) or
-                                (name==b'R392' and len(values)==2),'состав финального кадра ACM392')
+                        require(name==b'F04' and len(values)==5 and values[3]==beat and beat>0,'состав финального кадра ACM392')
                         frames.append((name.decode(),*values))
                 elif frames and part:
                     require(False,'данные после финального кадра')
@@ -51,16 +47,14 @@ def read(path):
 
 def confirm(path,policies,life,devfreq):
     frames,windows=read(path)
-    require(frames and frames[0][0]=='F392','INCOMPLETE · нет финального кадра F392')
+    require(frames and frames[0][0]=='F04','INCOMPLETE · нет финального кадра F04')
     _,request,batch,commit,beat,n=frames[0]
-    require(len(frames)==3 and frames[1]==('ACK392',batch) and frames[2][:2]==('R392',batch),
-            'INCOMPLETE · нет согласованного подтверждения ACM ACK392/R392')
-    receipt=frames[2][2]
-    require(0<request<batch<=commit<=receipt<commit+1000000 and commit-request<1250000
+    require(len(frames)==1,'повтор финального кадра')
+    require(0<request<batch<=commit and commit-request<1250000
             and commit-batch<=300000,'срок финализации или доставки ACM')
     require(n==len(windows) and bool(n)==devfreq,'неполный набор окон Devfreq')
     exits=[r for r in life if r.get('return_reason')]
-    require(len(exits)==1 and commit<=exits[0]['mono_us']<=receipt and exits[0]['handoff']==2 and
+    require(len(exits)==1 and commit<=exits[0]['mono_us']<commit+150000 and exits[0]['handoff']==2 and
             exits[0]['return_reason']==exits[0]['return_source']==exits[0]['cpufreq_state']==1 and
             not exits[0]['signal'] and not exits[0]['exit_code'],'нет согласованного возврата L351')
     rows=[p for p in policies if p['mono_us']==batch]
@@ -69,7 +63,7 @@ def confirm(path,policies,life,devfreq):
                     p['actual_governor']==2 and p['transition_state'] in ('CONFIRMED','EXTERNAL_LIMIT') and
                     p['actual_max']==p['requested_max']==p['cached_current']==p['effective_max']==p['validation_observed_max']>0
                     for p in rows),'нет единого подтверждённого пакета CPUFreq после запроса')
-    return dict(request_us=request,batch_us=batch,commit_us=commit,receipt_us=receipt,beat=beat,
+    return dict(request_us=request,batch_us=batch,commit_us=commit,beat=beat,
                 caps_kHz={r['policy_id']:r['actual_max'] for r in rows}),windows
 
 

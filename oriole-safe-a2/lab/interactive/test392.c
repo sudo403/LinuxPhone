@@ -21,6 +21,21 @@ static int tick(int level){
  return pending;
 }
 int main(void){
+ // The production read-only path must follow a QoS release, even on X1.
+ reset352();
+ for(int j=0;j<3;j++){
+   struct cluster35 observed={0};
+   struct policy352 *p=&model352[j];
+   p->gov=2;
+   assert(!init35(&observed,j));
+   for(int i=0;i<3;i++){
+     p->actual=i==1?p->min:p->original;
+     assert(!observe04(&observed,j));
+     assert(!observed.requested_max&&observed.current==p->actual&&!p->max_writes);
+   }
+   p->actual++;
+   assert(observe04(&observed,j)&&!p->max_writes);
+ }
  (void)observe341;(void)transition35;
  for(int up=0;up<2;up++)for(int offset=0;offset<=250000;offset+=10000){
   for(int lag=0;lag<=1100000;lag+=50000){

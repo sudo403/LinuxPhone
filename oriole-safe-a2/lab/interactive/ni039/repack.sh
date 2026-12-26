@@ -3,15 +3,15 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 export P="$HOME/Apps/LinuxPhone"
-d="$P/work/ni0392"
-export F="$d/src/oriole-safe-a2" K="$P/work/ni039/physical" ORIOLE_INPUTS="$P" PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1
+d="$P/work/ni04"
+export F="$d/src/oriole-safe-a2" K="$d/physical" ORIOLE_INPUTS="$P" PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1
 export W="$P/work/no-ufs" B="$P/work/no-ufs-avb" T="$P/outputs/oriole-pid1-timer7"
 export H="$P/work/display-fix" Z="$P/outputs/oriole-display-fix" NI02=1
 [[ $PWD == "$F/lab/interactive" ]]
 cd "$F"
 for side in a b; do
  X=$(mktemp -d "$d/repack.XXXXXXXX")
- export X V=$X/oriole-interactive-03.9.2 O=$X/oriole-interactive-03.9.2
+ export X V=$X/oriole-interactive-04 O=$X/oriole-interactive-04
  mkdir -p "$V/checks"
  python3 -Bm lab.interactive.pack
  if [[ $side == a ]];then first=$V;fi
@@ -21,7 +21,8 @@ base=$P/outputs/oriole-interactive-03.6.1
 for f in vendor_boot.img vendor.cpio.lz4 gs101-oriole.dtb ram-overlays.img bootconfig; do cmp "$V/$f" "$base/$f";done
 cp "$K/arch/arm64/boot/Image" "$d/nura.sqfs" "$V/"
 cp "$K"/{modules.order,modules.builtin} "$base/checks/client.sha256" "$V/checks/"
-for f in Image kernel.config; do cmp "$V/$f" "$P/outputs/oriole-interactive-03.9/$f";done
+cmp "$V/kernel.config" "$K/.config"
+grep -qx CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y "$V/kernel.config"
 cd lab/interactive
 cp host-check.sh 70-nura-pixel6.rules nura-run report.py gpu_report.py root03.digest stability351.py power352.py diagnosis35.py "$V/"
 cp ni036/RECOVERY.md "$V/"

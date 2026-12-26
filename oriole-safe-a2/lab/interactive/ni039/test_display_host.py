@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from lab.interactive import gate34, stability351, report
-from lab.interactive.ni039 import display_replay, evidence as ev, suite
+from lab.interactive.ni039 import evidence as ev, suite
 from shadow import Shadow, ZONES, GAP
 
 
@@ -80,17 +80,15 @@ class Host(unittest.TestCase):
                 report.one(path,self.d/'out',expected=dict(mode='display'))
 
     def test_bad_manifest(self):
-        statuses=['PASS']*7+['STOP']+['BLOCKED']*5
-        reason='расхождение session-status'
-        plan=dict(steps=[[k,*ev.PLAN[k]] for k in ev.ORDER],
-                  kits={'NI-03.9.1':dict(revision=display_replay.BASE)})
-        saved=dict(source='physical-program',status='STOP',reason=reason,program=plan,
-                   steps={k:dict(status=v,reason=reason) for k,v in zip(ev.ORDER,statuses)})
-        display_replay.boundary(saved,dict(plan,host_revision='test'))
-        for bad in [dict(saved,reason='GPU error'),dict(saved,program=dict(plan,steps=[])),
-                    dict(saved,source='offline'),dict(saved,status='PASS')]:
+        plan=dict(steps=[[k,*ev.PLAN[k]] for k in ev.ORDER])
+        permit=suite.Permit(plan,0,lambda _:'RAM '+suite.key(plan)[:12])
+        for bad in [dict(plan,steps=[]),dict(plan,steps=plan['steps'][::-1]),
+                    dict(plan,host_revision='other')]:
             with self.assertRaises(suite.Stop):
-                display_replay.boundary(bad,plan)
+                permit.issue(bad,'power')
+        with self.assertRaises(suite.Stop):
+            ev.check_mode('devfreq',dict(mode='probe',wire39='probe'),
+                          [dict(index=0,start_us=1,us=2,wire='probe')],[(1,)])
 
     def test_ota(self):
         self.put('android',dict(ota='idle'))

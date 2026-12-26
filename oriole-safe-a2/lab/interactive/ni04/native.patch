@@ -1,0 +1,460 @@
+--- a/drivers/thermal/thermal_of.c
++++ b/drivers/thermal/thermal_of.c
+@@ -341,6 +341,26 @@
+ 	/* Look up the trip and the cdev in the cooling maps. */
+ 	result = thermal_of_cm_lookup(cm_np, trip, cdev, c);
+ 
++	/*
++	 * Oriole keeps eight firmware slots in their original order. Give
++	 * step_wise the same actor at switch-on as at the control trip.
++	 * IPA consults only the last passive trip for its power budget.
++	 */
++	if (!result && of_machine_is_compatible("google,gs101-oriole") &&
++	    trip->type == THERMAL_TRIP_PASSIVE &&
++	    of_node_name_eq(trip->priv, "switch-on")) {
++		struct thermal_trip_desc *td;
++
++		for_each_trip_desc(tz, td) {
++			if (td->trip.type == THERMAL_TRIP_PASSIVE &&
++			    td->trip.temperature > trip->temperature &&
++			    thermal_of_cm_lookup(cm_np, &td->trip, cdev, c)) {
++				result = true;
++				break;
++			}
++		}
++	}
++
+ 	of_node_put(cm_np);
+ out:
+ 	of_node_put(tz_np);
+@@ -420,6 +440,11 @@
+ 
+ 	thermal_of_parameters_init(np, &tzp);
+ 
++	/* Keep hardware IRQs and the DT passive period. A lost first
++	 * interrupt must not leave the governor asleep indefinitely. */
++	if (!delay && of_device_is_compatible(sensor, "google,gs101-acpm-tmu"))
++		delay = 1000;
++
+ 	of_ops.should_bind = thermal_of_should_bind;
+ 
+ 	ret = of_property_read_string(np, "critical-action", &action);
+--- a/drivers/thermal/cpufreq_cooling.c
++++ b/drivers/thermal/cpufreq_cooling.c
+@@ -329,6 +329,34 @@
+ 	return 0;
+ }
+ 
++/* Require an exact OPP correspondence before enabling power callbacks. */
++static bool oriole_valid_em(struct cpufreq_policy *policy, struct em_perf_domain *em)
++{
++	struct cpufreq_frequency_table *pos;
++	struct em_perf_state *table;
++	unsigned long last = 0;
++	int i, n = em_pd_nr_perf_states(em);
++
++	guard(rcu)();
++	table = em_perf_state_from_pd(em);
++	if (!(em->flags & EM_PERF_DOMAIN_MICROWATTS) || !table)
++		return false;
++	for (i = 0; i < n; i++) {
++		bool found = false;
++
++		if (!table[i].power || table[i].power < last ||
++		    (i && table[i].frequency <= table[i - 1].frequency))
++			return false;
++		cpufreq_for_each_valid_entry(pos, policy->freq_table)
++			if (pos->frequency == table[i].frequency)
++				found = true;
++		if (!found)
++			return false;
++		last = table[i].power;
++	}
++	return true;
++}
++
+ static inline bool em_is_sane(struct cpufreq_cooling_device *cpufreq_cdev,
+ 			      struct em_perf_domain *em) {
+ 	struct cpufreq_policy *policy;
+@@ -488,6 +516,8 @@
+ 	frequency = get_state_freq(cpufreq_cdev, state);
+ 
+ 	ret = freq_qos_update_request(&cpufreq_cdev->qos_req, frequency);
++	pr_info_ratelimited("NI04 cooling cpu%u state=%lu kHz=%u qos=%d\n",
++			    cpufreq_cdev->policy->cpu, state, frequency, ret);
+ 	if (ret >= 0) {
+ 		cpufreq_cdev->cpufreq_state = state;
+ 		ret = 0;
+@@ -563,7 +593,8 @@
+ 	cooling_ops->set_cur_state = cpufreq_set_cur_state;
+ 
+ #ifdef CONFIG_THERMAL_GOV_POWER_ALLOCATOR
+-	if (em_is_sane(cpufreq_cdev, em)) {
++	if (em_is_sane(cpufreq_cdev, em) && oriole_valid_em(policy, em)) {
++		pr_info("NI04 EM cpu%u states=%u matched\n", policy->cpu, i);
+ 		cpufreq_cdev->em = em;
+ 		cooling_ops->get_requested_power = cpufreq_get_requested_power;
+ 		cooling_ops->state2power = cpufreq_state2power;
+--- a/drivers/thermal/devfreq_cooling.c
++++ b/drivers/thermal/devfreq_cooling.c
+@@ -89,7 +89,7 @@
+ 	struct device *dev = df->dev.parent;
+ 	struct em_perf_state *table;
+ 	unsigned long freq;
+-	int perf_idx;
++	int perf_idx, ret;
+ 
+ 	if (state == dfc->cooling_state)
+ 		return 0;
+@@ -110,8 +110,12 @@
+ 		freq = dfc->freq_table[state];
+ 	}
+ 
+-	dev_pm_qos_update_request(&dfc->req_max_freq,
+-				  DIV_ROUND_UP(freq, HZ_PER_KHZ));
++	ret = dev_pm_qos_update_request(&dfc->req_max_freq,
++					DIV_ROUND_UP(freq, HZ_PER_KHZ));
++	dev_info_ratelimited(dev, "NI04 cooling state=%lu Hz=%lu qos=%d\n",
++			     state, freq, ret);
++	if (ret < 0)
++		return ret;
+ 
+ 	dfc->cooling_state = state;
+ 
+--- a/drivers/thermal/gov_power_allocator.c
++++ b/drivers/thermal/gov_power_allocator.c
+@@ -15,6 +15,8 @@
+ #include "thermal_trace_ipa.h"
+ 
+ #include "thermal_core.h"
++
++#include <linux/of.h>
+ 
+ #define FRAC_BITS 10
+ #define int_to_frac(x) ((x) << FRAC_BITS)
+@@ -795,7 +797,31 @@
+ 	params->update_cdevs = true;
+ }
+ 
++/* IPA manages the last passive trip only. Retain the ORIOLE DT fixed
++ * hardlimit vote as a separate thermal instance, including its hysteresis.
++ * Thermal core arbitrates max(state); this never writes a CPUFreq knob. */
++static void oriole_fixed_trip(struct thermal_zone_device *tz,
++			      const struct thermal_trip *trip, bool upward)
++{
++	struct thermal_trip_desc *td = trip_to_trip_desc(trip);
++	struct thermal_instance *instance;
++
++	if (trip->type != THERMAL_TRIP_ACTIVE ||
++	    !of_machine_is_compatible("google,gs101-oriole") ||
++	    !of_node_name_eq(trip->priv, "hardlimit"))
++		return;
++	list_for_each_entry(instance, &td->thermal_instances, trip_node) {
++		if (instance->lower != instance->upper)
++			continue;
++		guard(cooling_dev)(instance->cdev);
++		instance->target = upward ? instance->upper : THERMAL_NO_TARGET;
++		instance->initialized = true;
++		__thermal_cdev_update(instance->cdev);
++	}
++}
++
+ static struct thermal_governor thermal_gov_power_allocator = {
++	.trip_crossed = oriole_fixed_trip,
+ 	.name		= "power_allocator",
+ 	.bind_to_tz	= power_allocator_bind,
+ 	.unbind_from_tz	= power_allocator_unbind,
+--- a/drivers/thermal/samsung/gs101-acpm-tmu.c
++++ b/drivers/thermal/samsung/gs101-acpm-tmu.c
+@@ -10,6 +10,7 @@
+  */
+ #include <linux/firmware/samsung/exynos-acpm-protocol.h>
+ #include <linux/interrupt.h>
++#include <linux/devm-helpers.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+@@ -25,6 +26,7 @@
+ struct gs101_tmu_sensor {
+ 	struct acpm_handle *handle;
+ 	struct thermal_zone_device *tz;
++	struct gs101_tmu *tmu;
+ 	u8 id;
+ 	u8 schwelle[GS101_TMU_SCHWELLEN];
+ 	u8 hysterese[GS101_TMU_SCHWELLEN];
+@@ -36,6 +38,10 @@
+ 	struct acpm_handle *handle;
+ 	struct gs101_tmu_sensor sensor[GS101_TMU_ZONEN];
+ 	bool irq;
++	struct device *dev;
++	struct delayed_work select;
++	atomic_t ipc_errors, irq_count[2], samples[6];
++	unsigned long actor_mask;
+ };
+ 
+ struct gs101_tmu_irq {
+@@ -50,8 +56,11 @@
+ 
+ 	ret = s->handle->ops->tmu.read_temp(s->handle, GS101_TMU_KANAL, s->id,
+ 					    &grad);
+-	if (ret)
+-		return ret;
++	if (ret || grad < 0 || grad > 200) {
++		atomic_inc(&s->tmu->ipc_errors);
++		return ret ?: -ERANGE;
++	}
++	atomic_inc(&s->tmu->samples[s->id]);
+ 	*temp = grad * 1000;
+ 	return 0;
+ }
+@@ -83,18 +92,26 @@
+ {
+ 	const struct acpm_tmu_ops *ops = &tmu->handle->ops->tmu;
+ 
+-	/* complete tables only: the position has a meaning in the firmware */
+-	if (!tmu->irq || !s->tz || s->n != GS101_TMU_SCHWELLEN) {
+-		ops->tz_control(tmu->handle, GS101_TMU_KANAL, s->id, true);
+-		return;
+-	}
+-	ops->set_threshold(tmu->handle, GS101_TMU_KANAL, s->id, s->schwelle,
+-			   GS101_TMU_SCHWELLEN);
+-	ops->set_hysteresis(tmu->handle, GS101_TMU_KANAL, s->id, s->hysterese,
+-			    GS101_TMU_SCHWELLEN);
+-	ops->set_interrupt_enable(tmu->handle, GS101_TMU_KANAL, s->id,
+-				  s->inten);
+-	ops->tz_control(tmu->handle, GS101_TMU_KANAL, s->id, true);
++	int ret = 0, enable;
++
++	/* Always restore measurement, even when a preceding IPC failed. */
++	if (tmu->irq && s->tz && s->n == GS101_TMU_SCHWELLEN) {
++		ret = ops->set_threshold(tmu->handle, GS101_TMU_KANAL, s->id,
++					 s->schwelle, GS101_TMU_SCHWELLEN);
++		if (!ret)
++			ret = ops->set_hysteresis(tmu->handle, GS101_TMU_KANAL,
++						  s->id, s->hysterese, GS101_TMU_SCHWELLEN);
++		if (!ret)
++			ret = ops->set_interrupt_enable(tmu->handle, GS101_TMU_KANAL,
++							s->id, s->inten);
++	} else {
++		ret = -EINVAL;
++	}
++	enable = ops->tz_control(tmu->handle, GS101_TMU_KANAL, s->id, true);
++	if (enable || ret) {
++		atomic_inc(&tmu->ipc_errors);
++		dev_err(tmu->dev, "NI04 zone %u config=%d enable=%d\n", s->id, ret, enable);
++	}
+ }
+ 
+ /*
+@@ -128,26 +145,95 @@
+ 	 * the coefficients itself and overwrites them. Android computes in mW/°C
+ 	 * and °C, power_allocator in fixed point (x1024) per m°C and in m°C.
+ 	 */
++	guard(thermal_zone)(tz);
+ 	tz->tzp->k_po = k_po * 1024 / 1000;
+ 	tz->tzp->k_pu = k_pu * 1024 / 1000;
+ 	tz->tzp->k_i = k_i * 1024 / 1000;
+ 	tz->tzp->integral_cutoff = cutoff * 1000;
+ }
+ 
++/* Bind only after CPUFreq has registered a usable actor. Until then
++ * the default governor is step_wise with a switch-on binding. */
++static bool gs101_actor(struct thermal_zone_device *tz)
++{
++	struct thermal_trip_desc *td, *control = NULL;
++	struct thermal_instance *instance;
++	unsigned int passive = 0;
++	int start = 0;
++
++	guard(thermal_zone)(tz);
++	for_each_trip_desc(tz, td) {
++		if (td->trip.type != THERMAL_TRIP_PASSIVE)
++			continue;
++		if (!passive++)
++			start = td->trip.temperature;
++		control = td;
++	}
++	if (passive != 2 || !control || !tz->tzp || !tz->tzp->sustainable_power ||
++	    tz->temperature < 0 || tz->temperature >= start ||
++	    list_empty(&control->thermal_instances))
++		return false;
++	list_for_each_entry(instance, &control->thermal_instances, trip_node) {
++		struct thermal_cooling_device *cdev = instance->cdev;
++		unsigned long state;
++		u32 high, low, demand;
++
++		guard(cooling_dev)(cdev);
++		if (!cdev_is_power_actor(cdev) ||
++		    cdev->ops->get_cur_state(cdev, &state) || state ||
++		    cdev->ops->state2power(cdev, 0, &high) ||
++		    cdev->ops->state2power(cdev, cdev->max_state, &low) ||
++		    !low || high <= low ||
++		    cdev->ops->get_requested_power(cdev, &demand) ||
++		    cdev->ops->power2state(cdev, tz->tzp->sustainable_power, &state) ||
++		    state > cdev->max_state)
++			return false;
++	}
++	return true;
++}
++
++static void gs101_select(struct work_struct *work)
++{
++	struct gs101_tmu *tmu = container_of(to_delayed_work(work), struct gs101_tmu, select);
++
++	for (int i = 0; i < GS101_TMU_JE_IRQ; i++) {
++		struct thermal_zone_device *tz = tmu->sensor[i].tz;
++
++		if (!tz || atomic_read(&tmu->ipc_errors) || !gs101_actor(tz))
++			continue;
++		set_bit(i, &tmu->actor_mask);
++		gs101_tmu_regler(tmu->dev, tz, i);
++	}
++}
++
++static ssize_t ni04_status_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct gs101_tmu *t = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%lu %d %d %d %d %d %d %d %d %d\n",
++			  READ_ONCE(t->actor_mask), atomic_read(&t->ipc_errors),
++			  atomic_read(&t->irq_count[0]), atomic_read(&t->irq_count[1]),
++			  atomic_read(&t->samples[0]), atomic_read(&t->samples[1]),
++			  atomic_read(&t->samples[2]), atomic_read(&t->samples[3]),
++			  atomic_read(&t->samples[4]), atomic_read(&t->samples[5]));
++}
++static DEVICE_ATTR_RO(ni04_status);
++
+ static irqreturn_t gs101_tmu_irq(int irq, void *arg)
+ {
+ 	struct gs101_tmu_irq *ti = arg;
+ 	struct gs101_tmu *tmu = ti->tmu;
+ 	unsigned int i;
+ 
++	atomic_inc(&tmu->irq_count[ti->erste / GS101_TMU_JE_IRQ]);
+ 	for (i = ti->erste; i < ti->erste + GS101_TMU_JE_IRQ; i++) {
+ 		struct gs101_tmu_sensor *s = &tmu->sensor[i];
+ 
+ 		if (!s->tz)
+ 			continue;
+ 		thermal_zone_device_update(s->tz, THERMAL_EVENT_UNSPECIFIED);
+-		tmu->handle->ops->tmu.clear_tz_irq(tmu->handle,
+-						   GS101_TMU_KANAL, s->id);
++		if (tmu->handle->ops->tmu.clear_tz_irq(tmu->handle, GS101_TMU_KANAL, s->id))
++			atomic_inc(&tmu->ipc_errors);
+ 	}
+ 	return IRQ_HANDLED;
+ }
+@@ -158,7 +244,8 @@
+ 	struct gs101_tmu_sensor *sensoren;
+ 	struct acpm_handle *handle;
+ 	struct gs101_tmu *tmu;
+-	unsigned int i, n = 0;
++	unsigned int i, n = 0, lines = 0;
++	int rc;
+ 
+ 	handle = devm_acpm_get_by_node(dev, dev->parent->of_node);
+ 	if (IS_ERR(handle))
+@@ -168,24 +255,25 @@
+ 	if (!tmu)
+ 		return -ENOMEM;
+ 	tmu->handle = handle;
++	tmu->dev = dev;
+ 	sensoren = tmu->sensor;
+ 	platform_set_drvdata(pdev, tmu);
+ 
+-	/*
+-	 * Like Android's gs_tmu before everything else: TMU_IPC_INIT. The reply
+-	 * carries the capabilities of the firmware (bit 0 interrupt via ACPM,
+-	 * bit 1 divider), not an error code - hence only print it.
+-	 */
+-	dev_info(dev, "ACPM_TMU_INIT: %d\n",
+-		 handle->ops->tmu.init(handle, GS101_TMU_KANAL));
++	/* The IPC layer converts capability bits to success, not an IRQ proof. */
++	rc = handle->ops->tmu.init(handle, GS101_TMU_KANAL);
++	if (rc)
++		return dev_err_probe(dev, rc, "ACPM_TMU_INIT\n");
+ 
+ 	for (i = 0; i < GS101_TMU_ZONEN; i++) {
+ 		struct thermal_zone_device *tz;
+ 
+ 		sensoren[i].handle = handle;
++		sensoren[i].tmu = tmu;
+ 		sensoren[i].id = i;
+ 		/* as on Android at start: switch on the measurement of the zone */
+-		handle->ops->tmu.tz_control(handle, GS101_TMU_KANAL, i, true);
++		rc = handle->ops->tmu.tz_control(handle, GS101_TMU_KANAL, i, true);
++		if (rc)
++			return dev_err_probe(dev, rc, "TMU enable %u\n", i);
+ 		tz = devm_thermal_of_zone_register(dev, i, &sensoren[i],
+ 						   &gs101_tmu_ops);
+ 		if (IS_ERR(tz)) {
+@@ -196,7 +284,7 @@
+ 		}
+ 		sensoren[i].tz = tz;
+ 		thermal_zone_for_each_trip(tz, gs101_tmu_trip, &sensoren[i]);
+-		gs101_tmu_regler(dev, tz, i);
++
+ 		n++;
+ 	}
+ 
+@@ -217,16 +305,26 @@
+ 						IRQF_ONESHOT, dev_name(dev), ti);
+ 		if (ret)
+ 			return dev_err_probe(dev, ret, "IRQ %u\n", i);
+-		tmu->irq = true;
+-	}
++		lines++;
++	}
++	tmu->irq = lines == 2;
++	if (n != GS101_TMU_ZONEN || !tmu->irq)
++		atomic_inc(&tmu->ipc_errors);
+ 	if (tmu->irq) {
+ 		for (i = 0; i < GS101_TMU_ZONEN; i++) {
+-			handle->ops->tmu.tz_control(handle, GS101_TMU_KANAL, i,
+-						    false);
++			if (handle->ops->tmu.tz_control(handle, GS101_TMU_KANAL, i, false))
++				atomic_inc(&tmu->ipc_errors);
+ 			gs101_tmu_ein(tmu, &sensoren[i]);
+ 		}
+ 	}
+ 
++	rc = devm_delayed_work_autocancel(dev, &tmu->select, gs101_select);
++	if (rc)
++		return rc;
++	rc = device_create_file(dev, &dev_attr_ni04_status);
++	if (rc)
++		return rc;
++	schedule_delayed_work(&tmu->select, msecs_to_jiffies(5000));
+ 	dev_info(dev, "%u Zonen über ACPM%s\n", n,
+ 		 tmu->irq ? ", mit Interrupt" : "");
+ 	return 0;
+@@ -256,13 +354,20 @@
+ 	int ret;
+ 
+ 	ret = tmu->handle->ops->tmu.resume(tmu->handle, GS101_TMU_KANAL);
+-	if (ret)
++	if (ret) {
++		atomic_inc(&tmu->ipc_errors);
+ 		dev_warn(dev, "ACPM_TMU_RESUME: %d\n", ret);
++	}
+ 	for (i = 0; i < GS101_TMU_ZONEN; i++)
+ 		gs101_tmu_ein(tmu, &tmu->sensor[i]);
+ 	return 0;
+ }
+ 
++static void gs101_remove(struct platform_device *pdev)
++{
++	device_remove_file(&pdev->dev, &dev_attr_ni04_status);
++}
++
+ static DEFINE_SIMPLE_DEV_PM_OPS(gs101_tmu_pm, gs101_tmu_suspend,
+ 				gs101_tmu_resume);
+ 
+@@ -274,6 +379,7 @@
+ 
+ static struct platform_driver gs101_tmu_driver = {
+ 	.probe = gs101_tmu_probe,
++	.remove = gs101_remove,
+ 	.driver = {
+ 		.name = "gs101-acpm-tmu",
+ 		.pm = pm_sleep_ptr(&gs101_tmu_pm),

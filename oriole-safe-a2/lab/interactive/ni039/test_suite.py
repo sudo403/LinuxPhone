@@ -18,7 +18,7 @@ def synthetic(d,legacy):
     (d/'stream').mkdir(parents=True)
     def put(name,data):
         (d/(name+'.json')).write_text(json.dumps(data))
-    label='NI-03.6.1' if legacy else 'NI-03.9.2'
+    label='NI-03.6.1' if legacy else 'NI-04'
     put('ni03',dict(mode='power',release=label,transport='physical-usb',wire39='power',
                     revision=ev.PREV if legacy else 'mock',build=ev.OLD_BUILD if legacy else ev.gate34.build34()))
     ident='f'*64
@@ -55,8 +55,22 @@ def synthetic(d,legacy):
             event(row,'performance')
         if not legacy:
             event(f'G391 {t} {t-10} {t-12} 0 {t-20} 0\n')
-        if i==3 and not legacy:
-            row='N39 meta 0 '+base64.b64encode(zlib.compress(json.dumps(dict(index=0,wire='power',start_us=t-1,us=t)).encode())).decode()
+        if i in (3,8,17) and not legacy:
+            from lab.interactive.ni04.policy import CDEV,CFG
+            idx=(3,8,17).index(i)
+            r=dict(index=idx,wire='power',start_us=t-1,us=t,irq={'0':1,'1':0},
+                   native=dict(actors=7,errors=0,irq=[1,0],samples=[i]*6),
+                   zones={z:{} for z in ('isp','tpu','bat')},cooling={},opp_khz={},cpu={},
+                   gpu=dict(governor='simple_ondemand',runtime='suspended'))
+            for z,c in CDEV.items():
+                a,b,h,_,_,budget,*_=CFG['zones'][z]
+                links=[dict(type=c,trip='passive',mC=m) for m in (a,b)]
+                if h:links.append(dict(type=c,trip='active',mC=h))
+                r['zones'][z]=dict(policy='step_wise' if z=='g3d' else 'power_allocator',links=links,budget_mW=budget)
+                r['cooling'][c]=dict(max=1,state=0)
+                r['opp_khz'][z]=[151000,CFG['limits_kHz'][z]]
+                r['cpu'][z]=dict(governor='schedutil')
+            row=f'N39 meta {idx} '+base64.b64encode(zlib.compress(json.dumps(r).encode())).decode()
             event(row+'\n')
             event(row,'ni039')
         for policy,mask in ((0,15),(4,48),(6,192)):
@@ -70,9 +84,8 @@ def synthetic(d,legacy):
     event('L351 19000100 1000 0 0 1 1 1 2 1\n')
     if not legacy:
         put('ni03',dict(ev.load(d/'ni03.json'),acm_reader=1))
-        event('F392 18999990 19000000 19000050 19 0\n')
-        event('ACK392 19000000','receipt392')
-        event('R392 19000000 19000300\n')
+        event('F04 18999990 19000000 19000050 19 0\n')
+
         size=sum(len(r['text'].encode()) for r in map(json.loads,lines) if r['source']=='phone')
         event(json.dumps(dict(end='tty EOF',bytes=size,last_ns=len(lines)-1,end_ns=len(lines))),'acm-rx')
     event('disconnected fixture','event')
@@ -95,10 +108,10 @@ class Suite(unittest.TestCase):
         self.permit=s.Permit(self.plan,0,lambda _: 'RAM '+s.key(self.plan)[:12])
 
     def test_stream(self):
-        for old in (True,False):
+        for old in (False,):
             d=self.logs/('ni.old' if old else 'ni.new')
             path=synthetic(d,old)
-            stage='power361' if old else 'power'
+            stage='power'
             def verify():
                 return ev.verify(d,stage,'f'*64,'mock')
             self.assertEqual(len(verify()['samples']),18)
@@ -131,40 +144,48 @@ class Suite(unittest.TestCase):
         path.write_text(raw.replace('1999988 0 1999980','1999988 2 1999980'))
         self.assertEqual(ev.admissions(path)[0]['denied'],['возраст worker'])
 
-    def test_recovery_boundary(self):
-        from lab.interactive.ni039 import recovery391 as rec
-        j=s.Journal(self.logs,self.plan)
-        j.stop('thermB','STOP')
-        with self.assertRaises(s.Stop):
-            rec.old_boundary(self.logs,j.folder,'fixture')
-        for k in s.ORDER[:3]:
-            j.rows[k]['status']='PASS'
-        self.plan['kits']={'NI-03.9':dict(revision=rec.BASE_REV,sha256={'boot.img':'changed'})}
-        j.render()
-        with self.assertRaisesRegex(s.Stop,'NI-03.9'):
-            rec.old_boundary(self.logs,j.folder,'fixture')
-        self.plan['kits']['NI-03.9']['sha256']['boot.img']=rec.BASE_BOOT
-        j.render()
-        with self.assertRaisesRegex(s.Stop,'испытаний'):
-            rec.old_boundary(self.logs,j.folder,'fixture')
+    def test_topology(self):
+        from lab.interactive.ni04.policy import topology
+        path=synthetic(self.logs/'ni.new',False)
+        snaps=ev.extra(path)[0]
+        self.assertIn('GPU EM',topology(snaps))
+        for mutate in [
+                lambda r:r['native'].update(errors=1),lambda r:r['native'].update(actors=0),
+                lambda r:r['native'].update(samples=[1]*6),
+                lambda r:r['cooling'].clear(),lambda r:r['zones']['big']['links'].pop(0),
+                lambda r:r['gpu'].update(governor='performance')]:
+            copies=json.loads(json.dumps(snaps))
+            mutate(copies[-1])
+            with self.assertRaises(ValueError):
+                topology(copies)
+        for r in snaps:
+            r['native']['actors']=0
+            for z in ('little','mid','big'):r['zones'][z]['policy']='step_wise'
+        self.assertIn('power actor big (step_wise)',topology(snaps))
 
-    def test_host_auth_failure_leaves_checkpoint(self):
-        from lab.interactive.ni039 import requalify392 as rec
-        self.app.BASE=self.root
-        (self.root/'baseline.json').write_text('{"id":"fixture"}')
-        prior=self.logs/'hardware-suite-20000101-000001'
-        prior.mkdir()
-        self.plan['kits']={'NI-03.9.2':{'revision':'mock'}}
-        self.app.prepare_usb.side_effect=PermissionError('host only')
-        with patch.object(rec,'requalify',return_value=([],{'previous_review':'mock'})),patch.multiple(
-                s,program=lambda _:self.plan,offline=Mock(),overview=Mock(),laptop=Mock(),run_steps=Mock()),patch(
-                'builtins.input',return_value='RAM '+s.key(self.plan)[:12]),patch.object(
-                s.sys.stdin,'isatty',return_value=True),patch.object(s.sys.stdout,'isatty',return_value=True):
-            with self.assertRaises(PermissionError):
-                s.main(self.app,['--requalify'])
-            s.run_steps.assert_not_called()
-        self.assertEqual(s.recent(self.logs),prior)
-        self.assertTrue((s.recent(self.logs,False)/'offline').exists())
+    def test_html_optional(self):
+        with patch.object(s.Journal,'optional_report',side_effect=OSError):
+            self.assertEqual(self.simulate().data['status'],'PASS')
+
+    def test_previous_stop_android(self):
+        from lab.interactive import launcher
+        d=self.logs/'ni.prior'
+        synthetic(d,False)
+        (d/'attempt').write_text('NI-03.9.2')
+        (d/'after.json').unlink()
+        self.app.detect.return_value=('unit','port')
+        row=ev.load(d/'android.json')
+        self.app.capture.return_value={k:v for k,v in row.items() if k not in ('ota','fingerprint')}
+        self.app.compare_return=launcher.compare_return
+        extra={'battery.health':'2','battery.scale':'100','battery.level':'80',
+               'battery.temperature':'327','update_engine':None,'ro.build.fingerprint':'fixture'}
+        self.app.android_extra.return_value=extra
+        with patch.multiple(s,laptop=Mock(),wait_auth=Mock(),adb=Mock(return_value='Thermal Status: 0')),patch.object(s.time,'sleep'):
+            self.assertEqual(s.cool(self.app,'f'*64,lambda:False,Mock()),('unit','port'))
+            extra['ro.build.fingerprint']='different'
+            with self.assertRaises(s.Stop):
+                s.cool(self.app,'f'*64,lambda:False,Mock())
+            self.assertFalse((d/'after.json').exists())
 
     def test_authorization(self):
         with patch.object(s,'adb',side_effect=['devices\nx unauthorized','devices\nx device']),patch.object(s.time,'sleep'):
@@ -176,15 +197,15 @@ class Suite(unittest.TestCase):
     def test_decline_and_scope(self):
         with self.assertRaises(s.Stop):
             s.Permit(self.plan,0,lambda _:'')
-        for p,k in [(self.plan,'gpu'),({},'power361')]:
+        for p,k in [(self.plan,'gpu'),({},'power')]:
             with self.assertRaises(s.Stop):
                 self.permit.issue(p,k)
-        self.permit.issue(self.plan,'power361')
+        self.permit.issue(self.plan,'power')
         with self.assertRaises(s.Stop):
-            self.permit.issue(self.plan,'power361')
+            self.permit.issue(self.plan,'power')
         self.permit.advance()
         with self.assertRaises(s.Stop):
-            self.permit.issue(self.plan,'power361')
+            self.permit.issue(self.plan,'power')
 
     def simulate(self,fail=None):
         j=s.Journal(self.logs,self.plan)
@@ -199,7 +220,6 @@ class Suite(unittest.TestCase):
             d=self.logs/('ni.'+k)
             d.mkdir()
             journal.attach(k,d)
-            (journal.folder/(k+'.shadow.jsonl')).write_text('{"action":"NATIVE"}\n')
             if fail=='interrupt':
                 permit.stopped=True
             return d
@@ -221,89 +241,60 @@ class Suite(unittest.TestCase):
         j=self.simulate()
         self.assertEqual(self.calls,list(s.ORDER))
         self.assertEqual(j.data['status'],'PASS')
-        self.assertIn('thermD',(j.folder/'REPORT.html').read_text())
+        self.assertIn('display',(j.folder/'REPORT.html').read_text())
         with self.assertRaises(s.Stop):
             s.restore(self.logs,j.folder,{},'fixture','mock')
         with self.assertRaises(s.Stop):
             s.restore(self.logs,j.folder,self.plan,'fixture','mock')
 
-    def test_five_after_verified_display(self):
-        self.permit=s.Permit(self.plan,8,lambda _:'RAM '+s.key(self.plan)[:12])
-        j=self.simulate()
-        self.assertEqual(j.data['status'],'PASS')
-        self.assertEqual(self.calls,['devfreq','goff','thermG','netprobe','gpu'])
-
     def test_missing_receipt_denies_next_stage(self):
-        self.permit=s.Permit(self.plan,8,lambda _:'RAM '+s.key(self.plan)[:12])
+        self.permit=s.Permit(self.plan,1,lambda _:'RAM '+s.key(self.plan)[:12])
         j=self.simulate('missing-acm')
         self.assertEqual(self.calls,['devfreq'])
         self.assertEqual(j.rows['devfreq']['status'],'STOP')
-        self.assertEqual(j.rows['goff']['status'],'BLOCKED')
-
-    def test_review_does_not_grant_consent(self):
-        from lab.interactive.ni039 import requalify392
-        self.app.BASE=self.root
-        (self.root/'baseline.json').write_text('{"id":"fixture"}')
-        prior=self.logs/'hardware-suite-20000101-000001'
-        prior.mkdir()
-        (prior/'suite.json').write_text('{"program":{}}')
-        self.plan['kits']={'NI-03.9.2':{'revision':'mock'}}
-        with patch.object(requalify392,'requalify',return_value=([None],{'previous_review':'mock'})),patch.multiple(
-                s,program=lambda _:self.plan,offline=Mock(),overview=Mock(),show=Mock(),laptop=Mock(),
-                run_steps=Mock()),patch('builtins.input',return_value='') as question,patch.object(
-                s.sys.stdin,'isatty',return_value=True),patch.object(s.sys.stdout,'isatty',return_value=True):
-            s.main(self.app,['--requalify','--dry-run'])
-            question.assert_not_called()
-            s.laptop.assert_not_called()
-            with self.assertRaisesRegex(s.Stop,'смена программы'):
-                s.main(self.app,['--resume'])
-            question.assert_not_called()
-            self.app.prepare_usb.assert_not_called()
-            s.run_steps.assert_not_called()
+        self.assertEqual(j.rows['display']['status'],'BLOCKED')
 
     def test_devfreq_only(self):
         with self.assertRaises(s.Stop):
-            s.Permit(self.plan,8,lambda _:'RAM '+s.key(self.plan)[:12],True)
+            s.Permit(self.plan,1,lambda _:'RAM '+s.key(self.plan)[:12],True)
         with self.assertRaises(s.Stop):
-            s.Permit(self.plan,9,lambda _:'',True)
+            s.Permit(self.plan,2,lambda _:'',True)
         with self.assertRaises(s.Stop):
             s.main(self.app,['--only-devfreq'])
-        self.permit=s.Permit(self.plan,8,lambda _:'RAM '+s.scope(self.plan,8,True)[1][:12],True)
+        self.permit=s.Permit(self.plan,1,lambda _:'RAM '+s.scope(self.plan,1,True)[1][:12],True)
         j=self.simulate()
         self.assertEqual(self.calls,['devfreq'])
         self.assertEqual(j.data['status'],'PAUSED')
         self.assertEqual(j.rows['devfreq']['status'],'PASS')
-        self.assertTrue(all(j.rows[k]['status']=='SKIPPED' for k in s.ORDER[9:]))
+        self.assertTrue(all(j.rows[k]['status']=='SKIPPED' for k in s.ORDER[2:]))
         with self.assertRaises(s.Stop):
-            self.permit.issue(self.plan,'goff')
+            self.permit.issue(self.plan,'display')
 
-    def test_first_stop_after_display(self):
-        self.permit=s.Permit(self.plan,8,lambda _:'RAM '+s.key(self.plan)[:12])
+    def test_first_stop_after_power(self):
+        self.permit=s.Permit(self.plan,1,lambda _:'RAM '+s.key(self.plan)[:12])
         j=self.simulate('devfreq')
         self.assertEqual(j.data['status'],'STOP')
         self.assertEqual(self.calls,['devfreq'])
-        self.assertEqual(j.rows['goff']['status'],'BLOCKED')
+        self.assertEqual(j.rows['display']['status'],'BLOCKED')
 
     def test_loss(self):
-        j=self.simulate('thermC')
-        self.assertEqual(j.rows['thermC']['status'],'STOP')
-        self.assertEqual(j.rows['thermD']['status'],'BLOCKED')
-        self.assertEqual(self.calls.count('thermC'),1)
+        j=self.simulate('devfreq')
+        self.assertEqual(j.rows['devfreq']['status'],'STOP')
+        self.assertEqual(j.rows['display']['status'],'BLOCKED')
+        self.assertEqual(self.calls.count('devfreq'),1)
 
     def test_interrupt(self):
         j=self.simulate('interrupt')
-        self.assertEqual(self.calls,['power361'])
+        self.assertEqual(self.calls,['power'])
         self.assertEqual(j.data['status'],'STOP')
 
     def test_resume_raw(self):
         d=self.logs/'ni.fixture'
-        path=synthetic(d,True)
+        path=synthetic(d,False)
         j=s.Journal(self.logs,self.plan)
-        j.attach('power361',d)
-        shadow=j.folder/'power361.shadow.jsonl'
-        shadow.write_text(''.join(json.dumps(dict(action='NATIVE',clock='batch',us=i*1000000))+'\n' for i in range(2,20)))
-        j.rows['power361']['sources']=s.sources(d)
-        j.result('power361',ev.verify(d,'power361','f'*64,'mock'),shadow)
+        j.attach('power',d)
+        j.rows['power']['sources']=s.sources(d)
+        j.result('power',ev.verify(d,'power','f'*64,'mock'))
         self.assertEqual(len(s.restore(self.logs,j.folder,self.plan,'f'*64,'mock')),1)
         path.write_text(path.read_text()+'{')
         with self.assertRaises((ValueError,s.Stop)):
@@ -315,7 +306,7 @@ class Suite(unittest.TestCase):
         (d/'events.jsonl').touch()
         (d/'hosts').touch()
         a=net.Session(self.root,'fixture','gpu',d)
-        a.wire39='netprobe'
+        a.wire39='gpu'
         a.cancel.wait=Mock(side_effect=[False,False,False,False,True])
         buses=[Mock(),Mock()]
         with patch.multiple(net,ROOT=d,interface=lambda _:('test',2),default_safe=lambda _:True,

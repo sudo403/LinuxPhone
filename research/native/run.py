@@ -24,7 +24,7 @@ case = args.case
 if args.qualification:
     if case != 'native' or not args.bundle:
         p.error('qualification requires native --bundle')
-    work = project/('work/ni0392' if args.qualification=='ni039' else 'work/ni038')
+    work = project/('work/ni04' if args.qualification=='ni039' else 'work/ni038')
 upgrade = case == 'upgrade'
 if upgrade != bool(args.from_base):
     p.error('upgrade requires --from-base only')

@@ -1,4 +1,4 @@
-"""NI-03.9.2 host-only integration. Fake USB sysfs, transport clients, monitor and time."""
+"""NI-04 host-only integration. Fake USB sysfs, transport clients, monitor and time."""
 import contextlib
 import io
 import json
@@ -111,7 +111,7 @@ class Trial(unittest.TestCase):
             if self.step==5 and self.fastboot:
                 self.assertTrue((self.r/'return.json').exists())
                 self.device(num=5)
-            if self.step==4 and self.failure=='return_monitor':
+            if self.step==4 and (self.failure=='return_monitor' or getattr(self,'collector_failed',False)):
                 self.proc.poll.return_value=1
             return
         if self.failure=='interrupt':
@@ -208,7 +208,7 @@ class Trial(unittest.TestCase):
             return reply(props[q]+'\n')
         self.assertEqual(argv[0],app.FB)
         if argv[3]!='getvar':
-            self.assertIn('RAM NI-03.9.2',self.answers)
+            self.assertIn('RAM NI-04',self.answers)
             self.assertIn(argv[3],('stage','boot'))
             self.transfers.append((argv[3],Path(q).name))
             if self.failure=='during_stage':
@@ -239,7 +239,7 @@ class Trial(unittest.TestCase):
             self.assertEqual(self.checks,1)
             self.answers.append('ДА')
             return 'ДА'
-        if '[RAM NI-03.9.2]' in prompt:
+        if '[RAM NI-04]' in prompt:
             self.assertTrue((self.r/'reason-before.log').exists())
             if self.failure=='before_stage':
                 raise KeyboardInterrupt
@@ -247,8 +247,8 @@ class Trial(unittest.TestCase):
                 return ''
             if self.failure=='changed_after':
                 self.log('host-usb',f'KERNEL[{self.now}] remove /usb2/{PORT} (usb)\n')
-            self.answers.append('RAM NI-03.9.2')
-            return 'RAM NI-03.9.2'
+            self.answers.append('RAM NI-04')
+            return 'RAM NI-04'
         self.fail('unexpected prompt '+prompt)
 
     def exercise(self, failure='', manual=False, fastboot=False, long_linux=False, no_ota=False):
@@ -280,7 +280,7 @@ class Trial(unittest.TestCase):
                 self.assertEqual(len(self.transfers),3 if returned else int(after))
             else:
                 app.main()
-                self.assertEqual(self.answers,['ДА','RAM NI-03.9.2'])
+                self.assertEqual(self.answers,['ДА','RAM NI-04'])
                 self.assertEqual(self.transfers,[('stage','ram-overlays.img'),
                     ('stage','vendor_boot.img'),('boot','boot.img')])
                 self.assertTrue((self.r/'after.json').exists())
@@ -296,7 +296,7 @@ class Trial(unittest.TestCase):
             directory,=(self.root/'logs').glob('ni.*')
             self.assertIn('STOP',(directory/'session-report.html').read_text())
         if self.r:
-            if failure!='return_monitor':
+            if failure!='return_monitor' and not getattr(self,'collector_failed',False):
                 self.proc.wait.assert_called_once()
             html=(self.r/'session-report.html').read_text()
             if failure:
@@ -306,6 +306,11 @@ class Trial(unittest.TestCase):
                 self.assertIn('Android USB remove',html)
         if failure in ('timeout','cable','no_kernel'):
             self.assertAlmostEqual(self.now,130.)
+
+    def test_collector_failure_does_not_cancel_android_check(self):
+        self.collector_failed=True
+        self.exercise()
+        self.assertTrue((self.r/'collector-failed').exists())
 
     def test_normal(self):self.exercise()
     def test_return_via_fastboot(self):self.exercise(fastboot=True)

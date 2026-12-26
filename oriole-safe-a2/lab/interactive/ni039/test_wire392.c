@@ -27,8 +27,7 @@ int main(int argc,char**argv){
   if(!rc)usleep(1000);
  }
  assert(tx.offered);
- if(!mode)assert(s->finish.receipt&&s->finish.tx);
- else if(mode==1)assert(!s->finish.receipt&&!s->finish.tx);
- else assert(s->finish.phase==EMERGENCY_STOP392&&s->finish.failure==ACM392);
+ (void)mode;
+ assert(s->finish.tx&&s->finish.phase==RETURNING392);
  return 0;
 }

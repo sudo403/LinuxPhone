@@ -310,7 +310,7 @@ static int raw_output(int fd) {
 // and snapshots preempt the next kmsg packet. Repeat the retained log so that
 // a late reader can recover offset zero. A write is never a host receipt.
 struct stream {
-  unsigned windows,offered,fault_sent;size_t used;char reply[64];
+  unsigned windows,offered,fault_sent;
   unsigned sent_heartbeat, offset, part, live_seq;
   uint64_t shot_at,window_at;
   uint64_t replay_at, info_at, total;
@@ -378,8 +378,9 @@ static int pump(struct stream *w, struct shared *s, const struct link_state *u,
                  s->finish.failure,s->l.reason,(unsigned long long)(now/1000));
     }
     if(!n&&w->offered){
-      n=ack392(w,s,fd,now);
-      if(!n)return 0;
+      int pending;
+      if(!ioctl(fd,TIOCOUTQ,&pending)&&!pending)s->finish.tx=now/1000;
+      return 0;
     }
     if(n>0){ // bounded critical diagnostic record already prepared
     } else if (count > w->sent_heartbeat) {
@@ -417,7 +418,7 @@ static int pump(struct stream *w, struct shared *s, const struct link_state *u,
               s->finish.phase==RETURNING392&&s->l.reason==CONFIRM&&
               policyat351[0]==s->finish.batch&&policyat351[1]==s->finish.batch&&
               policyat351[2]==s->finish.batch){
-      n=snprintf(w->data,sizeof w->data,"F392 %llu %llu %llu %u %u\n",
+      n=snprintf(w->data,sizeof w->data,"F04 %llu %llu %llu %u %u\n",
        (unsigned long long)s->finish.requested,(unsigned long long)s->finish.batch,
        (unsigned long long)s->finish.committed,w->sent_heartbeat,w->windows);
       w->offered=1;
@@ -517,7 +518,7 @@ void usb_worker(struct shared *s) {
   signal(SIGPIPE, SIG_IGN);
   for (int i = 4; i <= 7; i++)
     s->usb[i] = WAITING;
-  s->usb[10] = UNKNOWN; // Only the closing packet has a fixed receipt.
+  s->usb[10] = UNKNOWN; // One-way logging, no host receipt.
   if (attr("/proc/sys/kernel/random/boot_id", u.id, sizeof(u.id)) < 0)
     strcpy(u.id, "unknown");
   snapshot(s, &u);

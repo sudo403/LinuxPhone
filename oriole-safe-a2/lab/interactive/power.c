@@ -1,3 +1,4 @@
+#include "ni04/limits.h"
 // Read only the attributes exported by the tested GS101 kernel.
 #include "diag.h"
 #include <dirent.h>
@@ -82,16 +83,16 @@ static void system_stats(struct live *l) {
 }
 int policy(struct live *l) {
   // Experiment boundaries drawn from oriole charging tiers and passive trips.
-  if (l->temp >= 460)
+  if (l->temp >= NI04_BAT_EMERGENCY)
     return BATTERY_HOT;
-  if (l->peak >= 90000)
+  if (l->peak >= NI04_EMERGENCY)
     return SOC_HOT;
   if (l->battery != NA && l->battery <= 15)
     return EMPTY;
   if (l->avail > 0 && l->avail < 65536)
     return LOW_RAM;
   l->limited =
-      l->temp == NA || l->battery == NA || l->temp >= 420 || l->peak >= 70000;
+      l->temp == NA || l->battery == NA || l->temp >= NI04_BAT || l->peak >= NI04_GUARD;
   for (int i = 0; i < 4; i++)
     if (l->zone[i] == NA)
       l->limited = 1;
@@ -140,10 +141,10 @@ static void sample(struct live *l, struct zone_snapshot *snapshot) {
 }
 static unsigned mask341(struct live*l){
     // Preserve policy() exactly. Expose its inputs, including simultaneous causes.
-    unsigned mask=(l->temp==NA)|((l->battery==NA)<<1)|((l->temp>=420)<<2);
+    unsigned mask=(l->temp==NA)|((l->battery==NA)<<1)|((l->temp>= NI04_BAT)<<2);
     for(int k=0;k<6;k++){
       if(k<4&&l->zone[k]==NA)mask|=1u<<(3+k);
-      if(l->zone[k]>=70000)mask|=1u<<(7+k);
+      if(l->zone[k]>= NI04_GUARD)mask|=1u<<(7+k);
     }
     return mask;
 }
