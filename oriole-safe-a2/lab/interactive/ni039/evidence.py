@@ -64,6 +64,30 @@ def stream(d):
     return paths[0]
 
 
+def receipt(path):
+    # Preserve write chronology separately from tty receive time. A clean
+    # queue drain is diagnostic evidence only, never a substitute for L351.
+    last=size=lag=0
+    stats=None
+    for line in path:
+        obj=json.loads(line,object_pairs_hook=unique)
+        if obj['source']=='phone':
+            rx=obj.get('acm_rx_ns')
+            require(stats is None and type(rx) is int and 0<rx<=obj['monotonic_ns']
+                    and rx>=last,'хронология приёма ACM')
+            lag=max(lag,obj['monotonic_ns']-rx)
+            last=rx
+            size+=len(base64.b64decode(obj['raw'],validate=True) if 'raw' in obj else obj['text'].encode())
+        elif obj['source']=='acm-rx':
+            require(stats is None,'повтор итога ACM')
+            stats=json.loads(obj['text'],object_pairs_hook=unique)
+            require(stats['end']=='tty EOF' and stats['bytes']==size>0 and stats['last_ns']==last
+                    and last<=stats['end_ns']<=obj['monotonic_ns'],'потеря данных ACM')
+    require(stats is not None,'нет итога приёма ACM')
+    require(lag<=1500000000,'устаревшая очередь ACM')
+    return dict(stats,lag_ns=lag,silence_ns=stats['end_ns']-last)
+
+
 def extra(path):
     meta,scenes,intents,wire,decoded={},set(),set(),[],[]
     previous=-1
@@ -79,7 +103,7 @@ def extra(path):
                 if e['text'].startswith('connected '):
                     connected+=1
                     tail=''
-                require(not e['text'].startswith(('boot-id-changed','heartbeat-missing','silent-20s','kernel stream lost')), 'обрыв ACM')
+                require(not e['text'].startswith(('acm-incomplete','boot-id-changed','heartbeat-missing','silent-20s','kernel stream lost')), 'обрыв ACM')
                 closed=e['text']=='session-stop'
             if e['source']=='ni039':
                 decoded.append(e['text'])
@@ -223,6 +247,11 @@ def verify(d,stage,identity,revision,*,export=None):
     baseline(d,identity)
     path=stream(d)
     snapshots,scenes,intents=extra(path)
+    capture=None
+    if 'acm_reader' in cfg:
+        require(type(cfg['acm_reader']) is int and cfg['acm_reader']==1,'вариант приёмника ACM')
+        with path.open() as f:
+            capture=receipt(f)
     check_mode(stage,cfg,snapshots,scenes)
     ota=ota_status(d)
     # Rebuild reports independently and compare the evidence used for admission.
@@ -262,7 +291,15 @@ def verify(d,stage,identity,revision,*,export=None):
     exempt={'OBSERVATION_UNDER_15_SECONDS'}
     if mode in ('gpu','goff'):
         exempt.update(('BAD_FINAL_RETURN','CONFIRMED_SOFTWARE_RETURN_MISSING'))
-    require(all(r['reason'] in exempt for r in checks['rejections']),'неполная хронология CPUFreq или GPU')
+    failures=sorted({r['reason'] for r in checks['rejections']}-exempt)
+    if failures:
+        detail=' / '.join(failures)
+        if 'BAD_FINAL_RETURN' in failures:
+            detail=('Supervisor L351 · некорректное завершение' if any(r.get('return_reason') for r in life)
+                    else 'Supervisor L351 · нет финального подтверждения')+' · '+detail
+        if capture:
+            detail+=f" · до EOF {capture['silence_ns']/1e9:.3f} с, очередь {capture['lag_ns']/1e6:.1f} мс"
+        require(False,detail)
     require(not any(r.get('return_reason',0) not in (0,1) for r in life),'аварийный supervisor')
     require(not any(r.get('fault') or r.get('lost') or r.get('invalid') or r.get('errors')
                     for r in perf if r['kind'] in ('boot','thermal')),'ошибка GPU / thermal')
@@ -306,7 +343,7 @@ def verify(d,stage,identity,revision,*,export=None):
         net=load(d/'network39.json')
         require(net.get('dns') and net.get('https') and net.get('shared') and net.get('closed')
                 and (stage!='netprobe' or net.get('recovered')),'USB Network Probe не подтверждён')
-    return dict(stage=stage,source='physical-usb',android=True,update_engine=ota,stream_sha256=sha(path),
+    return dict(stage=stage,acm=capture,source='physical-usb',android=True,update_engine=ota,stream_sha256=sha(path),
                 peaks_mC={k:max(row[1][k] for row in samples) for k in samples[0][1]},
                 samples=samples,snapshots=snapshots,scene=scenes,unverified=findings,
                 network=net,scaling=scaling,devfreq_window=window,gpu='G78 + G33' if mode!='power' else 'SKIPPED',

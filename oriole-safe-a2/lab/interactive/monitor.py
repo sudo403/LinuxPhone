@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Oriole USB observer. No adb, fastboot, root escalation or shell execution."""
+import queue,threading
 import argparse,datetime,fcntl,hashlib,json,os,re,select,signal,stat,subprocess,sys,termios,time,tty,uuid
 from pathlib import Path
 
@@ -18,6 +19,7 @@ class Log:
         self.base=base
         self.base.mkdir(parents=True,exist_ok=True,mode=0o700)
         self.fd=None
+        self.max_sync_ns=0
         self.boot=None
         self.rotate()
     def rotate(self):
@@ -37,10 +39,11 @@ class Log:
             self.rotate()
         if boot!=self.boot:self.write('event','boot-id '+boot)
         self.boot=boot
-    def write(self,source,msg):
+    def write(self,source,msg,rx=None):
         item={'utc':datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='microseconds'),
               'monotonic_ns':time.monotonic_ns(),'source':source,
               'text':msg.decode('utf-8','backslashreplace') if isinstance(msg,bytes) else msg}
+        if rx is not None:item['acm_rx_ns']=rx
         if source=='phone' and isinstance(msg,bytes) and item['text'].encode()!=msg:
             import base64
             item['raw']=base64.b64encode(msg).decode()
@@ -49,7 +52,9 @@ class Log:
             n=os.write(self.fd,data)
             if not n:raise OSError('short log write')
             data=data[n:]
+        begin=time.monotonic_ns()
         os.fdatasync(self.fd)
+        self.max_sync_ns=max(self.max_sync_ns,time.monotonic_ns()-begin)
     def close(self):
         self.write('event','session-stop')
         os.close(self.fd)
@@ -93,6 +98,85 @@ def source(path):
     f.seek(0)
     return f
 
+class ACMReader:
+    """Single nonblocking reader. The logger alone parses and commits records.
+
+    eventfd wakes the existing selector, including on EOF. Queue order is wire
+    order. Never drop old packets to make room or silently accept an overrun.
+    """
+    def __init__(self,fd,limit=4096):
+        self.fd=fd
+        self.notify=os.eventfd(0,os.EFD_CLOEXEC|os.EFD_SEMAPHORE|os.EFD_NONBLOCK)
+        self.pending=queue.Queue(limit)
+        self.stop=threading.Event()
+        self.peak=self.total=self.last=self.max_poll_ns=self.max_delay_ns=0
+        self.end=None
+        self.read_errno=0
+        self.thread=threading.Thread(target=self.read,name='acm-rx',daemon=True)
+        self.thread.start()
+
+    def read(self):
+        previous=time.monotonic_ns()
+        try:
+            while True:
+                ready=select.select([self.fd],[],[],0 if self.stop.is_set() else .1)[0]
+                now=time.monotonic_ns()
+                self.max_poll_ns=max(self.max_poll_ns,now-previous)
+                previous=now
+                if not ready:
+                    if self.stop.is_set():
+                        self.end='monitor-stop'
+                        break
+                    continue
+                try:
+                    data=os.read(self.fd,4096)
+                except BlockingIOError:
+                    continue
+                if not data:
+                    self.end='tty EOF'
+                    break
+                self.last=time.monotonic_ns()
+                self.pending.put_nowait((self.last,data))
+                self.total+=len(data)
+                self.peak=max(self.peak,self.pending.qsize())
+                os.eventfd_write(self.notify,1)
+        except queue.Full:
+            self.end='queue-overflow'
+        except OSError as exc:
+            self.read_errno=exc.errno
+            self.end='read-error-'+str(exc.errno)
+        finally:
+            self.ended=time.monotonic_ns()
+            os.eventfd_write(self.notify,1)
+
+    def receive(self,wire):
+        os.eventfd_read(self.notify)
+        try:
+            stamp,chunk=self.pending.get_nowait()
+        except queue.Empty:
+            return False
+        self.max_delay_ns=max(self.max_delay_ns,time.monotonic_ns()-stamp)
+        wire.ingest(chunk,False,stamp)
+        return True
+
+    def close(self,wire):
+        self.stop.set()
+        self.thread.join(1)
+        try:
+            if self.thread.is_alive():
+                raise RuntimeError('ACM reader failed to stop')
+            while not self.pending.empty():
+                self.receive(wire)
+            wire.log.write('acm-rx',json.dumps(dict(
+                end=self.end,read_errno=self.read_errno,bytes=self.total,queued_peak=self.peak,last_ns=self.last,
+                end_ns=self.ended,max_poll_ns=self.max_poll_ns,max_delay_ns=self.max_delay_ns,
+                max_sync_ns=wire.log.max_sync_ns),separators=(',',':')))
+            if self.end!='tty EOF':
+                wire.log.write('event','acm-incomplete '+str(self.end))
+        finally:
+            os.close(self.notify)
+
+
 class Wire:
     def __init__(self,log,image):
         self.log=log
@@ -108,7 +192,7 @@ class Wire:
         self.warn=False
         self.heartbeat=None
         self.stale=False
-    def ingest(self,b,allow):
+    def ingest(self,b,allow,rx=None):
         self.last=time.monotonic()
         if self.warn:self.log.write('event','traffic-resumed')
         self.warn=False
@@ -120,7 +204,8 @@ class Wire:
             if m:
                 self.log.identify(m.groups()[-1].decode())
                 break
-        self.log.write('phone',b)
+        if rx is None:self.log.write('phone',b)
+        else:self.log.write('phone',b,rx)
         lines=data.split(b'\n')
         self.buf=lines.pop()[-4096:]
         for raw in lines:
@@ -234,6 +319,7 @@ def main():
     log=Log(a.logs)
     wire=Wire(log,img)
     sources={};jobs=[];fd=None;lastscan=0;status=None;allow=False
+    reader=None
     stopping=False
     def stop(*_):
         # Finish the current fdatasynced JSON record before writing session-stop.
@@ -277,17 +363,17 @@ def main():
                         if not a.test_pty and devices()!=found:
                             os.close(fd);fd=None;continue
                         wire.reset()
+                        reader=ACMReader(fd)
                         log.write('event','connected '+path+' '+model);status='connected'
                         if not a.test_pty:
                             access=os.access(path,os.R_OK|os.W_OK)
                             log.write("event","ACL read-write="+str(access))
                             print("ACM connected, ACL read-write",access,flush=True)
             rd=list(sources)
-            if fd is not None:rd.append(fd);wire.watch()
-            wr=[fd] if fd is not None and (wire.out or wire.stage=='send') else []
-            reads,writes,_=select.select(rd,wr,[],0.25)
+            if reader is not None:rd.append(reader.notify);wire.watch()
+            reads,_,_=select.select(rd,[],[],0.25)
             for x in reads:
-                if x==fd:continue
+                if reader is not None and x==reader.notify:continue
                 b=os.read(x,65536)
                 if sources[x]=='journal':
                     try:kernel.feed(b)
@@ -303,19 +389,17 @@ def main():
                 else:
                     log.write('event',sources.pop(x)+' EOF')
                     if a.vm_stdin:return
-            try:
-                if fd in reads:
-                    b=os.read(fd,65536)
-                    if not b:raise OSError('tty EOF')
-                    wire.ingest(b,allow)
-                if fd in writes:wire.pump(fd)
-            except BlockingIOError:continue
-            except OSError as exc:
-                if exc.errno not in (None,5,6,19,32,107):raise
-                log.write('event','disconnected '+str(exc)+' phase='+wire.stage)
-                os.close(fd);fd=None;status=None
+            if reader is not None and reader.notify in reads:
+                if not reader.receive(wire):
+                    ended,reader=reader,None
+                    ended.close(wire)
+                    log.write('event','disconnected '+str(ended.end)+' phase='+wire.stage)
+                    os.close(fd);fd=None;status=None
+                    if ended.end!='tty EOF':
+                        raise RuntimeError('ACM '+str(ended.end))
     except KeyboardInterrupt:pass
     finally:
+        if reader is not None:reader.close(wire)
         if fd is not None:os.close(fd)
         if img:img.close()
         for job in jobs:

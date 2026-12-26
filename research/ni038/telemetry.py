@@ -54,7 +54,9 @@ class Decode:
             return
         if src!='phone':
             return
-        rx=event['monotonic_ns']
+        rx=event.get('acm_rx_ns',event['monotonic_ns'])
+        if type(rx) is not int or not 0<=rx<=event['monotonic_ns']:
+            raise ValueError('ACM receive timestamp')
         if self.rx>=0 and (rx<self.rx or rx-self.rx>GAP*1000):
             yield from self.finish()
             self.__init__()

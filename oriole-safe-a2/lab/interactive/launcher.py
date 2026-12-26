@@ -37,7 +37,11 @@ def check_host():
             'несовместимая ревизия анализатора')
     require(evidence.sha(V/'SHA256SUMS')=='e6d6c9afbe248d68530203973c8d4f66bee7d8d063d0f26aeb8a5b8817157cbc',
             'изменён комплект NI-03.9.1')
-    for name in ('monitor.py','host-log.sh','host-check.sh','nura-run','70-nura-pixel6.rules'):
+    # Keep the released monitor immutable. The reviewed host tree supplies
+    # the reader via its identical host-log.sh, next to the new monitor.
+    require(evidence.sha(V/'monitor.py')=='abc5dbabe00585d61a2fae149fb0dc087a1d5ea4b5a5d3e7fd54dd5fcdadd455',
+            'изменён исходный monitor.py')
+    for name in ('host-log.sh','host-check.sh','nura-run','70-nura-pixel6.rules'):
         require((V/name).read_bytes()==(F/'lab/interactive'/name).read_bytes(),'host tool '+name)
     return rev
 
@@ -483,7 +487,7 @@ def locked_trial(attempt, manual, mode):
     desktop.wire39=wire
     observer=None
     try:
-        save(r/'ni03.json',json.dumps(dict(release='NI-03.9.1',transport='physical-usb',build=build34(),revision=(V/'REVISION').read_text().strip() if (V/'REVISION').is_file() else '',mode=mode,wire39=wire,port=port,pid=android_pid)))
+        save(r/'ni03.json',json.dumps(dict(release='NI-03.9.1',transport='physical-usb',build=build34(),revision=(V/'REVISION').read_text().strip() if (V/'REVISION').is_file() else '',mode=mode,wire39=wire,port=port,pid=android_pid,acm_reader=1)))
         desktop.prepare()
         for n in ('stock.json','baseline.json'):shutil.copyfile(BASE/n,r/n)
         require(read(r/'baseline.json')['id']==identity, 'смена baseline')
@@ -525,7 +529,7 @@ def locked_trial(attempt, manual, mode):
         os.mkfifo(r/'fb.pipe',0o600)
         sp.run(['/usr/bin/sudo','-v'],check=True)
         print("Запускаю журналирование", flush=True)
-        proc=sp.Popen(['bash',V/'host-log.sh',r],process_group=0,env=dict(os.environ,NURA_PORT=port))
+        proc=sp.Popen(['bash',Path(__file__).resolve().with_name('host-log.sh'),r],process_group=0,env=dict(os.environ,NURA_PORT=port))
         waiting=time.monotonic()
         shown=-1
         while not monitor_state(proc,r)[0]:

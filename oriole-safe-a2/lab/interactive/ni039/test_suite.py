@@ -196,7 +196,8 @@ class Suite(unittest.TestCase):
         def chain(*args):
             return [(k,self.logs/('ni.'+k)) for k in prior+self.calls]
         def proof(*args):
-            return dict(samples=[],stream_sha256='test',android=True)
+            return dict(samples=[],stream_sha256='test',android=True,
+                        acm=None if fail=='missing-acm' else {'end':'tty EOF'})
         with patch.multiple(s,program=lambda _:self.plan,cool=Mock(return_value=('fixture','port')),
                 sources=lambda _: {},launch=launch),patch.multiple(ev,chain=chain,verify=proof,
                 stream=lambda _:None,sha=lambda _:'test'):
@@ -221,6 +222,34 @@ class Suite(unittest.TestCase):
         j=self.simulate()
         self.assertEqual(j.data['status'],'PASS')
         self.assertEqual(self.calls,['devfreq','goff','thermG','netprobe','gpu'])
+
+    def test_missing_receipt_denies_next_stage(self):
+        self.permit=s.Permit(self.plan,8,lambda _:'RAM '+s.key(self.plan)[:12])
+        j=self.simulate('missing-acm')
+        self.assertEqual(self.calls,['devfreq'])
+        self.assertEqual(j.rows['devfreq']['status'],'STOP')
+        self.assertEqual(j.rows['goff']['status'],'BLOCKED')
+
+    def test_review_does_not_grant_consent(self):
+        from lab.interactive.ni039 import acm_review
+        self.app.BASE=self.root
+        (self.root/'baseline.json').write_text('{"id":"fixture"}')
+        prior=self.logs/'hardware-suite-20000101-000001'
+        prior.mkdir()
+        (prior/'suite.json').write_text('{"program":{}}')
+        self.plan['kits']={'NI-03.9.1':{'revision':'mock'}}
+        with patch.object(acm_review,'review',return_value=[None]*8),patch.multiple(
+                s,program=lambda _:self.plan,offline=Mock(),overview=Mock(),show=Mock(),laptop=Mock(),
+                run_steps=Mock()),patch('builtins.input',return_value='') as question,patch.object(
+                s.sys.stdin,'isatty',return_value=True),patch.object(s.sys.stdout,'isatty',return_value=True):
+            s.main(self.app,['--review-acm'])
+            question.assert_not_called()
+            s.laptop.assert_not_called()
+            with self.assertRaisesRegex(s.Stop,'не подтверждён разбор'):
+                s.main(self.app,['--resume'])
+            self.assertIn('УСТРАНЕНО',question.call_args.args[0])
+            self.app.prepare_usb.assert_not_called()
+            s.run_steps.assert_not_called()
 
     def test_first_stop_after_display(self):
         self.permit=s.Permit(self.plan,8,lambda _:'RAM '+s.key(self.plan)[:12])

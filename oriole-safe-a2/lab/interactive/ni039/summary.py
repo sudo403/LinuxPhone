@@ -97,6 +97,11 @@ class Journal:
             if 'run' in r:
                 try:
                     path=ev.stream(self.folder.parent/r['run'])
+                    with path.open() as f:
+                        for line in f:
+                            event=json.loads(line)
+                            if event['source']=='acm-rx':
+                                r['unverified_acm']=json.loads(event['text'])
                     rows=[[x['us'],x['zones'],x['telemetry']['MHz'],x['telemetry']['gpu_MHz'],x['linux']['cooling']]
                           for x in ev.records(path.open()) if not x.get('loss') and not x['proxy'] and
                           all(type(z) is int for z in x['zones'].values())]

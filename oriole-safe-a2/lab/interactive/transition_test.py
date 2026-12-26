@@ -60,7 +60,7 @@ class Trial(unittest.TestCase):
             print(json.dumps(dict(utc='TEST',source=src,text=msg)),file=f)
 
     def start_monitor(self, cmd, **kw):
-        self.assertEqual(cmd[:2],['bash',app.V/'host-log.sh'])
+        self.assertEqual(cmd[:2],['bash',Path(app.__file__).resolve().with_name('host-log.sh')])
         self.assertEqual(kw['env']['NURA_PORT'],PORT)
         self.r = cmd[2]
         self.assertTrue((self.r/'android.json').exists())

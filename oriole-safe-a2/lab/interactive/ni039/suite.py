@@ -366,6 +366,8 @@ def run_steps(app,plan,permit,journal,identity,revision):
         require(not permit.stopped,'отмена владельцем')
         journal.event('WAITING','H · сверка Android, телеметрии и допуска')
         proof=ev.verify(run,stage,identity,revision)
+        if stage!='power361':
+            require(proof.get('acm'),'не подтверждён новый приёмник ACM')
         row['sources']=sources(run)
         if stage in ('gpu','goff'):
             journal.event('RUNNING','Получены события касания и отметка ручного возврата · '+stage)
@@ -395,12 +397,14 @@ def main(app,args):
     for arg in ('status','report','resume','dry-run'):
         group.add_argument('--'+arg,action='store_true')
     recovery=parser.add_mutually_exclusive_group()
+    recovery.add_argument('--review-acm',action='store_true',
+                          help='только офлайн-проверка исходного STOP Devfreq')
     recovery.add_argument('--resume-display',action='store_true',
                           help='повторно проверить Display из исходного STOP и продолжить с Devfreq')
     recovery.add_argument('--recover-thermb',action='store_true',
                         help='новая квалификация Supervisor после проверенного STOP 77 NI-03.9')
     a=parser.parse_args(args)
-    require(not (a.recover_thermb or a.resume_display) or not (a.resume or a.report or a.status),'несовместимые параметры')
+    require(not (a.recover_thermb or a.resume_display or a.review_acm) or not (a.resume or a.report or a.status),'несовместимые параметры')
     logs=app.P/'logs'
     prior=recent(logs)
     if a.status or a.report:
@@ -436,6 +440,14 @@ def main(app,args):
         require(plan==program(app),'программа изменена во время проверки')
         prefix=[]
         repair=None
+        acm_reviewed=False
+        if a.review_acm or (a.resume and prior and ev.load(prior/'suite.json')['program']!=plan):
+            from . import acm_review
+            require(prior,'нет программы для проверки')
+            prefix=acm_review.review(prior,plan,identity)
+            if a.review_acm:
+                return
+            acm_reviewed=True
         if a.resume_display:
             from .display_replay import replay
             require(prior,'нет исходной программы')
@@ -463,7 +475,8 @@ def main(app,args):
         review=False
         if a.resume:
             require(prior,'нет физической программы')
-            prefix=restore(logs,prior,plan,identity,rev)
+            if not acm_reviewed:
+                prefix=restore(logs,prior,plan,identity,rev)
             require(len(prefix)<len(ORDER),'программа завершена')
             review=True
         elif not repair:
@@ -495,6 +508,8 @@ def main(app,args):
         if a.resume_display:
             from .display_replay import inventory
             require(inventory(prior)==repair['inputs_sha256'],'изменение исходных материалов')
+        if acm_reviewed:
+            require(acm_review.inventory(prior)==acm_review.INPUTS,'изменение исходных материалов ACM')
         j=Journal(logs,plan)
         def halt(*_):
             permit.stopped=True
@@ -507,12 +522,15 @@ def main(app,args):
                 j.event('WAITING','Новая квалификация после STOP · '+repair['previous_review'])
             j.data['status']='RUNNING'
             j.event('RUNNING','согласовано '+permit.fingerprint+' с '+ORDER[permit.index])
+            if acm_reviewed:
+                j.data['acm_review']=dict(previous=prior.name,previous_status='STOP',
+                        inputs_sha256=acm_review.INPUTS,previous_host=acm_review.OLD_HOST)
             if review:
                 j.event('WAITING','разбор '+prior.name+' '+resolution[:500])
             for stage,run,proof,shadow in prefix:
                 j.attach(stage,run)
                 dest=j.folder/shadow.name
-                if a.resume_display:
+                if a.resume_display or acm_reviewed:
                     check=ev.load(shadow.parent/'suite.json')['steps'][stage]
                     require(ev.sha(shadow)==check['shadow_sha256'] and sources(run)==check['sources']
                             and ev.sha(ev.stream(run))==proof['stream_sha256'],'изменение после проверки')
