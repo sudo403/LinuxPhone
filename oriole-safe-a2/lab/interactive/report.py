@@ -35,7 +35,7 @@ def parse(path,gpu=None):
         return parse_events(stream,gpu)
 
 def parse_events(stream,gpu=None):
-    kind='NI-02'
+    kind='нет заголовка Nura'
     thermal_keys=set()
     snapshot=None
     ring=bytearray(LIMIT)

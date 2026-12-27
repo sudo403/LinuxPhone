@@ -188,8 +188,11 @@ class Trial(unittest.TestCase):
                 self.reboots+=1
                 if self.failure=='reboot':
                     return reply(b'',b'error',1)
+                self.assertAlmostEqual(kw['timeout'],30.)
                 if self.failure=='reboot_timeout':
-                    raise subprocess.TimeoutExpired(argv,6)
+                    self.now+=kw['timeout']
+                    raise subprocess.TimeoutExpired(argv,kw['timeout'])
+                self.now+=getattr(self,'adb_delay',0.)
                 return reply(b'',b'')
             if q=='battery':
                 return reply('level: 90\nscale: 100\n')
@@ -394,7 +397,19 @@ class Trial(unittest.TestCase):
     def test_ramdump(self):self.exercise('ramdump')
     def test_changed_baseline(self):self.exercise('baseline')
     def test_reboot_error(self):self.exercise('reboot')
-    def test_reboot_timeout(self):self.exercise('reboot_timeout')
+    def test_reboot_timeout(self):
+        self.exercise('reboot_timeout')
+        self.assertIn('ADB reboot bootloader', (self.r/'stop.txt').read_text())
+        self.assertAlmostEqual(self.now,130.)
+    def test_slow_adb(self):
+        self.adb_delay=6.27
+        self.exercise()
+    def test_slow_adb_deadline_shared(self):
+        self.adb_delay=8.51
+        self.exercise('timeout')
+    def test_no_wire_header(self):
+        from lab.interactive.report import parse_events
+        self.assertNotIn('NI-02',parse_events([])[-1])
     def test_cancel_confirmation(self):self.exercise('cancel')
     def test_disconnect_after_confirmation(self):self.exercise('changed_after')
     def test_ctrl_c_wait(self):self.exercise('interrupt')

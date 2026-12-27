@@ -240,6 +240,45 @@ class Suite(unittest.TestCase):
         with patch.object(s.Journal,'optional_report',side_effect=OSError):
             self.assertEqual(self.simulate().data['status'],'PASS')
 
+    def test_adb_stop_recheck_only(self):
+        prior=self.logs/'suite'
+        prior.mkdir()
+        run=self.logs/'ni.mock'
+        events=synthetic(run,False)
+        for name in ('attempt','before.json','now.json','result.txt','after.json','fb.raw'):
+            (run/name).unlink()
+        events.write_text('{"source":"event","text":"kernel-ready"}\n')
+        cfg=dict(ev.load(run/'ni03.json'),revision=s.OLD_HOST,mode='gpu',wire39='gpu',
+                 direct=True,port='port',pid='4ee7')
+        (run/'ni03.json').write_text(json.dumps(cfg))
+        (run/'stop.txt').write_text('STOP до передачи образов · образы не отправлены · тайм-аут команды')
+        (run/'transition.log').write_text('0.000 s   ADB reboot bootloader requested\n')
+        (prior/'gpu').symlink_to(run)
+        def plan(host,runner,manifest):
+            return dict(desktop=True,baseline='fixed',host_revision=host,kits={'NI-04.4':dict(
+                revision=host,sha256={'SHA256SUMS':manifest,'nura-run':runner,'boot.img':'same'})})
+        old=plan(s.OLD_HOST,s.OLD_RUNNER,s.OLD_MANIFEST)
+        new=plan('new','new','new')
+        data=dict(status='STOP',source='physical-program',authorized_steps=['gpu'],program=old,
+                  steps=dict(gpu=dict(status='STOP',run=run.name)))
+        (prior/'suite.json').write_text(json.dumps(data))
+        def review():
+            return s.review_adb_stop(self.logs,prior,new,'f'*64)
+        self.assertEqual(review()[:2],('port','4ee7'))
+        self.assertEqual(new['host_revision'],'new')
+        for key in ('boot.img','SHA256SUMS'):
+            old['kits']['NI-04.4']['sha256'][key]+='changed'
+            (prior/'suite.json').write_text(json.dumps(data))
+            with self.assertRaises(s.Stop):review()
+            old['kits']['NI-04.4']['sha256'][key]=old['kits']['NI-04.4']['sha256'][key][:-7]
+        (prior/'suite.json').write_text(json.dumps(data))
+        for marker in ('attempt','before.json','now.json','result.txt','collector-failed'):
+            (run/marker).write_text('NI-04.4')
+            with self.assertRaises(s.Stop):review()
+            (run/marker).unlink()
+        events.write_text('{"source":"fastboot"}\n')
+        with self.assertRaises(s.Stop):review()
+
     def test_previous_stop_android(self):
         from lab.interactive import launcher
         d=self.logs/'ni.prior'
@@ -258,6 +297,14 @@ class Suite(unittest.TestCase):
         self.app.android_extra.return_value=extra
         with patch.multiple(s,laptop=Mock(),wait_auth=Mock(),adb=Mock(return_value='Thermal Status: 0')),patch.object(s.time,'sleep'):
             self.assertEqual(s.cool(self.app,'f'*64,lambda:False,Mock(folder=self.logs)),('unit','port'))
+            for port,fp in [('port','fixture'),('other','fixture'),('port','changed')]:
+                j=Mock(folder=self.logs)
+                j.adb_stop=(port,'4ee7',dict(row,fingerprint=fp))
+                if (port,fp)==('port','fixture'):
+                    self.assertEqual(s.cool(self.app,'f'*64,lambda:False,j),('unit','port'))
+                else:
+                    with self.assertRaises(s.Stop):
+                        s.cool(self.app,'f'*64,lambda:False,j)
             extra['ro.build.fingerprint']='different'
             with self.assertRaises(s.Stop):
                 s.cool(self.app,'f'*64,lambda:False,Mock(folder=self.logs))

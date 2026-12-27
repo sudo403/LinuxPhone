@@ -155,6 +155,9 @@ def cool(app,identity,stop,journal):
     # the original identity and fingerprint, never retroactively award PASS.
     prior=next((d for d in reversed(ev.history(app.P/'logs'))
                 if (d/'attempt').read_text().strip() in ('NI-03.9.2','NI-04','NI-04.1','NI-04.2','NI-04.3','NI-04.4')),None)
+    stopped=vars(journal).get('adb_stop')
+    if stopped:
+        require(prior is not None,'нет исходного снимка перед прерванным переходом')
     if prior:
         prior_cfg=ev.load(prior/'ni03.json')
         require(prior_cfg['port']==port,'нужен исходный USB-порт до сверки возврата')
@@ -167,6 +170,10 @@ def cool(app,identity,stop,journal):
         require(state in (None,'UPDATE_STATUS_IDLE'),'OTA')
         current=dict(row,fingerprint=extra['ro.build.fingerprint'],ota='idle' if state else None)
         app.compare_return(before,current)
+        if stopped:
+            old_port,old_pid,old_android=stopped
+            require((old_port,old_pid)==(port,prior_cfg['pid']),'смена порта или режима после STOP')
+            app.compare_return(old_android,current)
         require(app.usb_mode(port,s,identity,prior_cfg['pid'])==expected,'смена устройства при сверке')
         app.save(journal.folder/f'previous-return-{time.monotonic_ns()}.json',json.dumps(dict(previous=prior.name,
             boot_completed=current['boot_completed'],slot=current['slot'],baseline='MATCH',
@@ -336,6 +343,56 @@ def evidence_chain(logs,identity,revision,plan,until):
     return ev.chain(logs,identity,revision,until)
 
 
+# The original launcher stopped before any image transfer. Never import an
+# approval or successful stage from a different revision.
+OLD_HOST='afa12ff5f37744c4624c58ab6ae8b5daff20ef18'
+OLD_MANIFEST='5de29b9a101c67d3f938b3926b67d0090ba3e3a1f5b2b04afcbaa97f7db4125d'
+OLD_RUNNER='cd2e0ed5c9f6ce0698d5df14ed50698613580f14d31e66d1531afaf36a469080'
+
+
+def review_adb_stop(logs,prior,plan,identity):
+    import copy
+    saved=ev.load(prior/'suite.json')
+    require(plan.get('desktop') is True and saved['status']=='STOP' and
+            saved['authorized_steps']==['gpu'] and set(saved['steps'])=={'gpu'} and
+            saved['steps']['gpu']['status']=='STOP' and not history(logs),
+            'ожидался STOP до первой передачи NI-04.4')
+    expected=copy.deepcopy(plan)
+    expected['host_revision']=OLD_HOST
+    old=expected['kits']['NI-04.4']
+    old['revision']=OLD_HOST
+    old['sha256'].update(SHA256SUMS=OLD_MANIFEST,**{'nura-run':OLD_RUNNER})
+    require(restore(logs,prior,expected,identity,OLD_HOST)==[], 'нельзя переносить этапы')
+    name=saved['steps']['gpu']['run']
+    require(re.fullmatch(r'ni\.[a-zA-Z0-9_-]+',name),'имя журнала')
+    run=logs/name
+    require(not run.is_symlink() and run.is_dir() and run.samefile(prior/'gpu') and
+            not any(os.path.lexists(run/k) for k in ('attempt','before.json','now.json',
+                    'reason-before.log','after.json','result.txt','collector-failed')),
+            'есть признаки передачи или другого сеанса')
+    for file in ('transition.log','stop.txt'):
+        require((run/file).is_file() and not (run/file).is_symlink(),'нет исходного '+file)
+    trace=(run/'transition.log').read_text().strip()
+    stop=(run/'stop.txt').read_text()
+    require(re.fullmatch(r'\d+\.\d+ s +ADB reboot bootloader requested',trace) and
+            stop.startswith('STOP до передачи образов · образы не отправлены') and
+            stop.endswith('тайм-аут команды'),'не подтверждён тайм-аут ADB до отправки')
+    with ev.stream(run).open() as stream:
+        for line in stream:
+            require(json.loads(line)['source'] in ('host-usb','host-kernel','event'),
+                    'есть данные передачи или устройства')
+    cfg=ev.load(run/'ni03.json')
+    require(cfg['revision']==OLD_HOST and cfg['release']=='NI-04.4' and
+            cfg['transport']=='physical-usb' and cfg['direct'] is True and
+            cfg['mode']==cfg['wire39']=='gpu' and cfg['build']==ev.gate34.build34(),
+            'не совпадает исходная программа')
+    before=ev.load(run/'android.json')
+    ev.require_android(before,identity)
+    require(before['fingerprint']==ev.load(run/'android-details.json')['ro.build.fingerprint'],
+            'исходный fingerprint')
+    return cfg['port'],cfg['pid'],before
+
+
 def restore(logs,prior,plan,identity,revision):
     order=order_for(plan)
     saved=ev.load(prior/'suite.json')
@@ -475,6 +532,10 @@ def main(app,args,*,desktop=False):
         offline(app)
         require(plan==selected(app,plan),'программа изменена во время проверки')
         prefix=[]
+        adb_stop=None
+        if (a.resume or a.dry_run) and desktop and prior and ev.load(prior/'suite.json')['program'].get('host_revision')==OLD_HOST:
+            adb_stop=review_adb_stop(logs,prior,plan,identity)
+            print('Проверен STOP прежней ревизии до отправки образов. Все проверки Android и согласие заново.')
         if a.dry_run:
             overview(plan,0)
             return
@@ -482,7 +543,8 @@ def main(app,args,*,desktop=False):
         review=False
         if a.resume:
             require(prior,'нет физической программы')
-            prefix=restore(logs,prior,plan,identity,rev)
+            if not adb_stop:
+                prefix=restore(logs,prior,plan,identity,rev)
             require(len(prefix)<len(order),'программа завершена')
             review=True
         elif desktop and prior and ev.load(prior/'suite.json')['status']=='PASS':
@@ -515,6 +577,7 @@ def main(app,args,*,desktop=False):
         require(not permit.stopped and plan==selected(app,plan) and prior==recent(logs),
                 'отмена или изменение программы во время подготовки ноутбука')
         j=Journal(logs,plan)
+        j.adb_stop=adb_stop
         def halt(*_):
             permit.stopped=True
             os.write(2,'\nSTOP · дальнейшие этапы отменены. Дождитесь возврата. На рабочем столе выберите возврат в Android.\n'.encode())

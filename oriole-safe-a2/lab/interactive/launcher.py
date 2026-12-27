@@ -11,7 +11,7 @@ from lab.interactive.gate34 import build34,eligible34
 from lab.interactive.host03 import session
 from lab.interactive.ni039 import evidence
 P=F.parents[3]
-V=P/'outputs/oriole-interactive-04.4'
+V=P/'outputs/oriole-interactive-04.4-adb'
 BASE=P/'logs/first.atvDR5eW'
 FB='/usr/bin/fastboot'
 ADB='/usr/bin/adb'
@@ -87,12 +87,12 @@ def authorized(s):
             'ADB не авторизован или устройство недоступно. Нужен ранее разрешённый ADB')
     require(read_command('adb', s, 'identity', sp.run) == s, 'ADB вернул другой serial')
 
-def remaining(deadline):
+def remaining(deadline, cap=6):
     if deadline is None:
         return 6
     left = deadline - time.monotonic()
     require(left > 0, 'истекли 30 с ожидания загрузчика')
-    return min(left, 6)
+    return min(left, cap)
 
 def reasons(r, s, label, *, automatic=False, deadline=None):
     values = {}
@@ -159,8 +159,15 @@ def wait_bootloader(proc, r, s, port, identity, manual, attempt):
     else:
         print('Запрашиваю переход в загрузчик через ADB. Лимит 30 с.',flush=True)
         attempt.requested=True
-        result = sp.run([ADB,'-s',s,'reboot','bootloader'],stdin=sp.DEVNULL,
-                        capture_output=True,timeout=remaining(deadline),env=CLIENT_ENV)
+        # adb may wait for USB disconnect. Share the original deadline with
+        # enumeration and verification. Never retry or accept an ambiguous exit.
+        try:
+            result = sp.run([ADB,'-s',s,'reboot','bootloader'],stdin=sp.DEVNULL,
+                            capture_output=True,timeout=remaining(deadline, WAIT),env=CLIENT_ENV)
+        except sp.TimeoutExpired:
+            trace('ADB reboot bootloader timeout')
+            raise Stop('истекли 30 с на ADB reboot bootloader, режим телефона неизвестен') from None
+        trace(f'ADB reboot bootloader exit={result.returncode}')
         require(result.returncode==0 and not result.stderr.strip(),
                 'ошибка ADB reboot bootloader. Проверьте экран, команду не повторяйте')
 
