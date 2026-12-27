@@ -1,4 +1,4 @@
-"""Local release checks, one attended NI-04.2 boot, or offline reports."""
+"""Local release checks, one attended NI-04.3 boot, or offline reports."""
 import argparse, errno, fcntl, hashlib, json, os, re, shutil, signal, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 F=Path(__file__).resolve().parents[2]
@@ -11,7 +11,7 @@ from lab.interactive.gate34 import build34,eligible34
 from lab.interactive.host03 import session
 from lab.interactive.ni039 import evidence
 P=F.parents[3]
-V=P/'outputs/oriole-interactive-04.2'
+V=P/'outputs/oriole-interactive-04.3'
 BASE=P/'logs/first.atvDR5eW'
 FB='/usr/bin/fastboot'
 ADB='/usr/bin/adb'
@@ -30,10 +30,10 @@ def host_revision():
 
 def check_host():
     rev=(V/'REVISION').read_text().strip()
-    require(re.fullmatch('[0-9a-f]{40}',rev) and host_revision()==rev,'ревизия NI-04.2')
+    require(re.fullmatch('[0-9a-f]{40}',rev) and host_revision()==rev,'ревизия NI-04.3')
     pin=F.parents[1]/'RELEASE_SHA256'
     require(pin.is_file() and not pin.is_symlink() and evidence.sha(V/'SHA256SUMS')==pin.read_text().strip(),
-            'изменён манифест NI-04.2')
+            'изменён манифест NI-04.3')
     for name in ('monitor.py','host-log.sh','host-check.sh','nura-run','70-nura-pixel6.rules','images.json','root03.digest'):
         require((V/name).read_bytes()==(F/'lab/interactive'/name).read_bytes(),'host tool '+name)
     return rev
@@ -51,7 +51,7 @@ def check():
     verify_file(V/'nura.sqfs',digest,int(size))
     require(files(V,interactive=True)==67108864,'images')
     require(read(BASE/'stock.json')['id']==read(BASE/'baseline.json')['id'],'baseline')
-    print('NI-04.2 · offline OK',rev)
+    print('NI-04.3 · offline OK',rev)
 
 USB = Path('/sys/bus/usb/devices')
 CLIENT_ENV = {'PATH': '/usr/bin', 'LC_ALL': 'C'}
@@ -262,6 +262,11 @@ def usb_mode(port, s, identity, android_pid):
             require((attr('manufacturer'),attr('product'))==('Oriole Linux lab','RAM status only'),
                     'неожиданный USB gadget')
             mode='linux'
+        elif (vendor,pid)==('18d1','4f00'):
+            require(not devices and (attr('manufacturer'),attr('product'))==('Google','Pixel ROM Recovery'),
+                    'неожиданный промежуточный режим USB')
+            # Observation only. No client and no trust in the recovery serial.
+            mode='rom'
         else:
             require(vendor=='18d1', 'чужое USB-устройство при возврате')
             require(attr('serial')==s, 'другой serial при возврате')
@@ -287,6 +292,8 @@ def watch_return(proc, r, s, port, identity, android_pid, boot_number, records, 
     fb_return=None
     last=None
     linux=False
+    rom=False
+    saw_linux=False
     def trace(text):
         from datetime import datetime, timezone
         stamp=datetime.now(timezone.utc).isoformat(timespec='microseconds')
@@ -307,10 +314,11 @@ def watch_return(proc, r, s, port, identity, android_pid, boot_number, records, 
         require(android_deadline is None or now<android_deadline, 'тайм-аут ожидания sys.boot_completed=1')
         mode,number=usb_mode(port,s,identity,android_pid)
         if mode=='linux':
-            require(fb_return is None and android_deadline is None, 'повторное появление Linux после возврата')
+            require(not rom and fb_return is None and android_deadline is None, 'повторное появление Linux после возврата')
             if not linux:
                 trace('Linux USB на исходном порту. Для проб ждите автовозврат. Интерактивный стол завершайте через меню Nura.')
                 linux=True
+                saw_linux=True
                 desktop.start()
             # No session timeout for Linux. The observer logs loss of heartbeat separately.
             deadline=None
@@ -324,6 +332,13 @@ def watch_return(proc, r, s, port, identity, android_pid, boot_number, records, 
             linux=False
             deadline=now+RETURN_WAIT
 
+        if mode=='rom':
+            require(android_deadline is None and fb_return is None and saw_linux,
+                    'ROM Recovery вне возврата Linux')
+            desktop.cancel.set()
+            if not rom:
+                trace('Pixel ROM Recovery 18d1:4f00 · только наблюдение, жду исходный Android')
+                rom=True
         if mode=='fastboot' and number!=boot_number:
             desktop.cancel.set()
             require(android_deadline is None, 'Fastboot после появления Android')
@@ -414,7 +429,7 @@ class Attempt:
         return 'STOP до передачи образов · образы не отправлены'+detail+' · '+reason
 
 def transmit(r,s,gate,attempt):
-    save(r/'attempt','NI-04.2\n')
+    save(r/'attempt','NI-04.3\n')
     pipe=os.open(r/'fb.pipe',os.O_WRONLY|os.O_NONBLOCK|os.O_NOFOLLOW)
     try:
         for op,name,sec in [('stage','ram-overlays.img',15),('stage','vendor_boot.img',15),('boot','boot.img',45)]:
@@ -493,7 +508,7 @@ def locked_trial(attempt, manual, mode):
     desktop.wire39=wire
     desktop.direct=direct
     try:
-        save(r/'ni03.json',json.dumps(dict(release='NI-04.2',transport='physical-usb',build=build34(),revision=(V/'REVISION').read_text().strip() if (V/'REVISION').is_file() else '',mode=mode,wire39=wire,direct=direct,port=port,pid=android_pid,acm_reader=1)))
+        save(r/'ni03.json',json.dumps(dict(release='NI-04.3',transport='physical-usb',build=build34(),revision=(V/'REVISION').read_text().strip() if (V/'REVISION').is_file() else '',mode=mode,wire39=wire,direct=direct,port=port,pid=android_pid,acm_reader=1)))
         desktop.prepare()
         for n in ('stock.json','baseline.json'):shutil.copyfile(BASE/n,r/n)
         require(read(r/'baseline.json')['id']==identity, 'смена baseline')
@@ -561,7 +576,7 @@ def locked_trial(attempt, manual, mode):
             return records
         records=preflight()
         timing='Автовозврат после пробы, возможен отказ.' if mode in ('power','probe','display') else 'Нет таймера возврата.'
-        yes(f'NI-04.2 · {mode}, одна временная загрузка. {timing} Разрешаете?','RAM NI-04.2')
+        yes(f'NI-04.3 · {mode}, одна временная загрузка. {timing} Разрешаете?','RAM NI-04.3')
         sp.run(['bash',V/'host-check.sh'],check=True)
         print('Повторно проверяю Fastboot перед передачей',flush=True)
         records=preflight()
@@ -636,10 +651,10 @@ def latest():
     paths=[x for x in (P/'logs').glob('ni.*') if x.is_dir() and not x.is_symlink() and
            (x/'ni03.json').is_file() and not (x/'ni03.json').is_symlink()]
     def current(x):
-        try:return read(x/'ni03.json').get('release')=='NI-04.2'
+        try:return read(x/'ni03.json').get('release')=='NI-04.3'
         except (OSError,ValueError,AttributeError):return False
     paths=list(filter(current,paths))
-    require(paths,'нет локального сеанса NI-04.2')
+    require(paths,'нет локального сеанса NI-04.3')
     return max(paths,key=lambda x:(x/'ni03.json').stat().st_mtime_ns)
 
 
@@ -649,7 +664,7 @@ def verify_return():
     with (P/'logs/.ni-lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         r=latest()
-        require((r/'attempt').read_text().strip()=='NI-04.2','не было передачи')
+        require((r/'attempt').read_text().strip()=='NI-04.3','не было передачи')
         identity=read(BASE/'baseline.json')['id']
         before=read(r/'android.json')
         config=read(r/'ni03.json')
@@ -760,7 +775,7 @@ def main():
                 for line in (run/item).read_text().splitlines()[-4:]:print(line)
         if a.speed:session.speed()
     elif a.op=='boot':
-        require(a.mode is not None,'укажите режим явно; первая проба NI-04.2 — --power-probe')
+        require(a.mode is not None,'укажите режим явно; первая проба NI-04.3 — --power-probe')
         attempt=Attempt()
         attempt.standalone=True
         try:

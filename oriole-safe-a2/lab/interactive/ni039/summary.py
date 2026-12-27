@@ -32,7 +32,7 @@ def metrics(samples):
                 cooling=sorted({s[4] for s in samples if s[4]!=None}))
 
 
-def sample_log(rows):
+def sample_log(rows,gap=1500000):
     """Per-zone °C/s and elapsed-time means in m°C. Never span lost data."""
     from collections import deque
     history=deque()
@@ -43,7 +43,7 @@ def sample_log(rows):
         rate,means={},{}
         if history:
             prev,old=history[-1]
-            if 0<t-prev<=1500000 and old.keys()==values.keys():
+            if 0<t-prev<=gap and old.keys()==values.keys():
                 rate={z:round((v-old[z])*1000/(t-prev),3) for z,v in values.items()}
             else:
                 history.clear()
@@ -104,7 +104,7 @@ def thermal_detail(folder,rows):
 
 class Journal:
     def __init__(self,logs,plan,dry=False,*,folder=None):
-        self.folder=folder or logs/time.strftime('ni042-suite-%Y%m%d-%H%M%S')
+        self.folder=folder or logs/time.strftime('ni043-suite-%Y%m%d-%H%M%S')
         if folder is None:
             self.folder.mkdir(mode=0o700)
         else:
@@ -131,6 +131,20 @@ class Journal:
         self.event('RUNNING',stage+' · '+str(run))
         self.render()
 
+    def temperatures(self,stage,row,folder,samples,partial=False):
+        from .daily import supplement
+        thermal=thermal_detail(folder,samples)
+        data={}
+        end=supplement(folder,samples,thermal,data)
+        row['termination']=end
+        key='thermal_partial' if partial else 'thermal'
+        row[key]=thermal
+        target=row['unverified_partial'] if partial else row
+        target['peaks_mC']={z:v['peak_mC'] for z,v in thermal['zones'].items()}
+        if partial and end['code']!='unknown':
+            row['category']=end['description']
+        dump(self.folder/(stage+'.detail.json'),json.dumps(data))
+
     def result(self,stage,proof):
         s=self.rows[stage]
         samples=proof.pop('samples')
@@ -138,7 +152,7 @@ class Journal:
         if stage=='gpu':
             if 'run' in s:
                 try:
-                    s['thermal']=thermal_detail(self.folder.parent/s['run'],samples)
+                    self.temperatures(stage,s,self.folder.parent/s['run'],samples)
                 except (OSError,ValueError):
                     s['thermal']='INCOMPLETE'
             s['manual']='Оценка владельцем тача, клавиатуры и интерфейса отдельно'
@@ -175,11 +189,12 @@ class Journal:
                             event=json.loads(line)
                             if event['source']=='acm-rx':
                                 r['unverified_acm']=json.loads(event['text'])
-                    rows=[[x['us'],x['zones'],x['telemetry']['MHz'],x['telemetry']['gpu_MHz'],x['linux']['cooling']]
-                          for x in ev.records(path.open()) if not x.get('loss') and not x['proxy'] and
+                    with path.open() as f:
+                        rows=[[x['us'],x['zones'],x['telemetry']['MHz'],x['telemetry']['gpu_MHz'],x['linux']['cooling']]
+                          for x in ev.records(f) if not x.get('loss') and not x['proxy'] and
                           all(type(z) is int for z in x['zones'].values())]
                     r['unverified_partial']=metrics(rows)
-                    r['thermal_partial']=thermal_detail(folder,rows)
+                    self.temperatures(stage,r,folder,rows,True)
                     r['last_guards']=ev.admissions(path)[-4:]
                     if r['last_guards'] and not r['last_guards'][-1]['denied']:
                         r['guard_note']='Последний допуск выдан. Время чтения metrics клиентом неизвестно.'
@@ -213,41 +228,67 @@ class Journal:
             print("Диагностика HTML недоступна",type(exc).__name__)
 
     def optional_report(self,d):
-        md=['# NI-04.2 · '+d['status']+' · '+d['source'],d.get('reason',''),
+        md=['# NI-04.3 · '+d['status']+' · '+d['source'],d.get('reason',''),
             'PASS означает проверку этапа. '+d['program'].get('limits','')+
             ' EM и аварийные IRQ требуют отдельного доказательства.']
         if d.get('repair'):
             md.append('Источник · '+d['repair']['previous']+' · '+d['repair']['previous_review'])
         blocks=[]
         plots={}
+        fast={}
         for k,r in self.rows.items():
             title=r['status']+' · '+('Phosh · RAM' if d['program'].get('desktop') else ev.PLAN[k][1])
             if k=='gpu' and 'run' in r:
                 thermal=r.get('thermal') or r.get('thermal_partial')
                 if isinstance(thermal,dict):
+                    def degrees(mc):
+                        return '—' if mc is None else f'{mc/1000:.2f}'
+                    cause = thermal.get('termination',{}).get('description','нет данных')
+                    blocks.append(f'<h2>{escape(cause)}</h2><p>Получено сообщений IRQ · {thermal.get("irq_observed",0)}</p>'
+                                  '<table><caption>Температуры в °C. Окна показывают наибольшее среднее.</caption>'
+                                  '<tr><th>Зона</th><th>Пик</th><th>Средняя</th><th>5 с</th><th>30 с</th>'
+                                  '<th>Порог</th><th>Время ≥ порога, с</th><th>Разрывы</th></tr>')
                     for zone,info in thermal['zones'].items():
-                        delta=info['last30_delta_mC']
+                        fields=('peak_mC','mean_mC','max_mean5_mC','max_mean30_mC','threshold_mC')
+                        cells=''.join(f'<td>{degrees(info.get(field))}</td>' for field in fields)
+                        blocks.append(f'<tr><th>{escape(zone)}</th>{cells}<td>{info.get("at_or_above_s","—")}</td>'
+                                      f'<td>{info.get("gap_count","—")}</td></tr>')
+                        delta=info.get('last30_delta_mC')
                         note='нет непрерывных 30 с' if delta is None else f"за последние ≈30 с {delta/1000:+.1f} °C, размах {info['last30_range_mC']/1000:.1f} °C"
                         md.append(f"{zone} · пик {info['peak_mC']/1000:.1f} °C · {note}")
+                        if info.get("mean_mC") is not None:
+                            md.append(f"Средняя {info['mean_mC']/1000:.2f} °C · ≥ {info['threshold_mC']/1000:g} °C за {info['at_or_above_s']} с · пропуски {info['gap_count']}")
+                    blocks.append('</table><p>Время оценено только по непрерывным интервалам. Разрыв сбрасывает окно.</p>')
+                    for cpu,freq in thermal.get('cpu_kHz',{}).items():
+                        ceilings=' / '.join(str(x/1000) for x in freq['ceilings'])
+                        if ceilings:
+                            blocks.append(f'<p>CPU{cpu} · пик текущей частоты {freq["current_peak"]/1000:g} МГц'
+                                          f' · наблюдавшиеся потолки {ceilings} МГц</p>')
+                    for device,states in thermal.get('cooling_states',{}).items():
+                        blocks.append(f'<p>{escape(device)} · состояния охлаждения {states}</p>')
             details=json.dumps({a:b for a,b in r.items() if a not in ('snapshots','status')},ensure_ascii=False,indent=2)
             md+=['## '+title,'    '+details.replace('\n','\n    ')]
             link=''
             if 'run' in r:
                 link=f'<a href="{k}/session-report.html">ACM и графики</a>'
                 if d['source']=='offline-replay':
-                    link+=f' · <a href="decoded-{k}/session-report.html">Пересобранный отчёт</a>'
+                    link=f'<a href="decoded-{k}/session-report.html">Пересобранный отчёт</a>'
             blocks.append(f'<details><summary>{escape(title)}</summary>{link}<pre>{escape(details)}</pre></details>')
             file=self.folder/(k+'.samples.json')
             if file.exists():
                 plots[k]=ev.load(file)
+                detail=self.folder/(k+'.detail.json')
+                if detail.is_file():
+                    fast[k]=ev.load(detail)['temperature_us_mC_mean5_mean30']
+                    blocks.append(f'<a href="{k}.detail.json">Измерения, IRQ и частоты CPU в кГц</a>')
         dump(self.folder/'REPORT.md','\n\n'.join(md)+'\n')
-        header='<meta charset=utf-8><title>NI-04.2</title><style>body{font:16px system-ui;background:#102338;color:#def;max-width:970px;margin:2em auto}a{color:#6ee}details,select{padding:10px}summary{cursor:pointer}pre{overflow:auto}canvas{width:100%}</style>'
+        header='<meta charset=utf-8><title>NI-04.3</title><style>body{font:16px system-ui;background:#102338;color:#def;max-width:970px;margin:2em auto}a{color:#6ee}details,select{padding:10px}summary{cursor:pointer}pre{overflow:auto}canvas{width:100%}td,th{padding:.4em;text-align:right;border-bottom:1px solid #365267}</style>'
         page=header+'<h1>'+escape(md[0])+'</h1><p>'+escape(md[1]+' '+md[2])+'</p>'
         if d.get('repair'):
             page+='<p>'+escape(md[3])+'</p>'
         page+='<select id="stage"></select> <select id="field"></select> <output id="value"></output><canvas width="940" height="230"></canvas>'
         page+=''.join(blocks)+'<a href="suite.json">JSON · IRQ, топология и SHA256</a>'
-        page+='<script>const data='+json.dumps(plots).replace('<','\\u003c')+SCRIPT
+        page+='<script>const fast='+json.dumps(fast)+',data='+json.dumps(plots).replace('<','\\u003c')+SCRIPT
         dump(self.folder/'REPORT.html',page)
 
 
@@ -267,6 +308,12 @@ function draw(){
   let [sec,zone]=k.split("_");
   let v=zone?means?.[sec]?.[zone]/1000:k=='cooling'?s:k=='GPU'?gpu:k.startsWith('CPU')?cpu[+k[3]]:z[k]/1000;
   if(Number.isFinite(v))pts.push([(t-rows[0][0])/span*902+15,v,(t-rows[0][0])/1e6,rate,means]);
+ }
+ // Use every distinct sensor time. No averaging over graph pixels.
+ let [window,name]=k.split('_'), source=fast[stage.value]?.[name||k];
+ if(source?.length){
+   let i=name?(window=='5'?2:3):1, start=source[0][0], width=Math.max(1,source.at(-1)[0]-start);
+   pts=source.filter(p=>Number.isFinite(p[i])).map(p=>[(p[0]-start)/width*902+15,p[i]/1000,(p[0]-start)/1e6,{},{}]);
  }
  let peak=pts.reduce((m,p)=>Math.max(m,p[1]),1);
  ctx.fillStyle='#77f0d0';ctx.fillText('max '+peak,10,12);

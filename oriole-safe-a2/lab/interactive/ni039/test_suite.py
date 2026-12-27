@@ -32,7 +32,7 @@ def synthetic(d,legacy,*,big16=33000):
     (d/'stream').mkdir(parents=True)
     def put(name,data):
         (d/(name+'.json')).write_text(json.dumps(data))
-    label='NI-03.6.1' if legacy else 'NI-04.2'
+    label='NI-03.6.1' if legacy else 'NI-04.3'
     put('ni03',dict(mode='power',release=label,transport='physical-usb',wire39='power',
                     revision=ev.PREV if legacy else 'mock',build=ev.OLD_BUILD if legacy else ev.gate34.build34()))
     ident='f'*64
@@ -183,7 +183,7 @@ class Suite(unittest.TestCase):
         kernel=(d/'phone-kmsg.txt').read_text()
         policies,_=st.wire_records(path)
         snapshots=ev.extra(path)[0]
-        stock=st.native_limits('NI-04.2')
+        stock=st.native_limits('NI-04.3')
         ev.cold(kernel,snapshots,policies,native=stock)
         for row in policies:
             if row['policy_id']==6:
@@ -247,6 +247,9 @@ class Suite(unittest.TestCase):
         (d/'attempt').write_text('NI-03.9.2')
         (d/'after.json').unlink()
         self.app.detect.return_value=('unit','port')
+        self.app.usb_mode.return_value=('android','3')
+        cfg=ev.load(d/'ni03.json')
+        (d/'ni03.json').write_text(json.dumps(dict(cfg,port='port',pid='4ee7')))
         row=ev.load(d/'android.json')
         self.app.capture.return_value={k:v for k,v in row.items() if k not in ('ota','fingerprint')}
         self.app.compare_return=launcher.compare_return
@@ -254,10 +257,10 @@ class Suite(unittest.TestCase):
                'battery.temperature':'327','update_engine':None,'ro.build.fingerprint':'fixture'}
         self.app.android_extra.return_value=extra
         with patch.multiple(s,laptop=Mock(),wait_auth=Mock(),adb=Mock(return_value='Thermal Status: 0')),patch.object(s.time,'sleep'):
-            self.assertEqual(s.cool(self.app,'f'*64,lambda:False,Mock()),('unit','port'))
+            self.assertEqual(s.cool(self.app,'f'*64,lambda:False,Mock(folder=self.logs)),('unit','port'))
             extra['ro.build.fingerprint']='different'
             with self.assertRaises(s.Stop):
-                s.cool(self.app,'f'*64,lambda:False,Mock())
+                s.cool(self.app,'f'*64,lambda:False,Mock(folder=self.logs))
             self.assertFalse((d/'after.json').exists())
 
     def test_authorization(self):
@@ -292,6 +295,7 @@ class Suite(unittest.TestCase):
                 raise s.Stop('USB')
             d=self.logs/('ni.'+k)
             d.mkdir()
+            (d/'events.jsonl').touch()
             journal.attach(k,d)
             if fail=='interrupt':
                 permit.stopped=True
@@ -303,7 +307,7 @@ class Suite(unittest.TestCase):
                         acm=None if fail=='missing-acm' else {'end':'tty EOF'})
         with patch.multiple(s,program=lambda _:self.plan,cool=Mock(return_value=('fixture','port')),
                 sources=lambda _: {},launch=launch),patch.multiple(ev,chain=chain,verify=proof,
-                stream=lambda _:None,sha=lambda _:'test'):
+                stream=lambda d:d/'events.jsonl',sha=lambda _:'test'):
             try:
                 s.run_steps(self.app,self.plan,self.permit,j,'fixture','mock')
             except s.Stop as exc:
@@ -403,14 +407,19 @@ class Suite(unittest.TestCase):
         a=net.Session(self.root,'fixture','gpu',d)
         a.wire39='gpu'
         a.direct=True
-        a.cancel.wait=Mock(side_effect=[False,False,True])
+        def finish(*args):
+            if a.net39.get('https'):
+                a.cancel.set()
+                return True
+            return False
+        a.cancel.wait=Mock(side_effect=finish)
         bus=Mock()
         with patch.multiple(net,ROOT=d,interface=lambda _:('test',2),default_safe=lambda _:True,
                 activate=Mock(),ready=Mock(return_value=True),
                 internet_probe=Mock(return_value=(('DNS',True),('HTTPS APK',True)))), \
-                patch('dbus.SystemBus',return_value=bus),patch.object(net.sp,'run',return_value=Mock(returncode=0)):
+                patch('dbus.SystemBus',return_value=bus),patch('dbus.Interface',return_value=Mock(Get=Mock(return_value=2))),patch.object(net.sp,'run',return_value=Mock(returncode=0)):
             a.network(Mock())
-        self.assertEqual(a.net39,dict(dns=True,https=True,shared=True))
+        self.assertTrue(all(a.net39[k] for k in ('dns','https','shared','route')))
         bus.close.assert_called_once()
 
     def test_relink(self):
@@ -423,7 +432,7 @@ class Suite(unittest.TestCase):
         a.cancel.wait=Mock(side_effect=[False,False,False,False,True])
         buses=[Mock(),Mock()]
         with patch.multiple(net,ROOT=d,interface=lambda _:('test',2),default_safe=lambda _:True,
-                activate=Mock(),ready=Mock(side_effect=[True,False,False,True]),
+                activate=Mock(),ready=Mock(side_effect=[True,True,True,False,False,True,True,True]),
                 internet_probe=Mock(return_value=(('DNS',True),('HTTPS APK',True)))),\
                 patch('dbus.SystemBus',side_effect=buses),patch.object(net.sp,'run',return_value=Mock(returncode=0)):
             a.network(Mock())

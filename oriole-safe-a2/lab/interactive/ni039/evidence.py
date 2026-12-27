@@ -216,7 +216,7 @@ def scene_evidence(scene,snapshots,samples,marks,flight):
 
 def verify(d,stage,identity,revision,*,export=None):
     mode=PLAN[stage][0]
-    release='NI-04.2'
+    release='NI-04.3'
     require(not os.path.lexists(d/'collector-failed'),'INCOMPLETE · отказ сборщика ACM')
     cfg=load(d/'ni03.json')
     require(not d.is_symlink() and cfg['transport']=='physical-usb' and cfg['release']==release
@@ -278,6 +278,10 @@ def verify(d,stage,identity,revision,*,export=None):
                 all(0<b['mono_us']-a['mono_us']<=2000000 for a,b in zip(rows,rows[1:])),
                 'нет непрерывного подтверждения policy'+str(policy))
     native=stability351.native_limits(release)
+    from lab.interactive.diagnosis35 import termination
+    ending=termination(life)
+    if ending['reason'] not in (None,1):
+        require(False,'L351 · '+ending['description'])
     checks=stability351.power_result(policies,life,perf,True,True,True,native=native)
     exempt={'OBSERVATION_UNDER_15_SECONDS'}
     failures=sorted({r['reason'] for r in checks['rejections']}-exempt)
@@ -391,7 +395,7 @@ def desktop_chain(logs,identity,rev,until):
     prior=[]
     for d in history(logs):
         require(not (d/'attempt').is_symlink(),'подмена attempt')
-        if (d/'attempt').read_text().strip()!='NI-04.2':
+        if (d/'attempt').read_text().strip()!='NI-04.3':
             continue
         cfg=load(d/'ni03.json')
         require(cfg.get('direct') is True and cfg['revision']==rev and
@@ -410,7 +414,7 @@ def chain(logs,identity,rev,until=None):
     for d in history(logs):
         label=(d/'attempt').read_text().strip()
         require(not (d/'attempt').is_symlink(),'подмена attempt')
-        if label!='NI-04.2':
+        if label!='NI-04.3':
             continue
         stage=load(d/'ni03.json')['wire39']
         require(stage in PLAN,'неизвестный режим')

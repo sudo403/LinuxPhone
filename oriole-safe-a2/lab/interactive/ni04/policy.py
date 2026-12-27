@@ -293,7 +293,7 @@ def document(dts,config):
     for name,key in [('peak','cold_mC'),('batt','graphics_battery_dC')]:
         check(re.findall(name+r'<([0-9]+)',shell)==[str(startup[key])],'Phoc '+name)
     slots,opp=validate_dt(dts)
-    print('# NI-04.2 · собранный профиль рабочего стола\n')
+    print('# NI-04.3 · собранный профиль рабочего стола\n')
     print('Из vendor_boot DTB, kernel.config и сверенного limits.h. Физические показания появятся только при запуске.\n')
     print(active_text()+'\n')
     print('|Зона|Слоты A2 вход / цель / hardlimit / pause / hot, °C|Активное регулирование|Возврат, °C|Исполнитель и ограничение|Физически подтверждено|')

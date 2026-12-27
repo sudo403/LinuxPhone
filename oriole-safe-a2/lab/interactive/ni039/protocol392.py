@@ -25,8 +25,13 @@ def read(path):
             tail=parts.pop()[-8192:]
             for part in parts:
                 if part.startswith(b'E392 '):
-                    code=int(part.split()[1])
-                    causes={1:'worker/Supervisor',2:'дедлайн финализации',3:'датчики или защита',
+                    from lab.interactive.diagnosis35 import lifecycle_reason,NAMES
+                    args=part.split()
+                    require(len(args)==4,'неполный E392')
+                    code,why=int(args[1]),int(args[2])
+                    if why in (2,3,4,5,7,8,9):
+                        require(False,'EMERGENCY_STOP · '+NAMES[lifecycle_reason(why)])
+                    causes={1:'финализация прервана, уточните L351',2:'дедлайн финализации',3:'датчики или защита',
                             4:'доставка ACM',5:'проверка CPUFreq'}
                     require(False,'EMERGENCY_STOP · '+causes.get(code,'неизвестный код'))
                 if part.startswith(b'ORIOLE HEARTBEAT '):

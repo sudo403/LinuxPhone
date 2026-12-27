@@ -59,6 +59,13 @@ def live(run):
         beat={}
         if mask in (128,256,512,1024,2048,4096):
             beat[ZONES[mask.bit_length()-8]]=tail(rows,'state').get('peak_mC')
+        if __package__:
+            from .stability351 import wire_records
+            events=list(Path(run).glob('*/events.jsonl'))
+            if len(events)==1:
+                end=termination(wire_records(events[0])[1])
+                if end['code']!='unknown':
+                    return end['description']
         return outcome([beat],rows,tail(rows,'state').get('status',-1),load(run,'ni03',{}).get('mode'))
     except (OSError,ValueError,TypeError,AttributeError):return ''
 
@@ -157,3 +164,35 @@ def enrich(beats,rows):
                     x[field]=round((r[field]-prev[field])*1000000/(r['us']-prev['us']))
             prev=r
     return data
+
+
+NAMES = {'ui':'штатный запрос из интерфейса','chord':'ручной возврат обеими кнопками громкости',
+         'thermal':'температурная остановка','sensor':'отказ датчиков или проверки сенсоров',
+         'supervisor':'отказ Supervisor','worker':'отказ worker','transport':'потеря диагностики',
+         'unknown':'причина не установлена','battery':'низкий заряд','input':'потеря ввода',
+         'graphics':'ошибка графической сессии','memory':'недостаточно памяти','policy':'ошибка проверки CPUFreq'}
+
+
+def lifecycle_reason(why, source=0):
+    if why==2:
+        return 'chord'
+    if why==1 and source==1:
+        return 'ui'
+    if why==6 and source in (4,5,6):
+        return {4:'policy',5:'worker',6:'supervisor'}[source]
+    return {3:'thermal',4:'thermal',5:'battery',6:'sensor',7:'graphics',8:'input',9:'memory'}.get(why,'unknown')
+
+
+def termination(life,lost=False):
+    final=[r for r in life if r.get('return_reason')]
+    signals={lifecycle_reason(r['return_reason'],r.get('return_source')) for r in final}
+    if len(signals)==1:
+        code=signals.pop()
+    elif not final and life and life[-1].get('supervisor_alive')==0:
+        code='supervisor'
+    elif not final and lost:
+        code='transport'
+    else:
+        code='unknown'
+    return dict(code=code,description=NAMES[code],transport_lost=lost,
+                reason=final[-1]['return_reason'] if final else None)

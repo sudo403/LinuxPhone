@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 p=$HOME/Apps/LinuxPhone
-w=$p/work/ni042
+w=$p/work/ni043
 k=$w/linux
 ref=$p/work/ni02/kbuild-reference
 ndk=/opt/android-sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64

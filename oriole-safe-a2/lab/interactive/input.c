@@ -111,6 +111,20 @@ static void feed(struct live *l, struct reader *r, struct input_event ev) {
       publish(l, r, ev.code, 0);
       return;
     }
+#if defined(__ANDROID__)
+    /* Trace only the physical power key. No grab, no action, no PIN input. */
+    if (ev.code == KEY_POWER && (v == 0 || v == 1)) {
+      int saved = errno;
+      int msg = open("/dev/kmsg", O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+      if (msg >= 0) {
+        const char *line = v ? "<6>NI043 KEY_POWER down\n" : "<6>NI043 KEY_POWER up\n";
+        ssize_t written = write(msg, line, strlen(line));
+        (void)written;
+        close(msg);
+      }
+      errno = saved;
+    }
+#endif
     int k = ev.code == KEY_VOLUMEUP     ? 1
             : ev.code == KEY_VOLUMEDOWN ? 2
             : ev.code == KEY_POWER      ? 4

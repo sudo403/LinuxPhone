@@ -36,7 +36,7 @@ def selected(app,plan):
 
 def program(app,desktop=False):
     kits={}
-    for release,root in [('NI-04.2',app.V)]:
+    for release,root in [('NI-04.3',app.V)]:
         rev=(root/'REVISION').read_text().strip()
         require(re.fullmatch('[a-f0-9]{40}',rev),'revision')
         names=('images.json','root03.digest','SHA256SUMS','nura-run')
@@ -154,8 +154,12 @@ def cool(app,identity,stop,journal):
     # A prior collector failure can leave Android return unrecorded. Match
     # the original identity and fingerprint, never retroactively award PASS.
     prior=next((d for d in reversed(ev.history(app.P/'logs'))
-                if (d/'attempt').read_text().strip() in ('NI-03.9.2','NI-04','NI-04.1','NI-04.2')),None)
+                if (d/'attempt').read_text().strip() in ('NI-03.9.2','NI-04','NI-04.1','NI-04.2','NI-04.3')),None)
     if prior:
+        prior_cfg=ev.load(prior/'ni03.json')
+        require(prior_cfg['port']==port,'нужен исходный USB-порт до сверки возврата')
+        expected=app.usb_mode(port,s,identity,prior_cfg['pid'])
+        require(expected[0]=='android','ожидается Android')
         before=ev.load(prior/'android.json')
         ev.require_android(before,identity)
         extra=app.android_extra(s,sp.run)
@@ -163,6 +167,10 @@ def cool(app,identity,stop,journal):
         require(state in (None,'UPDATE_STATUS_IDLE'),'OTA')
         current=dict(row,fingerprint=extra['ro.build.fingerprint'],ota='idle' if state else None)
         app.compare_return(before,current)
+        require(app.usb_mode(port,s,identity,prior_cfg['pid'])==expected,'смена устройства при сверке')
+        app.save(journal.folder/f'previous-return-{time.monotonic_ns()}.json',json.dumps(dict(previous=prior.name,
+            boot_completed=current['boot_completed'],slot=current['slot'],baseline='MATCH',
+            ota=current['ota'],original_verdict_unchanged=True)))
         journal.event('WAITING','Android совпадает с последним исходным снимком A2')
     require(70<=row['battery']<=100,'заряд Pixel ниже 70%')
     start=time.monotonic()
@@ -211,7 +219,7 @@ class Permit:
 
 
 def prompts(stage):
-    release='NI-04.2'
+    release='NI-04.3'
     mode=ev.PLAN[stage][0]
     timing='Автовозврат после пробы, возможен отказ.' if mode in ('power','probe','display') else 'Нет таймера возврата.'
     return [(FIRST,'ДА'),(f'{release} · {mode}, одна временная загрузка. {timing} Разрешаете?','RAM '+release)]
@@ -236,7 +244,7 @@ def child(app,stage,plan,permit,stopfile,device):
         check()
         require(not expected,'не завершены проверки допуска')
         # Also catch same-size substitution since the offline check.
-        pins=plan['kits']['NI-04.2']['sha256']
+        pins=plan['kits']['NI-04.3']['sha256']
         for name,sha in pins.items():
             require(ev.sha(api.V/name)==sha,'изменён '+name)
         check()
@@ -305,7 +313,7 @@ def launch(app,stage,plan,permit,journal,device):
         raise Stop('проверка launcher остановлена · '+run.name+'/stop.txt')
     if code and run and (run/'result.txt').is_file():
         # Preserve the concrete refusal even if a child failed during replay.
-        ev.verify(run,stage,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-04.2']['revision'])
+        ev.verify(run,stage,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-04.3']['revision'])
     require(code==0 and run,'неполный запуск или STOP · проверьте исходный журнал и возврат Android')
     return run
 
@@ -319,7 +327,7 @@ def sources(run):
 
 
 def history(logs):
-    return [d for d in ev.history(logs) if (d/'attempt').read_text().strip()=='NI-04.2']
+    return [d for d in ev.history(logs) if (d/'attempt').read_text().strip()=='NI-04.3']
 
 
 def evidence_chain(logs,identity,revision,plan,until):
@@ -404,7 +412,7 @@ def run_steps(app,plan,permit,journal,identity,revision):
 
 
 def recent(logs,physical=True):
-    return max((d for d in logs.glob('ni042-suite-????????-??????') if not d.is_symlink()
+    return max((d for d in logs.glob('ni043-suite-????????-??????') if not d.is_symlink()
                 and (not physical or not (d/'offline').exists())),default=None)
 
 
@@ -447,7 +455,7 @@ def main(app,args,*,desktop=False):
             if prior:
                 plan=program(app,desktop=desktop)
                 try:
-                    restore(logs,prior,plan,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-04.2']['revision'])
+                    restore(logs,prior,plan,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-04.3']['revision'])
                 except Exception as exc:
                     print('INCOMPLETE · исходные данные не перепроверены ·',exc)
                     print(target/'REPORT.html')
@@ -463,7 +471,7 @@ def main(app,args,*,desktop=False):
         plan=program(app,desktop=desktop)
         order=order_for(plan)
         identity=ev.load(app.BASE/'baseline.json')['id']
-        rev=plan['kits']['NI-04.2']['revision']
+        rev=plan['kits']['NI-04.3']['revision']
         offline(app)
         require(plan==selected(app,plan),'программа изменена во время проверки')
         prefix=[]

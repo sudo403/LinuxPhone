@@ -53,7 +53,10 @@ class Network(unittest.TestCase):
         props.Get.side_effect = [True,net.MAC.upper()]
         manager = Mock()
         manager.GetDeviceByIpIface.return_value='/device'
-        with patch('dbus.Interface',side_effect=[manager,props]),patch.object(net,'routes',return_value=[]):
+        saved = Mock()
+        manager.AddAndActivateConnection2.return_value=('/profile','/active',{})
+        saved.GetSettings.side_effect=lambda **kw:manager.AddAndActivateConnection2.call_args.args[0]
+        with patch('dbus.Interface',side_effect=[manager,props,saved]),patch.object(net,'routes',return_value=[]):
             net.activate(Mock(),self.port,('enmock',20))
         settings,path,specific,flags=manager.AddAndActivateConnection2.call_args.args
         self.assertEqual(settings['connection']['interface-name'],'enmock')
@@ -136,10 +139,11 @@ class Network(unittest.TestCase):
         self.assertNotIn('sensitive',(self.d/'desktop.log').read_text())
 
     def test_mode_mapping(self):
+        (self.d/"logs").mkdir(exist_ok=True)
         for flag,value in [(['--power-probe'],'power'),(['--native-desktop-online'],'gpu'),
                            (['--gpu-devfreq-probe'],'devfreq'),(['--gpu-display-probe'],'display'),
                            (['--diagnostics'],'diagnostics')]:
-            with patch.object(launcher.sys,'argv',['nura-run','boot',*flag]),patch.object(launcher,'trial') as trial:
+            with patch.object(launcher,'P',self.d),patch.object(launcher.sys,'argv',['nura-run','boot',*flag]),patch.object(launcher,'trial') as trial:
                 launcher.main()
                 self.assertEqual(trial.call_args.args[2],value)
 

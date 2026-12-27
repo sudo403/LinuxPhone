@@ -1,4 +1,4 @@
-"""NI-04.2 host-only integration. Fake USB sysfs, transport clients, monitor and time."""
+"""NI-04.3 host-only integration. Fake USB sysfs, transport clients, monitor and time."""
 import contextlib
 import io
 import json
@@ -103,6 +103,14 @@ class Trial(unittest.TestCase):
                     self.now+=7200
                 d.rename(self.root/'acm-gone')
                 self.log('event','disconnected tty EOF')
+            if self.step==4 and getattr(self,'rom',False):
+                self.device('RECOVERY-ONLY',PORT,'4f00',4)
+                (d/'manufacturer').write_text('Google')
+                (d/'product').write_text('Pixel ROM Recovery')
+                return
+            if self.step==5 and getattr(self,'rom',False):
+                self.now+=36
+                self.device(num=5)
             if self.step==4 and self.failure not in ('return_cable','return_monitor'):
                 self.device('wrong' if self.failure=='return_serial' else SERIAL,
                             '2-3' if self.failure=='return_port' else PORT,
@@ -208,7 +216,7 @@ class Trial(unittest.TestCase):
             return reply(props[q]+'\n')
         self.assertEqual(argv[0],app.FB)
         if argv[3]!='getvar':
-            self.assertIn('RAM NI-04.2',self.answers)
+            self.assertIn('RAM NI-04.3',self.answers)
             self.assertIn(argv[3],('stage','boot'))
             self.transfers.append((argv[3],Path(q).name))
             if self.failure=='during_stage':
@@ -239,7 +247,7 @@ class Trial(unittest.TestCase):
             self.assertEqual(self.checks,1)
             self.answers.append('ДА')
             return 'ДА'
-        if '[RAM NI-04.2]' in prompt:
+        if '[RAM NI-04.3]' in prompt:
             self.assertTrue((self.r/'reason-before.log').exists())
             if self.failure=='before_stage':
                 raise KeyboardInterrupt
@@ -247,8 +255,8 @@ class Trial(unittest.TestCase):
                 return ''
             if self.failure=='changed_after':
                 self.log('host-usb',f'KERNEL[{self.now}] remove /usb2/{PORT} (usb)\n')
-            self.answers.append('RAM NI-04.2')
-            return 'RAM NI-04.2'
+            self.answers.append('RAM NI-04.3')
+            return 'RAM NI-04.3'
         self.fail('unexpected prompt '+prompt)
 
     def exercise(self, failure='', manual=False, fastboot=False, long_linux=False, no_ota=False):
@@ -280,7 +288,7 @@ class Trial(unittest.TestCase):
                 self.assertEqual(len(self.transfers),3 if returned else int(after))
             else:
                 app.main()
-                self.assertEqual(self.answers,['ДА','RAM NI-04.2'])
+                self.assertEqual(self.answers,['ДА','RAM NI-04.3'])
                 self.assertEqual(self.transfers,[('stage','ram-overlays.img'),
                     ('stage','vendor_boot.img'),('boot','boot.img')])
                 self.assertTrue((self.r/'after.json').exists())
@@ -322,6 +330,12 @@ class Trial(unittest.TestCase):
     def test_unknown_return(self):self.exercise('return_mode')
     def test_stuck_fastboot(self):self.exercise('stuck_fb')
     def test_return_fastbootd(self):self.exercise('early_fb_userspace')
+    def test_rom_then_android(self):
+        self.rom=True
+        self.exercise()
+        self.assertIn('Pixel ROM Recovery',(self.r/'return.log').read_text())
+        self.assertTrue((self.r/'result.txt').is_file())
+
     def test_return_reason(self):self.exercise('early_fb_reason')
     def test_return_slot_change(self):self.exercise('early_fb_baseline')
     def test_return_lost_cable(self):self.exercise('return_cable')
