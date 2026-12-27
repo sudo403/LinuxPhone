@@ -19,12 +19,17 @@ p.add_argument('case', choices=['base', 'native', 'upgrade', 'network', 'preview
 p.add_argument('--from-base', type=Path)
 p.add_argument('--bundle', action='store_true', help='read the pinned files from outputs')
 p.add_argument('--qualification', choices=['baseline','shadow','ni039'])
+p.add_argument('--gallery',choices=['043','044'],help='single offline desktop measurement')
 args = p.parse_args()
+if args.gallery and args.qualification!='ni039':
+    p.error('gallery requires ni039 qualification')
 case = args.case
 if args.qualification:
     if case != 'native' or not args.bundle:
         p.error('qualification requires native --bundle')
     work = project/('work/ni04' if args.qualification=='ni039' else 'work/ni038')
+if args.gallery:
+    work = project/'work/ni044'
 upgrade = case == 'upgrade'
 if upgrade != bool(args.from_base):
     p.error('upgrade requires --from-base only')
@@ -58,6 +63,9 @@ if args.qualification=='ni039':
     kernel = project/'work/ni039/virtual/arch/arm64/boot/Image'
     digest = (interactive/'root03.digest').read_text().split()[1]
     kernel_pin = (interactive/'ni039/vm.sha256').read_text().strip()
+    if args.gallery=='043':
+        image = project/'outputs/oriole-interactive-04.3/nura.sqfs'
+        digest = '844ec0b50eb253f3bf543dd832d92b361f6e3d0ae6bcf0cac1ab4a52e693f926'
 if case != 'preview':
     with kernel.open('rb') as f:
         if hashlib.file_digest(f,'sha256').hexdigest() != kernel_pin:
@@ -93,6 +101,10 @@ guest = edit(guest, 'copy_file("/fixture.sh"', """
  if (mkdir(ROOT03 "/home/lab/.cache",0700)<0 && errno!=EEXIST)return -1;
  CHECK03(mount("tmpfs",ROOT03 "/home/lab/.cache","tmpfs",MS_NODEV|MS_NOSUID,"mode=0700,uid=10000,gid=10000,size=128m,noswap"));
  copy_file("/fixture.sh" """.rstrip())
+if args.gallery:
+    # The disposable upper must not hide previews shipped by the lower.
+    guest=edit(guest, 'CHECK03(mount("tmpfs",ROOT03 "/home/lab/.cache","tmpfs",MS_NODEV|MS_NOSUID,"mode=0700,uid=10000,gid=10000,size=128m,noswap"));',
+               'CHECK03(chown(ROOT03 "/home/lab/.cache",10000,10000));')
 if upgrade:
     # Before overlay mount on a disposable clone only, quarantine the entire old
     # upper. Import user state and exactly one audited system fixture drop-in.
@@ -126,6 +138,15 @@ runner = edit(runner, 'captured=True\n   #', '''captured=True
      q.screenshot(str(stage)+'-panel')
     finally:q.close()
    #''')
+if args.gallery:
+    runner = edit(runner,'   # An operator', '''   for tag in ('cold','warm'):
+    if 'START44 '+tag in s and not (w/tag).exists():
+     (w/tag).touch()
+    if (w/tag).exists() and time.time()-(w/tag).stat().st_mtime>35 and not (w/f'boot1-{tag}.png').exists():
+     q=QMP(sock)
+     try:q.screenshot('1-'+tag)
+     finally:q.close()
+   # An operator''')
 runner = edit(runner, 'current NI036 Phosh/systemd', case+' NI037 lab Phosh/systemd')
 (tools/'run-full-persistent.py').write_text(runner)
 (tools/'full-persistent-init.c').write_text(guest)
@@ -143,6 +164,10 @@ if args.qualification == 'shadow':
     marker = ' labapp gnome-control-center background'
     script = edit(script, marker, extra+'\n'+marker)
     subprocess.run(['bash', '-n'], input=script, text=True, check=True)
+if args.gallery:
+    script=script[:script.index('if [[ $stage == 1 && $case_name != network ]]')]+(interactive/'ni04/gallery.sh').read_text()
+    script=edit(script,'# NETWORK44',(src/'network.sh').read_text().split('labapp gnome-control-center network')[0])
+    subprocess.run(['bash','-n'],input=script,text=True,check=True)
 (tools/'full-desktop-fixture.sh').write_text(script)
 cmd = [sys.executable, '-Bu', tools/'run-full-persistent.py', '--workspace', g/'vm',
        '--squashfs', image, '--expected-sha256', digest, '--interactive-source', interactive,
@@ -168,6 +193,9 @@ if case in ('native', 'network'):
         required.add('SHADOW38_PASS')
     if args.qualification=='ni039':
         required.update({'FILTER39_OK','SNAPSHOT39_OK','PORTAL39_MOUNTED','TLS_NAT_OK'})
+    if args.gallery:
+        required={'GALLERY44 cold','GALLERY44 warm','GALLERY44 mobile','TLS_NAT_OK','TLS_BAD_CA_60'}
+        lines=[x.rsplit(' {',1)[0] for x in lines if 'TLS_' in x or 'GALLERY44 ' in x and '"first_commit_s": null' not in x]
     missing = required.difference(lines)
     if missing:
         raise SystemExit('Incomplete integration: ' + ', '.join(sorted(missing)))

@@ -64,6 +64,8 @@ def live(run):
             events=list(Path(run).glob('*/events.jsonl'))
             if len(events)==1:
                 end=termination(wire_records(events[0])[1])
+                if guard_file(run):
+                    return termination([],kernel=(run/'phone-kmsg.txt').read_text(errors='replace').splitlines())['description']
                 if end['code']!='unknown':
                     return end['description']
         return outcome([beat],rows,tail(rows,'state').get('status',-1),load(run,'ni03',{}).get('mode'))
@@ -96,6 +98,7 @@ def summarize(d):
     proof=load(d,'composition',{})
     reason=outcome([{**(power[-1] if power else {}),**(display[-1] if display else {})}],perf,state.get('status',-1),mode)
     from .stability351 import evidence,compact
+    if guard_file(d):reason=termination([],kernel=(d/'phone-kmsg.txt').read_text(errors='replace').splitlines())['description']
     out=[compact(evidence(d)),d.name+' · '+(reason or session.get('phase') or 'Причина не установлена')]
     operations=load(d,'cpufreq-operations',[])
     if operations:
@@ -183,7 +186,39 @@ def lifecycle_reason(why, source=0):
     return {3:'thermal',4:'thermal',5:'battery',6:'sensor',7:'graphics',8:'input',9:'memory'}.get(why,'unknown')
 
 
-def termination(life,lost=False):
+def kernel_trigger(kernel):
+    # facility LOG_KERN only. /dev/kmsg user writes have a different facility.
+    import re
+    critical=[]
+    resets=[]
+    for line in kernel:
+        m=re.fullmatch(r'0,\d+,(\d+),[^;]*;thermal thermal_zone\d+: NI042 critical (big|little|mid|isp|tpu|g3d)-thermal (\d{1,6}) mC',line)
+        if m and zone_guards()[m[2]]<=int(m[3])<=150000:
+            critical.append([int(m[1]),m[2],int(m[3])])
+        r=re.fullmatch(r'0,\d+,(\d+),[^;]*;reboot: HARDWARE PROTECTION reboot \(Oriole thermal guard\)',line)
+        if r:
+            resets.append(int(r[1]))
+    if not critical and not resets:
+        return {}
+    matched=any(0<=r-t<=1000000 for t,_,_ in critical for r in resets)
+    return dict(critical=critical,reboot_us=resets,confirmed_pair=matched,
+                initiator='KERNEL_THERMAL_GUARD' if resets else 'UNKNOWN',
+                reset_mechanism='UNKNOWN')
+
+
+def guard_file(folder):
+    path=Path(folder)/'phone-kmsg.txt'
+    if not path.is_file() or path.is_symlink():
+        return {}
+    return kernel_trigger(path.read_text(errors='replace').splitlines())
+
+
+def termination(life,lost=False,kernel=()):
+    guard=kernel_trigger(kernel)
+    if guard:
+        text=('Аварийный температурный возврат по запросу ядра' if guard['reboot_us']
+              else 'Критическая температура по сообщению ядра, запрос сброса не зафиксирован')
+        return dict(code='thermal',description=text,transport_lost=lost,reason=None,**guard)
     final=[r for r in life if r.get('return_reason')]
     signals={lifecycle_reason(r['return_reason'],r.get('return_source')) for r in final}
     if len(signals)==1:

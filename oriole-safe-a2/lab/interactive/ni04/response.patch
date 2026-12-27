@@ -1,0 +1,97 @@
+--- a/drivers/thermal/samsung/gs101-acpm-tmu.c
++++ b/drivers/thermal/samsung/gs101-acpm-tmu.c
+@@ -21,6 +21,7 @@
+ #include <linux/delay.h>
+ #include "../thermal_core.h"
+ #include "../ni04-cold.h"
++#include "../ni44-response.h"
+ #include "../ni04-limits.h"
+ 
+ #define GS101_TMU_KANAL		9	/* Androids acpm_tmu: acpm-ipc-channel */
+@@ -29,6 +30,7 @@
+ #define GS101_TMU_SCHWELLEN	8
+ 
+ struct gs101_tmu_sensor {
++	struct ni44_response response;
+ 	struct acpm_handle *handle;
+ 	struct thermal_zone_device *tz;
+ 	struct gs101_tmu *tmu;
+@@ -91,7 +93,29 @@
+ 	__hw_protection_trigger("Oriole TMU hot", NI04_BACKUP_MS, HWPROT_ACT_REBOOT);
+ }
+ 
++static int gs101_trend(struct thermal_zone_device *tz, const struct thermal_trip *trip,
++                       enum thermal_trend *trend)
++{
++	struct gs101_tmu_sensor *s = thermal_zone_device_priv(tz);
++	int dir;
++
++	/* Other zones and the independent emergency callbacks are untouched. */
++	if (s->id || !of_machine_is_compatible("google,gs101-oriole") ||
++	    trip->type != THERMAL_TRIP_PASSIVE || !trip->priv ||
++	    !of_node_name_eq(trip->priv, "switch-on") || NI04_PI_MASK ||
++	    !tz->passive_delay_jiffies)
++		return -EOPNOTSUPP;
++	dir = ni44_trend(&s->response, ktime_to_ms(ktime_get()),
++			 jiffies_to_msecs(tz->passive_delay_jiffies),
++			 tz->last_temperature, tz->temperature,
++			 trip_to_trip_desc(trip)->threshold);
++	*trend = dir > 0 ? THERMAL_TREND_RAISING :
++		 dir < 0 ? THERMAL_TREND_DROPPING : THERMAL_TREND_STABLE;
++	return 0;
++}
++
+ static const struct thermal_zone_device_ops gs101_tmu_ops = {
++	.get_trend = gs101_trend,
+ 	.critical = gs101_critical,
+ 	.hot = gs101_hot,
+ 	.get_temp = gs101_tmu_get_temp,
+--- a/drivers/cpufreq/cpufreq.c
++++ b/drivers/cpufreq/cpufreq.c
+@@ -2784,7 +2784,7 @@
+ 	if (freq != policy->max) {
+ 		WRITE_ONCE(policy->max, freq);
+ 		if (IS_ENABLED(CONFIG_GS101_ACPM_TMU))
+-			pr_info("NI04 policy cpu%u qos_max_kHz=%u effective_kHz=%u\n",
++			pr_info_ratelimited("NI04 policy cpu%u qos_max_kHz=%u effective_kHz=%u\n",
+ 				policy->cpu, requested_max, freq);
+ 		if (need_update_limits)
+ 			policy->force_target = true;
+--- a/drivers/gpu/drm/panfrost/panfrost_devfreq.c
++++ b/drivers/gpu/drm/panfrost/panfrost_devfreq.c
+@@ -14,6 +14,25 @@
+ 
+ #include "panfrost_device.h"
+ #include "panfrost_devfreq.h"
++
++#if IS_BUILTIN(CONFIG_DRM_PANFROST) && IS_ENABLED(CONFIG_TRACEPOINTS)
++#include <trace/events/devfreq.h>
++/* A transition notification can describe a deferred vote during runtime PM.
++ * Do not read clocks or touch the powered-down domain from this callback. */
++static void ni44_transition(void *data, struct devfreq *df, unsigned long next,
++                            unsigned long prev)
++{
++	if (!df->dev.parent || strcmp(dev_name(df->dev.parent), "1c500000.gpu"))
++		return;
++	pr_info_ratelimited("NI044 devfreq prev=%lu next=%lu busy=%lu total=%lu\n",
++			    prev, next, df->last_status.busy_time, df->last_status.total_time);
++}
++static int __init ni44_trace_init(void)
++{
++	return register_trace_devfreq_frequency(ni44_transition, NULL);
++}
++late_initcall(ni44_trace_init);
++#endif
+ 
+ static void panfrost_devfreq_update_utilization(struct panfrost_devfreq *pfdevfreq)
+ {
+@@ -86,6 +105,9 @@
+ 	int err = dev_pm_opp_set_rate(dev, freq);
+ 
+ 	if (!err) {
++		if (pfdev->pfdevfreq.gs101_l2_clk && pfdev->pfdevfreq.current_frequency != freq)
++			dev_info_ratelimited(dev, "NI044 applied=%lu clk=%lu\n",
++					     freq, clk_get_rate(pfdev->clock));
+ 		pfdev->pfdevfreq.current_frequency = freq;
+ 		panfrost_devfreq_gs101_follow(&pfdev->pfdevfreq, dev, freq);
+ 	}

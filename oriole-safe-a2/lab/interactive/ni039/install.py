@@ -5,7 +5,7 @@ from pathlib import Path
 
 root=Path(sys.argv[1])
 src=Path(__file__).resolve().parent
-assert root.resolve()==Path.home()/'Apps/LinuxPhone/work/ni043/final/root'
+assert root.resolve()==Path.home()/'Apps/LinuxPhone/work/ni044/final/root'
 units=root/'etc/systemd/system'
 lib=root/'usr/local/lib/ni039'
 lib.mkdir()
@@ -56,7 +56,7 @@ put(root/'etc/systemd/logind.conf.d/95-phosh-key.conf',
     '[Login]\nHandlePowerKey=ignore\nHandlePowerKeyLongPress=ignore\n')
 # Keep the existing kernel and systemd suspend blocks. Do not request suspend
 # through the settings daemon, including on loss of external power.
-put(root/'usr/share/glib-2.0/schemas/99_ni043.gschema.override',"""[org.gnome.settings-daemon.plugins.power]
+put(root/'usr/share/glib-2.0/schemas/99_ni044.gschema.override',"""[org.gnome.settings-daemon.plugins.power]
 sleep-inactive-ac-type='nothing'
 sleep-inactive-battery-type='nothing'
 power-button-action='nothing'
@@ -100,3 +100,18 @@ for i in {1..120}; do
 '''+text[b:]
 text=text.replace('wait -n "$shell" "$kbd"','wait "$manager"')
 shell.write_text(text)
+
+# Limit the one-shot observation to named GTK4 GUI entry points. Do not
+# change global library resolution, compositor, login services or Firefox.
+import re
+for name,exe in [('org.gnome.Settings','gnome-control-center'),
+                 ('mobi.phosh.MobileSettings','phosh-mobile-settings'),
+                 ('org.gnome.Nautilus','nautilus'),('org.gnome.Loupe','loupe'),
+                 ('org.gnome.SystemMonitor','gnome-system-monitor')]:
+    for path in (root/'usr/share/applications'/(name+'.desktop'),
+                 root/'usr/share/dbus-1/services'/(name+'.service')):
+        data,n=re.subn(r'^Exec=(?:/usr/bin/)?'+re.escape(exe)+r'(?= |$)',
+                       'Exec=/usr/bin/env LD_PRELOAD=/usr/lib/ni44-app.so /usr/bin/'+exe,
+                       path.read_text(),flags=re.M)
+        assert n, path
+        path.write_text(data)

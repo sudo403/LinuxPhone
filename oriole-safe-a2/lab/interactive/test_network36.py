@@ -50,12 +50,18 @@ class HostNetwork(unittest.TestCase):
   with patch.object(net.sp,'run') as run:
    self.assertEqual(net.internet_probe(cancel,'3-9',('usbtest',2)),());run.assert_not_called()
  def test_probe_bounded_silent_tls(self):
-  with patch.object(net,'interface',return_value=('usbtest',2)),patch.object(net.sp,'run',side_effect=[subprocess.TimeoutExpired('ssh',12),Mock(returncode=0)]) as run:
+  with patch.object(net,'interface',return_value=('usbtest',2)),patch.object(net.sp,'run',side_effect=[subprocess.TimeoutExpired('ssh',12),Mock(returncode=0,stdout=b'SYS44 1000 1 1\nWEB44 206 0 0.1 0.2 0.3 1\nRC44 0\n')]) as run:
    self.assertEqual(net.internet_probe(threading.Event(),'3-9',('usbtest',2)),(('DNS',False),('HTTPS APK',True)))
    for c in run.call_args_list:
-    self.assertEqual(c.kwargs['stdout'],subprocess.DEVNULL);self.assertEqual(c.kwargs['stderr'],subprocess.DEVNULL)
+    self.assertEqual(c.kwargs['stdout'],subprocess.PIPE if c.args[0][-1]==net.INDEX44 else subprocess.DEVNULL);self.assertEqual(c.kwargs['stderr'],subprocess.DEVNULL)
     self.assertLessEqual(c.kwargs['timeout'],12)
    self.assertIn('https://',run.call_args.args[0][-1]);self.assertNotIn('--insecure',run.call_args.args[0][-1])
+
+ def test_curl_errors(self):
+  for n in [6,7,22,28,35,60,77,127,0]:
+   d=net.web44(f'SYS44 1000 1 0\nsecret certificate has expired\nWEB44 403 20 0.1 0.2 0.0 0\nRC44 {n}\n'.encode(),0)
+   self.assertEqual(d['curl'],n);self.assertFalse(d['ok']);self.assertNotIn('secret',repr(d))
+  self.assertIsNone(net.web44(b'RC44 0',255)['curl'])
 
  def test_periodic_uplink_failure_then_recovery(self):
   with tempfile.TemporaryDirectory() as d:

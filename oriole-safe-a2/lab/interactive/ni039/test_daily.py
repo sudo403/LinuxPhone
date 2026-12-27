@@ -52,6 +52,24 @@ class Daily(unittest.TestCase):
             p.write_text(json.dumps(dict(source='phone',text='E392 1 2 609654462\n')))
             with self.assertRaisesRegex(Stop,'кнопками громкости'):protocol392.read(p)
 
+    def test_busy(self):
+        msg=('14,1,333,-;NI044 task us=3000000 dt=2000000 pid=8 start=37 exe=gnome-control-center '
+             'comm=gnome-control-c ppid=1 group=13 threads=6 ticks=500 delta=390 hz=100 rssKiB=40 '
+             'top=8/gmain/140,0/other/0')
+        row,=daily.busy_samples([msg,msg.replace('hz=100','hz=0'),'unknown'])
+        self.assertEqual(row['cpu_pct'],195)
+        self.assertEqual(row['hot'],[dict(tid=8,label='gmain',cpu_pct=70)])
+
+    def test_guard(self):
+        a='0,1322,358708499,-;thermal thermal_zone1: NI042 critical big-thermal 90000 mC'
+        b='0,1323,358708515,-;reboot: HARDWARE PROTECTION reboot (Oriole thermal guard)'
+        end=termination([dict(return_reason=6)],True,[a,b])
+        self.assertTrue(end['confirmed_pair'] and end['transport_lost'])
+        self.assertEqual(end['initiator'],'KERNEL_THERMAL_GUARD')
+        self.assertEqual(termination([],kernel=[a])['initiator'],'UNKNOWN')
+        self.assertEqual(termination([],kernel=['8'+a,'8'+b])['code'],'unknown')
+        self.assertFalse(termination([],kernel=[a,b.replace('358','359')])['confirmed_pair'])
+
     def test_thermal(self):
         pts=[(i*250000,77000 if i==3 else 40000) for i in range(125)]+[(50000000,35000)]
         s,trace=daily.statistics(pts,600000,70000)

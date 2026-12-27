@@ -187,9 +187,72 @@ static int __init verify_guards(void)
 	return 0;
 }
 
+/* QEMU only. Feed sampled data, not an estimate of intervening IRQs. */
+#include "ni44-response.h"
+static unsigned long replay_ms;
+static struct ni44_response replay;
+static int test_trend(struct thermal_zone_device *tz, const struct thermal_trip *t,
+                      enum thermal_trend *trend)
+{
+	int d = ni44_trend(&replay, replay_ms, 50, tz->last_temperature,
+			   tz->temperature, trip_to_trip_desc(t)->threshold);
+
+	*trend = d > 0 ? THERMAL_TREND_RAISING :
+		 d < 0 ? THERMAL_TREND_DROPPING : THERMAL_TREND_STABLE;
+	return 0;
+}
+
+static int __init replay_zone(bool updated)
+{
+	static const struct { int ms, mc; } points[] = {
+#include "replay44.inc"
+		{359000, 38000}, {359100, 38000}
+	};
+	struct thermal_zone_device_ops ops = { .should_bind = match, .get_temp = read_temp };
+	struct thermal_trip trip = {
+		.type = THERMAL_TRIP_PASSIVE, .temperature = 70000, .hysteresis = 2000,
+	};
+	struct thermal_cooling_device_ops actor = {
+		.get_max_state = maximum, .get_cur_state = get, .set_cur_state = set,
+	};
+	struct thermal_zone_device *tz;
+	int i, ret = -EINVAL;
+
+	if (updated)
+		ops.get_trend = test_trend;
+	temp = 35000;
+	state = calls = 0;
+	mock = thermal_cooling_device_register("ni44-test", NULL, &actor);
+	if (IS_ERR(mock))
+		return PTR_ERR(mock);
+	tz = thermal_zone_device_register_with_trips("ni44-test", &trip, 1, NULL,
+						     &ops, NULL, 0, 0);
+	if (IS_ERR(tz))
+		goto out;
+	if (thermal_zone_device_enable(tz))
+		goto unregister;
+	for (i = 0; i < ARRAY_SIZE(points); i++) {
+		replay_ms = points[i].ms;
+		temp = points[i].mc;
+		thermal_zone_device_update(tz, THERMAL_EVENT_UNSPECIFIED);
+		pr_info("N044 replay new=%d ms=%lu T=%d state=%lu\n",
+			updated, replay_ms, temp, state);
+		if ((temp == 60000 && !!state != updated) || (temp >= 70000 && !state))
+			goto unregister;
+	}
+	if (!state)
+		ret = 0;
+unregister:
+	thermal_zone_device_unregister(tz);
+out:
+	thermal_cooling_device_unregister(mock);
+	mock = NULL;
+	return ret;
+}
+
 static int __init ni04_vm(void)
 {
-	int sw = run_zone(false, 0);
+	int sw = run_zone(false, 0) || replay_zone(false) || replay_zone(true);
 	int pa = run_zone(true, 0) || verify_guards();
 
 	pr_info("N04 VM %d %d\n", sw, pa);

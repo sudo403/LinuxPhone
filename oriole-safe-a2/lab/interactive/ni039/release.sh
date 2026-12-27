@@ -4,12 +4,12 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 p=$HOME/Apps/LinuxPhone
-w=$p/work/ni043
+w=$p/work/ni044
 [[ $PWD == "$w/src/oriole-safe-a2/lab/interactive" ]]
-[[ $(git branch --show-current) == codex/nura-ni04.3 && -z $(git status --porcelain) ]]
+[[ $(git branch --show-current) == codex/nura-ni04.4 && -z $(git status --porcelain) ]]
 base=$(cat "$w/passed")
-[[ $base == "$w"/repack.*/oriole-interactive-04.3 ]]
-out=$p/outputs/oriole-interactive-04.3
+[[ $base == "$w"/repack.*/oriole-interactive-04.4 ]]
+out=$p/outputs/oriole-interactive-04.4
 [[ ! -e $out && ! -L $out ]]
 v=$(mktemp -d "$p/outputs/.ni039.XXXXXXXX")
 cp -a --reflink=auto "$base"/. "$v/"
@@ -24,9 +24,9 @@ grep -qx 'CONFIG_FUSE_FS=y' "$v/kernel.config"
 if grep -E '^CONFIG_.*UFS.*=[ym]' "$v/kernel.config";then exit 1;fi
 grep -qx CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y "$v/kernel.config"
 grep -qx CONFIG_THERMAL_DEFAULT_GOV_STEP_WISE=y "$v/kernel.config"
-cmp "$p/work/ni042/physical/arch/arm64/boot/Image" "$v/Image"
+cmp "$p/work/ni044/physical/arch/arm64/boot/Image" "$v/Image"
 cmp "$w/nura.sqfs" "$v/nura.sqfs"
-# The unchanged Native root also contains fixed admission code. Verify both
+# The updated Native root also contains fixed admission code. Verify both
 # the compiled probe and the pre-Phoc shell window against this release.
 bash gpu-cc.sh -Wall -Wextra -Werror mobile/probe.c mobile/render392.c -o "$w/probe-check"
 (
@@ -37,12 +37,12 @@ bash gpu-cc.sh -Wall -Wextra -Werror mobile/probe.c mobile/render392.c -o "$w/pr
 python3 -B ni04/policy.py --header | cmp - ni04/limits.h
 if grep -aq 'N04 VM' "$v/Image";then exit 1;fi
 if grep -Ei 'ufs|\.ko.*ufs' "$v/checks/modules."*;then exit 1;fi
-"$p/work/ni042/physical/scripts/dtc/dtc" -qq -I dtb -O dts "$v/gs101-oriole.dtb" > "$w/039.dts"
+"$p/work/ni044/physical/scripts/dtc/dtc" -qq -I dtb -O dts "$v/gs101-oriole.dtb" > "$w/039.dts"
 python3 -B ni04/policy.py "$w/039.dts" "$v/kernel.config" > "$v/ACTIVE_POLICY.md"
 cmp ni04/ACTIVE_POLICY.md "$v/ACTIVE_POLICY.md"
 python3 -B ni04/policy.py --compare-a2 "$w/039.dts" "$p/work/ni042" > "$v/checks/a2.txt"
-grep -q 'N04 critical+hot callbacks=12' "$p/work/ni042/virt.log"
-grep -q 'N04 VM 0 0' "$p/work/ni042/virt.log"
+grep -q 'N04 critical+hot callbacks=12' "$p/work/ni044/virt.log"
+grep -q 'N04 VM 0 0' "$p/work/ni044/virt.log"
 rc=0
 python3 -B "$w/src/research/ni038/topology.py" "$v/kernel.config" --dts "$w/039.dts" > "$v/checks/topology.json" || rc=$?
 [[ $rc == 1 ]]

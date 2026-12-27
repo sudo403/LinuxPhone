@@ -3,6 +3,7 @@
 #include <dirent.h>
 #include "thermal35.h"
 #include "thread35.h"
+#include "ni04/tasks.h"
 #define GPU35 "/sys/class/devfreq/1c500000.gpu/"
 static int64_t worker35(int pid) {
   char path[88], buf[640];
@@ -355,6 +356,7 @@ static void watch35(struct shared *s) {
       budget35(s, now);
       tasks341(v, pass--);
       threads35(v);
+      busy44(v, now, starts44);
       taskat = now + (k >= 2 ? 8000000 : k ? 4000000 : 2000000);
       for (int j = 0; j < 12; j++)
         s->top35[j] = v[32 + j];

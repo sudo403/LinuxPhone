@@ -57,11 +57,15 @@ def evidence(d,android=None,mode=None):
     if mode=='power':state='FAIL' if records else 'NOT STARTED'
     frames={str(k):{'received':64-len(v.get('missing',range(64))),'total':64,'complete':v.get('complete',False)} for k,v in gpu.get('frames',{}).items()}
     reasons=session.get('session_reasons',[])
+    if __package__:from .diagnosis35 import guard_file
+    else:from diagnosis35 import guard_file
+    guard=guard_file(d)
     return dict(gpu_state=state,last_confirmed_test=('G'+str(max(r['test'] for r in records))) if records else None,
         jobs_at_least=max(jobs,default=0),received_mismatches=sum(r.get('mismatches',0) for r in records),
         received_records=len(records),frames=frames,cpufreq='ERROR' if mask else 'VERIFIED' if thermal else 'UNKNOWN',
-        cpufreq_errors=decode(mask),thermal_shutdown='OBSERVED' if any(x in (3,4) for x in reasons) else 'NOT OBSERVED',
-        android_return='VERIFIED' if verified else 'UNKNOWN',reset_origin='UNKNOWN',
+        cpufreq_errors=decode(mask),thermal_shutdown='OBSERVED' if guard.get('reboot_us') or any(x in (3,4) for x in reasons) else 'UNKNOWN' if guard else 'NOT OBSERVED',
+        android_return='VERIFIED' if verified else 'UNKNOWN',reset_origin=guard.get('initiator','UNKNOWN'),
+        reset_mechanism='UNKNOWN',kernel_guard=guard,
         source_bounds={'performance_last_us':max((r.get('us',0) for r in perf),default=0),'startup_last_us':max((r.get('mono_us',0) for r in startup),default=0)},
         boundary='Only received complete records; no assertion about the interval after the final packet.')
 
@@ -116,7 +120,7 @@ def wire_records(path):
         row['result_name']={0:'CONFIRMED/NO_WRITE',1:'OPEN_ERROR',2:'WRITE_ERROR',3:'SHORT_WRITE',4:'CLOSE_ERROR',5:'READ_ERROR',6:'READBACK_TIMEOUT',7:'SAFE_LOWER_ORIGIN_UNKNOWN',8:'VALIDATION_ERROR',9:'PENDING_TRANSITION'}.get(row['result'],'UNKNOWN')
     return policies,lifecycle
 
-def verified_power(d,identity,release='NI-04.3'):
+def verified_power(d,identity,release='NI-04.4'):
     """Re-decode the unique original stream. A cached verdict alone is never evidence."""
     if __package__:from .report import performance32
     else:from report import performance32
@@ -155,9 +159,9 @@ def power_eligible(logs,identity,build,revision):
                     key=lambda x:(x/'attempt').stat().st_mtime_ns,reverse=True)
         for d in runs:
             if (d/'attempt').is_symlink():return False
-            if (d/'attempt').read_text().strip()!='NI-04.3':continue
+            if (d/'attempt').read_text().strip()!='NI-04.4':continue
             cfg=read(d,'ni03',{})
-            if cfg.get('release')!='NI-04.3' or not cfg.get('mode'):return False
+            if cfg.get('release')!='NI-04.4' or not cfg.get('mode'):return False
             if cfg['mode']!='power':continue
             return cfg.get('revision')==revision and cfg.get('build')==build and verified_power(d,identity)
     except (OSError,ValueError,TypeError,AttributeError):
@@ -167,7 +171,7 @@ def power_eligible(logs,identity,build,revision):
 def native_limits(release):
     # Only the checked source tree can opt in. Standalone legacy decoders
     # and previous releases always require a positive userspace request.
-    if release in ('NI-04.2','NI-04.3') and __package__:
+    if release in ('NI-04.2','NI-04.3','NI-04.4') and __package__:
         from .ni04.policy import native_stock
         return native_stock()
     return None

@@ -30,6 +30,7 @@ static int unit341(long pid){
   if(strstr(b,units[j]))return j+1;
  return 0;
 }
+static long long starts44[3];
 static void tasks341(int64_t *v,int pass){
  static const char *const names[]={"init","systemd","systemd-journal","systemd-udevd",
   "(udev-worker)","udevadm","nura-diagnostic","nura-probe","timeout","sleep","systemd-cat","bash","kworker",
@@ -82,6 +83,8 @@ static void tasks341(int64_t *v,int pass){
   if(!matched&&pass<0)continue;
   for(int k=32;k<44;k+=4)if(delta>v[k+1]){
    memmove(v+k+4,v+k,(40-k)*sizeof *v);
+   for(int j=2;j>(k-32)/4;j--)starts44[j]=starts44[j-1];
+   starts44[(k-32)/4]=start;
    v[k]=pid;v[k+1]=delta;v[k+2]=0;v[k+3]=unit341(pid);
    for(unsigned j=0;j<sizeof names/sizeof *names;j++)
     if(!strcmp(name,names[j])||(j==12&&!strncmp(name,"kworker/",8)))v[k+2]=j+1;

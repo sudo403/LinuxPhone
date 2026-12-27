@@ -83,23 +83,76 @@ def default_safe(name):
     return True
 
 
-def internet_probe(cancel, port, dev):
-    """Bounded checks, no stdout/stderr, credentials, addresses or DNS answers in logs."""
+# The remote shell sends only a fixed probe. Never persist stderr, headers,
+# DNS answers or proxy URLs. curl exit status travels in a separate record.
+INDEX44 = """export LC_ALL=C
+date_s=$(date +%s)
+ca=0; test -s /etc/ssl/certs/ca-certificates.crt && ca=1
+route=0; ip -4 route show default | grep -q 'via 10[.]77[.]0[.]1 ' && route=1
+echo "SYS44 $date_s $ca $route"
+curl -q -4 --noproxy '*' --silent --show-error --fail --range 0-0 --output /dev/null \
+ --connect-timeout 4 --max-time 8 --write-out '\\nWEB44 %{http_code} %{ssl_verify_result} %{time_namelookup} %{time_connect} %{time_appconnect} %{size_download}\\n' \
+ https://dl-cdn.alpinelinux.org/alpine/edge/main/aarch64/APKINDEX.tar.gz 2>&1
+echo "RC44 $?"
+"""
+
+
+def web44(data, ssh):
+    detail=dict(ssh=ssh, curl=None, nat='unverified')
+    if ssh:
+        return dict(detail,error='SSH transport')
+    data=data[:4096].decode('ascii','replace')
+    system=re.search(r'^SYS44 (\d{1,12}) ([01]) ([01])$',data,re.M)
+    rc=re.search(r'^RC44 (\d{1,3})$',data,re.M)
+    web=re.search(r'^WEB44 (\d{3}) (-?\d{1,8}) ([0-9]{1,3}\.\d+) ([0-9]{1,3}\.\d+) ([0-9]{1,3}\.\d+) (\d{1,12})$',data,re.M)
+    if system:
+        detail.update(clock_delta_s=int(system[1])-int(time.time()),ca_bundle=system[2]=='1',default_route=system[3]=='1')
+    if rc:
+        n=int(rc[1])
+        detail.update(curl=n,error={0:'OK',6:'DNS',7:'TCP connect',22:'HTTP failure',28:'timeout',
+            35:'TLS handshake',56:'receive',60:'certificate verification',77:'CA file',127:'curl missing'}.get(n,'curl failure'))
+        for hint in ('certificate has expired','certificate is not yet valid','unable to get local issuer certificate',
+                     'network is unreachable','connection refused','connection timed out','connection reset by peer'):
+            if hint in data.lower():
+                detail['message']=hint
+                break
+    if web:
+        detail.update(http=int(web[1]),ssl_verify=int(web[2]),lookup_s=float(web[3]),tcp_s=float(web[4]),
+                      tls_s=float(web[5]),received=int(web[6]))
+        if detail['tcp_s']>0:
+            detail['nat']='outbound TCP observed; translation not measured'
+    detail['ok']=bool(system and web and detail['curl']==0 and detail['http'] in (200,206)
+                      and detail['ssl_verify']==0 and detail['tls_s']>0 and detail['received']>0)
+    if not detail['ok'] and detail['curl'] in (None,0):
+        detail['error']='missing metrics or unexpected response'
+    return detail
+
+
+def internet_probe(cancel, port, dev, record=None):
     results = []
-    for step, cmd in [
-            ('DNS', 'timeout 6 getent hosts dl-cdn.alpinelinux.org >/dev/null'),
-            ('HTTPS APK', 'curl --fail --silent --head --connect-timeout 4 --max-time 8 '
-             'https://dl-cdn.alpinelinux.org/alpine/edge/main/aarch64/APKINDEX.tar.gz >/dev/null')]:
+    detail={}
+    for step, cmd in [('DNS', 'timeout 6 getent hosts dl-cdn.alpinelinux.org >/dev/null'),
+                      ('HTTPS APK', INDEX44)]:
         if cancel.is_set() or interface(port) != dev:
             break
         try:
-            code = sp.run(['/usr/bin/ssh', *options(), REMOTE, cmd],
-                          stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL,
-                          timeout=12, env=ENV).returncode
-        except (sp.TimeoutExpired, OSError):
-            code = 1
-        results.append((step, not code))
+            r=sp.run(['/usr/bin/ssh', *options(), REMOTE, cmd],
+                     stdin=sp.DEVNULL, stdout=sp.PIPE if cmd==INDEX44 else sp.DEVNULL,
+                     stderr=sp.DEVNULL, timeout=12, env=ENV)
+            if cmd==INDEX44:
+                detail.update(web44(r.stdout,r.returncode))
+                ok=detail.get('ok',False)
+            else:
+                detail['dns_rc']=r.returncode
+                ok=r.returncode==0
+        except (sp.TimeoutExpired, OSError) as exc:
+            detail[step+'_transport']=type(exc).__name__
+            ok=False
+        results.append((step,ok))
+    if record:
+        record(detail)
     return tuple(results)
+
 
 
 def settings(name):
@@ -260,7 +313,7 @@ class Session:
         # Avoid leaking a session credential into redirected console logs.
         with open('/dev/tty', 'w') as terminal:
             print('Временный PIN lab ·', self.pin, '· не записывайте экран ноутбука', file=terminal, flush=True)
-        self.record("PROGRESS · ожидание приёмника NI-04.3")
+        self.record("PROGRESS · ожидание приёмника NI-04.4")
         self.worker = threading.Thread(target=self.work, daemon=True)
         self.worker.start()
 
@@ -395,7 +448,10 @@ class Session:
                         connected = True
                     if time.monotonic() >= next_probe:
                         require(interface(self.port)==dev and ready(dev[0]),'смена маршрута')
-                        result = internet_probe(self.cancel, self.port, dev)
+                        def save_probe(detail):
+                            self.net39['probe']=detail
+                            self.record('NCM probe '+json.dumps(detail,sort_keys=True))
+                        result = internet_probe(self.cancel, self.port, dev, save_probe)
                         if stage in ('netprobe','gpu'):
                             if self.cancel.is_set():
                                 return

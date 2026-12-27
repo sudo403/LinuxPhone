@@ -52,16 +52,53 @@ def statistics(points,gap,threshold):
                 threshold_mC=threshold,at_or_above_s=round(sum(dt for v,dt in valid if v>=threshold)/1e6,3)),trace
 
 
+def busy_samples(kernel):
+    # Values come from tasks.h, not argv or arbitrary process labels.
+    pattern=re.compile(r'\d+,\d+,\d+,[^;]*;NI044 task us=(\d+) dt=(\d+) pid=(\d+) start=(\d+) '
+        r'exe=([A-Za-z0-9_. -]{1,32}) comm=([A-Za-z0-9_. -]{1,15}) ppid=(\d+) group=(\d+) threads=(\d+) '
+        r'ticks=(\d+) delta=(\d+) hz=(\d+) rssKiB=(\d+) top=(\d+)/([A-Za-z0-9_. -]{1,32})/(\d+),(\d+)/([A-Za-z0-9_. -]{1,32})/(\d+)')
+    for line in kernel:
+        m=pattern.fullmatch(line)
+        if not m:
+            continue
+        keys='us dt pid start exe comm ppid group threads ticks delta hz rssKiB'.split()
+        row={name:(s if name in ('exe','comm') else int(s)) for name,s in zip(keys,m.groups())}
+        if not row['dt'] or not row['hz'] or not row['start']:
+            continue
+        scale=1e8/(row['dt']*row['hz'])
+        row.update(cpu_pct=round(row['delta']*scale,1),
+                   hot=[dict(tid=int(m[i]),label=m[i+1],cpu_pct=round(int(m[i+2])*scale,1))
+                        for i in (14,17) if int(m[i])])
+        yield row
+
+
 def supplement(folder,rows,thermal,detail):
     path=ev.stream(folder)
     flight,invalid=fast(path)
     policies,life=ev.stability351.wire_records(path)
     loss=(folder/'collector-failed').exists()
+    usb=0
     with path.open() as f:
         for event in ev.records(f):
+            if event.get('loss')=='USB':
+                usb+=1
             if event.get('loss') not in (None,'USB'):
                 loss=True
-    end=termination(life,loss)
+    kmsg=folder/'phone-kmsg.txt'
+    kernel=kmsg.read_text(errors='replace').splitlines() if kmsg.is_file() and not kmsg.is_symlink() else []
+    end=termination(life,loss,kernel)
+    times=sorted({r[0] for r in rows})
+    gaps=[[a,b] for a,b in zip(times,times[1:]) if b-a>1500000]
+    reasons=folder/'reasons-complete.log'
+    hints=[]
+    if reasons.is_file() and not reasons.is_symlink():
+        hints=[s for s in reasons.read_text(errors='replace').splitlines() if s in
+               ('ro.boot.bootreason=watchdog,apc,early','sys.boot.reason=watchdog')]
+    thermal.update(heartbeat_gaps_us=gaps,usb_losses=usb,transport_loss=loss,
+                   bootreason_hints=hints,supervisor_reasons=sorted({r['return_reason'] for r in life if r.get('return_reason')}))
+    busy=list(busy_samples(kernel))
+    detail['busy_processes']=busy
+    thermal['cpu_bursts']=sorted(busy,key=lambda v:v['cpu_pct'],reverse=True)[:5]
     series={}
     controls={}
     for i,z in enumerate(FAST+('isp','tpu','bat')):
@@ -69,11 +106,22 @@ def supplement(folder,rows,thermal,detail):
         use_fast=i<len(FAST) and bool(flight)
         if use_fast:
             stream.update((t,v[i]) for t,v in flight)
-        if not stream:
+        spikes=[(t,v) for t,key,v in end.get('critical',[]) if key==z]
+        if not stream and not spikes:
             continue
         threshold=70000 if i<3 else (42000 if z=='bat' else ev.zone_guards()[z])
-        info,series[z]=statistics(sorted(stream.items()),600000 if use_fast else 1500000,threshold)
-        info['source']='N32 flight + heartbeat' if use_fast else 'heartbeat'
+        if stream:
+            info,series[z]=statistics(sorted(stream.items()),600000 if use_fast else 1500000,threshold)
+            info['source']='N32 flight + heartbeat' if use_fast else 'heartbeat'
+        else:
+            info,series[z]=dict(source='no periodic samples',samples=0,peak_mC=None,threshold_mC=threshold),[]
+        if spikes:
+            # Isolated IRQ temperatures have no known duration.
+            info['periodic_peak_mC']=info['peak_mC']
+            info['peak_mC']=max([info['peak_mC'] or 0]+[v for _,v in spikes])
+            info['source']+=' + kernel critical (peak only)'
+            series[z].extend([t,v,None,None] for t,v in spikes)
+            series[z].sort(key=lambda r:r[0])
         thermal['zones'].setdefault(z,{}).update(info)
     for cpu in (0,4,6):
         batch=[p for p in policies if p['policy_id']==cpu and not p['error'] and not p.get('wire_conflict')]
@@ -81,11 +129,9 @@ def supplement(folder,rows,thermal,detail):
     thermal['cpu_kHz']={k:dict(current_peak=max((v[1] for v in seq),default=None),
                              ceilings=sorted({v[2] for v in seq})) for k,seq in controls.items()}
     irq=[]
-    kmsg=folder/'phone-kmsg.txt'
-    if kmsg.is_file():
-        for line in kmsg.read_text(errors='replace').splitlines():
-            m=re.match(r'^\d+,\d+,(\d+),[^;]*;.*NI04 TMU IRQ bank=(\d+)',line)
-            if m:irq.append(list(map(int,m.groups())))
+    for line in kernel:
+        m=re.match(r'^\d+,\d+,(\d+),[^;]*;.*NI04 TMU IRQ bank=(\d+)',line)
+        if m:irq.append(list(map(int,m.groups())))
     thermal.update(irq_observed=len(irq),invalid_flight=invalid,termination=end,flight_samples=len(flight))
     detail.update(temperature_us_mC_mean5_mean30=series,cpu_us_current_ceiling_kHz=controls,
                   irq_us_bank=irq)
