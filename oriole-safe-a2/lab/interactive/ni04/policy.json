@@ -1,6 +1,6 @@
 {
   "source": "oriole CP3A.261005.002.A2",
-  "mode": "qualification",
+  "mode": "native",
   "target": {"cpu_owner":"linux","governor":"schedutil","thermal":"power_allocator","fallback":"step_wise"},
   "limits_kHz": {"little":1803000,"mid":2253000,"big":2802000,"g3d":848000},
   "qualification": {
@@ -21,6 +21,6 @@
     "hint_light_mC":37000,"hint_cpu_gpu_mC":[60000,80000]
   },
   "battery_android_shutdown_mC":60000,
-  "future_return_mC":{"big":null,"mid":null,"little":null,"g3d":null,"tpu":null,"isp":null},
+  "return_mC":{"big":90000,"mid":90000,"little":90000,"g3d":70000,"tpu":70000,"isp":70000},
   "sensor_failure":"stop"
 }

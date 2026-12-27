@@ -93,7 +93,48 @@ static int vote04(const struct cluster35 *c) {
     break;
   }
   closedir(dir);
+  // The last kernel call also relinquishes the three bootstrap votes.
+  if (NI04_NATIVE_OWNER && c->id == 6)
+    return ok ? 0 : -1;
   return ok && val35(c->id, "scaling_max_freq") == c->current ? 0 : -1;
+}
+
+// Use the existing PID 1 publication and independent power sample. No host ACK.
+static int ready04(struct shared *s) {
+  struct live *l = &s->l;
+  uint64_t beat = s->guard391[0], sensors = l->sensors, now = mono_ns();
+  if (!beat || beat > now/1000 || now/1000-beat > 1500000 ||
+      !sensors || sensors > now || now-sensors > 1500000000ULL ||
+      l->reason || l->limited || s->mask341 || s->cap351 != 1 ||
+      s->pending352 || s->finish.phase != RUNNING392 || s->handoff != 2 ||
+      l->battery <= 20 || l->battery > 100 || l->temp < 0 || l->temp >= 380)
+    return 0;
+  for (int i = 0; i < 6; i++)
+    if (l->zone[i] <= 0 || l->zone[i] >= 55000)
+      return 0;
+  return 1;
+}
+
+static int released04(struct shared *s, struct cluster35 c[3]) {
+  // A queued QoS update can lag the sysfs store. Never override another vote.
+  static const int stock[] = NI04_STOCK, boot[][4] = NI04_LEGACY;
+  uint64_t end = mono_ns() + 150000000ULL;
+  do {
+    int done = 1;
+    for (int i = 0; i < 3; i++) {
+      if (observe04(&c[i], i))
+        return 0;
+      if (c[i].current == stock[i])
+        continue;
+      if (c[i].current != boot[i][0])
+        return 0;
+      done = 0;
+    }
+    if (done)
+      return ready04(s);
+    usleep(2000);
+  } while (mono_ns() < end);
+  return 0;
 }
 
 static void watch35(struct shared *s) {
@@ -149,14 +190,15 @@ static void watch35(struct shared *s) {
     for (int i = 0; i < 4; i++) {
       int t = z[i][0] ? number341(z[i]) : NA;
       row[1 + i] = t;
-      if (t < 0 || t > 200000)
+      if (t <= 0 || t > 200000)
         invalid = 1;
       if (i < 3 && t > peak)
         peak = t;
     }
     int other = l->zone[4] > l->zone[5] ? l->zone[4] : l->zone[5];
     static const int guard[] = NI04_ZONE_GUARDS;
-    int stop = l->zone[4] >= guard[4] || l->zone[5] >= guard[5];
+    int stop = (NI04_NATIVE_OWNER && cold < 3 && peak >= NI04_GUARD) ||
+               l->zone[4] >= guard[4] || l->zone[5] >= guard[5];
     for (int i = 0; i < 4; i++)
       stop |= row[1+i] >= guard[i];
     int k = transition35(&h, peak, row[4], l->temp, other, invalid,
@@ -245,7 +287,8 @@ static void watch35(struct shared *s) {
         l->battery > 20 && l->temp >= 0 && l->temp < 380 &&
         l->zone[4] > 0 && l->zone[5] > 0 && l->peak < 55000 &&
         h.peak < 55000 && k <= WARM35 && gov == 7 && s->cap351 == 1) {
-      if (vote04(&c[cold])) {
+      if ((NI04_NATIVE_OWNER && !ready04(s)) || vote04(&c[cold]) ||
+          (NI04_NATIVE_OWNER && cold == 2 && !released04(s, c))) {
         s->return351_source = 4;
         s->cap351 = -1;
         request(l, SENSOR);

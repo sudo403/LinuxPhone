@@ -9,6 +9,10 @@
 #define POLICY35 "./fake"
 static ssize_t regular_write351(int f,const void *p,size_t n){if(ftruncate(f,0))return -1;return write(f,p,n);}
 #define WRITE351 regular_write351
+// Historical writer tests only. Production uses the generated read-only mode.
+#include "ni04/limits.h"
+#undef NI04_NATIVE_OWNER
+#define NI04_NATIVE_OWNER 0
 #include "thermal35.h"
 static void attr(int id, const char *name, const char *value) {
   char path[192];

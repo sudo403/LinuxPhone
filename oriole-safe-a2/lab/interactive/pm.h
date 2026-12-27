@@ -46,7 +46,7 @@ static int logged_temp(const struct live *l, const struct zone_snapshot *snapsho
   return number(path, -40000, 200000, 1);
 }
 
-static void extra_power(struct live *l, const struct zone_snapshot *snapshot) {
+static int extra_power(struct live *l, const struct zone_snapshot *snapshot) {
   struct power02 *p = &l->p;
   static unsigned samples, at;
   static uint64_t last;
@@ -109,7 +109,7 @@ static void extra_power(struct live *l, const struct zone_snapshot *snapshot) {
   last = now;
   // Read counters only. No extra TMU conversions or dependency on USB.
   static char status[384];
-  if (!status[0] && detail) {
+  if (!status[0]) {
     const char *driver = "/sys/bus/platform/drivers/gs101-acpm-tmu";
     DIR *bus = opendir(driver);
     if (bus) {
@@ -125,9 +125,14 @@ static void extra_power(struct live *l, const struct zone_snapshot *snapshot) {
       closedir(bus);
     }
   }
-  if (status[0])
+  int errors = -1;
+  if (status[0]) {
+    int valid = get(status,b,sizeof b);
+    if (valid)
+      sscanf(b, "%*u %d", &errors);
     emit02(&p->log,"THERMAL TMU us=%llu counts=%s",(unsigned long long)(now/1000),
-           get(status,b,sizeof b) ? b : "unknown");
+           valid ? b : "unknown");
+  }
   int cooling = NA;
   DIR *d = opendir("/sys/class/thermal");
   if (d) {
@@ -194,4 +199,5 @@ static void extra_power(struct live *l, const struct zone_snapshot *snapshot) {
       emit02(&p->log, "PM %s=%s", paths[i],
              get(paths[i], b, sizeof b) ? b : "N/A");
   }
+  return errors == 0;
 }

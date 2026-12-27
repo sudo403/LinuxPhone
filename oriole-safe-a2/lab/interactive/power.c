@@ -96,7 +96,7 @@ int policy(struct live *l) {
       l->temp == NA || l->battery == NA || l->temp >= NI04_BAT ||
       (!NI04_NATIVE_OWNER && l->peak >= NI04_GUARD);
   for (int i = 0; i < 6; i++)
-    if (l->zone[i] >= guard[i] || (NI04_NATIVE_OWNER && l->zone[i] == NA))
+    if (l->zone[i] >= guard[i] || (NI04_NATIVE_OWNER && l->zone[i] <= 0))
       l->limited = 1;
   for (int i = 0; i < 4; i++)
     if (l->zone[i] == NA)
@@ -162,6 +162,8 @@ void power_worker(struct shared *s) {
     struct zone_snapshot snapshot;
     sample(l, &snapshot);
     int reason = policy(l);
+    if (s->cold04 != 3 && l->peak >= NI04_GUARD)
+      l->limited = 1;
     if (reason)
       request(l, reason);
     s->mask341=mask341(l);
@@ -175,7 +177,8 @@ void power_worker(struct shared *s) {
     } else
       miss = 0;
     system_stats(l);
-    extra_power(l, &snapshot);
+    if (!extra_power(l, &snapshot) && s->cold04 == 3)
+      request(l, SENSOR);
     l->sensors = mono_ns();
     struct timespec until = {next / SEC, next % SEC};
     while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &until, NULL) ==

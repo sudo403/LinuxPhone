@@ -166,7 +166,7 @@
  	.unbind_from_tz	= power_allocator_unbind,
 --- a/drivers/thermal/samsung/gs101-acpm-tmu.c
 +++ b/drivers/thermal/samsung/gs101-acpm-tmu.c
-@@ -10,12 +10,16 @@
+@@ -10,12 +10,17 @@
   */
  #include <linux/firmware/samsung/exynos-acpm-protocol.h>
  #include <linux/interrupt.h>
@@ -180,10 +180,11 @@
 +#include <linux/delay.h>
  #include "../thermal_core.h"
 +#include "../ni04-cold.h"
++#include "../ni04-limits.h"
  
  #define GS101_TMU_KANAL		9	/* Androids acpm_tmu: acpm-ipc-channel */
  #define GS101_TMU_ZONEN		6
-@@ -25,6 +29,7 @@
+@@ -25,6 +30,7 @@
  struct gs101_tmu_sensor {
  	struct acpm_handle *handle;
  	struct thermal_zone_device *tz;
@@ -191,7 +192,7 @@
  	u8 id;
  	u8 schwelle[GS101_TMU_SCHWELLEN];
  	u8 hysterese[GS101_TMU_SCHWELLEN];
-@@ -36,6 +41,11 @@
+@@ -36,6 +42,13 @@
  	struct acpm_handle *handle;
  	struct gs101_tmu_sensor sensor[GS101_TMU_ZONEN];
  	bool irq;
@@ -199,11 +200,13 @@
 +	struct delayed_work select;
 +	atomic_t ipc_errors, irq_count[2], samples[6];
 +	unsigned long actor_mask, tried;
++	unsigned int passed;
++	bool armed;
 +	atomic_t polls[6];
  };
  
  struct gs101_tmu_irq {
-@@ -50,8 +60,15 @@
+@@ -50,8 +63,15 @@
  
  	ret = s->handle->ops->tmu.read_temp(s->handle, GS101_TMU_KANAL, s->id,
  					    &grad);
@@ -221,7 +224,7 @@
  	*temp = grad * 1000;
  	return 0;
  }
-@@ -83,18 +100,26 @@
+@@ -83,18 +103,26 @@
  {
  	const struct acpm_tmu_ops *ops = &tmu->handle->ops->tmu;
  
@@ -260,7 +263,7 @@
  }
  
  /*
-@@ -128,26 +153,252 @@
+@@ -128,26 +156,268 @@
  	 * the coefficients itself and overwrites them. Android computes in mW/°C
  	 * and °C, power_allocator in fixed point (x1024) per m°C and in m°C.
  	 */
@@ -311,6 +314,8 @@
 +	return true;
 +}
 +
++static const unsigned int ni04_boot[][4] = NI04_LEGACY;
++
 +static void gs101_select(struct work_struct *work)
 +{
 +	struct gs101_tmu *tmu = container_of(to_delayed_work(work), struct gs101_tmu, select);
@@ -323,6 +328,7 @@
 +		set_bit(i, &tmu->actor_mask);
 +		gs101_tmu_regler(tmu->dev, tz, i);
 +	}
++	smp_store_release(&tmu->armed, true);
 +}
 +
 +static ssize_t ni04_status_show(struct device *dev, struct device_attribute *attr, char *buf)
@@ -448,6 +454,9 @@
 +	case 6: id = 0; break;
 +	default: return -EINVAL;
 +	}
++	if (!smp_load_acquire(&t->armed) || smp_load_acquire(&t->passed) != 2 - id ||
++	    expected != ni04_boot[2 - id][0])
++		return -EAGAIN;
 +	tz = t->sensor[id].tz;
 +	if (!tz || atomic_read(&t->ipc_errors) || test_and_set_bit(id, &t->tried))
 +		return -EAGAIN;
@@ -489,7 +498,17 @@
 +		atomic_read(&t->polls[4]), atomic_read(&t->polls[5]));
 +	if (release || atomic_read(&t->ipc_errors))
 +		return -EIO;
-+	return apply ? apply : (ssize_t)count;
++	if (apply)
++		return apply;
++	if (!id) {
++		if (!ni04_ready(t))
++			return -EAGAIN;
++		if (ni04_release_boot() || atomic_read(&t->ipc_errors))
++			return -EIO;
++		pr_info("NI04 bootstrap QoS released\n");
++	}
++	smp_store_release(&t->passed, 3 - id);
++	return count;
 +}
 +static DEVICE_ATTR_WO(ni04_cold);
 +
@@ -515,7 +534,7 @@
  	}
  	return IRQ_HANDLED;
  }
-@@ -158,7 +409,8 @@
+@@ -158,7 +428,8 @@
  	struct gs101_tmu_sensor *sensoren;
  	struct acpm_handle *handle;
  	struct gs101_tmu *tmu;
@@ -525,7 +544,7 @@
  
  	handle = devm_acpm_get_by_node(dev, dev->parent->of_node);
  	if (IS_ERR(handle))
-@@ -168,24 +420,25 @@
+@@ -168,24 +439,25 @@
  	if (!tmu)
  		return -ENOMEM;
  	tmu->handle = handle;
@@ -559,7 +578,7 @@
  		tz = devm_thermal_of_zone_register(dev, i, &sensoren[i],
  						   &gs101_tmu_ops);
  		if (IS_ERR(tz)) {
-@@ -196,7 +449,7 @@
+@@ -196,7 +468,7 @@
  		}
  		sensoren[i].tz = tz;
  		thermal_zone_for_each_trip(tz, gs101_tmu_trip, &sensoren[i]);
@@ -568,7 +587,7 @@
  		n++;
  	}
  
-@@ -217,16 +470,31 @@
+@@ -217,16 +489,31 @@
  						IRQF_ONESHOT, dev_name(dev), ti);
  		if (ret)
  			return dev_err_probe(dev, ret, "IRQ %u\n", i);
@@ -604,7 +623,7 @@
  	dev_info(dev, "%u Zonen über ACPM%s\n", n,
  		 tmu->irq ? ", mit Interrupt" : "");
  	return 0;
-@@ -256,13 +524,21 @@
+@@ -256,13 +543,21 @@
  	int ret;
  
  	ret = tmu->handle->ops->tmu.resume(tmu->handle, GS101_TMU_KANAL);
@@ -627,7 +646,7 @@
  static DEFINE_SIMPLE_DEV_PM_OPS(gs101_tmu_pm, gs101_tmu_suspend,
  				gs101_tmu_resume);
  
-@@ -274,6 +550,7 @@
+@@ -274,6 +569,7 @@
  
  static struct platform_driver gs101_tmu_driver = {
  	.probe = gs101_tmu_probe,
@@ -637,7 +656,84 @@
  		.pm = pm_sleep_ptr(&gs101_tmu_pm),
 --- a/drivers/cpufreq/cpufreq.c
 +++ b/drivers/cpufreq/cpufreq.c
-@@ -2694,6 +2694,7 @@
+@@ -24,6 +24,8 @@
+ #include <linux/module.h>
+ #include <linux/mutex.h>
+ #include <linux/pm_qos.h>
++#include <linux/of.h>
++#include "../thermal/ni04-limits.h"
+ #include <linux/slab.h>
+ #include <linux/string_choices.h>
+ #include <linux/suspend.h>
+@@ -1328,6 +1330,47 @@
+ 	return NULL;
+ }
+ 
++/* Oriole RAM trial: independent max votes from policy creation until
++ * all three cold checks have succeeded. No write to the user/thermal votes.
++ * Policy creation/destruction is serialized against release by CPU hotplug.
++ */
++static const unsigned int ni04_ids[] = { 0, 4, 6 };
++static const unsigned int ni04_boot[][4] = NI04_LEGACY;
++static struct freq_qos_request ni04_hold[ARRAY_SIZE(ni04_ids)];
++
++static int ni04_boot_limit(struct cpufreq_policy *policy)
++{
++	if (!IS_ENABLED(CONFIG_GS101_ACPM_TMU) ||
++	    !of_machine_is_compatible("google,gs101-oriole"))
++		return 0;
++	for (int j = 0; j < ARRAY_SIZE(ni04_ids); j++)
++		if (cpumask_first(policy->cpus) == ni04_ids[j])
++			return freq_qos_add_request(&policy->constraints, &ni04_hold[j],
++						    FREQ_QOS_MAX, ni04_boot[j][0]);
++	return -EINVAL;
++}
++
++int ni04_release_boot(void)
++{
++	static const unsigned int stock[] = NI04_STOCK;
++
++	guard(cpus_read_lock)();
++	for (int j = 0; j < ARRAY_SIZE(ni04_ids); j++) {
++		struct cpufreq_policy *p __free(put_cpufreq_policy) = cpufreq_cpu_get(ni04_ids[j]);
++
++		if (!p || ni04_hold[j].qos != &p->constraints ||
++		    p->cpuinfo.max_freq != stock[j] ||
++		    freq_qos_read_value(&p->constraints, FREQ_QOS_MAX) != ni04_boot[j][0] ||
++		    READ_ONCE(p->max) != ni04_boot[j][0] ||
++		    READ_ONCE(p->max_freq_req.pnode.prio) < stock[j])
++			return -EBUSY;
++	}
++	for (int j = 0; j < ARRAY_SIZE(ni04_ids); j++)
++		if (freq_qos_remove_request(&ni04_hold[j]) < 0)
++			return -EIO;
++	return 0;
++}
++
+ static void cpufreq_policy_free(struct cpufreq_policy *policy)
+ {
+ 	unsigned long flags;
+@@ -1355,6 +1398,10 @@
+ 
+ 	/* Cancel any pending policy->update work before freeing the policy. */
+ 	cancel_work_sync(&policy->update);
++
++	for (int j = 0; j < ARRAY_SIZE(ni04_ids); j++)
++		if (ni04_hold[j].qos == &policy->constraints)
++			freq_qos_remove_request(&ni04_hold[j]);
+ 
+ 	if (freq_qos_request_active(&policy->max_freq_req)) {
+ 		/*
+@@ -1460,6 +1507,8 @@
+ 
+ 		if (new_policy) {
+ 			ret = cpufreq_policy_init_qos(policy);
++			if (ret >= 0)
++				ret = ni04_boot_limit(policy);
+ 			if (ret < 0)
+ 				goto out_offline_policy;
+ 		}
+@@ -2694,6 +2743,7 @@
  {
  	bool need_update_limits = cpufreq_driver->flags & CPUFREQ_NEED_UPDATE_LIMITS;
  	struct cpufreq_policy_data new_data;
@@ -645,7 +741,7 @@
  	struct cpufreq_governor *old_gov;
  	unsigned int freq;
  	int ret;
-@@ -2707,6 +2708,7 @@
+@@ -2707,6 +2757,7 @@
  	 */
  	new_data.min = freq_qos_read_value(&policy->constraints, FREQ_QOS_MIN);
  	new_data.max = freq_qos_read_value(&policy->constraints, FREQ_QOS_MAX);
@@ -653,7 +749,7 @@
  
  	pr_debug("setting new policy for CPU %u: %u - %u kHz\n",
  		 new_data.cpu, new_data.min, new_data.max);
-@@ -2732,6 +2734,9 @@
+@@ -2732,6 +2783,9 @@
  			      CPUFREQ_RELATION_H, NULL);
  	if (freq != policy->max) {
  		WRITE_ONCE(policy->max, freq);

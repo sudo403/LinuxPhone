@@ -13,7 +13,7 @@ from lab.interactive.ni039 import suite as s, evidence as ev
 from lab.interactive.host03 import session as net
 
 
-def synthetic(d,legacy):
+def synthetic(d,legacy,*,big16=33000):
     # Temporary mock in an isolated directory, never in an admission tree.
     (d/'stream').mkdir(parents=True)
     def put(name,data):
@@ -48,17 +48,20 @@ def synthetic(d,legacy):
         lines.append(json.dumps(row)+'\n')
     event('connected fixture','event')
     ceilings={0:1803000,4:1999000,6:1745000}
+    stock={0:1803000,4:2253000,6:2802000}
     if not legacy:
         kmsg=''
         for j,(cpu,cap) in enumerate(ceilings.items()):
             t=8500000+j*1000000
+            user=stock[cpu]
             lev=1 if cpu==0 else 2
-            kmsg+=f'6,{2*j},{t+500},-;NI04 cold {cpu} 34000 400000 {lev} {t} {cap} {cap} {cap} 400000 0 {t+100} {cap} 400000 400000 400000 {lev} {t+400} {cap} {cap} {cap} 400000 0 0 0\n'
+            kmsg+=f'6,{2*j},{t+500},-;NI04 cold {cpu} 34000 400000 {lev} {t} {user} {cap} {cap} 400000 0 {t+100} {user} 400000 400000 400000 {lev} {t+400} {user} {cap} {cap} 400000 0 0 0\n'
             kmsg+=f'6,{2*j+1},{t+600},-;NI04 polls {cpu} 5 5 5 5 5 5\n'
+        kmsg+='6,6,10500700,-;NI04 bootstrap QoS released\n'
         event(f'ORIOLE KMSG offset=0 bytes={len(kmsg)}\n{kmsg}\n')
     for i in range(2,20):
         t=i*1000000
-        event(f'ORIOLE HEARTBEAT 00000000-0000-0000-0000-000000000000 {i}\nNURA NI-03 SUP=1 beat={i} uptime_ms={i*1000} app=0 frames=1 reason=0 limited=0 big=33000 mid=33000 little=33000 g3d=33000 tpu=33000 isp=33000 dC=250 battery=84 available_kB=5000000 MHz=1,1,1,1,1,1,1,1 cpu=0,0,0,0,0,0,0,0 gpu_MHz=151 cooling=0\n')
+        event(f'ORIOLE HEARTBEAT 00000000-0000-0000-0000-000000000000 {i}\nNURA NI-03 SUP=1 beat={i} uptime_ms={i*1000} app=0 frames=1 reason=0 limited=0 big={big16 if i==16 else 33000} mid=33000 little=33000 g3d=33000 tpu=33000 isp=33000 dC=250 battery=84 available_kB=5000000 MHz=1,1,1,1,1,1,1,1 cpu=0,0,0,0,0,0,0,0 gpu_MHz=151 cooling=0\n')
         for row in [f'N32 limits 0 0 0 {t}',f'N32 thermal {t} 0 0 0 0 0 100 100 100 7 100 0 100 1 242 35000 35000 0 0 0','N32 state 2 0 0 151 0 35000 6000000 0']:
             event(row+'\n')
             event(row,'performance')
@@ -94,8 +97,11 @@ def synthetic(d,legacy):
                       transition_duration_us=100,since_completion_us=t-1000100,transition_deadline_us=2000000,
                       last_confirmed_us=1000100,last_validation_us=t-1,last_request_us=1000000)
             if not legacy:
-                vals.update(dict.fromkeys(('requested_max','actual_max','cached_current','effective_max',
-                                           'validation_observed_max'),ceilings[policy]))
+                cap=ceilings[policy] if i<=10 else stock[policy]
+                vals.update(requested_max=0,original_min=400000,original_max=stock[policy],
+                            cpuinfo_max=stock[policy],last_request_us=0,operation=3,
+                            transition_state=2 if cap<stock[policy] else 0,
+                            actual_max=cap,cached_current=cap,effective_max=cap,validation_observed_max=cap)
             for name,cols in [('C351',st.COLUMNS),('X036',st.X_COLUMNS036)]:
                 event(name+' '+' '.join(str(vals.get(k,0)) for k in cols)+'\n')
     event('L351 19000100 1000 0 0 1 1 1 2 1\n')
@@ -134,7 +140,7 @@ class Suite(unittest.TestCase):
             self.assertEqual(len(verify()['samples']),18)
             self.assertEqual(verify()['cold']['cpu']['mid']['policy_max_kHz'],[1999000,400000,1999000])
             raw=path.read_text()
-            for before,after in [('NI04 cold 4','NI04 cold 0'),('NI04 cold 6','NI04 lost 6'),
+            for before,after in [('NI04 bootstrap QoS released','NI04 missing'),('NI04 cold 4','NI04 cold 0'),('NI04 cold 6','NI04 lost 6'),
                     ('400000 400000 400000 1','400000 400000 400000 0'),
                     ('8500100 1803000','8500100 1000000'),('8500400','8500000'),
                     ('400000 0 0 0','400000 0 0 1'),('big=33000','big=73000'),('dC=250','dC=420'),('session-stop','lost'),
@@ -150,6 +156,31 @@ class Suite(unittest.TestCase):
             (d/'after.json').unlink()
             with self.assertRaises(s.Stop):
                 verify()
+
+    def test_native_transfer(self):
+        d=self.logs/'ni.new'
+        path=synthetic(d,False)
+        raw=path.read_text()
+        kernel=(d/'phone-kmsg.txt').read_text()
+        policies,_=st.wire_records(path)
+        snapshots=ev.extra(path)[0]
+        stock=st.native_limits('NI-04')
+        ev.cold(kernel,snapshots,policies,native=stock)
+        for row in policies:
+            if row['policy_id']==6:
+                row['actual_max']=1745000
+        with self.assertRaisesRegex(ValueError,'stock ceilings'):
+            ev.cold(kernel,snapshots,policies,native=stock)
+        # Post-handover CPU transients must survive replay, GPU and battery
+        # remain independent. Preserve all wire lengths.
+        hot=self.logs/'ni.spike'
+        synthetic(hot,False,big16=73000)
+        self.assertEqual(ev.verify(hot,'power','f'*64,'mock')['samples'][-4][1]['big'],73000)
+        for token,replacement in [('big=33000','big=90000'),('g3d=33000','g3d=70000')]:
+            start=raw.index('beat=16 ')
+            path.write_text(raw[:start]+raw[start:].replace(token,replacement,1))
+            with self.assertRaises(s.Stop):
+                ev.series(path)
 
     def test_guard(self):
         d=self.logs/'ni.new'

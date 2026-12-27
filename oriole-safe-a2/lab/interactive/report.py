@@ -814,7 +814,7 @@ def one(path,out,*,expected=None):
         write('power-probe.json',json.dumps(power_result(policy351,life351,parsed,android_ok,context.get('release') in ('NI-03.5.2','NI-03.6','NI-03.6.1','NI-04'),context.get('release') in ('NI-03.6','NI-03.6.1','NI-04'),native=native_limits(context.get('release'))),indent=2)+'\n')
         if __package__:from .power352 import summary as power_summary,compact as power_compact
         else:from power352 import summary as power_summary,compact as power_compact
-        power_out=power_summary(out,android_ok,context.get('release') in ('NI-03.5.2','NI-03.6','NI-03.6.1','NI-04'),context.get('release') in ('NI-03.6','NI-03.6.1','NI-04'))
+        power_out=power_summary(out,android_ok,context.get('release') in ('NI-03.5.2','NI-03.6','NI-03.6.1','NI-04'),context.get('release') in ('NI-03.6','NI-03.6.1','NI-04'),release=context.get('release'))
         write('power-summary.json',json.dumps(power_out,indent=2)+'\n')
         phase='Power Probe '+power_out['power_state']+' · '+power_out['cpufreq']
         gpu_html=''

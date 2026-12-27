@@ -23,7 +23,7 @@ int main(void) {
   assert(!mask341(&l));
   l.temp = 420;
   assert(mask341(&l)==4);
-  l.zone[0]=71000;
+  l.zone[0]=90000;
   assert(mask341(&l)==(4|128));
   l.zone[0]=40000;
   assert(policy(&l) == NONE && l.limited);
@@ -32,18 +32,21 @@ int main(void) {
   l.temp = 460;
   assert(policy(&l) == BATTERY_HOT);
   l.temp = 350;
-  // The active kit must retain the independent return on every TMU zone,
-  // including a hot reading arriving before the aggregate peak is updated.
   for (int z = 0; z < 6; z++) {
-    l.zone[z] = 70000;
+    l.peak = l.zone[z] = 70000;
+    assert(policy(&l) == NONE && l.limited == (z >= 3));
+    assert(mask341(&l) == (z < 3 ? 0 : (128u << z)));
+    if (z < 3) {
+      l.peak = l.zone[z] = 89999;
+      assert(policy(&l) == NONE && !l.limited);
+      l.zone[z] = 90000;
+      assert(policy(&l) == NONE && l.limited);
+      assert(mask341(&l) == (128u << z));
+    }
+    l.zone[z] = NA;
     assert(policy(&l) == NONE && l.limited);
-    assert(mask341(&l) == (128u << z));
     l.zone[z] = 40000;
   }
-  l.peak = 70000;
-  assert(policy(&l) == NONE && l.limited);
-  l.peak = 89999;
-  assert(policy(&l) == NONE && l.limited);
   l.peak = 90000;
   assert(policy(&l) == SOC_HOT);
   l.peak = 39000;

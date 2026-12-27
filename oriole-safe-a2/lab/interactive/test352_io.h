@@ -9,6 +9,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+// Historical writer tests only. Production uses the generated read-only mode.
+#include "ni04/limits.h"
+#undef NI04_NATIVE_OWNER
+#define NI04_NATIVE_OWNER 0
 #include "diag.h"
 #include "startup341.h"
 static uint64_t clock352=51760000;

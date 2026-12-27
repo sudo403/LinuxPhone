@@ -15,9 +15,9 @@ class Policy(unittest.TestCase):
         self.assertGreater(surface(values,True)['mC'],surface(values,False)['mC'])
 
     def test_locked(self):
-        for mutate in [lambda p:p.update(mode='native'),lambda p:p['zones']['big'].__setitem__(0,71000),
+        for mutate in [lambda p:p.update(mode='qualification'),lambda p:p['zones']['big'].__setitem__(0,71000),
                        lambda p:p['target'].update(cpu_owner='legacy'),lambda p:p['qualification'].update(guard_mC=71000),
-                       lambda p:p['future_return_mC'].update(big=103000),
+                       lambda p:p['return_mC'].update(big=103000),
                        lambda p:p['qualification']['legacy_kHz'][2].__setitem__(0,2802000)]:
             p=deepcopy(CFG)
             mutate(p)

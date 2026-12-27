@@ -13,11 +13,11 @@
 #define THERMAL351 "./thermal"
 static ssize_t fixture_write351(int fd,const void*p,size_t n){if(ftruncate(fd,0))return -1;return write(fd,p,n);}
 #define WRITE351 fixture_write351
-#ifdef NATIVE_FIXTURE04
-// Test translation unit only. No CLI or build switch in the physical init.
+#ifndef NATIVE_FIXTURE04
+// Historical writer tests only. Production uses the generated read-only mode.
 #include "ni04/limits.h"
 #undef NI04_NATIVE_OWNER
-#define NI04_NATIVE_OWNER 1
+#define NI04_NATIVE_OWNER 0
 #endif
 #include "flight35.h"
 static void fixture_put(const char*path,const char*text){FILE*f=fopen(path,"w");assert(f);fprintf(f,"%s\n",text);assert(!fclose(f));}
@@ -30,8 +30,9 @@ int main(int argc,char**argv){
   const char*values[]={(const char*[]){"0 1 2 3","4 5","6 7"}[j],"ondemand","ondemand schedutil","500000","2802000","500000 851000 1106000 1277000 1745000 2802000","851000","500000","2802000"};
 #ifdef NATIVE_FIXTURE04
   values[1]="schedutil";
-  values[4]=values[8]=((const char*[]){"1803000","2253000","2802000"})[j];
-  values[5]=((const char*[]){"500000 1803000","500000 2253000","500000 2802000"})[j];
+  values[4]=((const char*[]){"1803000","1999000","1745000"})[j];
+  values[8]=((const char*[]){"1803000","2253000","2802000"})[j];
+  values[5]=((const char*[]){"500000 1803000","500000 1999000 2253000","500000 1745000 2802000"})[j];
 #endif
   for(int k=0;k<9;k++){snprintf(p,sizeof p,"%s/%s",d,keys[k]);fixture_put(p,values[k]);}
  }
@@ -44,11 +45,25 @@ int main(int argc,char**argv){
  s->handoff=2;s->gpu32=2;s->start_ns=mono_ns();s->l.temp=250;s->l.battery=90;s->l.avail=6000000;s->l.peak=35000;s->l.zone[4]=s->l.zone[5]=33000;s->l.p.jobs=43;
 #ifdef DESKTOP04
  s->gpu32=1;
+ for(int z=0;z<4;z++)s->l.zone[z]=35000;
  mkdir("tmu",0700);mkdir("tmu/device",0700);
  fixture_put("tmu/device/ni04_cold","");
 #endif
  for(int j=0;j<5;j++)s->workers35[j]=getpid();
  s->l.sensors=mono_ns();
+#if defined(NATIVE_FIXTURE04) && defined(DESKTOP04)
+ s->cap351=1;
+ assert(!ready04(s));
+ s->guard391[0]=mono_ns()/1000;
+ assert(ready04(s));
+ s->l.sensors=0;assert(!ready04(s));s->l.sensors=mono_ns();
+ s->l.zone[4]=NA;assert(!ready04(s));s->l.zone[4]=33000;
+ s->pending352=1;assert(!ready04(s));s->pending352=0;
+ struct cluster35 cold[3]={0};
+ for(int i=0;i<3;i++)assert(!init35(&cold[i],i));
+ assert(!released04(s,cold)); // unchanged bootstrap ceilings must not unlock Phoc
+ s->cap351=0;
+#endif
  pid_t thermal=fork();assert(thermal>=0);if(!thermal){watch35(s);_exit(0);}
 #ifdef FINISH_TEST392
  #include "ni039/integration392.h"
@@ -58,12 +73,29 @@ int main(int argc,char**argv){
  uint64_t deadline=mono_ns()+10*SEC;
  while(done<3&&mono_ns()<deadline){
   s->l.sensors=mono_ns();
+  s->guard391[0]=mono_ns()/1000;
+#ifdef NATIVE_FIXTURE04
+  static int released;
+  if(!released && done==2 && s->cold04==2){
+   FILE *v=fopen("tmu/device/ni04_cold","r");assert(v);
+   int id,n;
+   if(fscanf(v,"%d%d",&id,&n)==2 && id==6 && n==1745000){
+    released=1;
+    fixture_put("mid","2253000");fixture_put("big","2802000");
+    assert(!rename("mid","fake/policy4/scaling_max_freq"));
+    assert(!rename("big","fake/policy6/scaling_max_freq"));
+   }
+   fclose(v);
+  }
+#endif
   if(s->cold04!=done){
    assert(s->cold04==done+1);
    int cpu,limit;
    FILE*f=fopen("tmu/device/ni04_cold","r");
    assert(f&&fscanf(f,"%d%d",&cpu,&limit)==2);fclose(f);
-   assert(cpu==((int[]){0,4,6})[done] && limit==val35(cpu,"scaling_max_freq"));
+   assert(cpu==((int[]){0,4,6})[done]);
+   if(NI04_NATIVE_OWNER)assert(limit==((int[]){1803000,1999000,1745000})[done]);
+   else assert(limit==val35(cpu,"scaling_max_freq"));
    done++;
   }
   assert(!s->l.reason);usleep(10000);
@@ -71,10 +103,17 @@ int main(int argc,char**argv){
  assert(done==3 && s->cold04==3 && s->cap351==1);
 #ifdef NATIVE_FIXTURE04
  static const int stock[]=NI04_STOCK;
+ while(s->policy351[2][5]!=stock[2] && mono_ns()<deadline){
+   s->l.sensors=mono_ns();usleep(10000);
+ }
  for(int i=0;i<3;i++){
    assert(s->policy351[i][4]==0 && s->policy351[i][5]==stock[i]);
    assert(s->policy351[i][8]==3 && !s->policy351[i][11]);
  }
+ fixture_put("temp","73000");assert(!rename("temp","thermal/thermal_zone0/temp"));
+ s->l.zone[0]=s->l.peak=73000;
+ for(int i=0;i<50;i++){s->l.sensors=mono_ns();usleep(10000);}
+ assert(!s->l.reason && s->heat35[15]==73000 && s->heat35[1]==NORMAL35);
  struct heat35 h={0};
  assert(transition35(&h,35000,35000,300,35000,0,0,1000000)==NORMAL35);
  assert(transition35(&h,40000,35000,300,35000,0,0,1250000)==NORMAL35);

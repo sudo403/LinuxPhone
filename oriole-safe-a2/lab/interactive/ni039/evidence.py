@@ -335,6 +335,10 @@ def verify(d,stage,identity,revision,*,export=None):
             trial=cold(kernel,snapshots,policies,native=native)
         except (ValueError,KeyError,TypeError,IndexError) as exc:
             require(False,'INCOMPLETE · cold QoS · '+str(exc))
+        if native:
+            end=trial['cpu']['big']['us'][-1]
+            require(all(max(z[k] for k in ('little','mid','big'))<CFG['qualification']['guard_mC']
+                        for t,z,*_ in samples if t<=end),'CPU guard до передачи QoS')
         findings.extend('poll '+z for z,n in trial['polls'].items() if not n)
         if stage=='gpu':
             end=trial['cpu']['big']['us'][-1]

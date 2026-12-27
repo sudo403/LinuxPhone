@@ -48,17 +48,17 @@ class Protocol(unittest.TestCase):
         path=test_suite.synthetic(self.root/'fixture',False)
         data=path.read_text()
         policies,life=stability351.wire_records(path)
-        proto.confirm(path,policies,life,False)
+        proto.confirm(path,policies,life,False,native=stability351.native_limits("NI-04"))
         for before,after in [('F04','E392 4'),('19000050','21000000'),('18999990','19000001'),
                              ('F04','F39'),('19000050 19 0','19000050 18 0'),
                              ('19000050 19 0','19000050 19 1')]:
             path.write_text(data.replace(before,after))
             with self.assertRaises(Stop):
-                proto.confirm(path,policies,life,False)
+                proto.confirm(path,policies,life,False,native=stability351.native_limits("NI-04"))
         path.write_text(data)
         for k,v in [('pending_max',100),('effective_max',0),('last_validation_us',1)]:
             with self.assertRaises(Stop):
-                proto.confirm(path,policies[:-1]+[dict(policies[-1],**{k:v})],life,False)
+                proto.confirm(path,policies[:-1]+[dict(policies[-1],**{k:v})],life,False,native=stability351.native_limits("NI-04"))
 
     def test_native_owner(self):
         from lab.interactive.ni04.policy import native_stock, CFG
@@ -66,11 +66,7 @@ class Protocol(unittest.TestCase):
         rows,life=stability351.wire_records(path)
         stock=native_stock(dict(CFG,mode='native'))
         self.assertEqual(stock,{0:1803000,4:2253000,6:2802000})
-        self.assertIsNone(stability351.native_limits('NI-04'))
-        for p in rows:
-            top=stock[p['policy_id']]
-            p.update(requested_max=0,last_request_us=0,operation=3,cpuinfo_max=top,original_max=top,
-                     original_min=300000,transition_state='CONFIRMED' if p['actual_max']==top else 'EXTERNAL_LIMIT')
+        self.assertEqual(stability351.native_limits('NI-04'),stock)
         with self.assertRaises(Stop):
             proto.confirm(path,rows,life,False)
         proto.confirm(path,rows,life,False,native=stock)

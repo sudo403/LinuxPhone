@@ -15,6 +15,7 @@ out=$w/$1
 if [[ ! -d $k ]];then cp -a --reflink=auto "$p/work/ni03/linux" "$k"; patch -d "$k" -p1 < "$(dirname "$0")/native.patch"; fi
 patch --dry-run -s -R -f -d "$k" -p1 < "$(dirname "$0")/native.patch"
 cp "$(dirname "$0")/cold.h" "$k/drivers/thermal/ni04-cold.h"
+cp "$(dirname "$0")/limits.h" "$k/drivers/thermal/ni04-limits.h"
 if [[ $1 == physical ]];then
  # Derive the thermal properties from one source. pack.py still requires
  # exact identity with the qualified DTB before making any physical kit.

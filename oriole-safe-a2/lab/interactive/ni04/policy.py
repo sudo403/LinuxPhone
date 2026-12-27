@@ -46,7 +46,7 @@ ZONE_ORDER=('big','mid','little','g3d','isp','tpu')
 def zone_guards(p=CFG):
     # Switch-on, hardlimit and hot are never defaults for software return.
     qualification=p['qualification']['guard_mC']
-    return {z:(p['future_return_mC'][z] if p['mode']=='native' and z in CPU
+    return {z:(p['return_mC'][z] if p['mode']=='native'
                else qualification) for z in ZONE_ORDER}
 
 
@@ -66,10 +66,12 @@ def active_text(p=CFG):
         freqs=', '.join(name+' '+ '/'.join(str(v//1000) for v in row)
                         for name,row in zip(names,zip(*q['legacy_kHz'])))
     else:
-        freqs='Linux '+ '/'.join(str(caps[i]//1000) for i in (0,4,6))
+        boot='/'.join(str(v[0]//1000) for v in q['legacy_kHz'])
+        freqs=f'на проверке {boot}, после неё Linux '+ '/'.join(str(caps[i]//1000) for i in (0,4,6))
     guards=zone_guards(p)
     zones=', '.join(f'{z} {v/1000:g}' for z,v in guards.items())
     return (f'Потолки A55/A76/X1 в МГц · {freqs}. Более строгий QoS имеет приоритет. '
+            f'До передачи управления предел SoC {q["guard_mC"]/1000:g} °C. '
             f'Возврат в графическом сеансе при достижении в °C · {zones}, '
             f'аккумулятор {q["battery_dC"]/10:g}. Аварийные пределы SoC и батареи '
             f'{q["emergency_mC"]/1000:g} и {q["battery_emergency_dC"]/10:g} °C.')
@@ -79,11 +81,10 @@ def header(p):
     q=p['qualification']
     check(p['target']==dict(cpu_owner='linux',governor='schedutil',thermal='power_allocator',
                             fallback='step_wise'),'target ownership')
-    # No qualified hot response or per-zone return margin yet. Keep this
-    # release lock independent of the choice of target in editable JSON.
-    check(p['mode']=='qualification' and p['sensor_failure']=='stop' and
-          p['future_return_mC']==dict.fromkeys(['big','mid','little','g3d','tpu','isp']),
-          'physical handover not qualified')
+    check(p['mode']=='native' and p['sensor_failure']=='stop' and
+          p['return_mC']==dict(big=90000,mid=90000,little=90000,g3d=70000,tpu=70000,isp=70000),
+          'independent guards')
+    check(all(p['zones'][z][:3]==[70000,90000,98000] for z in ('g3d','tpu')),'A2 GPU/TPU')
     check([p['zones'][z][:3] for z in CPU]==[[70000,90000,103000],[70000,90000,98000],
                                              [70000,95000,None]],'A2 CPU trips')
     check(p['limits_kHz']==dict(little=1803000,mid=2253000,big=2802000,g3d=848000),'stock limits')
@@ -104,6 +105,9 @@ def header(p):
 #define NI04_BAT_EMERGENCY {q['battery_emergency_dC']}
 #define NI04_LEGACY {caps}
 #define NI04_STOCK {{{stock}}}
+#ifdef __KERNEL__
+int ni04_release_boot(void);
+#endif
 """
 
 
@@ -199,12 +203,23 @@ def cold(kernel, snapshots, policies, *, native=None):
                   cap<=CFG['qualification']['legacy_kHz'][j][p['thermal_level']],z+' Nura cap')
         else:
             check(p['requested_max']==0 and p['thermal_level']==0 and
-                  p['cpuinfo_max']==native[cpu]>=cap,z+' native cap')
+                  p['cpuinfo_max']==native[cpu]<=a[1] and
+                  cap==CFG['qualification']['legacy_kHz'][j][0],z+' native cap')
         last=c[0]
         result[z]=dict(sample_mC=temp,state=level,us=[r[0] for r in (a,b,c)],
                        user_kHz=a[1],qos_max_kHz=[r[2] for r in (a,b,c)],
                        policy_max_kHz=[r[3] for r in (a,b,c)],cur_kHz=[r[4] for r in (a,b,c)])
     check(all(0<=x<=y<=z for x,y,z in zip(*(p[1:] for p in polls))),'poll counters')
+    if native is not None:
+        # printk timestamps and CLOCK_MONOTONIC need not share an epoch.
+        releases=list(re.finditer(r'^6,\d+,\d+,[-a-z]+;NI04 bootstrap QoS released$',kernel,re.M))
+        check(len(releases)==1 and releases[0].start()>kernel.rindex('NI04 polls 6 '),'bootstrap release')
+        check(all(polls[-1][1:]),'no fallback poll')
+        batches={}
+        for row in policies:
+            if 0<row['mono_us']-last<=2000000:
+                batches.setdefault(row['mono_us'],{})[row['policy_id']]=row['actual_max']
+        check(native in batches.values(),'stock ceilings not observed')
     return dict(cpu=result,polls=dict(zip(('big','mid','little','g3d','isp','tpu'),polls[-1][1:])))
 
 

@@ -291,6 +291,15 @@ int main(void) {
     if(s->handoff==2) {
       struct cap391 caps=readcap391(s);
       gate392(s,caps);
+      if (s->cold04 == 3) {
+        // PID 1 independently enforces the last power sample even if Phoc stalls.
+        uint64_t stamp=l->sensors, check=mono_ns();
+        if (l->peak>=NI04_EMERGENCY) request(l,SOC_HOT);
+        if (l->temp>=NI04_BAT_EMERGENCY) request(l,BATTERY_HOT);
+        if (!stamp || stamp>check || check-stamp>1500000000ULL ||
+            l->limited || s->mask341 || l->temp>=NI04_BAT)
+          request(l,SENSOR);
+      }
       if(now>entered+3*SEC&&!confirmed391(caps)&&!pending391(caps)){s->return351_source=4;s->cap351=-1;request(l,SENSOR);}
       l->out=l->in;
       if(!ready && s->gpu32!=2){
