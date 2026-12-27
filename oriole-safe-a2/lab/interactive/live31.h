@@ -53,7 +53,7 @@ static inline int gate31(struct shared*s,int stage){
   if(!waiting&&!hot)return 0;
   if(!waiting){EMIT31(s,COOL31);waiting=1;}
   if(now-begin>=45*SEC)return FAIL31(s,COOL31,"CoolTimeout",ETIMEDOUT);
-  if(hot||l->temp>=400||l->peak>64000)cool=0;
+  if(hot||l->temp>=NI04_BAT_GRAPHICS||l->peak>NI04_GRAPHICS-1000)cool=0;
   else if(stamp!=last&&++cool>=3){EMIT31(s,stage);return 0;}
   last=stamp;
   usleep(100000);

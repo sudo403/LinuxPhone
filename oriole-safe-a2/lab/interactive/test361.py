@@ -9,10 +9,10 @@ def check_wire():
         d=Path(tmp)/'ni.fixture'
         (d/'stream').mkdir(parents=True)
         def put(k,v):(d/(k+'.json')).write_text(json.dumps(v))
-        put('ni03',dict(mode='power',release='NI-04',revision='test',build='fixture'))
+        put('ni03',dict(mode='power',release='NI-04.1',revision='test',build='fixture'))
         for name in ('android','after','baseline'):put(name,dict(id='test',boot_completed='1',ota='idle'))
         (d/'result.txt').write_text('verified')
-        (d/'attempt').write_text('NI-04')
+        (d/'attempt').write_text('NI-04.1')
         f=d/'stream/events.jsonl'
         def event(v,source='phone'):return json.dumps(dict(source=source,text=v+'\n'))+'\n'
         def encode(tag,cols,values):return event(tag+' '+' '.join(str(values.get(k,0)) for k in cols))
@@ -25,6 +25,10 @@ def check_wire():
                     transition_age_us=100,transition_started_us=1000000,transition_completed_us=1000100,
                     transition_duration_us=100,since_completion_us=at-1000100,transition_deadline_us=2000000,
                     last_confirmed_us=1000100,last_validation_us=at-1,last_request_us=1000000)
+                top=s.native_limits('NI-04.1')[policy]
+                row.update(requested_max=0,original_min=400000,original_max=top,operation=3,
+                           actual_max=top,cached_current=top,effective_max=top,validation_observed_max=top,
+                           last_request_us=0,cpuinfo_max=top)
                 raw+=encode('C351',s.COLUMNS,row)+encode('X036',s.X_COLUMNS036,row)
             raw+=event(f'N32 thermal {at} 0 0 0 0 0 100 100 100 7 100 0 100 1 242 35000 35000 0 0 0','performance')
         raw+=event('N32 state 2 0 0 151 0 35000 6000000 0','performance')+event('L351 19000100 1000 0 0 1 1 1 2 1')
@@ -32,7 +36,7 @@ def check_wire():
         report.one(f,d)
         def verdict():return s.power_eligible(d.parent,'test','fixture','test')
         assert not verdict()  # a successful synthetic report is not physical evidence
-        put('ni03',dict(mode='power',release='NI-04',revision='test',build='fixture',transport='physical-usb'))
+        put('ni03',dict(mode='power',release='NI-04.1',revision='test',build='fixture',transport='physical-usb'))
         assert verdict(),s.read(d,'power-probe',{}).get('rejections')
         assert 'Power Probe — PASS' in (d/'session-report.html').read_text()
         assert not s.power_eligible(d.parent,'test','fixture','other')
@@ -56,7 +60,7 @@ def check_wire():
         rows,life=s.wire_records(f)
         perf=s.read(d,'performance',[])
         def denied(r=rows,l=life,p=perf):
-            assert not s.power_result(r,l,p,True,True,True)['passed']
+            assert not s.power_result(r,l,p,True,True,True,native=s.native_limits('NI-04.1'))['passed']
         for k,v in (('transition_completed_us',0),('sensor_us',1),('transition_deadline_us',2000001),
                     ('transition_state','FAILED'),('transition_state','UNKNOWN'),('transition_age_us',-1),
                     ('last_validation_us',2000001),('timing_error',1),('wire_conflict',True)):

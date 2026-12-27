@@ -6,7 +6,7 @@
  while(!s->heat35[0]&&mono_ns()<end392)usleep(1000);
  assert(s->cap351==1&&!s->l.reason);
  begin392(&s->finish,mono_ns()/1000);
- if(scenario==1)fixture_put("thermal/thermal_zone0/temp","71000");
+ if(scenario==1)fixture_put("thermal/thermal_zone3/temp","71000");
  if(scenario==2)fixture_put("thermal/thermal_zone0/temp","missing");
  if(scenario==3)assert(kill(thermal,SIGKILL)==0);
  int result=0;
@@ -30,7 +30,7 @@
   }
   request(&s->l,CONFIRM);
   if(scenario==4){
-   fixture_put("thermal/thermal_zone0/temp","71000");
+   fixture_put("thermal/thermal_zone3/temp","71000");
    while(s->l.reason==CONFIRM&&mono_ns()<end392)usleep(1000);
    assert(s->l.reason==SENSOR);
   }else s->handoff=0;

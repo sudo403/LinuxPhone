@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 p=$HOME/Apps/LinuxPhone
-w=$p/work/ni04
+w=$p/work/ni041
 k=$w/linux
 ref=$p/work/ni02/kbuild-reference
 ndk=/opt/android-sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64
@@ -15,10 +15,11 @@ out=$w/$1
 if [[ ! -d $k ]];then cp -a --reflink=auto "$p/work/ni03/linux" "$k"; patch -d "$k" -p1 < "$(dirname "$0")/native.patch"; fi
 patch --dry-run -s -R -f -d "$k" -p1 < "$(dirname "$0")/native.patch"
 cp "$(dirname "$0")/cold.h" "$k/drivers/thermal/ni04-cold.h"
+python3 -B "$(dirname "$0")/policy.py" --header | cmp - "$(dirname "$0")/limits.h"
 cp "$(dirname "$0")/limits.h" "$k/drivers/thermal/ni04-limits.h"
 if [[ $1 == physical ]];then
  # Derive the thermal properties from one source. pack.py still requires
- # exact identity with the qualified DTB before making any physical kit.
+ # the pinned NI-04.1 DTB before making any physical kit.
  dt=arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
  python3 -B "$(dirname "$0")/policy.py" --dtsi > "$w/thermal.dtsi"
  cat "$p/work/ni03/linux/$dt" "$w/thermal.dtsi" > "$k/$dt.new"

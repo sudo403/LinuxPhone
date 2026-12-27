@@ -25,6 +25,10 @@ int main(void){
       s.cold04=j;
       assert(denial391(&s,c,start,0,325,41000)==(j!=3));
     }
+    s.logger_dead=1;s.usb_dead=1;s.kmsg_error=1;
+    assert(!denial391(&s,c,start,0,325,41000));
+    assert(denial391(&s,c,start,1,325,41000)==8);
+    s.logger_dead=s.usb_dead=s.kmsg_error=0;
     s.gpu32=0;
     assert(!denial391(&s,c,start,0,325,41000));
     assert(denial391(&s,c,start,1,325,41000)==8);

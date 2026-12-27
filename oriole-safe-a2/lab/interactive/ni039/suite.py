@@ -14,7 +14,7 @@ import sys
 import time
 from . import evidence as ev
 from .summary import Journal
-from lab.interactive.ni04.policy import active_text
+from lab.interactive.ni04.policy import active_text, CFG
 from safe.installer import require, Stop
 
 ORDER=tuple(ev.PLAN)
@@ -36,7 +36,7 @@ def selected(app,plan):
 
 def program(app,desktop=False):
     kits={}
-    for release,root in [('NI-04',app.V)]:
+    for release,root in [('NI-04.1',app.V)]:
         rev=(root/'REVISION').read_text().strip()
         require(re.fullmatch('[a-f0-9]{40}',rev),'revision')
         names=('images.json','root03.digest','SHA256SUMS','nura-run')
@@ -52,7 +52,7 @@ def program(app,desktop=False):
     plan=dict(limits=active_text(),kits=kits,host_revision=app.host_revision(),baseline=ev.sha(app.BASE/'baseline.json'),stock=ev.sha(app.BASE/'stock.json'),
               steps=[[k,*ev.PLAN[k],HINTS.get(k,'')] for k in ORDER])
     if desktop:
-        plan.update(desktop=True,steps=[['gpu','gpu','Один сеанс · холодная проверка QoS 0/4/6, '
+        plan.update(desktop=True,steps=[['gpu','gpu','Один сеанс · холодная проверка QoS CPU 0/4/6 и GPU, '
                                         'GLES и Phosh с USB-интернетом',DESKTOP]])
     return plan
 
@@ -154,7 +154,7 @@ def cool(app,identity,stop,journal):
     # A prior collector failure can leave Android return unrecorded. Match
     # the original identity and fingerprint, never retroactively award PASS.
     prior=next((d for d in reversed(ev.history(app.P/'logs'))
-                if (d/'attempt').read_text().strip() in ('NI-03.9.2','NI-04')),None)
+                if (d/'attempt').read_text().strip() in ('NI-03.9.2','NI-04','NI-04.1')),None)
     if prior:
         before=ev.load(prior/'android.json')
         ev.require_android(before,identity)
@@ -177,9 +177,9 @@ def cool(app,identity,stop,journal):
         dc=int(extra['battery.temperature'])
         text=adb(app,'-s',s,'shell','dumpsys','thermalservice')
         status=re.findall(r'(?im)^\s*Thermal Status:\s*([0-9]+)\s*$',text)
-        require(len(status)==1 and int(status[0])<=1 and 100<=dc<420 and
+        require(len(status)==1 and int(status[0])<=1 and 100<=dc<CFG['qualification']['battery_dC'] and
                 not re.search(r'(?i)override\s*[:=]\s*true',text),'тепловое состояние Android неизвестно или опасно')
-        count=count+1 if dc<=350 and status==['0'] else 0
+        count=count+1 if dc<=CFG["startup"]["android_battery_dC"] and status==['0'] else 0
         journal.event('WAITING',f'Android Thermal {status[0]} · батарея {dc/10:g} °C · охлаждение {count}/2')
         if count>=2:
             return s,port
@@ -211,7 +211,7 @@ class Permit:
 
 
 def prompts(stage):
-    release='NI-04'
+    release='NI-04.1'
     mode=ev.PLAN[stage][0]
     timing='Автовозврат после пробы, возможен отказ.' if mode in ('power','probe','display') else 'Нет таймера возврата.'
     return [(FIRST,'ДА'),(f'{release} · {mode}, одна временная загрузка. {timing} Разрешаете?','RAM '+release)]
@@ -236,7 +236,7 @@ def child(app,stage,plan,permit,stopfile,device):
         check()
         require(not expected,'не завершены проверки допуска')
         # Also catch same-size substitution since the offline check.
-        pins=plan['kits']['NI-04']['sha256']
+        pins=plan['kits']['NI-04.1']['sha256']
         for name,sha in pins.items():
             require(ev.sha(api.V/name)==sha,'изменён '+name)
         check()
@@ -305,7 +305,7 @@ def launch(app,stage,plan,permit,journal,device):
         raise Stop('проверка launcher остановлена · '+run.name+'/stop.txt')
     if code and run and (run/'result.txt').is_file():
         # Preserve the concrete refusal even if a child failed during replay.
-        ev.verify(run,stage,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-04']['revision'])
+        ev.verify(run,stage,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-04.1']['revision'])
     require(code==0 and run,'неполный запуск или STOP · проверьте исходный журнал и возврат Android')
     return run
 
@@ -319,7 +319,7 @@ def sources(run):
 
 
 def history(logs):
-    return [d for d in ev.history(logs) if (d/'attempt').read_text().strip()=='NI-04']
+    return [d for d in ev.history(logs) if (d/'attempt').read_text().strip()=='NI-04.1']
 
 
 def evidence_chain(logs,identity,revision,plan,until):
@@ -404,7 +404,7 @@ def run_steps(app,plan,permit,journal,identity,revision):
 
 
 def recent(logs,physical=True):
-    return max((d for d in logs.glob('ni04-suite-????????-??????') if not d.is_symlink()
+    return max((d for d in logs.glob('ni041-suite-????????-??????') if not d.is_symlink()
                 and (not physical or not (d/'offline').exists())),default=None)
 
 
@@ -447,7 +447,7 @@ def main(app,args,*,desktop=False):
             if prior:
                 plan=program(app,desktop=desktop)
                 try:
-                    restore(logs,prior,plan,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-04']['revision'])
+                    restore(logs,prior,plan,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-04.1']['revision'])
                 except Exception as exc:
                     print('INCOMPLETE · исходные данные не перепроверены ·',exc)
                     print(target/'REPORT.html')
@@ -463,7 +463,7 @@ def main(app,args,*,desktop=False):
         plan=program(app,desktop=desktop)
         order=order_for(plan)
         identity=ev.load(app.BASE/'baseline.json')['id']
-        rev=plan['kits']['NI-04']['revision']
+        rev=plan['kits']['NI-04.1']['revision']
         offline(app)
         require(plan==selected(app,plan),'программа изменена во время проверки')
         prefix=[]

@@ -1,17 +1,18 @@
+#include "ni04/limits.h"
 #pragma once
 // Independent of the user session. Mask bits are additive. Invalid/stale
-// sensors, logger failures and emergencies never become a valid window.
+// sensors and emergencies never become a valid window.
 static unsigned deny342(struct shared*s,uint64_t now){
  struct live*l=&s->l;
  unsigned denied=0;
  if(!valid31(l)||l->temp< -400||l->battery>100||l->peak<0)denied|=1;
  if(!l->sensors||l->sensors>now||now-l->sensors>1500000000ULL)denied|=2;
- if(l->peak>=55000)denied|=4;
+ if(l->peak>=NI04_COLD)denied|=4;
  if(l->limited)denied|=8;
- if(l->temp>=400||l->battery<=20)denied|=16;
+ if(l->temp>=NI04_BAT_GRAPHICS||l->battery<=20)denied|=16;
  if(l->avail<524288)denied|=32;
  if(l->reason)denied|=64;
- if(s->logger_dead||s->kmsg_error||s->usb_dead)denied|=128;
+ // Transport and kmsg faults are reported separately.
  if(l->g.fault)denied|=256;
  return denied;
 }

@@ -1,6 +1,7 @@
 {
   "source": "oriole CP3A.261005.002.A2",
   "mode": "native",
+  "writers":{"cpu":["cpufreq"],"gpu":["devfreq"]},
   "target": {"cpu_owner":"linux","governor":"schedutil","thermal":"power_allocator","fallback":"step_wise"},
   "limits_kHz": {"little":1803000,"mid":2253000,"big":2802000,"g3d":848000},
   "qualification": {
@@ -8,13 +9,21 @@
     "legacy_kHz":[[1803000,1328000,1098000,738000],[1999000,1491000,1197000,799000],[1745000,1277000,851000,500000]]
   },
   "fields":["switch_mC","target_mC","hard_mC","pause_mC","hot_mC","mW","k_po","k_pu","k_i","i_max","cutoff_C"],
-  "zones":{
+  "a2":{
     "big":[70000,90000,103000,108000,115000,2000,60,60,50,2,10],
     "mid":[70000,90000,98000,108000,115000,1000,60,60,20,5,20],
     "little":[70000,95000,null,null,115000,200,20,20,20,5,20],
     "g3d":[70000,90000,98000,null,115000,200,60,60,20,5,20],
     "tpu":[70000,90000,98000,108000,115000,200,60,60,20,5,20]
   },
+  "units":{"temperature":"mC","battery":"dC","frequency":"kHz","time":"ms"},
+  "desktop":{
+    "big":[70000,75000,78000], "mid":[70000,75000,78000],
+    "little":[70000,75000,78000], "g3d":[50000,55000,58000]
+  },
+  "monitor_only":["tpu","isp"],
+  "timing":{"idle_ms":100,"passive_ms":50,"response_ms":100,"rise_mC_s":45360,"reserve_mC":2000},
+  "startup":{"android_battery_dC":350,"cold_mC":55000,"graphics_mC":65000,"cold_battery_dC":380,"graphics_battery_dC":400},
   "surface":{
     "external_mC":[39000,43000,45000,46500,52000,55000],
     "hysteresis_mC":[1900,1900,1900,1400,1900,1900],

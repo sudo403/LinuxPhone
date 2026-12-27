@@ -1,4 +1,4 @@
-"""NI-04 offline regression tests. No client, bus or device access."""
+"""NI-04.1 offline regression tests. No client, bus or device access."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import json,struct,subprocess,zlib
@@ -29,6 +29,8 @@ def packets():
     assert report.perf32(dict(source='performance',text='N32 limits 128 1 0 120000'))['mask']==128
 
 def gates(d):
+    assert el.reason({'big':71000},0)=='limited (cause unavailable)'
+    assert el.reason({'g3d':71000},0)=='GPU 71°C'
     assert 'GPU missing' in el.reason({},64)
     assert 'CPU Big missing' in el.reason({'big':None},0)
     assert not gate34.thermal_ok([])
@@ -39,23 +41,23 @@ def gates(d):
     (kit/'REVISION').write_text('lab')
     run=d/'ni.fixture';run.mkdir()
     assert 'no trial' in el.explain(d,'test',kit)
-    (run/'attempt').write_text('NI-04')
+    (run/'attempt').write_text('NI-04.1')
     (run/'ni03.json').write_text('{')
     assert 'FAIL · missing or malformed session' in el.explain(d,'test',kit,run)
     assert not gate34.eligible34(d,'test','display','lab')
     utc='2000-01-01T00:00:00+00:00'
     rows=[dict(beat=1,utc=utc,limited=1,reason=0,uptime_ms=52709)]
     perf=[dict(kind='state',utc=utc,status=-1,jobs=0)]
-    (run/'power-report.json').write_text(json.dumps([dict(beat=1,big=71000,g3d=34000)]))
+    (run/'power-report.json').write_text(json.dumps([dict(beat=1,big=90000,g3d=34000)]))
     lines='\n'.join(el.timeline(run,rows,perf))
-    assert 'CPU Big 71°C at 52.7s · Systemd startup' in lines and 'No · jobs=0' in lines
+    assert 'CPU Big 90°C at 52.7s · Systemd startup' in lines and 'No · jobs=0' in lines
     perf[0].update(status=10,jobs=4)
     assert 'GPU active at event      Yes' in '\n'.join(el.timeline(run,rows,perf))
     assert all(x in lines for x in el.PHASES)
     (run/'phone-kmsg.txt').write_text('30,1,52300000,-;systemd[1]: Starting Nura Wayland desktop')
     assert 'Graphics preparation' in el.timeline(run,rows,[])[0]
     (run/'startup.json').write_text(json.dumps([dict(mono_us=52700000,status=-1,jobs=0,
-        phase='preparation',thermal_mC=dict(big=71000),observer_cpu_us=500,limited=1)]))
+        phase='preparation',thermal_mC=dict(big=90000),observer_cpu_us=500,limited=1)]))
     assert 'fast=1 limited=1' in '\n'.join(el.timeline(run,rows,[]))
 
 def stabilization(d):
@@ -93,4 +95,4 @@ with TemporaryDirectory() as tmp:
     packets()
     gates(Path(tmp))
     stabilization(Path(tmp))
-print('PASS NI-04 startup admission, denied, stale, limit, recovery, masks, phases, G33 and gate failures')
+print('PASS NI-04.1 startup admission, denied, stale, limit, recovery, masks, phases, G33 and gate failures')

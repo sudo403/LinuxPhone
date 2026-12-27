@@ -4,15 +4,13 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 p=$HOME/Apps/LinuxPhone
-w=$p/work/ni04
+w=$p/work/ni041
 [[ $PWD == "$w/src/oriole-safe-a2/lab/interactive" ]]
-[[ $(git branch --show-current) == codex/nura-ni04 && -z $(git status --porcelain) ]]
+[[ $(git branch --show-current) == codex/nura-ni04.1 && -z $(git status --porcelain) ]]
 base=$(cat "$w/passed")
-[[ $base == "$w"/repack.*/oriole-interactive-04 ]]
-out=$p/outputs/oriole-interactive-04
-archive=$out-f71b3e05
-prior=c8bef9f91e8ee716c4dba9b2e9f05cd3c16bd0d890a17e6851a380a0b6253140
-[[ ! -L $out && ! -e $archive && ! -L $archive ]]
+[[ $base == "$w"/repack.*/oriole-interactive-04.1 ]]
+out=$p/outputs/oriole-interactive-04.1
+[[ ! -e $out && ! -L $out ]]
 v=$(mktemp -d "$p/outputs/.ni039.XXXXXXXX")
 cp -a --reflink=auto "$base"/. "$v/"
 cmp images.json "$v/images.json"
@@ -28,10 +26,20 @@ grep -qx CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y "$v/kernel.config"
 grep -qx CONFIG_THERMAL_DEFAULT_GOV_STEP_WISE=y "$v/kernel.config"
 cmp "$w/physical/arch/arm64/boot/Image" "$v/Image"
 cmp "$w/nura.sqfs" "$v/nura.sqfs"
+# The unchanged Native root also contains fixed admission code. Verify both
+# the compiled probe and the pre-Phoc shell window against this release.
+bash gpu-cc.sh -Wall -Wextra -Werror mobile/probe.c mobile/render392.c -o "$w/probe-check"
+(
+  source desktop/env.sh
+  sq unsquashfs -cat "$v/nura.sqfs" opt/ni03-gbm/nura-probe | cmp - "$w/probe-check"
+  sq unsquashfs -cat "$v/nura.sqfs" usr/local/bin/nura-thermal | cmp - mobile/desktop342/nura-thermal
+)
+python3 -B ni04/policy.py --header | cmp - ni04/limits.h
 if grep -aq 'N04 VM' "$v/Image";then exit 1;fi
 if grep -Ei 'ufs|\.ko.*ufs' "$v/checks/modules."*;then exit 1;fi
-"$p/work/ni04/physical/scripts/dtc/dtc" -qq -I dtb -O dts "$v/gs101-oriole.dtb" > "$w/039.dts"
-python3 -B ni04/policy.py "$w/039.dts"
+"$p/work/ni041/physical/scripts/dtc/dtc" -qq -I dtb -O dts "$v/gs101-oriole.dtb" > "$w/039.dts"
+python3 -B ni04/policy.py "$w/039.dts" "$v/kernel.config" > "$v/ACTIVE_POLICY.md"
+cmp ni04/ACTIVE_POLICY.md "$v/ACTIVE_POLICY.md"
 rc=0
 python3 -B "$w/src/research/ni038/topology.py" "$v/kernel.config" --dts "$w/039.dts" > "$v/checks/topology.json" || rc=$?
 [[ $rc == 1 ]]
@@ -51,14 +59,6 @@ cd "$v"
 find . -type f ! -name SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS
 sha256sum --strict --quiet -c SHA256SUMS
 sha256sum boot.img nura.sqfs Image SHA256SUMS
-if [[ -e $out ]]; then
-  [[ $(cat "$out/REVISION") == f71b3e057c26a4fa3956a9bfb52a2ddbb41afb39 ]]
-  [[ $(cat "$w/RELEASE_SHA256") == "$prior" ]]
-  echo "$prior  $out/SHA256SUMS" | sha256sum -c -
-  (cd "$out"; sha256sum --strict --quiet -c SHA256SUMS)
-  mv -T --no-clobber "$out" "$archive"
-  test ! -e "$out"
-fi
 mv -T --no-clobber "$v" "$out"
 test ! -e "$v"
 sha256sum "$out/SHA256SUMS" | cut -d' ' -f1 > "$w/RELEASE_SHA256"

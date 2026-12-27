@@ -3,14 +3,15 @@ from datetime import datetime
 import hashlib
 import json
 import re
+from .ni04.policy import CFG, zone_guards
 from .gate34 import accepted34,build34,eligible34
 
 PHASES=('Early boot','Rootfs transfer + SHA','Systemd startup','Graphics preparation',
         'GPU active','Completion','Android return','Desktop startup','Desktop ready','Desktop idle','Desktop interactive','Desktop shutdown')
 ZONES=('big','mid','little','g3d','isp','tpu')
 LABELS=('CPU Big','CPU Mid','CPU Little','GPU','ISP','TPU')
-MASK=('battery temperature missing','capacity missing','battery ≥42°C',
-      *(name+' missing' for name in LABELS[:4]),*(name+' ≥70°C' for name in LABELS))
+MASK=('battery temperature missing','capacity missing',f"battery ≥{CFG['qualification']['battery_dC']/10:g}°C",
+      *(name+' missing' for name in LABELS[:4]),*(f'{name} ≥{zone_guards()[z]/1000:g}°C' for z,name in zip(ZONES,LABELS)))
 ERRORS=(OSError,ValueError,TypeError,KeyError,AttributeError,IndexError,OverflowError)
 
 def data(d,name,default=None):
@@ -23,9 +24,9 @@ def reason(r,mask):
     causes=[]
     for i,(key,name) in enumerate(zip(ZONES,LABELS)):
         value=r.get(key)
-        if value is not None and value>=70000:causes.append(f'{name} {value/1000:g}°C')
+        if value is not None and value>=zone_guards()[key]:causes.append(f'{name} {value/1000:g}°C')
         elif i<4 and key in r and value is None:causes.append(name+' missing')
-    if r.get('dC') is not None and r['dC']>=420:causes.append(f"battery {r['dC']/10:g}°C")
+    if r.get('dC') is not None and r['dC']>=CFG['qualification']['battery_dC']:causes.append(f"battery {r['dC']/10:g}°C")
     for key in ('dC','battery'):
         if key in r and r[key] is None:causes.append(key+' missing')
     if mask:causes.append('policy: '+', '.join(name for i,name in enumerate(MASK) if mask>>i&1))
@@ -111,7 +112,7 @@ def timeline(d,rows,perf):
 def details(d,identity,kit):
     cfg=data(d,'ni03')
     marker=(d/'attempt').read_text().strip()
-    if marker not in ('NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5','NI-03.5.1','NI-03.5.2','NI-03.6','NI-04'):raise ValueError
+    if marker not in ('NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5','NI-03.5.1','NI-03.5.2','NI-03.6','NI-04.1'):raise ValueError
     old=kit.parent/('oriole-interactive-'+marker[3:])
     digest=hashlib.sha256((old/'images.json').read_bytes()+(old/'root03.digest').read_bytes()).hexdigest()
     out=[d.name+' · '+marker]
@@ -120,12 +121,12 @@ def details(d,identity,kit):
         except ERRORS:ok=False
         out.append(f'{name:25}'+('PASS' if ok else 'FAIL'))
     check('Build identity',lambda:cfg['build']==digest and cfg['revision']==(old/'REVISION').read_text().strip())
-    check('Current build match',lambda:marker=='NI-04' and cfg['build']==build34() and cfg['revision']==(kit/'REVISION').read_text().strip())
+    check('Current build match',lambda:marker=='NI-04.1' and cfg['build']==build34() and cfg['revision']==(kit/'REVISION').read_text().strip())
     check('Device identity',lambda:all(data(d,k)['id']==identity for k in ('baseline','android','after')))
     check('Android return',lambda:(d/'result.txt').is_file() and not (d/'stop.txt').exists() and data(d,'after')['id']==identity)
     if cfg.get('mode')=='power':
         from .stability351 import verified_power
-        check('Power Probe',lambda:marker=='NI-04' and verified_power(d,identity))
+        check('Power Probe',lambda:marker=='NI-04.1' and verified_power(d,identity))
         return out
     diag=data(d,'gpu-diagnostics',{})
     perf=data(d,'performance',[])
@@ -159,13 +160,13 @@ def details(d,identity,kit):
     return out
 
 def explain(logs,identity,kit,run=None):
-    lines=['Offline eligibility · NI-04']
+    lines=['Offline eligibility · NI-04.1']
     if run is None:
         trials=sorted((d for d in logs.glob('ni.*') if not d.is_symlink() and (d/'attempt').is_file()),
                       key=lambda d:(d/'attempt').stat().st_mtime_ns,reverse=True)
         for d in trials:
             try:
-                if (d/'attempt').read_text().strip() not in ('NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5','NI-03.5.1','NI-03.5.2','NI-03.6','NI-04'):continue
+                if (d/'attempt').read_text().strip() not in ('NI-03.4','NI-03.4.1','NI-03.4.2','NI-03.5','NI-03.5.1','NI-03.5.2','NI-03.6','NI-04.1'):continue
                 if data(d,'ni03')['mode'] in ('power','probe','display','gpu','goff'):
                     run=d
                     break

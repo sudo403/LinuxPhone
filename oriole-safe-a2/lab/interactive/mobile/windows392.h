@@ -1,3 +1,4 @@
+#include "../ni04/limits.h"
 // The first scene retains its original pacing. Later steps are work bounded,
 // not paced by a CPU spin or sleep. All sysfs accesses here are reads.
 #define DF392 "/sys/class/devfreq/1c500000.gpu/"
@@ -28,8 +29,8 @@ static int gateok392(void){
  long long *g=gate392;
  int n=fscanf(f,"%lld%lld%lld%lld%lld%lld",g,g+1,g+2,g+3,g+4,g+5);fclose(f);
  long long now=us();
- return n==6&&g[0]>0&&now>=g[0]&&now-g[0]<1500000&&g[1]>=0&&g[1]<55000&&
-        g[2]>=0&&g[2]<55000&&g[3]>=0&&g[3]<380&&!g[4]&&g[5]==1;
+ return n==6&&g[0]>0&&now>=g[0]&&now-g[0]<1500000&&g[1]>=0&&g[1]<NI04_COLD&&
+        g[2]>=0&&g[2]<NI04_COLD&&g[3]>=0&&g[3]<NI04_BAT_COLD&&!g[4]&&g[5]==1;
 }
 static int start392(int step){
  if(!gateok392()||value392(DF392 "polling_interval")!=50)return 0;

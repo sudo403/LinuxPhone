@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 export P="$HOME/Apps/LinuxPhone"
-d="$P/work/ni04"
+d="$P/work/ni041"
 export F="$d/src/oriole-safe-a2" K="$d/physical" ORIOLE_INPUTS="$P" PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1
 export W="$P/work/no-ufs" B="$P/work/no-ufs-avb" T="$P/outputs/oriole-pid1-timer7"
 export H="$P/work/display-fix" Z="$P/outputs/oriole-display-fix" NI02=1
@@ -12,14 +12,16 @@ python3 -B ni04/policy.py --header | cmp - ni04/limits.h
 cd "$F"
 for side in a b; do
  X=$(mktemp -d "$d/repack.XXXXXXXX")
- export X V=$X/oriole-interactive-04 O=$X/oriole-interactive-04
+ export X V=$X/oriole-interactive-04.1 O=$X/oriole-interactive-04.1
  mkdir -p "$V/checks"
  python3 -Bm lab.interactive.pack
  if [[ $side == a ]];then first=$V;fi
 done
 for f in boot.img init initramfs images.json kernel.config Image.lz4 vendor_boot.img ram-overlays.img;do cmp "$first/$f" "$V/$f"; done
 base=$P/outputs/oriole-interactive-03.6.1
-for f in vendor_boot.img vendor.cpio.lz4 gs101-oriole.dtb ram-overlays.img bootconfig; do cmp "$V/$f" "$base/$f";done
+cmp "$V/gs101-oriole.dtb" "$K/arch/arm64/boot/dts/exynos/google/gs101-oriole.dtb"
+cmp lab/interactive/ni04/limits.h "$d/linux/drivers/thermal/ni04-limits.h"
+for f in vendor.cpio.lz4 ram-overlays.img bootconfig; do cmp "$V/$f" "$base/$f";done
 cp "$K/arch/arm64/boot/Image" "$d/nura.sqfs" "$V/"
 cp "$K"/{modules.order,modules.builtin} "$base/checks/client.sha256" "$V/checks/"
 cmp "$V/kernel.config" "$K/.config"

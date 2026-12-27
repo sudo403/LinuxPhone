@@ -13,7 +13,7 @@ def put(file,data):
 def item(file):return [digest(file.read_bytes()),file.stat().st_size]
 def avb(*args):return run(sys.executable,B/'avb/avbtool.py',*args)
 def main():
-    require(V.name=='oriole-interactive-04' and files(Path(os.environ['Z']),display_fix=True)==67108864,'output or kernel')
+    require(V.name=='oriole-interactive-04.1' and files(Path(os.environ['Z']),display_fix=True)==67108864,'output or kernel')
     require(files(T,timer=7)==67108864,'reference timer')
     require(run('git','-C',B/'avb','rev-parse','HEAD').strip()==b'0008bdd99e5fb385dfdc1d94c84e065eed271fc9','AVB rev')
     sp.run(['git','-C',B/'avb','diff','--quiet','HEAD','--','avbtool.py','libavb'],check=True)
@@ -27,7 +27,12 @@ def main():
     require(not re.search(r'^CONFIG_(?:.*UFS.*|USB_DUMMY_HCD)=[my]$',cfg,re.M),'storage or virtual kernel')
     require((K/'include/config/kernel.release').read_text().strip()=='7.3.10-gs101-a2-diagnostic','release')
     dt=K/'arch/arm64/boot/dts/exynos/google/gs101-oriole.dtb'
-    require(dt.read_bytes()==(T/'gs101-oriole.dtb').read_bytes() and item(dt)[0]=='52a668d33f932e8c9ae02984be4899b7b67246c7eea03ddae151b06ed8b19af8','DTB')
+    original=(T/'gs101-oriole.dtb').read_bytes()
+    require(digest(original)=='52a668d33f932e8c9ae02984be4899b7b67246c7eea03ddae151b06ed8b19af8','reference DTB')
+    require(len(original)==dt.stat().st_size and
+            item(dt)[0]=='0dcd7b7255b405e7d653a7df10c922939b3464006b29a3d3226a4af416ca1e9f','thermal DTB')
+    from .ni04.policy import validate_dt
+    validate_dt(run(K/'scripts/dtc/dtc','-qq','-I','dtb','-O','dts',dt).decode())
     old=(T/'boot.img').read_bytes()
     require(struct.unpack_from('<4I',old,8)==(13861099,3561,0,1584) and old[1580:1584]==bytes(4),'header')
     temp=X/'package'
@@ -63,7 +68,11 @@ def main():
     put(temp/'Image.lz4',kernel)
     put(temp/'kernel.config',(K/'.config').read_bytes())
     put(temp/'initramfs',ram)
-    for k in ('vendor_boot.img','ram-overlays.img','gs101-oriole.dtb','vendor.cpio.lz4','bootconfig',
+    vendor=(T/'vendor_boot.img').read_bytes()
+    require(vendor.count(original)==1,'vendor DTB')
+    put(temp/'vendor_boot.img',vendor.replace(original,dt.read_bytes()))
+    put(temp/'gs101-oriole.dtb',dt.read_bytes())
+    for k in ('ram-overlays.img','vendor.cpio.lz4','bootconfig',
               'test-public.pem','test.avbpubkey','host-log.sh','monitor.py','timing.py'):
         put(temp/k,((src if k in ('host-log.sh','monitor.py') else T)/k).read_bytes())
     dest=X/'unpack'

@@ -1,3 +1,4 @@
+#include "../ni04/limits.h"
 #define NURA_PROBE
 #define main original_gpu_main
 #include "../gpu.c"
@@ -9,7 +10,7 @@ static struct ipc02 scratch;
 static int devfreq39;
 extern int render392(int,int (*)(void),int (*)(int64_t));
 static int permit39(void) {
- if(!allowed33() || rec.soc<0 || rec.soc>=55000) return 0;
+ if(!allowed33() || rec.soc<0 || rec.soc>=NI04_COLD) return 0;
  FILE *f=fopen("/run/nura/metrics","r");
  unsigned long long t=0;
  if(!f)return 0;

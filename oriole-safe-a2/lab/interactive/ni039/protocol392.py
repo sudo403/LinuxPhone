@@ -4,6 +4,7 @@ import json
 import re
 from lab.interactive.stability351 import native_observation
 from safe.installer import require
+from lab.interactive.ni04.policy import CFG
 from safe.ram_preflight import unique
 
 FIELDS='index step start end j0 j1 b0 b1 t0 t1 hz0 hz1 target active frames draw_us worst_us sensor cpu gpu battery cooling allow'.split()
@@ -86,8 +87,8 @@ def analyze(windows,scene,opps,first_mark):
                 0<=w['t0']<=w['t1'] and w['active'] in (0,1) and
                 w['hz0'] in opps and w['hz1'] in opps and (w['target']==-1 or w['target'] in opps)
                 and (w['hz0']==w['hz1'] or w['t1']>w['t0']),'недостоверное окно GPU '+str(index))
-        require(0<w['sensor']<=w['end']<w['sensor']+1500000 and 0<=w['cpu']<55000 and
-                0<=w['gpu']<55000 and 0<=w['battery']<380 and w['cooling']==0 and w['allow']==1,
+        require(0<w['sensor']<=w['end']<w['sensor']+1500000 and 0<=w['cpu']<CFG['startup']['cold_mC'] and
+                0<=w['gpu']<CFG['startup']['cold_mC'] and 0<=w['battery']<CFG['startup']['cold_battery_dC'] and w['cooling']==0 and w['allow']==1,
                 'нет допуска или свежих температур W392')
         if not step:
             require(a<=w['start']<w['end']<=b and j0<=w['j0']<w['j1']<=j1 and

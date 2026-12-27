@@ -1,3 +1,4 @@
+#include "ni04/limits.h"
 // GUI worker owns the helper. PID 1 and input/sensor workers never await EGL.
 #include "emit.h"
 #include "gpu_ipc.h"
@@ -18,7 +19,7 @@ static struct {
 } lab;
 static int permitted(struct live *l, int cmd) {
   if (l->limited || l->reason || l->g.fault || l->battery <= 20 ||
-      l->temp == NA || l->temp >= 400 || l->peak == NA || l->peak >= 65000 ||
+      l->temp == NA || l->temp >= NI04_BAT_GRAPHICS || l->peak == NA || l->peak >= NI04_GRAPHICS ||
       l->avail < 524288 || mono_ns() > l->sensors + 3 * SEC)
     return 0;
   if (cmd == RUN_CPU)
@@ -29,7 +30,7 @@ static int permitted(struct live *l, int cmd) {
 static const char *blocked03(struct live*l) {
  if(l->reason||l->limited||mono_ns()>l->sensors+3*SEC)return "Датчики";
  if(l->g.fault)return "Сбой GPU";
- if(l->temp==NA||l->peak==NA||l->temp>=400||l->peak>=65000)return "Нагрев";
+ if(l->temp==NA||l->peak==NA||l->temp>=NI04_BAT_GRAPHICS||l->peak>=NI04_GRAPHICS)return "Нагрев";
  if(l->battery<=20)return "Заряд";
  if(l->avail<524288)return "Память";
  if(!l->gpu||l->node<128||l->node>135||l->p.jobs<0)return "Panfrost";

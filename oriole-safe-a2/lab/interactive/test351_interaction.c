@@ -110,6 +110,8 @@ int main(int argc,char**argv){
    assert(s->policy351[i][4]==0 && s->policy351[i][5]==stock[i]);
    assert(s->policy351[i][8]==3 && !s->policy351[i][11]);
  }
+ s->logger_dead=s->usb_dead=1;
+ fixture_put("gpu","56000");assert(!rename("gpu","thermal/thermal_zone3/temp"));
  fixture_put("temp","73000");assert(!rename("temp","thermal/thermal_zone0/temp"));
  s->l.zone[0]=s->l.peak=73000;
  for(int i=0;i<50;i++){s->l.sensors=mono_ns();usleep(10000);}

@@ -8,6 +8,14 @@ static struct cap391 sample(struct shared*s,uint64_t now){
 #define capfresh351(s,t) confirmed391(sample(s,t))
 #define pendingfresh352(s,t) pending391(sample(s,t))
 int main(void){
+ pid_t child=fork();
+ assert(child>=0);
+ if(!child){for(;;)pause();}
+ assert(!lost_supervisor(child));
+ assert(!kill(child,SIGKILL));
+ for(int i=0;i<1000&&!lost_supervisor(child);i++)usleep(1000);
+ assert(lost_supervisor(child));
+ puts("PASS pre-exec supervisor loss selects local return");
  static struct shared s;
  s.cap351=1;s.heat35[0]=1000000;
  assert(capfresh351(&s,2000000000));
@@ -32,7 +40,7 @@ int main(void){
  s.ready341=39;assert(critical351(&s,456,0,123,456));
  s.ready341=40;assert(critical351(&s,456,7<<8,123,456));
  assert(critical351(&s,123,0,123,456));
- s.gpu32=1;s.ready341=99;assert(critical351(&s,456,0,123,456));
+ s.gpu32=1;s.ready341=99;assert(!critical351(&s,456,0,123,456));
  s.ready341=100;assert(!critical351(&s,456,0,123,456));
  s.l.reason=0;s.cap351=1;
  child351(&s,123,SIGKILL,1000000000,0);

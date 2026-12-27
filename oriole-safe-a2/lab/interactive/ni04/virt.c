@@ -14,6 +14,8 @@ static struct thermal_cooling_device *mock;
 static bool match(struct thermal_zone_device *tz, const struct thermal_trip *t,
                   struct thermal_cooling_device *c, struct cooling_spec *spec)
 {
+	if (t->type == THERMAL_TRIP_ACTIVE)
+		spec->lower = spec->upper = 3;
 	return c == mock;
 }
 static int read_temp(struct thermal_zone_device *tz, int *t)
@@ -59,7 +61,7 @@ static bool __init check_vote(struct thermal_zone_device *tz)
 	struct thermal_zone_device *first, *second;
 	bool ok;
 
-	temp = 55000;
+	temp = NI04_COLD;
 	if (!IS_ERR(ni04_add(tz, &a)))
 		return false;
 	temp = 38000;
@@ -80,14 +82,17 @@ static bool __init check_vote(struct thermal_zone_device *tz)
 	return ok && !state;
 }
 
-static int __init run_zone(bool ipa)
+static int __init run_zone(bool ipa, int index)
 {
 	static const struct thermal_zone_device_ops ops = {
 		.should_bind = match, .get_temp = read_temp,
 	};
-	static const struct thermal_trip trips[] = {
-		{ .type = THERMAL_TRIP_PASSIVE, .temperature = 70000, .hysteresis = 2000 },
-		{ .type = THERMAL_TRIP_PASSIVE, .temperature = 90000, .hysteresis = 5000 },
+	static const int limits[][3] = NI04_TRIPS;
+	const int *p = limits[index];
+	const struct thermal_trip trips[] = {
+		{ .type = THERMAL_TRIP_PASSIVE, .temperature = p[0], .hysteresis = 2000 },
+		{ .type = THERMAL_TRIP_PASSIVE, .temperature = p[1], .hysteresis = 5000 },
+		{ .type = THERMAL_TRIP_ACTIVE, .temperature = p[2], .hysteresis = 5000 },
 	};
 	struct thermal_zone_params params = { .sustainable_power = 2000 };
 	struct thermal_cooling_device_ops actor = {
@@ -95,7 +100,7 @@ static int __init run_zone(bool ipa)
 	};
 	struct thermal_zone_device *tz;
 	char pa[] = "power_allocator";
-	int points[] = { 38000, 40000, 69000, 73000, 90000, 91000, 66000, 39000 };
+	int points[] = { 38000, 40000, p[0]-1000, p[0]+1000, p[1], p[2], p[0]-4000, 39000 };
 	int i, ret = -EINVAL;
 
 	if (ipa) {
@@ -108,7 +113,7 @@ static int __init run_zone(bool ipa)
 	mock = thermal_cooling_device_register("ni04-test", NULL, &actor);
 	if (IS_ERR(mock))
 		return PTR_ERR(mock);
-	tz = thermal_zone_device_register_with_trips("ni04-test", trips, 2, NULL,
+	tz = thermal_zone_device_register_with_trips("ni04-test", trips, ipa ? 2 : 3, NULL,
 						     &ops, &params, 0, 0);
 	if (IS_ERR(tz))
 		goto out;
@@ -126,7 +131,7 @@ static int __init run_zone(bool ipa)
 		thermal_zone_device_update(tz, THERMAL_EVENT_UNSPECIFIED);
 		pr_info("N04 %s T=%d state=%lu calls=%u\n", tz->governor->name, temp, state, calls);
 		if ((i < 3 && state) || (i == 3 && (ipa ? !calls : !state)) ||
-		    (i == 5 && !state) || (i == 7 && state))
+		    (i == 5 && (ipa ? !state : state != 3)) || (i == 7 && state))
 			goto unregister;
 	}
 	ret = 0;
@@ -139,8 +144,8 @@ out:
 }
 static int __init ni04_vm(void)
 {
-	int sw = run_zone(false);
-	int pa = run_zone(true);
+	int sw = run_zone(false, 0) || run_zone(false, 3);
+	int pa = run_zone(true, 0);
 
 	pr_info("N04 VM %d %d\n", sw, pa);
 	kernel_power_off();

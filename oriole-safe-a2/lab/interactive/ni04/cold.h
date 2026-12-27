@@ -2,6 +2,7 @@
 /* One short-lived consumer of an existing actor. No edits to sensor trips,
  * no emulation, no writes to cur_state, no restoration of a saved limit.
  * Caller owns a live physical zone and rechecks binding before dereference. */
+#include "ni04-limits.h"
 struct ni04_vote {
 	struct thermal_cooling_device *actor;
 	unsigned long level;
@@ -41,7 +42,7 @@ static struct thermal_zone_device *ni04_add(struct thermal_zone_device *source,
 	};
 	int ret = thermal_zone_get_temp(source, &v->sample);
 
-	if (ret || v->sample <= trip.temperature || v->sample >= 55000)
+	if (ret || v->sample <= trip.temperature || v->sample >= NI04_COLD)
 		return ERR_PTR(ret ?: -ERANGE);
 	/* Take one fresh reading before registration to avoid nested tz locks. */
 	return thermal_zone_device_register_with_trips("ni04-cold", &trip, 1, v,

@@ -13,12 +13,26 @@ from lab.interactive.ni039 import suite as s, evidence as ev
 from lab.interactive.host03 import session as net
 
 
+class TemperatureSeries(unittest.TestCase):
+    def test_weighted(self):
+        from lab.interactive.ni039.summary import sample_log
+        data=[[t,dict(big=30000 if t<500000 else 50000,bat=26000),[],None,0]
+              for t in [0,500000,500000,*range(1000000,31000000,1000000),33000000,1000000]]
+        rows=list(sample_log(data))
+        self.assertEqual(len(rows),len(data)-1)
+        self.assertEqual(rows[1][5]['big'],40)
+        self.assertEqual(rows[6][6],{'5':dict(big=48000,bat=26000)})
+        self.assertEqual(rows[-3][6]['30'],dict(big=49667,bat=26000))
+        for r in rows[-2:]:
+            self.assertEqual(r[5:],[{},{}])
+
+
 def synthetic(d,legacy,*,big16=33000):
     # Temporary mock in an isolated directory, never in an admission tree.
     (d/'stream').mkdir(parents=True)
     def put(name,data):
         (d/(name+'.json')).write_text(json.dumps(data))
-    label='NI-03.6.1' if legacy else 'NI-04'
+    label='NI-03.6.1' if legacy else 'NI-04.1'
     put('ni03',dict(mode='power',release=label,transport='physical-usb',wire39='power',
                     revision=ev.PREV if legacy else 'mock',build=ev.OLD_BUILD if legacy else ev.gate34.build34()))
     ident='f'*64
@@ -57,7 +71,8 @@ def synthetic(d,legacy,*,big16=33000):
             lev=1 if cpu==0 else 2
             kmsg+=f'6,{2*j},{t+500},-;NI04 cold {cpu} 34000 400000 {lev} {t} {user} {cap} {cap} 400000 0 {t+100} {user} 400000 400000 400000 {lev} {t+400} {user} {cap} {cap} 400000 0 0 0\n'
             kmsg+=f'6,{2*j+1},{t+600},-;NI04 polls {cpu} 5 5 5 5 5 5\n'
-        kmsg+='6,6,10500700,-;NI04 bootstrap QoS released\n'
+        kmsg+='6,6,10500650,-;NI04 GPU QoS kHz 848000 762000 848000\n'
+        kmsg+='6,7,10500700,-;NI04 bootstrap QoS released\n'
         event(f'ORIOLE KMSG offset=0 bytes={len(kmsg)}\n{kmsg}\n')
     for i in range(2,20):
         t=i*1000000
@@ -75,12 +90,15 @@ def synthetic(d,legacy,*,big16=33000):
                    zones={z:{} for z in ('isp','tpu','bat')},cooling={},opp_khz={},cpu={},
                    gpu=dict(governor='simple_ondemand',runtime='suspended'))
             for z,c in CDEV.items():
-                a,b,h,_,_,budget,*_=CFG['zones'][z]
+                _,_,h,_,_,budget,*_=CFG['a2'][z]
+                a,b,strong=CFG['desktop'][z]
                 links=[dict(type=c,trip='passive',mC=m) for m in (a,b)]
+                links.append(dict(type=c,trip='active',mC=strong))
                 if h:links.append(dict(type=c,trip='active',mC=h))
                 r['zones'][z]=dict(policy='step_wise' if z=='g3d' else 'power_allocator',links=links,budget_mW=budget)
                 r['cooling'][c]=dict(max=1,state=0)
-                r['opp_khz'][z]=[151000,CFG['limits_kHz'][z]]
+                r['cooling'][c]['max']=2
+                r['opp_khz'][z]=[151000,762000,CFG['limits_kHz'][z]]
                 if z!='g3d':
                     from lab.interactive.ni04.policy import CPU
                     opp=sorted({400000,ceilings[CPU[z]],CFG['limits_kHz'][z]})
@@ -140,7 +158,9 @@ class Suite(unittest.TestCase):
             self.assertEqual(len(verify()['samples']),18)
             self.assertEqual(verify()['cold']['cpu']['mid']['policy_max_kHz'],[1999000,400000,1999000])
             raw=path.read_text()
-            for before,after in [('NI04 bootstrap QoS released','NI04 missing'),('NI04 cold 4','NI04 cold 0'),('NI04 cold 6','NI04 lost 6'),
+            for before,after in [('848000 762000 848000','848000 762000 762000'),
+                    ('848000 762000 848000','848000 848000 848000'),
+                    ('NI04 bootstrap QoS released','NI04 missing'),('NI04 cold 4','NI04 cold 0'),('NI04 cold 6','NI04 lost 6'),
                     ('400000 400000 400000 1','400000 400000 400000 0'),
                     ('8500100 1803000','8500100 1000000'),('8500400','8500000'),
                     ('400000 0 0 0','400000 0 0 1'),('big=33000','big=73000'),('dC=250','dC=420'),('session-stop','lost'),
@@ -164,7 +184,7 @@ class Suite(unittest.TestCase):
         kernel=(d/'phone-kmsg.txt').read_text()
         policies,_=st.wire_records(path)
         snapshots=ev.extra(path)[0]
-        stock=st.native_limits('NI-04')
+        stock=st.native_limits('NI-04.1')
         ev.cold(kernel,snapshots,policies,native=stock)
         for row in policies:
             if row['policy_id']==6:

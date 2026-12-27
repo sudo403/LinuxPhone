@@ -216,7 +216,7 @@ def scene_evidence(scene,snapshots,samples,marks,flight):
 
 def verify(d,stage,identity,revision,*,export=None):
     mode=PLAN[stage][0]
-    release='NI-04'
+    release='NI-04.1'
     require(not os.path.lexists(d/'collector-failed'),'INCOMPLETE · отказ сборщика ACM')
     cfg=load(d/'ni03.json')
     require(not d.is_symlink() and cfg['transport']=='physical-usb' and cfg['release']==release
@@ -347,8 +347,8 @@ def verify(d,stage,identity,revision,*,export=None):
                     and not any(g['stamp_us']<end and not g['denied'] for g in guard),
                     'INCOMPLETE · порядок допуска графики')
     if stage=='power':
-        require(max(samples[-1][1][k] for k in ('big','mid','little','g3d'))<55000
-                and samples[-1][1]['bat']<40000,'нет восстановления')
+        require(max(samples[-1][1][k] for k in ('big','mid','little','g3d'))<CFG['startup']['cold_mC']
+                and samples[-1][1]['bat']<CFG['startup']['graphics_battery_dC']*100,'нет восстановления')
     scaling=window=None
     if stage=='devfreq':
         with path.open() as f:
@@ -391,7 +391,7 @@ def desktop_chain(logs,identity,rev,until):
     prior=[]
     for d in history(logs):
         require(not (d/'attempt').is_symlink(),'подмена attempt')
-        if (d/'attempt').read_text().strip()!='NI-04':
+        if (d/'attempt').read_text().strip()!='NI-04.1':
             continue
         cfg=load(d/'ni03.json')
         require(cfg.get('direct') is True and cfg['revision']==rev and
@@ -410,7 +410,7 @@ def chain(logs,identity,rev,until=None):
     for d in history(logs):
         label=(d/'attempt').read_text().strip()
         require(not (d/'attempt').is_symlink(),'подмена attempt')
-        if label!='NI-04':
+        if label!='NI-04.1':
             continue
         stage=load(d/'ni03.json')['wire39']
         require(stage in PLAN,'неизвестный режим')

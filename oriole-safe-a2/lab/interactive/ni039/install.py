@@ -5,7 +5,7 @@ from pathlib import Path
 
 root=Path(sys.argv[1])
 src=Path(__file__).resolve().parent
-assert root.resolve()==Path.home()/'Apps/LinuxPhone/work/ni04/final/root'
+assert root.resolve()==Path.home()/'Apps/LinuxPhone/work/ni041/final/root'
 units=root/'etc/systemd/system'
 lib=root/'usr/local/lib/ni039'
 lib.mkdir()

@@ -18,8 +18,8 @@ int main(void){
  l->peak=41000;l->limited=0;l->battery=20;assert(deny342(&sh,SEC)==16);
  l->battery=95;l->avail--;assert(deny342(&sh,SEC)==32);
  l->avail++;l->reason=GUI;assert(deny342(&sh,SEC)==64);
- l->reason=0;sh.logger_dead=1;assert(deny342(&sh,SEC)==128);
- sh.logger_dead=0;sh.kmsg_error=1;assert(deny342(&sh,SEC)==128);
+ l->reason=0;sh.logger_dead=1;assert(deny342(&sh,SEC)==0);
+ sh.logger_dead=0;sh.kmsg_error=1;assert(deny342(&sh,SEC)==0);
  sh.kmsg_error=0;l->g.fault=1;assert(deny342(&sh,SEC)==256);
  puts("PASS supervisor desktop admission, emergency, sensors, logger, memory, GPU/MMU");
 }

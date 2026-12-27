@@ -33,15 +33,38 @@ def metrics(samples):
 
 
 def sample_log(rows):
-    # Last field is a per-zone finite difference in °C/s on the sensor clock.
-    previous=None
+    """Per-zone °C/s and elapsed-time means in m°C. Never span lost data."""
+    from collections import deque
+    history=deque()
     for row in rows:
-        rate={}
-        if previous and 0<row[0]-previous[0]<=1500000:
-            rate={z:round((v-previous[1][z])*1000/(row[0]-previous[0]),3)
-                  for z,v in row[1].items()}
-        yield [*row,rate]
-        previous=row
+        t,values=row[:2]
+        if history and history[-1]==(t,values):
+            continue
+        rate,means={},{}
+        if history:
+            prev,old=history[-1]
+            if 0<t-prev<=1500000 and old.keys()==values.keys():
+                rate={z:round((v-old[z])*1000/(t-prev),3) for z,v in values.items()}
+            else:
+                history.clear()
+        history.append((t,values))
+        while len(history)>1 and history[1][0]<=t-30000000:
+            history.popleft()
+        for sec in (5,30):
+            start=t-sec*1000000
+            if history[0][0]>start:
+                continue
+            sums=dict.fromkeys(values,0)
+            end=t
+            for stamp,temps in reversed(history):
+                weight=end-max(start,stamp)
+                for z,v in temps.items():
+                    sums[z]+=v*weight
+                if stamp<=start:
+                    break
+                end=stamp
+            means[str(sec)]={z:round(v/(t-start)) for z,v in sums.items()}
+        yield [*row,rate,means]
 
 
 def thermal_detail(folder,rows):
@@ -81,7 +104,7 @@ def thermal_detail(folder,rows):
 
 class Journal:
     def __init__(self,logs,plan,dry=False,*,folder=None):
-        self.folder=folder or logs/time.strftime('ni04-suite-%Y%m%d-%H%M%S')
+        self.folder=folder or logs/time.strftime('ni041-suite-%Y%m%d-%H%M%S')
         if folder is None:
             self.folder.mkdir(mode=0o700)
         else:
@@ -190,7 +213,7 @@ class Journal:
             print("Диагностика HTML недоступна",type(exc).__name__)
 
     def optional_report(self,d):
-        md=['# NI-04 · '+d['status']+' · '+d['source'],d.get('reason',''),
+        md=['# NI-04.1 · '+d['status']+' · '+d['source'],d.get('reason',''),
             'PASS означает проверку этапа. '+d['program'].get('limits','')+
             ' EM и аварийные IRQ требуют отдельного доказательства.']
         if d.get('repair'):
@@ -218,7 +241,7 @@ class Journal:
             if file.exists():
                 plots[k]=ev.load(file)
         dump(self.folder/'REPORT.md','\n\n'.join(md)+'\n')
-        header='<meta charset=utf-8><title>NI-04</title><style>body{font:16px system-ui;background:#102338;color:#def;max-width:970px;margin:2em auto}a{color:#6ee}details,select{padding:10px}summary{cursor:pointer}pre{overflow:auto}canvas{width:100%}</style>'
+        header='<meta charset=utf-8><title>NI-04.1</title><style>body{font:16px system-ui;background:#102338;color:#def;max-width:970px;margin:2em auto}a{color:#6ee}details,select{padding:10px}summary{cursor:pointer}pre{overflow:auto}canvas{width:100%}</style>'
         page=header+'<h1>'+escape(md[0])+'</h1><p>'+escape(md[1]+' '+md[2])+'</p>'
         if d.get('repair'):
             page+='<p>'+escape(md[3])+'</p>'
@@ -231,16 +254,19 @@ class Journal:
 SCRIPT=""";
 const c=document.querySelector('canvas'),ctx=c.getContext('2d'),o=document.querySelector('output');
 for(let k in data)stage.add(new Option(k,k));
-for(let k of ['big','mid','little','bat','g3d','tpu','isp','CPU0','CPU4','CPU6','GPU','cooling'])field.add(new Option(k,k));
+for(let k of ['big','mid','little','bat','g3d','tpu','isp','CPU0','CPU1','CPU2','CPU3','CPU4','CPU5','CPU6','CPU7','GPU','cooling'])field.add(new Option(k,k));
+for(let z of ['big','mid','little','bat','g3d','tpu','isp'])
+ for(let s of [5,30])field.add(new Option(z+' · средняя '+s+' c',s+'_'+z));
 let pts=[];
 function draw(){
  let rows=data[stage.value]||[],k=field.value;
  ctx.clearRect(0,0,c.width,c.height);o.value='';pts=[];
  if(!rows.length)return;
  let span=Math.max(1,rows.at(-1)[0]-rows[0][0]);
- for(let [t,z,cpu,gpu,s,decision,nura] of rows){
-  let v=k=='cooling'?s:k=='GPU'?gpu:k.startsWith('CPU')?cpu[+k[3]]:z[k]/1000;
-  if(Number.isFinite(v))pts.push([(t-rows[0][0])/span*902+15,v,(t-rows[0][0])/1e6,decision,nura]);
+ for(let [t,z,cpu,gpu,s,rate,means] of rows){
+  let [sec,zone]=k.split("_");
+  let v=zone?means?.[sec]?.[zone]/1000:k=='cooling'?s:k=='GPU'?gpu:k.startsWith('CPU')?cpu[+k[3]]:z[k]/1000;
+  if(Number.isFinite(v))pts.push([(t-rows[0][0])/span*902+15,v,(t-rows[0][0])/1e6,rate,means]);
  }
  let peak=pts.reduce((m,p)=>Math.max(m,p[1]),1);
  ctx.fillStyle='#77f0d0';ctx.fillText('max '+peak,10,12);

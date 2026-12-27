@@ -107,10 +107,10 @@ static int ready04(struct shared *s) {
       !sensors || sensors > now || now-sensors > 1500000000ULL ||
       l->reason || l->limited || s->mask341 || s->cap351 != 1 ||
       s->pending352 || s->finish.phase != RUNNING392 || s->handoff != 2 ||
-      l->battery <= 20 || l->battery > 100 || l->temp < 0 || l->temp >= 380)
+      l->battery <= 20 || l->battery > 100 || l->temp < 0 || l->temp >= NI04_BAT_COLD)
     return 0;
   for (int i = 0; i < 6; i++)
-    if (l->zone[i] <= 0 || l->zone[i] >= 55000)
+    if (l->zone[i] <= 0 || l->zone[i] >= NI04_COLD)
       return 0;
   return 1;
 }
@@ -174,6 +174,7 @@ static void watch35(struct shared *s) {
   struct live *l = &s->l;
   uint64_t tail = 0, taskat = 0, lasttask = 0;
   int prev = -1, pass = -1, lastTouch = l->contacts;
+  static const int trips[][3] = NI04_TRIPS;
   unsigned seq = 0, cold = 0;
   int64_t ring[80][20] = {{0}};
   for (; (!l->reason||(l->reason==CONFIRM&&s->finish.phase==RETURNING392)) && s->handoff == 2;) {
@@ -282,11 +283,10 @@ static void watch35(struct shared *s) {
     if(errors){s->return351_source=4;request(l,SENSOR);}
     if ((s->power351 || s->gpu32 == 1) && cold < 3 && seq >= 12 &&
         seq % 4 == 2 && s->finish.phase == RUNNING392 && !l->reason &&
-        !invalid && !l->limited && !s->mask341 && !s->kmsg_error &&
-        !s->usb_dead && !s->logger_dead && !l->g.fault && l->avail >= 524288 &&
-        l->battery > 20 && l->temp >= 0 && l->temp < 380 &&
-        l->zone[4] > 0 && l->zone[5] > 0 && l->peak < 55000 &&
-        h.peak < 55000 && k <= WARM35 && gov == 7 && s->cap351 == 1) {
+        !invalid && !l->limited && !s->mask341 && !l->g.fault && l->avail >= 524288 &&
+        l->battery > 20 && l->temp >= 0 && l->temp < NI04_BAT_COLD &&
+        l->zone[4] > 0 && l->zone[5] > 0 && l->peak < NI04_COLD &&
+        h.peak < NI04_COLD && row[4] < trips[3][0] && l->zone[3] < trips[3][0] && k <= WARM35 && gov == 7 && s->cap351 == 1) {
       if ((NI04_NATIVE_OWNER && !ready04(s)) || vote04(&c[cold]) ||
           (NI04_NATIVE_OWNER && cold == 2 && !released04(s, c))) {
         s->return351_source = 4;

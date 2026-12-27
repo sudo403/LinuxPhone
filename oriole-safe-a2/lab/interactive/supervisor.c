@@ -163,6 +163,8 @@ static int running31(const char*name){
 // Startup observation is intentionally finite: a complete zero-exit is normal.
 static int critical351(struct shared*s,pid_t pid,int status,pid_t thermal,pid_t observer){
   if(pid==thermal)return 1;
+  // The startup observer publishes diagnostics only on the desktop.
+  if(s->gpu32==1)return 0;
   return pid==observer&&(!WIFEXITED(status)||WEXITSTATUS(status)!=0||
     s->ready341<(s->gpu32==2?40u:100u));
 }
@@ -172,6 +174,11 @@ static void child351(struct shared*s,pid_t pid,int status,uint64_t now,int criti
   s->life351_signal=WIFSIGNALED(status)?WTERMSIG(status):0;
   s->life351_source=1;s->life351_at=now/1000;
   if(critical){s->return351_source=5;s->cap351=-1;request(&s->l,SENSOR);}
+}
+// Until exec, initramfs PID 1 retains the independent reboot path.
+static int lost_supervisor(pid_t pid) {
+  pid_t got = waitpid(pid, NULL, WNOHANG);
+  return got == pid || (got < 0 && errno == ECHILD);
 }
 int main(void) {
   uint64_t start = verify_timer_guards(), next = start;
@@ -206,10 +213,10 @@ int main(void) {
   if(supervisor<0) finish_timer(start);
   if(supervisor>0) {
     for(;;) {
-      if(waitpid(supervisor,NULL,WNOHANG)==supervisor)finish_timer(start);
+      if(lost_supervisor(supervisor))finish_timer(start);
       if(s->handoff==2) {
         note("NI03 systemd handoff\n");
-        if(enter03()<0){s->handoff=4;for(;;){if(waitpid(supervisor,NULL,WNOHANG)==supervisor)finish_timer(start);sleep(1);}}
+        if(enter03()<0){s->handoff=4;for(;;){if(lost_supervisor(supervisor))finish_timer(start);sleep(1);}}
       }
       usleep(50000);
     }
@@ -259,7 +266,7 @@ int main(void) {
             observer351=spawn(s,observe341,&unavailable);
             thermal351=spawn(s,watch35,&unavailable);
             s->thermal351_pid=thermal351;s->observer351_pid=observer351;
-            if(unavailable||observer351<0||thermal351<0)request(l,SENSOR);
+            if(thermal351<0||(s->gpu32!=1&&(unavailable||observer351<0)))request(l,SENSOR);
           }
           continue;
         }
@@ -292,7 +299,7 @@ int main(void) {
       struct cap391 caps=readcap391(s);
       gate392(s,caps);
       if (s->cold04 == 3) {
-        // PID 1 independently enforces the last power sample even if Phoc stalls.
+        // The supervisor independently enforces the last power sample even if Phoc stalls.
         uint64_t stamp=l->sensors, check=mono_ns();
         if (l->peak>=NI04_EMERGENCY) request(l,SOC_HOT);
         if (l->temp>=NI04_BAT_EMERGENCY) request(l,BATTERY_HOT);
@@ -313,14 +320,14 @@ int main(void) {
           FAIL31(s,INIT31,"Affinity",EIO);request(l,GUI);
         }
       }
-      if(s->gpu32 && (!access(UX32 "fatal",F_OK) || s->logger_dead || s->kmsg_error || l->g.fault ||
+      if(s->gpu32 && (!access(UX32 "fatal",F_OK) || l->g.fault ||
                        now>l->sensors+3*SEC))request(l,SENSOR);
       if(s->gpu32==2&&now>entered+40*SEC)request(l,GUI);
       if(s->gpu32&&now>=next){
         static uint64_t since,last;
         long long state=-1,frame[20];
         sample32(UX32 "status",&state,1);
-        if(s->logger_dead||s->kmsg_error||s->l.g.fault||state==77||state==78||state>=124){
+        if(l->g.fault||state==77||state==78||state>=124){
           if(s->power351 && state==77){FAIL31(s,INIT31,"ProbeAdmission",0);request(l,SENSOR);}
           else {FAIL31(s,COMP31,"GpuStop",0);request(l,GUI);}
         }
@@ -378,7 +385,7 @@ int main(void) {
       struct cap391 c=readcap391(s);
       uint64_t sensors=l->sensors,check=mono_ns();
       if(!sensors||check<sensors||check-sensors>1500000000ULL||l->limited||s->mask341||
-         s->logger_dead||s->kmsg_error||l->g.fault){
+         l->g.fault){
         abort392(&s->finish,SENSOR392);request(l,SENSOR);
       }else{
         int rc=commit392(&s->finish,check/1000,confirmed391(c)&&!c.pending&&
@@ -404,13 +411,13 @@ int main(void) {
   while(l->reason==CONFIRM&&s->finish.phase==RETURNING392&&!s->finish.tx){
     int status;
     pid_t pid=waitpid(-1,&status,WNOHANG);
-    if(pid>0&&(pid==thermal351||pid==power||pid==log||pid==inp||
+    if(pid>0&&(pid==thermal351||pid==power||pid==inp||
        critical351(s,pid,status,thermal351,observer351))){
       abort392(&s->finish,WORKER392);request(l,SENSOR);break;
     }
     uint64_t sensors=l->sensors,now=mono_ns();
     if(!sensors||now<sensors||now-sensors>1500000000ULL||l->limited||s->mask341||
-       s->logger_dead||s->l.g.fault){abort392(&s->finish,SENSOR392);break;}
+       s->l.g.fault){abort392(&s->finish,SENSOR392);break;}
     // One-way best effort only. Missing telemetry cannot veto local return.
     if(pid==usb||s->usb_dead||now/1000>=s->finish.committed+150000)break;
     usleep(2000);

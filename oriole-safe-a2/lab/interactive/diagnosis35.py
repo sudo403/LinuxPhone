@@ -2,6 +2,12 @@
 import json
 from pathlib import Path
 from datetime import datetime
+if __package__:
+    from .ni04.policy import CFG, zone_guards
+else:
+    path=Path(__file__).with_name('policy.json')
+    CFG=json.loads((path if path.is_file() else path.parent/'ni04'/path.name).read_text())
+    def zone_guards():return CFG['return_mC']
 from bisect import bisect_left
 ZONES=('big','mid','little','g3d','isp','tpu')
 LABELS=('CPU Big','CPU Mid','CPU Little','GPU','ISP','TPU')
@@ -25,9 +31,9 @@ def outcome(beats,rows,status=-1,mode=''):
     if reason in (3,4,6):
         for j,(key,label) in enumerate(zip(ZONES,LABELS)):
             v=last.get(key)
-            if isinstance(v,int) and v>=70000 and (reason==4 or mask&(128<<j) or last.get('limited')):
+            if isinstance(v,int) and v>=zone_guards()[key] and (reason==4 or mask&(128<<j) or last.get('limited')):
                 return f'Защитный возврат. {label} достиг {v/1000:g} °C'
-        if (last.get('dC') or 0)>=420:return f"Защитный возврат. АКБ {last['dC']/10:g} °C"
+        if (last.get('dC') or 0)>=CFG['qualification']['battery_dC']:return f"Защитный возврат. АКБ {last['dC']/10:g} °C"
         if thermal.get('level')==3 and thermal.get('cause',0)&16==0:
             return f"Защитный возврат. Пик CPU {thermal['peak']/1000:g} °C, GPU {thermal['gpu']/1000:g} °C"
         if mask&123 or thermal.get('invalid'):return 'Остановка из-за недоступности датчиков'
