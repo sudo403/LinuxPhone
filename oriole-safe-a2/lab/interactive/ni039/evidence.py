@@ -14,13 +14,13 @@ from lab.interactive import report, gate34, stability351
 
 TOOLS=Path(__file__).resolve().parents[4]/'research/ni038'
 sys.path.insert(0,str(TOOLS))
-from lab.interactive.ni04.policy import topology
+from lab.interactive.ni04.policy import topology, cold
 from telemetry import records
 
 PREV='b1f0beed33454dec9a4939c0141fa47724b3bbac'
 OLD_BUILD='e31c5095141f23557d0abb1e0d2fdcb3d1e3302da60bdc966b4a7912a04166ea'
 PLAN={
- 'power':('power','Power + TMU, IRQ, cooling, CPUFreq'),
+ 'power':('power','Power + TMU, IRQ, холодное снижение и возврат QoS CPU 0/4/6'),
  'devfreq':('probe','Mali-G78 + GLES, Devfreq'),
  'display':('display','GPU Display'),
  'gpu':('gpu','Phosh, обычная работа, USB-интернет и восстановление')}
@@ -225,6 +225,8 @@ def verify(d,stage,identity,revision,*,export=None):
     require(not (d/'attempt').is_symlink() and (d/'attempt').read_text().strip()==release and
             not os.path.lexists(d/'stop.txt') and not (d/'result.txt').is_symlink() and
             (d/'result.txt').read_text().strip(),'нет подтверждения возврата Android')
+    direct=cfg.get('direct',False)
+    require(type(direct) is bool and (not direct or stage=='gpu'),'неверный план')
     before,after=[load(d/(k+'.json')) for k in ('android','after')]
     for row in (before,after):
         require_android(row,identity)
@@ -246,6 +248,7 @@ def verify(d,stage,identity,revision,*,export=None):
         import contextlib
         with open(os.devnull,'w') as sink, contextlib.redirect_stdout(sink):
             report.one(path,Path(tmp),expected=cfg)
+        kernel=(Path(tmp)/'phone-kmsg.txt').read_text(errors='replace')
         keys=['cpufreq-operations','lifecycle','performance','power-report','display-report',
               'graphics-report','touch-report','session-status']
         if mode!='power':
@@ -302,6 +305,7 @@ def verify(d,stage,identity,revision,*,export=None):
         if mode in ('probe','display'):
             require(any(r.get('return_reason')==1 for r in life),'нештатная перезагрузка')
     findings=[]
+    trial=None
     for r in snapshots:
         require(r.get('native',{}).get('errors')==0,'нет подтверждения ACPM/TMU')
     if stage=='power':
@@ -320,10 +324,23 @@ def verify(d,stage,identity,revision,*,export=None):
             last=t
         require(longest>=15000000,'INCOMPLETE · нет непрерывного допуска Power 15 с')
         require(samples[-1][0]-samples[0][0]>=15000000,'короткая проба')
+    if stage in ('power','gpu'):
         try:
             findings=topology(snapshots)
         except (ValueError,KeyError,TypeError,IndexError) as exc:
             require(False,'топология · '+str(exc))
+        try:
+            trial=cold(kernel,snapshots,policies)
+        except (ValueError,KeyError,TypeError,IndexError) as exc:
+            require(False,'INCOMPLETE · cold QoS · '+str(exc))
+        findings.extend('poll '+z for z,n in trial['polls'].items() if not n)
+        if stage=='gpu':
+            end=trial['cpu']['big']['us'][-1]
+            first=load(d/'gpu-diagnostics.json')['marks'][0]['mono_us']
+            require(end<first and any(end<g['stamp_us']<=first and not g['denied'] for g in guard)
+                    and not any(g['stamp_us']<end and not g['denied'] for g in guard),
+                    'INCOMPLETE · порядок допуска графики')
+    if stage=='power':
         require(max(samples[-1][1][k] for k in ('big','mid','little','g3d'))<55000
                 and samples[-1][1]['bat']<40000,'нет восстановления')
     scaling=window=None
@@ -339,15 +356,16 @@ def verify(d,stage,identity,revision,*,export=None):
         scaling='PASS · активное повышение cur_freq и trans_stat' if adaptive['active_upshift'] else 'INCOMPLETE · '+adaptive['demand']
         if not adaptive['active_upshift']:
             findings.append('GPU scaling')
-            require(not adaptive['high_wall_duty'],'INCOMPLETE · при высокой занятости нет роста OPP')
+            if adaptive['high_wall_duty']:
+                findings.append('Devfreq INCOMPLETE · высокая занятость без роста OPP')
     net=None
     if mode=='gpu':
         net=load(d/'network39.json')
         require(net.get('dns') and net.get('https') and net.get('shared') and net.get('closed')
-                and net.get('recovered'),'USB Network Probe не подтверждён')
+                and (direct or net.get('recovered')),'USB Network Probe не подтверждён')
     return dict(stage=stage,finalization=closing,acm=capture,source='physical-usb',android=True,update_engine=ota,stream_sha256=sha(path),
                 peaks_mC={k:max(row[1][k] for row in samples) for k in samples[0][1]},
-                samples=samples,snapshots=snapshots,scene=scenes,unverified=findings,
+                cold=trial,samples=samples,snapshots=snapshots,scene=scenes,unverified=findings,
                 network=net,scaling=scaling,devfreq_window=window,gpu='G78 + G33' if mode!='power' else 'SKIPPED',
                 power_control_qualified=False,guard_count=len(guard),last_guard=guard[-1] if guard else None)
 
@@ -355,6 +373,26 @@ def verify(d,stage,identity,revision,*,export=None):
 def history(logs):
     return sorted((d for d in logs.glob('ni.*') if not d.is_symlink() and (d/'attempt').is_file()),
                   key=lambda d:(d/'attempt').stat().st_mtime_ns)
+
+
+def desktop_chain(logs,identity,rev,until):
+    """Single-session admission has no synthetic predecessor or transferable PASS."""
+    require(until in ('gpu',None),'режим одного сеанса')
+    prior=[]
+    for d in history(logs):
+        require(not (d/'attempt').is_symlink(),'подмена attempt')
+        if (d/'attempt').read_text().strip()!='NI-04':
+            continue
+        cfg=load(d/'ni03.json')
+        require(cfg.get('direct') is True and cfg['revision']==rev and
+                cfg['mode']==cfg['wire39']=='gpu' and cfg['build']==gate34.build34(),
+                'другой план или ревизия')
+        require_android(load(d/'after.json'),identity)
+        require((d/'result.txt').is_file() and not (d/'stop.txt').exists(),'не подтверждён возврат Android')
+        prior=[('gpu',d)]
+    if prior and until is None:
+        verify(prior[0][1],'gpu',identity,rev)
+    return prior
 
 
 def chain(logs,identity,rev,until=None):

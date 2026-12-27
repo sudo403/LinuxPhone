@@ -23,7 +23,8 @@ static int pending391(struct cap391 c){
 }
 static unsigned denial391(struct shared *s,struct cap391 c,uint64_t sensors,int limited,int temp,int peak){
   unsigned mask=0;
-  if(c.state!=1)mask|=1;
+  // The existing metrics admission gates graphics, not the Supervisor.
+  if(c.state!=1 || (s->gpu32==1 && s->cold04!=3))mask|=1;
   if(!capfresh391(c))mask|=2;
   if(s->logger_dead||s->kmsg_error)mask|=4;
   if(limited)mask|=8;

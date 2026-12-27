@@ -20,6 +20,12 @@ int main(void){
     assert(!confirmed391((struct cap391){s.heat35[0]*1000,start,1,0}));
     struct cap391 c=readcap391(&s);
     assert(confirmed391(c));
+    s.gpu32=1;
+    for(int j=0;j<=3;j++){
+      s.cold04=j;
+      assert(denial391(&s,c,start,0,325,41000)==(j!=3));
+    }
+    s.gpu32=0;
     assert(!denial391(&s,c,start,0,325,41000));
     assert(denial391(&s,c,start,1,325,41000)==8);
     assert(denial391(&s,c,start,0,400,41000)==64);

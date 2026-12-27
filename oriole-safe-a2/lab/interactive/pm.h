@@ -107,6 +107,27 @@ static void extra_power(struct live *l, const struct zone_snapshot *snapshot) {
             : NA;
   }
   last = now;
+  // Read counters only. No extra TMU conversions or dependency on USB.
+  static char status[384];
+  if (!status[0] && detail) {
+    const char *driver = "/sys/bus/platform/drivers/gs101-acpm-tmu";
+    DIR *bus = opendir(driver);
+    if (bus) {
+      struct dirent *entry;
+      while ((entry = readdir(bus))) {
+        if (entry->d_name[0] == '.') continue;
+        snprintf(path,sizeof path,"%s/%s/ni04_status",driver,entry->d_name);
+        if (strlen(path) < sizeof status && !access(path,R_OK)) {
+          strcpy(status,path);
+          break;
+        }
+      }
+      closedir(bus);
+    }
+  }
+  if (status[0])
+    emit02(&p->log,"THERMAL TMU us=%llu counts=%s",(unsigned long long)(now/1000),
+           get(status,b,sizeof b) ? b : "unknown");
   int cooling = NA;
   DIR *d = opendir("/sys/class/thermal");
   if (d) {
@@ -124,9 +145,17 @@ static void extra_power(struct live *l, const struct zone_snapshot *snapshot) {
                    : number(path, 0, 1000000, 1);
       if (!zone && n != NA)
         cooling = n ? 1 : cooling == 1 ? 1 : 0;
-      if (detail || zone)
-        emit02(&p->log, "THERMAL %s type=%s %s=%d", e->d_name, name,
-               zone ? "mC" : "state", n);
+      if (zone) {
+        emit02(&p->log, "THERMAL %s type=%s mC=%d", e->d_name, name, n);
+        if (samples % 10 == 5) {
+          snprintf(path, sizeof path, "/sys/class/thermal/%s/policy", e->d_name);
+          emit02(&p->log, "THERMAL %s type=%s governor=%s us=%llu", e->d_name,
+                 name, get(path,b,sizeof b) ? b : "unknown", (unsigned long long)(now/1000));
+        }
+      } else {
+        emit02(&p->log, "THERMAL %s type=%s state=%d us=%llu", e->d_name,
+               name, n, (unsigned long long)(now/1000));
+      }
     }
     closedir(d);
   }

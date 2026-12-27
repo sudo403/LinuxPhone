@@ -166,7 +166,7 @@
  	.unbind_from_tz	= power_allocator_unbind,
 --- a/drivers/thermal/samsung/gs101-acpm-tmu.c
 +++ b/drivers/thermal/samsung/gs101-acpm-tmu.c
-@@ -10,6 +10,7 @@
+@@ -10,12 +10,16 @@
   */
  #include <linux/firmware/samsung/exynos-acpm-protocol.h>
  #include <linux/interrupt.h>
@@ -174,7 +174,16 @@
  #include <linux/module.h>
  #include <linux/of.h>
  #include <linux/platform_device.h>
-@@ -25,6 +26,7 @@
+ #include <linux/thermal.h>
+ 
++#include <linux/cpufreq.h>
++#include <linux/delay.h>
+ #include "../thermal_core.h"
++#include "../ni04-cold.h"
+ 
+ #define GS101_TMU_KANAL		9	/* Androids acpm_tmu: acpm-ipc-channel */
+ #define GS101_TMU_ZONEN		6
+@@ -25,6 +29,7 @@
  struct gs101_tmu_sensor {
  	struct acpm_handle *handle;
  	struct thermal_zone_device *tz;
@@ -182,18 +191,19 @@
  	u8 id;
  	u8 schwelle[GS101_TMU_SCHWELLEN];
  	u8 hysterese[GS101_TMU_SCHWELLEN];
-@@ -36,6 +38,10 @@
+@@ -36,6 +41,11 @@
  	struct acpm_handle *handle;
  	struct gs101_tmu_sensor sensor[GS101_TMU_ZONEN];
  	bool irq;
 +	struct device *dev;
 +	struct delayed_work select;
 +	atomic_t ipc_errors, irq_count[2], samples[6];
-+	unsigned long actor_mask;
++	unsigned long actor_mask, tried;
++	atomic_t polls[6];
  };
  
  struct gs101_tmu_irq {
-@@ -50,8 +56,11 @@
+@@ -50,8 +60,15 @@
  
  	ret = s->handle->ops->tmu.read_temp(s->handle, GS101_TMU_KANAL, s->id,
  					    &grad);
@@ -201,13 +211,17 @@
 -		return ret;
 +	if (ret || grad < 0 || grad > 200) {
 +		atomic_inc(&s->tmu->ipc_errors);
++		dev_err_ratelimited(s->tmu->dev, "NI04 read zone=%u rc=%d\n",
++				    s->id, ret ?: -ERANGE);
 +		return ret ?: -ERANGE;
 +	}
++	if (current_work() == &tz->poll_queue.work)
++		atomic_inc(&s->tmu->polls[s->id]);
 +	atomic_inc(&s->tmu->samples[s->id]);
  	*temp = grad * 1000;
  	return 0;
  }
-@@ -83,18 +92,26 @@
+@@ -83,18 +100,26 @@
  {
  	const struct acpm_tmu_ops *ops = &tmu->handle->ops->tmu;
  
@@ -246,7 +260,7 @@
  }
  
  /*
-@@ -128,26 +145,95 @@
+@@ -128,26 +153,252 @@
  	 * the coefficients itself and overwrites them. Android computes in mW/°C
  	 * and °C, power_allocator in fixed point (x1024) per m°C and in m°C.
  	 */
@@ -324,6 +338,161 @@
 +}
 +static DEVICE_ATTR_RO(ni04_status);
 +
++/* Before Phoc: check the live governors and both passive bindings.
++ * A missing GPU EM is fine with step_wise. Never wait for a hot IRQ. */
++static bool ni04_ready(struct gs101_tmu *t)
++{
++	static const char * const types[] = {
++		"cpufreq-cpu6", "cpufreq-cpu4", "cpufreq-cpu0", "devfreq-1c500000.gpu",
++	};
++
++	for (int i = 0; i < GS101_TMU_ZONEN; i++) {
++		struct thermal_zone_device *tz = t->sensor[i].tz;
++		struct thermal_trip_desc *td;
++		struct thermal_instance *ti;
++		bool ipa = test_bit(i, &t->actor_mask);
++		unsigned int bound = 0;
++
++		if (!tz || !atomic_read(&t->polls[i]))
++			return false;
++		guard(thermal_zone)(tz);
++		if (tz->mode != THERMAL_DEVICE_ENABLED || !tz->polling_delay_jiffies ||
++		    tz->temperature <= 0 || tz->temperature >= 55000)
++			return false;
++		if (i >= ARRAY_SIZE(types))
++			continue;
++		if (!tz->governor ||
++		    strcmp(tz->governor->name, ipa ? "power_allocator" : "step_wise"))
++			return false;
++		for_each_trip_desc(tz, td) {
++			if (td->trip.type != THERMAL_TRIP_PASSIVE)
++				continue;
++			list_for_each_entry(ti, &td->thermal_instances, trip_node) {
++				if (strcmp(ti->cdev->type, types[i]) ||
++				    !ti->cdev->max_state || (ipa && !cdev_is_power_actor(ti->cdev)))
++					return false;
++				bound++;
++			}
++		}
++		if (bound != 2)
++			return false;
++	}
++	return t->irq && !atomic_read(&t->ipc_errors);
++}
++
++struct ni04_reading {
++	int qos, user;
++	unsigned int max, cur;
++	unsigned long state;
++	u64 us;
++};
++
++static int ni04_read(struct thermal_zone_device *tz, struct ni04_vote *v,
++		     struct cpufreq_policy *p, struct ni04_reading *r)
++{
++	scoped_guard(thermal_zone, tz) {
++		if (!ni04_bound(tz, v))
++			return -ENODEV;
++		guard(cooling_dev)(v->actor);
++		if (v->actor->ops->get_cur_state(v->actor, &r->state))
++			return -EIO;
++	}
++	r->qos = freq_qos_read_value(&p->constraints, FREQ_QOS_MAX);
++	r->user = READ_ONCE(p->max_freq_req.pnode.prio);
++	r->max = READ_ONCE(p->max);
++	r->cur = cpufreq_quick_get(p->cpu);
++	r->us = ktime_get_ns() / 1000;
++	return 0;
++}
++
++static int ni04_wait(struct thermal_zone_device *tz, struct ni04_vote *v,
++		     struct cpufreq_policy *p, struct ni04_reading *r,
++		     int user, unsigned int cap, unsigned long state)
++{
++	ktime_t end = ktime_add_ms(ktime_get(), 100);
++
++	do {
++		int ret = ni04_read(tz, v, p, r);
++
++		if (ret || r->user != user)
++			return ret ?: -EBUSY;
++		if (r->state == state && r->qos == cap && r->max == cap &&
++		    r->cur && r->cur <= cap)
++			return 0;
++		usleep_range(2000, 3000);
++	} while (ktime_before(ktime_get(), end));
++	return -ETIMEDOUT;
++}
++
++#define NI04_FMT " %llu %d %d %u %u %lu"
++#define NI04_ROW(r) (r).us, (r).user, (r).qos, (r).max, (r).cur, (r).state
++
++static ssize_t ni04_cold_store(struct device *dev, struct device_attribute *attr,
++			       const char *buf, size_t count)
++{
++	struct gs101_tmu *t = dev_get_drvdata(dev);
++	struct cpufreq_policy *p __free(put_cpufreq_policy) = NULL;
++	struct thermal_zone_device *tz, *probe;
++	struct cpufreq_frequency_table *f;
++	struct ni04_reading a = {}, b = {}, c = {};
++	struct ni04_vote v = {};
++	unsigned int cpu, id, expected, target = 0;
++	int apply, release;
++	char extra;
++
++	if (!capable(CAP_SYS_ADMIN) || sscanf(buf, "%u %u %c", &cpu, &expected, &extra) != 2)
++		return -EINVAL;
++	switch (cpu) {
++	case 0: id = 2; break;
++	case 4: id = 1; break;
++	case 6: id = 0; break;
++	default: return -EINVAL;
++	}
++	tz = t->sensor[id].tz;
++	if (!tz || atomic_read(&t->ipc_errors) || test_and_set_bit(id, &t->tried))
++		return -EAGAIN;
++	if (!ni04_ready(t)) {
++		dev_warn(dev, "NI04 topology or polling not ready for cpu%u\n", cpu);
++		return -ENODEV;
++	}
++	p = cpufreq_cpu_get(cpu);
++	if (!p || !p->freq_table || IS_ERR_OR_NULL(p->cdev))
++		return -ENODEV;
++	v.actor = p->cdev;
++	thermal_zone_device_update(tz, THERMAL_EVENT_UNSPECIFIED);
++	if (ni04_read(tz, &v, p, &a) || a.state || a.max != expected ||
++	    a.qos != expected || !a.cur || a.cur > expected || a.user < a.max)
++		return -EAGAIN;
++	cpufreq_for_each_valid_entry(f, p->freq_table) {
++		if (f->frequency >= expected)
++			v.level++;
++		else
++			target = max(target, f->frequency);
++	}
++	if (!target || target < READ_ONCE(p->min) || !v.level)
++		return -ERANGE;
++	probe = ni04_add(tz, &v);
++	if (IS_ERR(probe))
++		return PTR_ERR(probe);
++	apply = thermal_zone_device_enable(probe);
++	if (!apply)
++		apply = ni04_wait(tz, &v, p, &b, a.user, target, v.level);
++	/* Every exit after registration passes through here, including timeout. */
++	ni04_drop(tz, &v, probe);
++	release = ni04_wait(tz, &v, p, &c, a.user, expected, 0);
++	pr_info("NI04 cold %u %d %u %lu" NI04_FMT NI04_FMT NI04_FMT " %d %d\n",
++		cpu, v.sample, target, v.level, NI04_ROW(a), NI04_ROW(b), NI04_ROW(c),
++		apply, release);
++	pr_info("NI04 polls %u %d %d %d %d %d %d\n", cpu,
++		atomic_read(&t->polls[0]), atomic_read(&t->polls[1]),
++		atomic_read(&t->polls[2]), atomic_read(&t->polls[3]),
++		atomic_read(&t->polls[4]), atomic_read(&t->polls[5]));
++	if (release || atomic_read(&t->ipc_errors))
++		return -EIO;
++	return apply ? apply : (ssize_t)count;
++}
++static DEVICE_ATTR_WO(ni04_cold);
++
  static irqreturn_t gs101_tmu_irq(int irq, void *arg)
  {
  	struct gs101_tmu_irq *ti = arg;
@@ -331,6 +500,8 @@
  	unsigned int i;
  
 +	atomic_inc(&tmu->irq_count[ti->erste / GS101_TMU_JE_IRQ]);
++	dev_info_ratelimited(tmu->dev, "NI04 TMU IRQ bank=%u\n",
++			     ti->erste / GS101_TMU_JE_IRQ);
  	for (i = ti->erste; i < ti->erste + GS101_TMU_JE_IRQ; i++) {
  		struct gs101_tmu_sensor *s = &tmu->sensor[i];
  
@@ -344,7 +515,7 @@
  	}
  	return IRQ_HANDLED;
  }
-@@ -158,7 +244,8 @@
+@@ -158,7 +409,8 @@
  	struct gs101_tmu_sensor *sensoren;
  	struct acpm_handle *handle;
  	struct gs101_tmu *tmu;
@@ -354,7 +525,7 @@
  
  	handle = devm_acpm_get_by_node(dev, dev->parent->of_node);
  	if (IS_ERR(handle))
-@@ -168,24 +255,25 @@
+@@ -168,24 +420,25 @@
  	if (!tmu)
  		return -ENOMEM;
  	tmu->handle = handle;
@@ -388,7 +559,7 @@
  		tz = devm_thermal_of_zone_register(dev, i, &sensoren[i],
  						   &gs101_tmu_ops);
  		if (IS_ERR(tz)) {
-@@ -196,7 +284,7 @@
+@@ -196,7 +449,7 @@
  		}
  		sensoren[i].tz = tz;
  		thermal_zone_for_each_trip(tz, gs101_tmu_trip, &sensoren[i]);
@@ -397,7 +568,7 @@
  		n++;
  	}
  
-@@ -217,16 +305,26 @@
+@@ -217,16 +470,31 @@
  						IRQF_ONESHOT, dev_name(dev), ti);
  		if (ret)
  			return dev_err_probe(dev, ret, "IRQ %u\n", i);
@@ -424,11 +595,16 @@
 +	rc = device_create_file(dev, &dev_attr_ni04_status);
 +	if (rc)
 +		return rc;
++	rc = device_create_file(dev, &dev_attr_ni04_cold);
++	if (rc) {
++		device_remove_file(dev, &dev_attr_ni04_status);
++		return rc;
++	}
 +	schedule_delayed_work(&tmu->select, msecs_to_jiffies(5000));
  	dev_info(dev, "%u Zonen über ACPM%s\n", n,
  		 tmu->irq ? ", mit Interrupt" : "");
  	return 0;
-@@ -256,13 +354,20 @@
+@@ -256,13 +524,21 @@
  	int ret;
  
  	ret = tmu->handle->ops->tmu.resume(tmu->handle, GS101_TMU_KANAL);
@@ -444,13 +620,14 @@
  
 +static void gs101_remove(struct platform_device *pdev)
 +{
++	device_remove_file(&pdev->dev, &dev_attr_ni04_cold);
 +	device_remove_file(&pdev->dev, &dev_attr_ni04_status);
 +}
 +
  static DEFINE_SIMPLE_DEV_PM_OPS(gs101_tmu_pm, gs101_tmu_suspend,
  				gs101_tmu_resume);
  
-@@ -274,6 +379,7 @@
+@@ -274,6 +550,7 @@
  
  static struct platform_driver gs101_tmu_driver = {
  	.probe = gs101_tmu_probe,
@@ -458,3 +635,31 @@
  	.driver = {
  		.name = "gs101-acpm-tmu",
  		.pm = pm_sleep_ptr(&gs101_tmu_pm),
+--- a/drivers/cpufreq/cpufreq.c
++++ b/drivers/cpufreq/cpufreq.c
+@@ -2694,6 +2694,7 @@
+ {
+ 	bool need_update_limits = cpufreq_driver->flags & CPUFREQ_NEED_UPDATE_LIMITS;
+ 	struct cpufreq_policy_data new_data;
++	unsigned int requested_max;
+ 	struct cpufreq_governor *old_gov;
+ 	unsigned int freq;
+ 	int ret;
+@@ -2707,6 +2708,7 @@
+ 	 */
+ 	new_data.min = freq_qos_read_value(&policy->constraints, FREQ_QOS_MIN);
+ 	new_data.max = freq_qos_read_value(&policy->constraints, FREQ_QOS_MAX);
++	requested_max = new_data.max;
+ 
+ 	pr_debug("setting new policy for CPU %u: %u - %u kHz\n",
+ 		 new_data.cpu, new_data.min, new_data.max);
+@@ -2732,6 +2734,9 @@
+ 			      CPUFREQ_RELATION_H, NULL);
+ 	if (freq != policy->max) {
+ 		WRITE_ONCE(policy->max, freq);
++		if (IS_ENABLED(CONFIG_GS101_ACPM_TMU))
++			pr_info("NI04 policy cpu%u qos_max_kHz=%u effective_kHz=%u\n",
++				policy->cpu, requested_max, freq);
+ 		if (need_update_limits)
+ 			policy->force_target = true;
+ 	}

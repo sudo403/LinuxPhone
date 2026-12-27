@@ -13,6 +13,16 @@ case "$1" in
 esac
 out=$w/$1
 if [[ ! -d $k ]];then cp -a --reflink=auto "$p/work/ni03/linux" "$k"; patch -d "$k" -p1 < "$(dirname "$0")/native.patch"; fi
+patch --dry-run -s -R -f -d "$k" -p1 < "$(dirname "$0")/native.patch"
+cp "$(dirname "$0")/cold.h" "$k/drivers/thermal/ni04-cold.h"
+if [[ $1 == physical ]];then
+ # Derive the thermal properties from one source. pack.py still requires
+ # exact identity with the qualified DTB before making any physical kit.
+ dt=arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
+ python3 -B "$(dirname "$0")/policy.py" --dtsi > "$w/thermal.dtsi"
+ cat "$p/work/ni03/linux/$dt" "$w/thermal.dtsi" > "$k/$dt.new"
+ mv "$k/$dt.new" "$k/$dt"
+fi
 if [[ ! -d $out ]]; then
  mkdir "$out"
  rsync -a --exclude='signing_key.pem' --exclude='modules-root' "$old/" "$out/"

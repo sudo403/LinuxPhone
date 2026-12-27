@@ -20,12 +20,20 @@ ORDER=tuple(ev.PLAN)
 FIRST=('Копия и возврат проверены, Pixel холодный, один кабель, нет других клиентов и OTA? '
        'Включите видео. Разрешаете автоматический переход в Fastboot через ADB?')
 DESKTOP=('Проверяйте только пальцем после READY. Прокрутите меню, откройте Настройки '
-         'и Системный монитор. Проверьте тач, поиск и экранную клавиатуру. '
+         'и Системный монитор. Проверьте тач, поиск, экранную клавиатуру, Файлы и браузер. '
          'При сбое нажмите Ctrl+C. Для окончания выберите «Возврат в Android».')
 HINTS={'gpu':DESKTOP+' Дождитесь восстановления NCM и второго HTTPS перед возвратом.'}
 
 
-def program(app):
+def order_for(plan):
+    return ('gpu',) if plan.get('desktop') else ORDER
+
+
+def selected(app,plan):
+    return program(app,desktop=True) if plan.get('desktop') else program(app)
+
+
+def program(app,desktop=False):
     kits={}
     for release,root in [('NI-04',app.V)]:
         rev=(root/'REVISION').read_text().strip()
@@ -40,8 +48,12 @@ def program(app):
             require(re.fullmatch('[a-f0-9]{64}',sha) and (root/name).stat().st_size==size,'образ '+name)
             digests[name]=sha
         kits[release]=dict(revision=rev,sha256=digests)
-    return dict(kits=kits,host_revision=app.host_revision(),baseline=ev.sha(app.BASE/'baseline.json'),stock=ev.sha(app.BASE/'stock.json'),
-                steps=[[k,*ev.PLAN[k],HINTS.get(k,'')] for k in ORDER])
+    plan=dict(kits=kits,host_revision=app.host_revision(),baseline=ev.sha(app.BASE/'baseline.json'),stock=ev.sha(app.BASE/'stock.json'),
+              steps=[[k,*ev.PLAN[k],HINTS.get(k,'')] for k in ORDER])
+    if desktop:
+        plan.update(desktop=True,steps=[['gpu','gpu','Один сеанс · холодная проверка QoS 0/4/6, '
+                                        'GLES и Phosh с USB-интернетом',DESKTOP]])
+    return plan
 
 
 def key(plan):
@@ -50,9 +62,9 @@ def key(plan):
 
 def scope(plan,start,only_devfreq):
     if only_devfreq:
-        require(start==ORDER.index('devfreq'),'ожидался этап Devfreq')
+        require(not plan.get('desktop') and start==ORDER.index('devfreq'),'ожидался этап Devfreq')
         return start+1,key(dict(plan,authorized_steps=['devfreq']))
-    return len(ORDER),key(plan)
+    return len(order_for(plan)),key(plan)
 
 
 def overview(plan,start,only_devfreq=False):
@@ -68,8 +80,8 @@ def overview(plan,start,only_devfreq=False):
         print(name,kit['revision'])
         for f,h in kit['sha256'].items():
             print('  SHA256',h,f)
-    for i,(stage,mode,name,_) in enumerate(plan['steps'][:end]):
-        print(i+1,'проверено ранее' if i<start else 'WAITING',stage,name,HINTS.get(stage,''))
+    for i,(stage,mode,name,hint) in enumerate(plan['steps'][:end]):
+        print(i+1,'проверено ранее' if i<start else 'WAITING',stage,name,hint)
     n=end-start
     print(f'{n} временных загрузок, {2*n} перезагрузок (Android → загрузчик и Linux → Android), '
           f'{n} переходов boot в RAM. Ориентир {3*n}–{7*n} минут плюс охлаждение и работа владельца.')
@@ -178,6 +190,7 @@ class Permit:
     """Ephemeral, ordered, single-use. No persisted or CLI authorization."""
     def __init__(self,plan,start,ask,only_devfreq=False):
         self.end,self.digest=scope(plan,start,only_devfreq)
+        self.order=order_for(plan)
         self.fingerprint=key(plan)
         self.index=start
         self.stopped=False
@@ -188,7 +201,7 @@ class Permit:
 
     def issue(self,plan,stage):
         require(not self.active and not self.stopped and key(plan)==self.fingerprint and
-                self.index<self.end and ORDER[self.index]==stage,'согласие недействительно')
+                self.index<self.end and self.order[self.index]==stage,'согласие недействительно')
         self.active=True
 
     def advance(self):
@@ -205,11 +218,11 @@ def prompts(stage):
 
 
 def child(app,stage,plan,permit,stopfile,device):
-    require(permit.active and ORDER[permit.index]==stage and not permit.stopped,'порядок')
+    require(permit.active and permit.order[permit.index]==stage and not permit.stopped,'порядок')
     api=app
     expected=prompts(stage)
     def check():
-        require(not stopfile.exists() and key(program(app))==permit.fingerprint,'отмена или смена комплекта')
+        require(not stopfile.exists() and key(selected(app,plan))==permit.fingerprint,'отмена или смена комплекта')
     def authorize(question,token):
         check()
         require(expected and expected.pop(0)==(question,token),'изменился запрос программы')
@@ -235,7 +248,9 @@ def child(app,stage,plan,permit,stopfile,device):
         return wait(*args)
     api.wait_bootloader=guarded_wait
     check()
-    api.trial(api.Attempt(),False,stage)
+    attempt=api.Attempt()
+    attempt.direct=plan.get('desktop',False)
+    api.trial(attempt,False,stage)
     require(not expected,'неполный запуск')
 
 
@@ -307,12 +322,19 @@ def history(logs):
     return [d for d in ev.history(logs) if (d/'attempt').read_text().strip()=='NI-04']
 
 
+def evidence_chain(logs,identity,revision,plan,until):
+    if plan.get('desktop'):
+        return ev.desktop_chain(logs,identity,revision,until)
+    return ev.chain(logs,identity,revision,until)
+
+
 def restore(logs,prior,plan,identity,revision):
+    order=order_for(plan)
     saved=ev.load(prior/'suite.json')
     require(saved['program']==plan and saved['source']=='physical-program','смена программы, baseline или сборки')
     attempts=history(logs)
     prefix=[]
-    for stage in ORDER:
+    for stage in order:
         r=saved['steps'][stage]
         if r['status']!='PASS':
             break
@@ -322,14 +344,14 @@ def restore(logs,prior,plan,identity,revision):
         require(r['stream_sha256']==proof['stream_sha256']
                 and r['sources']==sources(run),'свидетельство изменилось')
         prefix.append((stage,run,proof))
-    require(all(r['status']!='PASS' for s,r in saved['steps'].items() if s not in ORDER[:len(prefix)]),
+    require(all(r['status']!='PASS' for s,r in saved['steps'].items() if s not in order[:len(prefix)]),
             'непоследовательный PASS')
-    chain=ev.chain(logs,identity,revision,ORDER[len(prefix)] if len(prefix)<len(ORDER) else None)
+    chain=evidence_chain(logs,identity,revision,plan,order[len(prefix)] if len(prefix)<len(order) else None)
     require([(s,d) for s,d,*_ in prefix]==chain[:len(prefix)],'устаревший PASS')
     last=prefix[-1][1] if prefix else None
     if attempts and attempts[-1]!=last:
         failed=attempts[-1]
-        require(len(prefix)<len(ORDER) and saved['steps'][ORDER[len(prefix)]].get('run')==failed.name,
+        require(len(prefix)<len(order) and saved['steps'][order[len(prefix)]].get('run')==failed.name,
                 'есть чужой или незавершённый сеанс')
         ev.require_android(ev.load(failed/'after.json'),identity)
         require((failed/'result.txt').is_file() and not (failed/'stop.txt').exists(),
@@ -338,16 +360,17 @@ def restore(logs,prior,plan,identity,revision):
 
 
 def run_steps(app,plan,permit,journal,identity,revision):
+    order=permit.order
     logs=app.P/'logs'
     previous=None
     for i in range(permit.index,permit.end):
-        stage=ORDER[i]
+        stage=order[i]
         row=journal.rows[stage]
         row['status']='WAITING'
-        journal.event('WAITING',f'{i+1}/{len(ORDER)} · '+ev.PLAN[stage][1]+' · допуск')
-        require(key(program(app))==permit.fingerprint and not permit.stopped,'смена программы или отмена')
-        chain=ev.chain(logs,identity,revision,stage)
-        require([(s,p.name) for s,p in chain[:i]]==[(s,journal.rows[s]['run']) for s in ORDER[:i]],
+        journal.event('WAITING',f'{i+1}/{len(order)} · '+ev.PLAN[stage][1]+' · допуск')
+        require(key(selected(app,plan))==permit.fingerprint and not permit.stopped,'смена программы или отмена')
+        chain=evidence_chain(logs,identity,revision,plan,stage)
+        require([(s,p.name) for s,p in chain[:i]]==[(s,journal.rows[s]['run']) for s in order[:i]],
                 'смена цепочки свидетельств')
         require(len(chain)<=i+1,'внешнее испытание')
         for prior,d in chain[:i]:
@@ -357,9 +380,9 @@ def run_steps(app,plan,permit,journal,identity,revision):
         device=cool(app,identity,lambda:permit.stopped,journal)
         require(not previous or previous==device,'другой USB порт')
         previous=device
-        permit.issue(program(app),stage)
+        permit.issue(selected(app,plan),stage)
         row['status']='RUNNING'
-        journal.event('RUNNING',stage+' · '+HINTS.get(stage,'Не трогайте телефон до возврата Android.'))
+        journal.event('RUNNING',stage+' · '+(DESKTOP if plan.get('desktop') else HINTS.get(stage,'Не трогайте телефон до возврата Android.')))
         journal.render()
         run=launch(app,stage,plan,permit,journal,device)
         require(not permit.stopped,'отмена владельцем')
@@ -371,11 +394,11 @@ def run_steps(app,plan,permit,journal,identity,revision):
             journal.event('RUNNING','Получены события касания и отметка ручного возврата · '+stage)
         journal.result(stage,proof)
         permit.advance()
-    if permit.end==len(ORDER):
+    if permit.end==len(order):
         journal.data['status']='PASS'
     else:
         journal.data.update(status='PAUSED',reason='Devfreq проверен. Следующие этапы не согласованы.')
-        for stage in ORDER[permit.end:]:
+        for stage in order[permit.end:]:
             journal.rows[stage]['status']='SKIPPED'
     journal.render()
 
@@ -390,18 +413,20 @@ def show(folder):
     print(d['source'],d['status'],d.get('reason',''))
     for k,r in d['steps'].items():
         print(k,r['status'],{a:r[a] for a in ('android','peaks_mC','cpu_peak_MHz','gpu_peak_MHz',
-                'cooling','manual','unverified','unverified_partial','network','gpu','scaling','reason') if a in r})
+                'cooling','cold','manual','unverified','unverified_partial','network','gpu','scaling','reason') if a in r})
     print('Смена физической политики не допущена.',folder/'suite.json')
+    if (folder/'REPORT.html').is_file():
+        print(folder/'REPORT.html')
 
 
-def main(app,args):
-    parser=argparse.ArgumentParser(prog='nura-run test-all',allow_abbrev=False)
+def main(app,args,*,desktop=False):
+    parser=argparse.ArgumentParser(prog='nura-run desktop' if desktop else 'nura-run test-all',allow_abbrev=False)
     group=parser.add_mutually_exclusive_group()
     for arg in ('status','report','resume','dry-run'):
         group.add_argument('--'+arg,action='store_true')
     parser.add_argument('--only-devfreq',action='store_true',help='с --resume провести только Devfreq')
     a=parser.parse_args(args)
-    require(not a.only_devfreq or a.resume,'одна проба требует --resume')
+    require(not a.only_devfreq or (a.resume and not desktop),'одна проба требует --resume')
     logs=app.P/'logs'
     prior=recent(logs)
     if a.status or a.report:
@@ -415,7 +440,7 @@ def main(app,args):
             j.data=ev.load(target/'suite.json')
             j.rows=j.data['steps']
             if prior:
-                plan=program(app)
+                plan=program(app,desktop=desktop)
                 try:
                     restore(logs,prior,plan,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-04']['revision'])
                 except Exception as exc:
@@ -430,11 +455,12 @@ def main(app,args):
     with (logs/'.suite39.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         prior=recent(logs)
-        plan=program(app)
+        plan=program(app,desktop=desktop)
+        order=order_for(plan)
         identity=ev.load(app.BASE/'baseline.json')['id']
         rev=plan['kits']['NI-04']['revision']
         offline(app)
-        require(plan==program(app),'программа изменена во время проверки')
+        require(plan==selected(app,plan),'программа изменена во время проверки')
         prefix=[]
         if a.dry_run:
             overview(plan,0)
@@ -444,8 +470,11 @@ def main(app,args):
         if a.resume:
             require(prior,'нет физической программы')
             prefix=restore(logs,prior,plan,identity,rev)
-            require(len(prefix)<len(ORDER),'программа завершена')
+            require(len(prefix)<len(order),'программа завершена')
             review=True
+        elif desktop and prior and ev.load(prior/'suite.json')['status']=='PASS':
+            # A separate owner invocation always repeats local cold admission.
+            require(len(restore(logs,prior,plan,identity,rev))==1,'не проверен прошлый сеанс')
         else:
             require(not history(logs) and not prior,'предыдущая программа или попытка · проверьте --status и --resume')
         laptop()
@@ -470,7 +499,7 @@ def main(app,args):
             failed=Journal(logs,plan,True)
             failed.stop(None,'Нет допуска ноутбука (sudo, udev или logind). Телефон не использован.')
             raise
-        require(not permit.stopped and plan==program(app) and prior==recent(logs),
+        require(not permit.stopped and plan==selected(app,plan) and prior==recent(logs),
                 'отмена или изменение программы во время подготовки ноутбука')
         j=Journal(logs,plan)
         def halt(*_):
@@ -480,7 +509,7 @@ def main(app,args):
             signal.signal(sig,halt)
         try:
             j.data['status']='RUNNING'
-            j.data['authorized_steps']=list(ORDER[permit.index:permit.end])
+            j.data['authorized_steps']=list(order[permit.index:permit.end])
             j.event('RUNNING','согласовано '+permit.digest+' · '+', '.join(j.data['authorized_steps']))
             if review:
                 j.event('WAITING','разбор '+prior.name+' '+resolution[:500])
@@ -492,7 +521,7 @@ def main(app,args):
             run_steps(app,plan,permit,j,identity,rev)
         except BaseException as exc:
             reason=str(exc) if isinstance(exc,(Stop,RuntimeError)) else type(exc).__name__
-            j.stop(ORDER[permit.index] if permit.index<len(ORDER) else None,reason)
+            j.stop(permit.order[permit.index] if permit.index<len(order) else None,reason)
             raise
         finally:
             show(j.folder)

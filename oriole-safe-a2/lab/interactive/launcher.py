@@ -455,16 +455,21 @@ def locked_trial(attempt, manual, mode):
     identity=read(BASE/'baseline.json')['id']
     wire=mode
     mode=evidence.PLAN.get(wire,(wire,))[0]
-    if mode not in ('power','diagnostics'):
+    direct=getattr(attempt,'direct',False) is True
+    if direct:
+        require(wire==mode=='gpu' and not manual and not getattr(attempt,'standalone',False),
+                'только согласованный прямой сеанс')
+        evidence.desktop_chain(P/'logs',identity,check_host(),wire)
+    elif mode not in ('power','diagnostics'):
         from lab.interactive.stability351 import power_eligible
         require(power_eligible(P/'logs',identity,build34(),(V/'REVISION').read_text().strip()),'Сначала требуется успешная Power Probe этой сборки с проверенным возвратом Android')
-    if mode!='diagnostics':
+    if not direct and mode!='diagnostics':
         require(wire in evidence.ORDER,'Сетевой или устаревший режим недоступен')
         try:
             evidence.chain(P/'logs',identity,(V/'REVISION').read_text().strip(),wire)
         except Exception as exc:
             raise Stop(('Сетевой режим закрыт · ' if mode=='gpu' else 'допуск · ')+str(exc)) from exc
-    if mode in ('display','gpu','goff'):
+    if not direct and mode in ('display','gpu','goff'):
         if not eligible34(P/'logs',identity,mode,(V/'REVISION').read_text().strip()):
             print(eligibility_report(identity))
             require(False,'режим '+mode+' закрыт по условиям выше')
@@ -486,8 +491,9 @@ def locked_trial(attempt, manual, mode):
     proc=None
     desktop=session.Session(r,port,mode,V/'nura.sqfs')
     desktop.wire39=wire
+    desktop.direct=direct
     try:
-        save(r/'ni03.json',json.dumps(dict(release='NI-04',transport='physical-usb',build=build34(),revision=(V/'REVISION').read_text().strip() if (V/'REVISION').is_file() else '',mode=mode,wire39=wire,port=port,pid=android_pid,acm_reader=1)))
+        save(r/'ni03.json',json.dumps(dict(release='NI-04',transport='physical-usb',build=build34(),revision=(V/'REVISION').read_text().strip() if (V/'REVISION').is_file() else '',mode=mode,wire39=wire,direct=direct,port=port,pid=android_pid,acm_reader=1)))
         desktop.prepare()
         for n in ('stock.json','baseline.json'):shutil.copyfile(BASE/n,r/n)
         require(read(r/'baseline.json')['id']==identity, 'смена baseline')
@@ -690,9 +696,9 @@ def prepare_usb():
 def main():
     os.umask(0o077)
     require(os.geteuid()!=0,'не запускайте от root')
-    if sys.argv[1:2]==['test-all']:
+    if sys.argv[1:2] in (['test-all'],['desktop']):
         from lab.interactive.ni039 import suite
-        return suite.main(sys.modules[__name__],sys.argv[2:])
+        return suite.main(sys.modules[__name__],sys.argv[2:],desktop=sys.argv[1]=='desktop')
     ap=argparse.ArgumentParser(allow_abbrev=False)
     ap.add_argument('--manual-fastboot',action='store_true',
                     help='только для boot — войти вручную без команды перезагрузки ADB')

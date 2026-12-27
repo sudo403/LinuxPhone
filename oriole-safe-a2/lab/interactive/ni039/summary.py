@@ -2,6 +2,7 @@
 from html import escape
 import json
 import os
+import re
 from pathlib import Path
 import time
 from . import evidence as ev
@@ -31,6 +32,53 @@ def metrics(samples):
                 cooling=sorted({s[4] for s in samples if s[4]!=None}))
 
 
+def sample_log(rows):
+    # Last field is a per-zone finite difference in °C/s on the sensor clock.
+    previous=None
+    for row in rows:
+        rate={}
+        if previous and 0<row[0]-previous[0]<=1500000:
+            rate={z:round((v-previous[1][z])*1000/(row[0]-previous[0]),3)
+                  for z,v in row[1].items()}
+        yield [*row,rate]
+        previous=row
+
+
+def thermal_detail(folder,rows):
+    """Derived values only. Never infer through a gap or decide admission."""
+    stats={}
+    if rows:
+        for z in rows[0][1]:
+            rates=[(b[1][z]-a[1][z])*1000/(b[0]-a[0]) for a,b in zip(rows,rows[1:])
+                   if 0<b[0]-a[0]<=1500000]
+            tail=[r for r in rows if rows[-1][0]-r[0]<=30000000]
+            covered=(tail[-1][0]-tail[0][0]>=28000000 and
+                     all(0<b[0]-a[0]<=1500000 for a,b in zip(tail,tail[1:])))
+            temps=[r[1][z] for r in tail]
+            stats[z]=dict(peak_mC=max(r[1][z] for r in rows),
+                          fastest_C_s=round(max(rates),2) if rates else None,
+                          slowest_C_s=round(min(rates),2) if rates else None,
+                          last30_range_mC=max(temps)-min(temps) if covered else None,
+                          last30_delta_mC=temps[-1]-temps[0] if covered else None)
+    states,gov={},{}
+    counts=[]
+    if (folder/'usb-summary.txt').is_file():
+        with (folder/'usb-summary.txt').open(errors='replace') as f:
+            for line in f:
+                entry=re.search(r' THERMAL cooling_device\d+ type=(\S+) state=(\d+) us=',line)
+                if entry:
+                    states.setdefault(entry[1],set()).add(int(entry[2]))
+                entry=re.search(r' THERMAL thermal_zone\d+ type=(\S+) governor=(\S+) us=',line)
+                if entry:
+                    gov.setdefault(entry[1],set()).add(entry[2])
+                entry=re.search(r' THERMAL TMU us=(\d+) counts=((?:\d+ ){9}\d+)$',line)
+                if entry:
+                    counts.append([int(entry[1]),*map(int,entry[2].split())])
+    return dict(zones=stats,cooling_states={k:sorted(v) for k,v in states.items()},
+                governors={k:sorted(v) for k,v in gov.items()},
+                tmu_last_us_actors_errors_irq_samples=counts[-1] if counts else None)
+
+
 class Journal:
     def __init__(self,logs,plan,dry=False,*,folder=None):
         self.folder=folder or logs/time.strftime('ni04-suite-%Y%m%d-%H%M%S')
@@ -40,7 +88,7 @@ class Journal:
             ev.require(dry and folder.parent==logs and not folder.is_symlink() and
                        not any(folder.iterdir()),'нужен новый каталог офлайн-проверки')
         self.data=dict(source='offline' if dry else 'physical-program',program=plan,
-                       status='WAITING',steps={s:dict(status='SKIPPED' if dry else 'WAITING') for s in ev.ORDER})
+                       status='WAITING',steps={s:dict(status='SKIPPED' if dry else 'WAITING') for s in (['gpu'] if plan.get('desktop') else ev.ORDER)})
         self.rows=self.data['steps']
         if dry:
             (self.folder/'offline').touch()
@@ -65,8 +113,13 @@ class Journal:
         samples=proof.pop('samples')
         s.update(proof,**{k:v for k,v in metrics(samples).items() if k!='peaks_mC'})
         if stage=='gpu':
+            if 'run' in s:
+                try:
+                    s['thermal']=thermal_detail(self.folder.parent/s['run'],samples)
+                except (OSError,ValueError):
+                    s['thermal']='INCOMPLETE'
             s['manual']='Оценка владельцем тача, клавиатуры и интерфейса отдельно'
-        dump(self.folder/(stage+'.samples.json'),json.dumps(samples))
+        dump(self.folder/(stage+'.samples.json'),json.dumps(list(sample_log(samples))))
         s['status']='PASS'
         self.event('PASS',stage+' · проверены ACM, CPUFreq и Android')
         self.render()
@@ -103,10 +156,11 @@ class Journal:
                           for x in ev.records(path.open()) if not x.get('loss') and not x['proxy'] and
                           all(type(z) is int for z in x['zones'].values())]
                     r['unverified_partial']=metrics(rows)
+                    r['thermal_partial']=thermal_detail(folder,rows)
                     r['last_guards']=ev.admissions(path)[-4:]
                     if r['last_guards'] and not r['last_guards'][-1]['denied']:
                         r['guard_note']='Последний допуск выдан. Время чтения metrics клиентом неизвестно.'
-                    dump(self.folder/(stage+'.samples.json'),json.dumps(rows))
+                    dump(self.folder/(stage+'.samples.json'),json.dumps(list(sample_log(rows))))
                     try:
                         frames,windows=ev.protocol392.read(path)
                         r['unverified_frames']=frames
@@ -143,7 +197,14 @@ class Journal:
         blocks=[]
         plots={}
         for k,r in self.rows.items():
-            title=r['status']+' · '+ev.PLAN[k][1]
+            title=r['status']+' · '+('Phosh · RAM' if d['program'].get('desktop') else ev.PLAN[k][1])
+            if k=='gpu' and 'run' in r:
+                thermal=r.get('thermal') or r.get('thermal_partial')
+                if isinstance(thermal,dict):
+                    for zone,info in thermal['zones'].items():
+                        delta=info['last30_delta_mC']
+                        note='нет непрерывных 30 с' if delta is None else f"за последние ≈30 с {delta/1000:+.1f} °C, размах {info['last30_range_mC']/1000:.1f} °C"
+                        md.append(f"{zone} · пик {info['peak_mC']/1000:.1f} °C · {note}")
             details=json.dumps({a:b for a,b in r.items() if a not in ('snapshots','status')},ensure_ascii=False,indent=2)
             md+=['## '+title,'    '+details.replace('\n','\n    ')]
             link=''

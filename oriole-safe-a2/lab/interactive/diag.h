@@ -18,6 +18,7 @@ struct shared {
   _Atomic int64_t policy352[3][32];
   _Atomic int return351_source;
   _Atomic int power351, bounded39;
+  _Atomic int cold04; // Number of released CPU cooling votes in this boot
   _Atomic unsigned guard_seq391;
   _Atomic uint64_t guard391[6];
   _Atomic int cap351; // 0 pending, 1 all policies verified, -1 denied

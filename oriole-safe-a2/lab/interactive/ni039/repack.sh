@@ -8,6 +8,7 @@ export F="$d/src/oriole-safe-a2" K="$d/physical" ORIOLE_INPUTS="$P" PYTHONPATH=.
 export W="$P/work/no-ufs" B="$P/work/no-ufs-avb" T="$P/outputs/oriole-pid1-timer7"
 export H="$P/work/display-fix" Z="$P/outputs/oriole-display-fix" NI02=1
 [[ $PWD == "$F/lab/interactive" ]]
+python3 -B ni04/policy.py --header | cmp - ni04/limits.h
 cd "$F"
 for side in a b; do
  X=$(mktemp -d "$d/repack.XXXXXXXX")

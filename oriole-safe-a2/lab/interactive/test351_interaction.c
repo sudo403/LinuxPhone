@@ -9,6 +9,7 @@
 #undef RUN03
 #define RUN03 "./run"
 #define POLICY35 "./fake"
+#define TMU04 "./tmu"
 #define THERMAL351 "./thermal"
 static ssize_t fixture_write351(int fd,const void*p,size_t n){if(ftruncate(fd,0))return -1;return write(fd,p,n);}
 #define WRITE351 fixture_write351
@@ -30,12 +31,39 @@ int main(int argc,char**argv){
  }
  struct shared*s=mmap(NULL,sizeof *s,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0);assert(s!=MAP_FAILED);
  s->handoff=2;s->gpu32=2;s->start_ns=mono_ns();s->l.temp=250;s->l.battery=90;s->l.avail=6000000;s->l.peak=35000;s->l.zone[4]=s->l.zone[5]=33000;s->l.p.jobs=43;
+#ifdef DESKTOP04
+ s->gpu32=1;
+ mkdir("tmu",0700);mkdir("tmu/device",0700);
+ fixture_put("tmu/device/ni04_cold","");
+#endif
  for(int j=0;j<5;j++)s->workers35[j]=getpid();
  s->l.sensors=mono_ns();
  pid_t thermal=fork();assert(thermal>=0);if(!thermal){watch35(s);_exit(0);}
 #ifdef FINISH_TEST392
  #include "ni039/integration392.h"
 #endif
+#ifdef DESKTOP04
+ unsigned done=0;
+ uint64_t deadline=mono_ns()+10*SEC;
+ while(done<3&&mono_ns()<deadline){
+  s->l.sensors=mono_ns();
+  if(s->cold04!=done){
+   assert(s->cold04==done+1);
+   int cpu,limit;
+   FILE*f=fopen("tmu/device/ni04_cold","r");
+   assert(f&&fscanf(f,"%d%d",&cpu,&limit)==2);fclose(f);
+   assert(cpu==((int[]){0,4,6})[done] && limit==val35(cpu,"scaling_max_freq"));
+   done++;
+  }
+  assert(!s->l.reason);usleep(10000);
+ }
+ assert(done==3 && s->cold04==3 && s->cap351==1);
+ int status;
+ s->l.reason=CONFIRM;
+ assert(waitpid(thermal,&status,0)==thermal&&WIFEXITED(status)&&!WEXITSTATUS(status));
+ puts("PASS watch35 desktop requests 0/4/6 in RAM");
+ return 0;
+#else
  pid_t observer=fork();assert(observer>=0);if(!observer){observe341(s);_exit(0);}
  int fd=open("wire",O_WRONLY|O_CREAT|O_EXCL|O_NONBLOCK,0600);assert(fd>=0);
  struct stream tx={0};struct link_state link={.id="00000000-0000-4000-8000-000000000000",.tty="fixture",.udc="fixture",.state="configured"};
@@ -56,4 +84,5 @@ int main(int argc,char**argv){
  close(fd);
  printf("PASS actual watch35/observe341/ACM %ds: flight=%u consumed=%u lost=%u queue_max=%u startup=%u shared=%zu bytes\n",seconds,s->in35,s->out35,s->lost35,maxqueued,s->ready341,sizeof *s);
  return 0;
+#endif
 }

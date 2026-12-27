@@ -1,5 +1,6 @@
 #include "ni04/limits.h"
 #pragma once
+#include <dirent.h>
 #include "thermal35.h"
 #include "thread35.h"
 #define GPU35 "/sys/class/devfreq/1c500000.gpu/"
@@ -61,6 +62,40 @@ static void budget35(struct shared *s, uint64_t now) {
 #ifndef THERMAL351
 #define THERMAL351 "/sys/class/thermal"
 #endif
+/* Only watch35 can initiate this test. Keep it synchronous between two
+ * policy observations. Never write scaling_max_freq to restore a ceiling. */
+#ifndef TMU04
+#define TMU04 "/newroot/sys/bus/platform/drivers/gs101-acpm-tmu"
+#endif
+static int vote04(const struct cluster35 *c) {
+  char buf[48], path[300], governor[32];
+  if (c->pending_max || c->requested_max != c->current ||
+      val35(c->id, "scaling_max_freq") != c->current ||
+      !read35(c->id, "scaling_governor", governor, sizeof governor) ||
+      strcmp(governor, "schedutil"))
+    return -1;
+  DIR *dir = opendir(TMU04);
+  if (!dir)
+    return -1;
+  int ok = 0;
+  struct dirent *e;
+  while ((e = readdir(dir))) {
+    if (e->d_name[0] == '.' || !strcmp(e->d_name, "module"))
+      continue;
+    snprintf(path, sizeof path, "%s/ni04_cold", e->d_name);
+    int fd = openat(dirfd(dir), path, O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0)
+      continue;
+    int n = snprintf(buf, sizeof buf, "%d %d\n", c->id, c->current);
+    ok = write(fd, buf, n) == n;
+    if (close(fd))
+      ok = 0;
+    break;
+  }
+  closedir(dir);
+  return ok && val35(c->id, "scaling_max_freq") == c->current ? 0 : -1;
+}
+
 static void watch35(struct shared *s) {
   cpu_set_t cp;
   CPU_ZERO(&cp);
@@ -98,7 +133,7 @@ static void watch35(struct shared *s) {
   struct live *l = &s->l;
   uint64_t tail = 0, taskat = 0, lasttask = 0;
   int prev = -1, pass = -1, lastTouch = l->contacts;
-  unsigned seq = 0;
+  unsigned seq = 0, cold = 0;
   int64_t ring[80][20] = {{0}};
   for (; (!l->reason||(l->reason==CONFIRM&&s->finish.phase==RETURNING392)) && s->handoff == 2;) {
     int phase=enter392(&s->finish);
@@ -202,6 +237,21 @@ static void watch35(struct shared *s) {
       abort392(&s->finish,errors?POLICY392:SENSOR392);request(l,SENSOR);return;
     }
     if(errors){s->return351_source=4;request(l,SENSOR);}
+    if ((s->power351 || s->gpu32 == 1) && cold < 3 && seq >= 12 &&
+        seq % 4 == 2 && s->finish.phase == RUNNING392 && !l->reason &&
+        !invalid && !l->limited && !s->mask341 && !s->kmsg_error &&
+        !s->usb_dead && !s->logger_dead && !l->g.fault && l->avail >= 524288 &&
+        l->battery > 20 && l->temp >= 0 && l->temp < 380 &&
+        l->zone[4] > 0 && l->zone[5] > 0 && l->peak < 55000 &&
+        h.peak < 55000 && k <= WARM35 && gov == 7 && s->cap351 == 1) {
+      if (vote04(&c[cold])) {
+        s->return351_source = 4;
+        s->cap351 = -1;
+        request(l, SENSOR);
+        return;
+      }
+      s->cold04 = ++cold;
+    }
     int fd = open(RUN03 "/.thermal35",
                   O_WRONLY | O_CLOEXEC | O_CREAT | O_NOFOLLOW | O_TRUNC, 0644);
     if (fd >= 0) {

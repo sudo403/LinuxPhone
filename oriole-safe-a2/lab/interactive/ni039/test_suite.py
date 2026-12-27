@@ -47,6 +47,15 @@ def synthetic(d,legacy):
             row['acm_rx_ns']=len(lines)
         lines.append(json.dumps(row)+'\n')
     event('connected fixture','event')
+    ceilings={0:1803000,4:1999000,6:1745000}
+    if not legacy:
+        kmsg=''
+        for j,(cpu,cap) in enumerate(ceilings.items()):
+            t=8500000+j*1000000
+            lev=1 if cpu==0 else 2
+            kmsg+=f'6,{2*j},{t+500},-;NI04 cold {cpu} 34000 400000 {lev} {t} {cap} {cap} {cap} 400000 0 {t+100} {cap} 400000 400000 400000 {lev} {t+400} {cap} {cap} {cap} 400000 0 0 0\n'
+            kmsg+=f'6,{2*j+1},{t+600},-;NI04 polls {cpu} 5 5 5 5 5 5\n'
+        event(f'ORIOLE KMSG offset=0 bytes={len(kmsg)}\n{kmsg}\n')
     for i in range(2,20):
         t=i*1000000
         event(f'ORIOLE HEARTBEAT 00000000-0000-0000-0000-000000000000 {i}\nNURA NI-03 SUP=1 beat={i} uptime_ms={i*1000} app=0 frames=1 reason=0 limited=0 big=33000 mid=33000 little=33000 g3d=33000 tpu=33000 isp=33000 dC=250 battery=84 available_kB=5000000 MHz=1,1,1,1,1,1,1,1 cpu=0,0,0,0,0,0,0,0 gpu_MHz=151 cooling=0\n')
@@ -69,6 +78,11 @@ def synthetic(d,legacy):
                 r['zones'][z]=dict(policy='step_wise' if z=='g3d' else 'power_allocator',links=links,budget_mW=budget)
                 r['cooling'][c]=dict(max=1,state=0)
                 r['opp_khz'][z]=[151000,CFG['limits_kHz'][z]]
+                if z!='g3d':
+                    from lab.interactive.ni04.policy import CPU
+                    opp=sorted({400000,ceilings[CPU[z]],CFG['limits_kHz'][z]})
+                    r['opp_khz'][z]=opp
+                    r['cooling'][c]['max']=len(opp)-1
                 r['cpu'][z]=dict(governor='schedutil')
             row=f'N39 meta {idx} '+base64.b64encode(zlib.compress(json.dumps(r).encode())).decode()
             event(row+'\n')
@@ -79,6 +93,9 @@ def synthetic(d,legacy):
                       transition_age_us=100,transition_started_us=1000000,transition_completed_us=1000100,
                       transition_duration_us=100,since_completion_us=t-1000100,transition_deadline_us=2000000,
                       last_confirmed_us=1000100,last_validation_us=t-1,last_request_us=1000000)
+            if not legacy:
+                vals.update(dict.fromkeys(('requested_max','actual_max','cached_current','effective_max',
+                                           'validation_observed_max'),ceilings[policy]))
             for name,cols in [('C351',st.COLUMNS),('X036',st.X_COLUMNS036)]:
                 event(name+' '+' '.join(str(vals.get(k,0)) for k in cols)+'\n')
     event('L351 19000100 1000 0 0 1 1 1 2 1\n')
@@ -115,8 +132,12 @@ class Suite(unittest.TestCase):
             def verify():
                 return ev.verify(d,stage,'f'*64,'mock')
             self.assertEqual(len(verify()['samples']),18)
+            self.assertEqual(verify()['cold']['cpu']['mid']['policy_max_kHz'],[1999000,400000,1999000])
             raw=path.read_text()
-            for before,after in [('big=33000','big=73000'),('dC=250','dC=420'),('session-stop','lost'),
+            for before,after in [('NI04 cold 4','NI04 cold 0'),('NI04 cold 6','NI04 lost 6'),
+                    ('400000 400000 400000 1','400000 400000 400000 0'),
+                    ('8500100 1803000','8500100 1000000'),('8500400','8500000'),
+                    ('400000 0 0 0','400000 0 0 1'),('big=33000','big=73000'),('dC=250','dC=420'),('session-stop','lost'),
                     ('N32 limits 0 0 0 3000000','N32 limits 0 0 0 1'),('X036 ','corrupt '),
                     ('1 1 1 2 1','1 4 1 2 1'),('connected fixture','connected fixture'),('L351','lost')]:
                 if before==after:
@@ -237,6 +258,28 @@ class Suite(unittest.TestCase):
                 j.stop(s.ORDER[self.permit.index],str(exc))
         return j
 
+    def test_one_desktop(self):
+        self.plan=dict(desktop=True,steps=[['gpu','gpu','Phosh',s.DESKTOP]])
+        self.permit=s.Permit(self.plan,0,lambda _:'RAM '+s.key(self.plan)[:12])
+        with self.assertRaises(s.Stop):
+            self.permit.issue(self.plan,'power')
+        with self.assertRaises(s.Stop):
+            self.permit.issue(dict(self.plan,desktop=False),'gpu')
+        with patch.object(s,'program',return_value=self.plan),patch.object(s,'cool',return_value=('unit','port')), \
+             patch.object(s,'launch',return_value=self.root) as launch,patch.object(s,'sources',return_value={}), \
+             patch.object(ev,'verify',return_value=dict(samples=[],acm={'end':'tty EOF'})):
+            j=s.Journal(self.logs,self.plan)
+            s.run_steps(self.app,self.plan,self.permit,j,'fixture','mock')
+            self.assertEqual(list(j.rows),['gpu'])
+            self.assertEqual(launch.call_count,1)
+            self.assertEqual(launch.call_args.args[1],'gpu')
+            self.assertEqual(j.data['status'],'PASS')
+        with self.assertRaises(s.Stop):
+            self.permit.issue(self.plan,'gpu')
+        synthetic(self.logs/'ni.old',False)
+        with self.assertRaises(s.Stop):
+            ev.desktop_chain(self.logs,'f'*64,'mock','gpu')
+
     def test_complete(self):
         j=self.simulate()
         self.assertEqual(self.calls,list(s.ORDER))
@@ -299,6 +342,24 @@ class Suite(unittest.TestCase):
         path.write_text(path.read_text()+'{')
         with self.assertRaises((ValueError,s.Stop)):
             s.restore(self.logs,j.folder,self.plan,'f'*64,'mock')
+
+    def test_desktop_keeps_network(self):
+        d=self.root/'stream'
+        d.mkdir()
+        (d/'events.jsonl').touch()
+        (d/'hosts').touch()
+        a=net.Session(self.root,'fixture','gpu',d)
+        a.wire39='gpu'
+        a.direct=True
+        a.cancel.wait=Mock(side_effect=[False,False,True])
+        bus=Mock()
+        with patch.multiple(net,ROOT=d,interface=lambda _:('test',2),default_safe=lambda _:True,
+                activate=Mock(),ready=Mock(return_value=True),
+                internet_probe=Mock(return_value=(('DNS',True),('HTTPS APK',True)))), \
+                patch('dbus.SystemBus',return_value=bus),patch.object(net.sp,'run',return_value=Mock(returncode=0)):
+            a.network(Mock())
+        self.assertEqual(a.net39,dict(dns=True,https=True,shared=True))
+        bus.close.assert_called_once()
 
     def test_relink(self):
         d=self.root/'stream'

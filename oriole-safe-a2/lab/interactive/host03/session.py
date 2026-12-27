@@ -212,7 +212,7 @@ class Session:
     def record(self, text):
         print(text, flush=True)
         with (self.run / 'desktop.log').open('a') as f:
-            print(time.strftime('%FT%T%z'), text, file=f, flush=True)
+            print(time.strftime('%FT%T%z'),time.monotonic_ns(),text,file=f,flush=True)
             os.fsync(f.fileno())
 
     def prepare(self):
@@ -352,9 +352,12 @@ class Session:
                             if self.cancel.is_set():
                                 return
                             ok=result==(('DNS',True),('HTTPS APK',True))
-                            self.net39=dict(dns=ok,https=ok,shared=True,recovered=bool(relink))
-                            require(ok,'DNS/HTTPS STOP')
-                            if not relink:
+                            if getattr(self,'direct',False):
+                                self.net39=dict(dns=dict(result).get('DNS',False),https=ok,shared=True)
+                            else:
+                                self.net39=dict(dns=ok,https=ok,shared=True,recovered=bool(relink))
+                                require(ok,'DNS/HTTPS STOP')
+                            if not relink and not getattr(self,'direct',False):
                                 self.record('NCM · TLS OK · закрытие временного профиля')
                                 self.net39={}
                                 self.close_lease(bus)
@@ -366,7 +369,7 @@ class Session:
                                         return
                                 relink=dev
                                 break
-                            if result != previous:
+                            if relink and result != previous:
                                 self.record('NCM · восстановление и повторный TLS OK')
                         if result != previous:
                             for step, ok in result:
@@ -377,7 +380,7 @@ class Session:
             except Exception as exc:
                 if stage and not self.cancel.is_set():
                     self.net39={}
-                    self.record('STOP · ошибка USB-сети, дождитесь возврата')
+                    self.record('USB-сеть недоступна · автономный стол и возврат остаются доступны')
                     return
                 if not self.cancel.is_set():
                     self.record('NCM · ' + type(exc).__name__ + ' · профиль закрывается; offline и возврат доступны')

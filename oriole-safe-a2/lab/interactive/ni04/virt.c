@@ -4,6 +4,7 @@
 #include <linux/init.h>
 #include <linux/reboot.h>
 #include "thermal_core.h"
+#include "ni04-cold.h"
 
 static int temp;
 static unsigned long state;
@@ -51,6 +52,34 @@ static int encode(struct thermal_cooling_device *c, u32 p, unsigned long *v)
 	*v = 4 - clamp(p / 1000, 1U, 4U);
 	return 0;
 }
+static bool __init check_vote(struct thermal_zone_device *tz)
+{
+	struct ni04_vote a = { .actor = mock, .level = 1 };
+	struct ni04_vote b = { .actor = mock, .level = 2 };
+	struct thermal_zone_device *first, *second;
+	bool ok;
+
+	temp = 55000;
+	if (!IS_ERR(ni04_add(tz, &a)))
+		return false;
+	temp = 38000;
+	first = ni04_add(tz, &a);
+	if (IS_ERR(first))
+		return false;
+	ok = !thermal_zone_device_enable(first) && state == 1;
+	second = ni04_add(tz, &b);
+	if (IS_ERR(second)) {
+		ni04_drop(tz, &a, first);
+		return false;
+	}
+	ok &= !thermal_zone_device_enable(second) && state == 2;
+	ni04_drop(tz, &a, first);
+	ok &= state == 2;
+	ni04_drop(tz, &b, second);
+	pr_info("N04 cold retained=%d released=%lu\n", ok, state);
+	return ok && !state;
+}
+
 static int __init run_zone(bool ipa)
 {
 	static const struct thermal_zone_device_ops ops = {
@@ -90,6 +119,8 @@ static int __init run_zone(bool ipa)
 		tz->tzp->k_i = 50 * 1024 / 1000;
 		tz->tzp->integral_cutoff = 10000;
 	}
+	if (!check_vote(tz))
+		goto unregister;
 	for (i = 0; i < ARRAY_SIZE(points); i++) {
 		temp = points[i];
 		thermal_zone_device_update(tz, THERMAL_EVENT_UNSPECIFIED);

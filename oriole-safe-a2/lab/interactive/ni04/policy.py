@@ -14,6 +14,32 @@ def check(ok, why):
         raise ValueError(why)
 
 
+def linux_dtsi(p=CFG):
+    """Only thermal properties. Keep slot order, trip types, hysteresis and maps."""
+    check(p['fields']==['switch_mC','target_mC','hard_mC','pause_mC','hot_mC','mW',
+                        'k_po','k_pu','k_i','i_max','cutoff_C'],'A2 columns')
+    check(set(p['zones'])==set(CDEV)|{'tpu'},'zones')
+    lines=['/* Generated from ni04/policy.json */','&{/firmware/power-management/tmu} {']
+    for key,i in [('k-po',6),('k-pu',7),('k-i',8),('integral-cutoff',10)]:
+        values=[p['zones'][z][i] for z in CPU]
+        check(all(type(v) is int and 0<v<=1000 for v in values),'PI gain')
+        lines.append('    google,'+key+' = <'+' '.join(map(str,values))+' 0 0 0>;')
+    lines.append('};')
+    for z,row in p['zones'].items():
+        check(len(row)==11 and all(v is None or type(v) is int for v in row) and
+              0<row[0]<row[1]<(row[2] or row[4])<=row[4] and row[5]>0,z+' trip order')
+        path='/thermal-zones/'+z+'-thermal'
+        if z in CDEV:
+            lines.append('&{'+path+'} { sustainable-power = <'+str(row[5])+'>; };')
+        keys=['switch-on','passive','hardlimit','pause','hot']
+        if z=='tpu':
+            keys=['switch-on','control','alert2','alert4','hot']
+        for name,value in zip(keys,row[:5]):
+            if value is not None:
+                lines.append('&{'+path+'/trips/'+name+'} { temperature = <'+str(value)+'>; };')
+    return '\n'.join(lines)+'\n'
+
+
 def header(p):
     q=p['qualification']
     check(p['mode']=='qualification' and p['sensor_failure']=='stop' and
@@ -81,6 +107,55 @@ def surface(values,charging,previous=0,light=False):
                 CFG['zones'][z][:2] for z in CDEV})
 
 
+def cold(kernel, snapshots, policies):
+    """Reconstruct the synchronous test from raw /dev/kmsg and C351/X036."""
+    def rows(tag, width):
+        result=[]
+        for line in kernel.splitlines():
+            if 'NI04 '+tag+' ' not in line:
+                continue
+            m=re.fullmatch(r'6,\d+,\d+,[-a-z]+;NI04 '+tag+r'((?: -?\d+){'+str(width)+'})',line)
+            check(m,'damaged '+tag)
+            result.append(list(map(int,m[1].split())))
+        check([r[0] for r in result]==[0,4,6],tag+' order/count')
+        return result
+
+    votes=rows('cold',24)
+    polls=rows('polls',7)
+    last=0
+    result={}
+    for j,z in enumerate(('little','mid','big')):
+        cpu,temp,target,level,*raw=votes[j]
+        opp=snapshots[0]['opp_khz'][z]
+        check(all(r['opp_khz'][z]==opp for r in snapshots),z+' OPP drift')
+        check(raw[-2:]==[0,0] and 1000<temp<55000,z+' cold/return')
+        a,b,c=[raw[i:i+6] for i in (0,6,12)]
+        # Each row is monotonic us, userspace vote, QoS max, policy max,
+        # CPUFreq current (cached), and the actual cooling device state.
+        cap=a[3]
+        check(cap in opp and target in opp and target<cap and
+              opp.index(target)+1==opp.index(cap) and level==len(opp)-1-opp.index(target),
+              z+' next lower OPP')
+        check(last<a[0]<b[0]<c[0] and c[0]-a[0]<=500000,z+' clock')
+        check(a[1]==b[1]==c[1] and a[1]>=cap,z+' concurrent writer')
+        for row,limit,state in ((a,cap,0),(b,target,level),(c,cap,0)):
+            check(row[2]==row[3]==limit and 0<row[4]<=limit and row[5]==state,z+' QoS/state')
+        history=[p for p in policies if p['policy_id']==cpu]
+        before=[p for p in history if 0<a[0]-p['mono_us']<=2000000]
+        after=[p for p in history if 0<p['mono_us']-c[0]<=2000000]
+        check(before and after and not any(a[0]<=p['mono_us']<=c[0] for p in history),z+' C351 gap')
+        p=before[-1]
+        check(not p['pending_max'] and p['actual_max']==p['requested_max']==p['cached_current']==cap
+              and p['thermal_level'] in (0,1) and cap<=CFG['qualification']['legacy_kHz'][j][p['thermal_level']],
+              z+' C351 conflict')
+        last=c[0]
+        result[z]=dict(sample_mC=temp,state=level,us=[r[0] for r in (a,b,c)],
+                       user_kHz=a[1],qos_max_kHz=[r[2] for r in (a,b,c)],
+                       policy_max_kHz=[r[3] for r in (a,b,c)],cur_kHz=[r[4] for r in (a,b,c)])
+    check(all(0<=x<=y<=z for x,y,z in zip(*(p[1:] for p in polls))),'poll counters')
+    return dict(cpu=result,polls=dict(zip(('big','mid','little','g3d','isp','tpu'),polls[-1][1:])))
+
+
 def topology(rows):
     check(len(rows)==3,'three thermal snapshots required')
     prev=None
@@ -125,4 +200,9 @@ def topology(rows):
 
 if __name__=='__main__':
     import sys
-    validate_dt(Path(sys.argv[1]).read_text())
+    if sys.argv[1:]==['--dtsi']:
+        print(linux_dtsi(),end='')
+    elif sys.argv[1:]==['--header']:
+        print(header(CFG),end='')
+    else:
+        validate_dt(Path(sys.argv[1]).read_text())
