@@ -10,8 +10,8 @@ w=$p/work/ni04
 base=$(cat "$w/passed")
 [[ $base == "$w"/repack.*/oriole-interactive-04 ]]
 out=$p/outputs/oriole-interactive-04
-archive=$out-7a02b777
-prior=067dbd3e106634525e4b68f02bb33372e497c03d16b6cdde02763ee747b4ec0a
+archive=$out-03d9f79d
+prior=c58f8b807e9f2050a4190239cc36d2f4b050b7bf12b0f6815a0e4d79bd5a3b8c
 [[ ! -L $out && ! -e $archive && ! -L $archive ]]
 v=$(mktemp -d "$p/outputs/.ni039.XXXXXXXX")
 cp -a --reflink=auto "$base"/. "$v/"
@@ -52,7 +52,7 @@ find . -type f ! -name SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 sha256su
 sha256sum --strict --quiet -c SHA256SUMS
 sha256sum boot.img nura.sqfs Image SHA256SUMS
 if [[ -e $out ]]; then
-  [[ $(cat "$out/REVISION") == 7a02b77724b80e89de020fe1bde7463fbb75a71a ]]
+  [[ $(cat "$out/REVISION") == 03d9f79d808bd042b95b1d167acf38df216715d3 ]]
   [[ $(cat "$w/RELEASE_SHA256") == "$prior" ]]
   echo "$prior  $out/SHA256SUMS" | sha256sum -c -
   (cd "$out"; sha256sum --strict --quiet -c SHA256SUMS)

@@ -40,11 +40,52 @@ def linux_dtsi(p=CFG):
     return '\n'.join(lines)+'\n'
 
 
+ZONE_ORDER=('big','mid','little','g3d','isp','tpu')
+
+
+def zone_guards(p=CFG):
+    # Switch-on, hardlimit and hot are never defaults for software return.
+    qualification=p['qualification']['guard_mC']
+    return {z:(p['future_return_mC'][z] if p['mode']=='native' and z in CPU
+               else qualification) for z in ZONE_ORDER}
+
+
+def native_stock(p=CFG):
+    # The selected build decides ownership, never a zero in the wire data.
+    if p['mode']=='qualification':
+        return None
+    check(p['mode']=='native' and p['target']['cpu_owner']=='linux','CPU owner')
+    return {cpu:p['limits_kHz'][z] for z,cpu in CPU.items()}
+
+
+def active_text(p=CFG):
+    q=p['qualification']
+    caps=native_stock(p)
+    if caps is None:
+        names=('NORMAL','WARM','THROTTLE','CRITICAL')
+        freqs=', '.join(name+' '+ '/'.join(str(v//1000) for v in row)
+                        for name,row in zip(names,zip(*q['legacy_kHz'])))
+    else:
+        freqs='Linux '+ '/'.join(str(caps[i]//1000) for i in (0,4,6))
+    guards=zone_guards(p)
+    zones=', '.join(f'{z} {v/1000:g}' for z,v in guards.items())
+    return (f'Потолки A55/A76/X1 в МГц · {freqs}. Более строгий QoS имеет приоритет. '
+            f'Возврат в графическом сеансе при достижении в °C · {zones}, '
+            f'аккумулятор {q["battery_dC"]/10:g}. Аварийные пределы SoC и батареи '
+            f'{q["emergency_mC"]/1000:g} и {q["battery_emergency_dC"]/10:g} °C.')
+
+
 def header(p):
     q=p['qualification']
+    check(p['target']==dict(cpu_owner='linux',governor='schedutil',thermal='power_allocator',
+                            fallback='step_wise'),'target ownership')
+    # No qualified hot response or per-zone return margin yet. Keep this
+    # release lock independent of the choice of target in editable JSON.
     check(p['mode']=='qualification' and p['sensor_failure']=='stop' and
           p['future_return_mC']==dict.fromkeys(['big','mid','little','g3d','tpu','isp']),
           'physical handover not qualified')
+    check([p['zones'][z][:3] for z in CPU]==[[70000,90000,103000],[70000,90000,98000],
+                                             [70000,95000,None]],'A2 CPU trips')
     check(p['limits_kHz']==dict(little=1803000,mid=2253000,big=2802000,g3d=848000),'stock limits')
     check([q[k] for k in ('guard_mC','emergency_mC','battery_dC','battery_emergency_dC')]
           ==[70000,90000,420,460],'guard mismatch')
@@ -52,9 +93,11 @@ def header(p):
                             [1745000,1277000,851000,500000]],'physical ceiling')
     caps=json.dumps(q['legacy_kHz']).replace('[','{').replace(']','}')
     stock=', '.join(str(p['limits_kHz'][z]) for z in ('little','mid','big'))
+    guards=', '.join(map(str,zone_guards(p).values()))
     return f"""// Generated from policy.json. No boot parameter can override the guard.
 #pragma once
-#define NI04_NATIVE_OWNER 0
+#define NI04_NATIVE_OWNER {int(native_stock(p) is not None)}
+#define NI04_ZONE_GUARDS {{{guards}}}
 #define NI04_GUARD {q['guard_mC']}
 #define NI04_EMERGENCY {q['emergency_mC']}
 #define NI04_BAT {q['battery_dC']}
@@ -75,6 +118,11 @@ def validate_dt(dts,p=CFG):
         return [int(x,0) for x in m[1].split()]
     check(header(p)==(HERE/'limits.h').read_text(),'stale header')
     check(set(p['zones'])==set(CDEV)|{'tpu'},'zones')
+    for i,z in enumerate(('little','mid','big')):
+        table=node(dts,'opp-table-'+str(i))
+        hz=[int(x,0) for x in re.findall(r'opp-hz = <0x00 (0x[0-9a-f]+)>;',table)]
+        check(hz and max(hz)==1000*p['limits_kHz'][z] and
+              all(v*1000 in hz for v in p['qualification']['legacy_kHz'][i]),z+' OPP')
     for z,row in p['zones'].items():
         zone=node(dts,z+'-thermal')
         check(len(row)==11 and row[0]<row[1]<(row[2] or row[4]),z)
@@ -107,7 +155,7 @@ def surface(values,charging,previous=0,light=False):
                 CFG['zones'][z][:2] for z in CDEV})
 
 
-def cold(kernel, snapshots, policies):
+def cold(kernel, snapshots, policies, *, native=None):
     """Reconstruct the synchronous test from raw /dev/kmsg and C351/X036."""
     def rows(tag, width):
         result=[]
@@ -145,9 +193,13 @@ def cold(kernel, snapshots, policies):
         after=[p for p in history if 0<p['mono_us']-c[0]<=2000000]
         check(before and after and not any(a[0]<=p['mono_us']<=c[0] for p in history),z+' C351 gap')
         p=before[-1]
-        check(not p['pending_max'] and p['actual_max']==p['requested_max']==p['cached_current']==cap
-              and p['thermal_level'] in (0,1) and cap<=CFG['qualification']['legacy_kHz'][j][p['thermal_level']],
-              z+' C351 conflict')
+        check(not p['pending_max'] and p['actual_max']==p['cached_current']==cap,z+' C351 conflict')
+        if native is None:
+            check(p['requested_max']==cap and p['thermal_level'] in (0,1) and
+                  cap<=CFG['qualification']['legacy_kHz'][j][p['thermal_level']],z+' Nura cap')
+        else:
+            check(p['requested_max']==0 and p['thermal_level']==0 and
+                  p['cpuinfo_max']==native[cpu]>=cap,z+' native cap')
         last=c[0]
         result[z]=dict(sample_mC=temp,state=level,us=[r[0] for r in (a,b,c)],
                        user_kHz=a[1],qos_max_kHz=[r[2] for r in (a,b,c)],

@@ -91,8 +91,13 @@ int policy(struct live *l) {
     return EMPTY;
   if (l->avail > 0 && l->avail < 65536)
     return LOW_RAM;
+  static const int guard[] = NI04_ZONE_GUARDS;
   l->limited =
-      l->temp == NA || l->battery == NA || l->temp >= NI04_BAT || l->peak >= NI04_GUARD;
+      l->temp == NA || l->battery == NA || l->temp >= NI04_BAT ||
+      (!NI04_NATIVE_OWNER && l->peak >= NI04_GUARD);
+  for (int i = 0; i < 6; i++)
+    if (l->zone[i] >= guard[i] || (NI04_NATIVE_OWNER && l->zone[i] == NA))
+      l->limited = 1;
   for (int i = 0; i < 4; i++)
     if (l->zone[i] == NA)
       l->limited = 1;
@@ -141,10 +146,11 @@ static void sample(struct live *l, struct zone_snapshot *snapshot) {
 }
 static unsigned mask341(struct live*l){
     // Preserve policy() exactly. Expose its inputs, including simultaneous causes.
+    static const int guard[] = NI04_ZONE_GUARDS;
     unsigned mask=(l->temp==NA)|((l->battery==NA)<<1)|((l->temp>= NI04_BAT)<<2);
     for(int k=0;k<6;k++){
       if(k<4&&l->zone[k]==NA)mask|=1u<<(3+k);
-      if(l->zone[k]>= NI04_GUARD)mask|=1u<<(7+k);
+      if(l->zone[k]>=guard[k])mask|=1u<<(7+k);
     }
     return mask;
 }

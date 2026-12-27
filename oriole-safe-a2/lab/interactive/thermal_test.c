@@ -32,6 +32,14 @@ int main(void) {
   l.temp = 460;
   assert(policy(&l) == BATTERY_HOT);
   l.temp = 350;
+  // The active kit must retain the independent return on every TMU zone,
+  // including a hot reading arriving before the aggregate peak is updated.
+  for (int z = 0; z < 6; z++) {
+    l.zone[z] = 70000;
+    assert(policy(&l) == NONE && l.limited);
+    assert(mask341(&l) == (128u << z));
+    l.zone[z] = 40000;
+  }
   l.peak = 70000;
   assert(policy(&l) == NONE && l.limited);
   l.peak = 89999;

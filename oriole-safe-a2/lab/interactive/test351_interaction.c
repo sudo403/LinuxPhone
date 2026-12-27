@@ -13,6 +13,12 @@
 #define THERMAL351 "./thermal"
 static ssize_t fixture_write351(int fd,const void*p,size_t n){if(ftruncate(fd,0))return -1;return write(fd,p,n);}
 #define WRITE351 fixture_write351
+#ifdef NATIVE_FIXTURE04
+// Test translation unit only. No CLI or build switch in the physical init.
+#include "ni04/limits.h"
+#undef NI04_NATIVE_OWNER
+#define NI04_NATIVE_OWNER 1
+#endif
 #include "flight35.h"
 static void fixture_put(const char*path,const char*text){FILE*f=fopen(path,"w");assert(f);fprintf(f,"%s\n",text);assert(!fclose(f));}
 int main(int argc,char**argv){
@@ -22,6 +28,11 @@ int main(int argc,char**argv){
   int id=(int[]){0,4,6}[j];char d[192],p[256];snprintf(d,sizeof d,"fake/policy%d",id);mkdir(d,0700);
   const char*keys[]={"related_cpus","scaling_governor","scaling_available_governors","scaling_min_freq","scaling_max_freq","scaling_available_frequencies","scaling_cur_freq","cpuinfo_min_freq","cpuinfo_max_freq"};
   const char*values[]={(const char*[]){"0 1 2 3","4 5","6 7"}[j],"ondemand","ondemand schedutil","500000","2802000","500000 851000 1106000 1277000 1745000 2802000","851000","500000","2802000"};
+#ifdef NATIVE_FIXTURE04
+  values[1]="schedutil";
+  values[4]=values[8]=((const char*[]){"1803000","2253000","2802000"})[j];
+  values[5]=((const char*[]){"500000 1803000","500000 2253000","500000 2802000"})[j];
+#endif
   for(int k=0;k<9;k++){snprintf(p,sizeof p,"%s/%s",d,keys[k]);fixture_put(p,values[k]);}
  }
  for(int j=0;j<4;j++){
@@ -58,6 +69,21 @@ int main(int argc,char**argv){
   assert(!s->l.reason);usleep(10000);
  }
  assert(done==3 && s->cold04==3 && s->cap351==1);
+#ifdef NATIVE_FIXTURE04
+ static const int stock[]=NI04_STOCK;
+ for(int i=0;i<3;i++){
+   assert(s->policy351[i][4]==0 && s->policy351[i][5]==stock[i]);
+   assert(s->policy351[i][8]==3 && !s->policy351[i][11]);
+ }
+ struct heat35 h={0};
+ assert(transition35(&h,35000,35000,300,35000,0,0,1000000)==NORMAL35);
+ assert(transition35(&h,40000,35000,300,35000,0,0,1250000)==NORMAL35);
+ assert(h.rate==20000 && !h.why);
+ assert(transition35(&h,70000,35000,300,35000,0,0,1500000)==NORMAL35);
+ assert(transition35(&h,70000,35000,300,35000,0,1,1750000)==CRITICAL35);
+ assert(transition35(&h,35000,35000,420,35000,0,0,2000000)==CRITICAL35);
+ assert(transition35(&h,35000,35000,300,35000,1,0,2250000)==CRITICAL35);
+#endif
  int status;
  s->l.reason=CONFIRM;
  assert(waitpid(thermal,&status,0)==thermal&&WIFEXITED(status)&&!WEXITSTATUS(status));

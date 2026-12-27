@@ -14,7 +14,7 @@ from lab.interactive import report, gate34, stability351
 
 TOOLS=Path(__file__).resolve().parents[4]/'research/ni038'
 sys.path.insert(0,str(TOOLS))
-from lab.interactive.ni04.policy import topology, cold
+from lab.interactive.ni04.policy import topology, cold, zone_guards, CFG
 from telemetry import records
 
 PREV='b1f0beed33454dec9a4939c0141fa47724b3bbac'
@@ -127,6 +127,7 @@ def extra(path):
 def series(path):
     result=[]
     seen=False
+    limits=zone_guards() | {'bat':CFG['qualification']['battery_dC']*100}
     last_publication=-1
     with path.open() as f:
         for frame in records(f):
@@ -142,7 +143,7 @@ def series(path):
             last_publication=frame['now_us']
             require(0<t and 0<=frame['now_us']-t<=1500000,'просроченный пакет')
             z=frame['zones']
-            require(all(type(v) is int and (-40000<=v<42000 if k=='bat' else 0<=v<70000)
+            require(all(type(v) is int and (-40000 if k=='bat' else 0)<=v<limits[k]
                         for k,v in z.items()),'недостоверный датчик или тепловая защита')
             m=frame['telemetry']
             require(frame['limited']==0 and m['reason'] in (0,1) and m['available_kB']>=65536 and
@@ -276,7 +277,8 @@ def verify(d,stage,identity,revision,*,export=None):
         require(rows and not rows[-1]['pending_max'] and
                 all(0<b['mono_us']-a['mono_us']<=2000000 for a,b in zip(rows,rows[1:])),
                 'нет непрерывного подтверждения policy'+str(policy))
-    checks=stability351.power_result(policies,life,perf,True,True,True)
+    native=stability351.native_limits(release)
+    checks=stability351.power_result(policies,life,perf,True,True,True,native=native)
     exempt={'OBSERVATION_UNDER_15_SECONDS'}
     failures=sorted({r['reason'] for r in checks['rejections']}-exempt)
     if failures:
@@ -291,7 +293,7 @@ def verify(d,stage,identity,revision,*,export=None):
     require(not any(r.get('fault') or r.get('lost') or r.get('invalid') or r.get('errors')
                     for r in perf if r['kind'] in ('boot','thermal')),'ошибка GPU / thermal')
     require(capture,'нет приёмника ACM')
-    closing,windows=protocol392.confirm(path,policies,life,stage=='devfreq')
+    closing,windows=protocol392.confirm(path,policies,life,stage=='devfreq',native=native)
     if mode=='power':
         require(stability351.verified_power(d,identity,release),'X036 Power Probe INCOMPLETE')
     else:
@@ -330,7 +332,7 @@ def verify(d,stage,identity,revision,*,export=None):
         except (ValueError,KeyError,TypeError,IndexError) as exc:
             require(False,'топология · '+str(exc))
         try:
-            trial=cold(kernel,snapshots,policies)
+            trial=cold(kernel,snapshots,policies,native=native)
         except (ValueError,KeyError,TypeError,IndexError) as exc:
             require(False,'INCOMPLETE · cold QoS · '+str(exc))
         findings.extend('poll '+z for z,n in trial['polls'].items() if not n)
@@ -365,6 +367,10 @@ def verify(d,stage,identity,revision,*,export=None):
                 and (direct or net.get('recovered')),'USB Network Probe не подтверждён')
     return dict(stage=stage,finalization=closing,acm=capture,source='physical-usb',android=True,update_engine=ota,stream_sha256=sha(path),
                 peaks_mC={k:max(row[1][k] for row in samples) for k in samples[0][1]},
+                cpu_owner='linux' if native else 'qualification',
+                confirmed_caps_kHz={cpu:sorted({p['actual_max'] for p in policies
+                    if p['policy_id']==cpu and not p['pending_max']}) for cpu in (0,4,6)},
+                guard_mC=zone_guards(),battery_guard_dC=CFG['qualification']['battery_dC'],
                 cold=trial,samples=samples,snapshots=snapshots,scene=scenes,unverified=findings,
                 network=net,scaling=scaling,devfreq_window=window,gpu='G78 + G33' if mode!='power' else 'SKIPPED',
                 power_control_qualified=False,guard_count=len(guard),last_guard=guard[-1] if guard else None)

@@ -25,6 +25,14 @@ static int transition35(struct heat35 *h, int cpu, int gpu, int batt, int other,
   h->rate = rate;
   h->then = invalid ? 0 : us;
   h->peak = p;
+  // In the native build the caller supplies the independent zone guard.
+  // Preserve the rate as telemetry, never as a CPUFreq request.
+  if (NI04_NATIVE_OWNER) {
+    h->why = ((!!invalid) << 4) | ((!!limited) << 5) | ((batt >= NI04_BAT) << 2);
+    h->cool = 0;
+    h->level = h->why ? CRITICAL35 : NORMAL35;
+    return h->level;
+  }
   int why = (cpu >= 45000) | ((gpu >= 45000) << 1) | ((batt >= 380) << 2) |
             ((rate >= 6000) << 3) | ((!!invalid) << 4) | ((!!limited) << 5) |
             ((other >= 45000) << 6);
@@ -185,6 +193,8 @@ static int init35(struct cluster35 *c, int j) {
       c->sched = 1;
   if (!read35(id, "scaling_available_frequencies", b, sizeof b))
     return 4;
+  static const int stock[] = NI04_STOCK;
+  int highest = 0;
   it = b;
   while ((word = strsep(&it, " "))) {
     if (!*word)
@@ -193,13 +203,23 @@ static int init35(struct cluster35 *c, int j) {
     long khz = strtol(word, &end, 10);
     if (*end || khz <= 0 || khz > 10000000)
       return 4;
+    if (khz > highest)
+      highest = khz;
+    if (NI04_NATIVE_OWNER)
+      continue;
     for (int k = 0; k < 4; k++)
       if (khz >= c->min && khz <= c->max && khz <= limits[j][k] &&
           khz > c->cap[k])
         c->cap[k] = khz;
   }
   c->effective_max=c->observed_max=c->previous_confirmed_max=c->current;
-  c->requested_max=c->current;c->last_confirmed_us=mono_ns()/1000;
+  c->last_confirmed_us=mono_ns()/1000;
+  if (NI04_NATIVE_OWNER) {
+    c->requested_max=0;
+    return highest==stock[j] && c->max<=stock[j] && c->sched &&
+           !strcmp(c->orig,"schedutil") ? 0 : 4;
+  }
+  c->requested_max=c->current;
   return c->cap[3] ? 0 : 4;
 }
 // Cancel only our outstanding request, toward a previously safe lower value.

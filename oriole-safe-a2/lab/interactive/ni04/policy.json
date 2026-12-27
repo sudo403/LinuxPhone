@@ -1,6 +1,7 @@
 {
   "source": "oriole CP3A.261005.002.A2",
   "mode": "qualification",
+  "target": {"cpu_owner":"linux","governor":"schedutil","thermal":"power_allocator","fallback":"step_wise"},
   "limits_kHz": {"little":1803000,"mid":2253000,"big":2802000,"g3d":848000},
   "qualification": {
     "guard_mC":70000, "emergency_mC":90000, "battery_dC":420, "battery_emergency_dC":460,

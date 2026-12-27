@@ -1,8 +1,8 @@
 """Power Probe presentation. Software return source is not hardware reset origin."""
 import json
 from pathlib import Path
-if __package__:from .stability351 import read,power_result,COLUMNS,X_COLUMNS352,X_COLUMNS036,REASONS352
-else:from stability351 import read,power_result,COLUMNS,X_COLUMNS352,X_COLUMNS036,REASONS352
+if __package__:from .stability351 import read,power_result,native_limits,COLUMNS,X_COLUMNS352,X_COLUMNS036,REASONS352
+else:from stability351 import read,power_result,native_limits,COLUMNS,X_COLUMNS352,X_COLUMNS036,REASONS352
 
 def summary(d,verified=None,require352=None,require036=None):
     policy=read(d,'cpufreq-operations',[]);life=read(d,'lifecycle',[]);perf=read(d,'performance',[])
@@ -10,7 +10,8 @@ def summary(d,verified=None,require352=None,require036=None):
     current=read(d,'ni03',{}).get('release') in ('NI-03.6','NI-03.6.1','NI-04')
     if require036 is not None:current=require036
     if require352 is None:require352=current or read(d,'ni03',{}).get('release')=='NI-03.5.2'
-    proof=power_result(policy,life,perf,verified,require352,current)
+    proof=power_result(policy,life,perf,verified,require352,current,
+                       native=native_limits(read(d,'ni03',{}).get('release')))
     failed=any(r.get('error') for r in policy)
     source=next((r.get('return_source') for r in reversed(life) if r.get('return_source')),None)
     heat=read(d,'power-report',[])

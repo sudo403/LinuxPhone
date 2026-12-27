@@ -1,6 +1,7 @@
 // Generated from policy.json. No boot parameter can override the guard.
 #pragma once
 #define NI04_NATIVE_OWNER 0
+#define NI04_ZONE_GUARDS {70000, 70000, 70000, 70000, 70000, 70000}
 #define NI04_GUARD 70000
 #define NI04_EMERGENCY 90000
 #define NI04_BAT 420

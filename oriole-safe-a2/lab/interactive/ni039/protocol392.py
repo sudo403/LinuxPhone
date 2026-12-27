@@ -2,6 +2,7 @@
 import base64
 import json
 import re
+from lab.interactive.stability351 import native_observation
 from safe.installer import require
 from safe.ram_preflight import unique
 
@@ -45,7 +46,7 @@ def read(path):
     return frames,windows
 
 
-def confirm(path,policies,life,devfreq):
+def confirm(path,policies,life,devfreq,*,native=None):
     frames,windows=read(path)
     require(frames and frames[0][0]=='F04','INCOMPLETE · нет финального кадра F04')
     _,request,batch,commit,beat,n=frames[0]
@@ -61,7 +62,8 @@ def confirm(path,policies,life,devfreq):
     require(sorted(p['policy_id'] for p in rows)==[0,4,6] and max(p['mono_us'] for p in policies)==batch
             and all(request<=p['last_validation_us']<=batch and not p['pending_max'] and
                     p['actual_governor']==2 and p['transition_state'] in ('CONFIRMED','EXTERNAL_LIMIT') and
-                    p['actual_max']==p['requested_max']==p['cached_current']==p['effective_max']==p['validation_observed_max']>0
+                    (native_observation(p,native) if native is not None else
+                     p['actual_max']==p['requested_max']==p['cached_current']==p['effective_max']==p['validation_observed_max']>0)
                     for p in rows),'нет единого подтверждённого пакета CPUFreq после запроса')
     return dict(request_us=request,batch_us=batch,commit_us=commit,beat=beat,
                 caps_kHz={r['policy_id']:r['actual_max'] for r in rows}),windows

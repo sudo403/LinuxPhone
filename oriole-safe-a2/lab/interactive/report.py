@@ -803,15 +803,15 @@ def one(path,out,*,expected=None):
             perf+=f"<tr><td>{r['service']}</td><td>{r['status']}</td><td>{ms}</td></tr>"
         perf+='</table></details>'
     gpu_html=gpu.export(write,kmsg,requested or b'nura-gles[' in kmsg,status)
-    if __package__:from .stability351 import evidence as evidence351,compact,wire_records,power_result
-    else:from stability351 import evidence as evidence351,compact,wire_records,power_result
+    if __package__:from .stability351 import evidence as evidence351,compact,wire_records,power_result,native_limits
+    else:from stability351 import evidence as evidence351,compact,wire_records,power_result,native_limits
     policy351,life351=wire_records(path)
     write('cpufreq-operations.json',json.dumps(policy351,indent=2)+'\n')
     write('lifecycle.json',json.dumps(life351,indent=2)+'\n')
     merged=evidence351(out,android_ok,mode)
     write('stability.json',json.dumps(merged,ensure_ascii=False,indent=2)+'\n')
     if mode=='power':
-        write('power-probe.json',json.dumps(power_result(policy351,life351,parsed,android_ok,context.get('release') in ('NI-03.5.2','NI-03.6','NI-03.6.1','NI-04'),context.get('release') in ('NI-03.6','NI-03.6.1','NI-04')),indent=2)+'\n')
+        write('power-probe.json',json.dumps(power_result(policy351,life351,parsed,android_ok,context.get('release') in ('NI-03.5.2','NI-03.6','NI-03.6.1','NI-04'),context.get('release') in ('NI-03.6','NI-03.6.1','NI-04'),native=native_limits(context.get('release'))),indent=2)+'\n')
         if __package__:from .power352 import summary as power_summary,compact as power_compact
         else:from power352 import summary as power_summary,compact as power_compact
         power_out=power_summary(out,android_ok,context.get('release') in ('NI-03.5.2','NI-03.6','NI-03.6.1','NI-04'),context.get('release') in ('NI-03.6','NI-03.6.1','NI-04'))

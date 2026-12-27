@@ -14,6 +14,7 @@ import sys
 import time
 from . import evidence as ev
 from .summary import Journal
+from lab.interactive.ni04.policy import active_text
 from safe.installer import require, Stop
 
 ORDER=tuple(ev.PLAN)
@@ -48,7 +49,7 @@ def program(app,desktop=False):
             require(re.fullmatch('[a-f0-9]{64}',sha) and (root/name).stat().st_size==size,'образ '+name)
             digests[name]=sha
         kits[release]=dict(revision=rev,sha256=digests)
-    plan=dict(kits=kits,host_revision=app.host_revision(),baseline=ev.sha(app.BASE/'baseline.json'),stock=ev.sha(app.BASE/'stock.json'),
+    plan=dict(limits=active_text(),kits=kits,host_revision=app.host_revision(),baseline=ev.sha(app.BASE/'baseline.json'),stock=ev.sha(app.BASE/'stock.json'),
               steps=[[k,*ev.PLAN[k],HINTS.get(k,'')] for k in ORDER])
     if desktop:
         plan.update(desktop=True,steps=[['gpu','gpu','Один сеанс · холодная проверка QoS 0/4/6, '
@@ -87,8 +88,7 @@ def overview(plan,start,only_devfreq=False):
           f'{n} переходов boot в RAM. Ориентир {3*n}–{7*n} минут плюс охлаждение и работа владельца.')
     print('Только stage/boot в RAM. Нет записи образов в разделы, UFS и PHY выключены. '
           'Не меняем AVB, слоты, загрузчик, OPP, зарядку. Обычная Android работает самостоятельно.\n'
-          'Safety Supervisor, schedutil, NORMAL 1803/1999/1745 МГц и более строгие ограничения сохранены. '
-          'Аварийный запрос при 70 °C SoC в графических и probe-режимах, контроль батареи и свежести. '
+          + plan['limits']+' ' +
           'STOP при перегреве, потере измерений, ошибке GPU/CPUFreq, USB или возврата. Без повторов.\n'
           + ('Без раздачи сети и рабочего стола. ' if only_devfreq else
              'Последний этап использует временный общий интернет NetworkManager и SSH по USB. ')+

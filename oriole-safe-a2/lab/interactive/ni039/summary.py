@@ -191,7 +191,8 @@ class Journal:
 
     def optional_report(self,d):
         md=['# NI-04 · '+d['status']+' · '+d['source'],d.get('reason',''),
-            'PASS означает проверку этапа. Разрешения на смену политики нет. EM и аварийные IRQ требуют отдельного доказательства.']
+            'PASS означает проверку этапа. '+d['program'].get('limits','')+
+            ' EM и аварийные IRQ требуют отдельного доказательства.']
         if d.get('repair'):
             md.append('Источник · '+d['repair']['previous']+' · '+d['repair']['previous_review'])
         blocks=[]

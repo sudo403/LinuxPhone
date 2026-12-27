@@ -69,7 +69,7 @@ static void budget35(struct shared *s, uint64_t now) {
 #endif
 static int vote04(const struct cluster35 *c) {
   char buf[48], path[300], governor[32];
-  if (c->pending_max || c->requested_max != c->current ||
+  if (c->pending_max || c->requested_max != (NI04_NATIVE_OWNER ? 0 : c->current) ||
       val35(c->id, "scaling_max_freq") != c->current ||
       !read35(c->id, "scaling_governor", governor, sizeof governor) ||
       strcmp(governor, "schedutil"))
@@ -155,12 +155,12 @@ static void watch35(struct shared *s) {
         peak = t;
     }
     int other = l->zone[4] > l->zone[5] ? l->zone[4] : l->zone[5];
-    int k = transition35(&h, peak, row[4], l->temp, other, invalid, l->limited,
-                         now);
-    // The native owner never takes a WARM/THROTTLE vote. The independent
-    // failsafe below is unconditional even on the read-only path.
-    if (NI04_NATIVE_OWNER && k != CRITICAL35)
-      k = NORMAL35;
+    static const int guard[] = NI04_ZONE_GUARDS;
+    int stop = l->zone[4] >= guard[4] || l->zone[5] >= guard[5];
+    for (int i = 0; i < 4; i++)
+      stop |= row[1+i] >= guard[i];
+    int k = transition35(&h, peak, row[4], l->temp, other, invalid,
+                         l->limited || (NI04_NATIVE_OWNER && stop), now);
     int errors = 0, gov = 0, pending = 0;
     for (int i = 0; i < 3; i++) {
       if (!err[i] && (NI04_NATIVE_OWNER || finishing || returning || k != prev || seq % 16 == 0 || c[i].pending_max || c[i].requested_max!=(c[i].cap[k]<c[i].external_max?c[i].cap[k]:c[i].external_max))) {
@@ -179,12 +179,12 @@ static void watch35(struct shared *s) {
     // Do not wait for a one-second heartbeat on an emergency trip.
     if (!invalid && h.peak >= NI04_EMERGENCY)
       request(l, SOC_HOT);
-    else if (!invalid && h.peak >= NI04_GUARD && s->gpu32)
+    else if (s->gpu32 && (stop || (NI04_NATIVE_OWNER && k == CRITICAL35)))
       request(l, SENSOR);
     if(l->reason&&l->reason!=CONFIRM){
       abort392(&s->finish,SENSOR392);return;
     }
-    if(returning&&(invalid||errors||!complete||l->limited||h.peak>= NI04_GUARD||l->temp>= NI04_BAT)){
+    if(returning&&(invalid||errors||!complete||l->limited||stop||l->temp>= NI04_BAT)){
       abort392(&s->finish,invalid?SENSOR392:POLICY392);request(l,SENSOR);return;
     }
     if(!returning&&(finishing||seq%4==0||errors||k!=prev||pending||s->pending352!=pending)){
@@ -196,7 +196,8 @@ static void watch35(struct shared *s) {
       unsigned cpumask=0;char *cp=detected,*token;
       while((token=strsep(&cp," "))){char *end;long cpu=strtol(token,&end,10);if(*token&&!*end&&cpu>=0&&cpu<8)cpumask|=1u<<cpu;}
       int64_t d[32]={now,c[i].id,c[i].min,c[i].max,c[i].requested_max,
-        val35(c[i].id,"scaling_max_freq"),val35(c[i].id,"scaling_cur_freq"),
+        NI04_NATIVE_OWNER ? c[i].observed_max : val35(c[i].id,"scaling_max_freq"),
+        val35(c[i].id,"scaling_cur_freq"),
         err[i],details[i].operation,details[i].open_errno,details[i].write_errno,
         details[i].write_bytes,details[i].close_errno,details[i].readback_errno,details[i].actual,
         details[i].result,c[i].sched,c[i].changed,k,gov,errors,

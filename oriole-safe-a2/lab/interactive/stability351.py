@@ -138,7 +138,7 @@ def verified_power(d,identity,release='NI-04'):
         performance32(path,collect,'power')
         if any(read(d,key,None)!=data for key,data in (
                 ('cpufreq-operations',rows),('lifecycle',life),('performance',perf))):return False
-        proof=power_result(rows,life,perf,True,True,True)
+        proof=power_result(rows,life,perf,True,True,True,native=native_limits(release))
         session=read(d,'session-status',{})
         summary=read(d,'power-summary',{})
         return (proof['passed'] and proof==read(d,'power-probe',{}) and
@@ -164,7 +164,28 @@ def power_eligible(logs,identity,build,revision):
         return False
     return False
 
-def power_result(policies,lifecycle,perf,verified,require352=False,require036=False):
+def native_limits(release):
+    # Only the checked source tree can opt in. Standalone legacy decoders
+    # and previous releases always require a positive userspace request.
+    if release=='NI-04' and __package__:
+        from .ni04.policy import native_stock
+        return native_stock()
+    return None
+
+
+def native_observation(r,stock):
+    top=stock.get(r['policy_id'])
+    value=r['actual_max']
+    return (top and r['diagnostic_version']=='NI-03.6' and
+            r['cpuinfo_max']==r['original_max']==top and 0<r['original_min']<=value<=top and
+            r['requested_max']==r['pending_max']==r['last_request_us']==r['write_bytes']==0 and
+            r['operation']==3 and r['governor_changed']==0 and r['actual_governor']==2 and
+            value==r['cached_current']==r['validation_observed_max']==r['effective_max'] and
+            r['transition_state']==('CONFIRMED' if value==top else 'EXTERNAL_LIMIT') and
+            r['thermal_level']==0)
+
+
+def power_result(policies,lifecycle,perf,verified,require352=False,require036=False,*,native=None):
     """Strict admission with bounded, explicit rejection evidence. No repaired history."""
     by={p:[r for r in policies if r['policy_id']==p] for p in (0,4,6)}
     duration=min((max(r['mono_us'] for r in rows)-min(r['mono_us'] for r in rows) for rows in by.values() if rows),default=0)
@@ -188,7 +209,9 @@ def power_result(policies,lifecycle,perf,verified,require352=False,require036=Fa
         if r['detected_cpu_mask']!={0:15,4:48,6:192}.get(r['policy_id']):reject('TOPOLOGY_MISMATCH',r)
         asynchronous=r.get('diagnostic_version') in ('NI-03.5.2','NI-03.6')
         if asynchronous and (r.get('sensor_us',0)<=0 or not 0<=r['mono_us']-r['sensor_us']<=1500000):reject('SENSOR_TIMESTAMP_INVALID_OR_STALE',r)
-        if asynchronous and r.get('transition_state')=='PENDING':
+        if native is not None:
+            if not native_observation(r,native):reject('INVALID_NATIVE_OBSERVATION',r)
+        elif asynchronous and r.get('transition_state')=='PENDING':
             if not 0<=r['transition_age_us']<=1000000:reject('PENDING_AGE_OUT_OF_BOUNDS',r)
             if r['pending_max']<=0:reject('PENDING_TARGET_MISSING',r)
             if r['actual_max'] not in (r['pending_from'],r['pending_max'],r['superseded_max']):reject('UNEXPECTED_PENDING_READBACK',r)
