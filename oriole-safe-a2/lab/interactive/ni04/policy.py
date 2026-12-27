@@ -14,22 +14,16 @@ def check(ok, why):
         raise ValueError(why)
 
 
-def strong_node(z):
-    return 'alert1' if z=='g3d' else 'alert2'
-
-
 def active_trips(z,p=CFG):
     row=p['a2'][z]
     if z=='tpu':
-        # A2 notification slots only. No Linux control loop.
         return dict(zip(('switch-on','control','alert2','alert4','hot'),row[:5]))
-    low,control,strong=p['desktop'][z]
-    return {'switch-on':low,'passive':control,strong_node(z):strong,
-            'hardlimit':row[2],'pause':row[3],'hot':row[4]}
+    return {'switch-on':row[0],'passive':row[1],'hardlimit':row[2],
+            'pause':row[3],'hot':row[4]}
 
 
 def linux_dtsi(p=CFG):
-    """Only thermal properties. Keep slot order, trip types, hysteresis and maps."""
+    """Keep the eight firmware slots, restore A2 control hysteresis and preserve maps."""
     check(p['fields']==['switch_mC','target_mC','hard_mC','pause_mC','hot_mC','mW',
                         'k_po','k_pu','k_i','i_max','cutoff_C'],'A2 columns')
     check(set(p['a2'])==set(CDEV)|{'tpu'},'zones')
@@ -49,7 +43,8 @@ def linux_dtsi(p=CFG):
                          str(p['timing']['passive_ms'])+'>; };')
         for name,value in active_trips(z,p).items():
             if value is not None:
-                lines.append('&{'+path+'/trips/'+name+'} { temperature = <'+str(value)+'>; };')
+                prop=' hysteresis = <5000>;' if name=='passive' else ''
+                lines.append('&{'+path+'/trips/'+name+'} { temperature = <'+str(value)+'>;'+prop+' };')
     return '\n'.join(lines)+'\n'
 
 
@@ -83,9 +78,8 @@ def active_text(p=CFG):
         freqs=f'на проверке {boot}, после неё Linux '+ '/'.join(str(caps[i]//1000) for i in (0,4,6))
     guards=zone_guards(p)
     zones=', '.join(f'{z} {v/1000:g}' for z,v in guards.items())
-    points=' · '.join(z+' '+ '/'.join(f'{v/1000:g}' for v in p['desktop'][z]) for z in CDEV)
     return (f'Потолки A55/A76/X1 в МГц · {freqs}. Более строгий QoS имеет приоритет. '
-            f'Старт, цель или вторая ступень, усиление в °C · {points}. '
+            f'Защищённый сеанс, PI A2 заблокирован. CPU step_wise от 70 °C. GPU без раннего лимита. '
             f'До передачи управления предел SoC {q["guard_mC"]/1000:g} °C. '
             f'Возврат в графическом сеансе при достижении в °C · {zones}, '
             f'аккумулятор {q["battery_dC"]/10:g}. Аварийные пределы SoC и батареи '
@@ -96,15 +90,17 @@ def header(p):
     q=p['qualification']
     check(p['writers']==dict(cpu=['cpufreq'],gpu=['devfreq']),'frequency writers')
     check(p['units']==dict(temperature='mC',battery='dC',frequency='kHz',time='ms'),'units')
-    check(set(p['desktop'])==set(CDEV) and p['monitor_only']==['tpu','isp'],'missing actuator')
+    check('desktop' not in p and p['monitor_only']==['tpu','isp'],'no substitute targets')
+    check(p['emergency_backup_ms']==1000 and p['fallback']=='guarded','kernel guard')
     t=p['timing']
     check(all(type(x) is int and x>0 for x in t.values()) and
           t['passive_ms']<=t['idle_ms']<=100 and t['response_ms']==100 and
           t['rise_mC_s']>=45360 and t['reserve_mC']>=2000,'latency budget')
     margin=(t['rise_mC_s']*(t['idle_ms']+t['response_ms'])+999)//1000+t['reserve_mC']
-    for z,(start,target,strong) in p['desktop'].items():
-        check(all(type(x) is int and x%1000==0 for x in (start,target,strong)) and
-              0<start<target<strong<=p['return_mC'][z]-margin,z+' guard margin')
+    for z in p['pi_authorized']:
+        check(z in CDEV and p['a2'][z][0]<p['a2'][z][1]<p['return_mC'][z]-margin,z+' guard margin')
+    # A cold QoS test is not an attestation of hot operation.
+    check(p['pi_authorized']==[],'no qualified high-temperature return path')
     check(p['startup']==dict(android_battery_dC=350,cold_mC=55000,graphics_mC=65000,cold_battery_dC=380,
                              graphics_battery_dC=400),'startup')
     check(p['target']==dict(cpu_owner='linux',governor='schedutil',thermal='power_allocator',
@@ -132,7 +128,10 @@ def header(p):
 #define NI04_BAT_GRAPHICS {p['startup']['graphics_battery_dC']}
 #define NI04_RESPONSE_MS {p['timing']['response_ms']}
 #define NI04_GPU_MAX_KHZ {p['limits_kHz']['g3d']}
-#define NI04_TRIPS {{{', '.join('{'+', '.join(map(str,p['desktop'][z]))+'}' for z in CDEV)}}}
+#define NI04_TRIPS {{{', '.join('{'+', '.join(str(v or 0) for v in p['a2'][z][:3])+'}' for z in CDEV)}}}
+#define NI04_A2_PI {{{', '.join('{'+', '.join(map(str,p['a2'][z][5:]))+'}' for z in (*CDEV,'tpu'))}}}
+#define NI04_PI_MASK {sum(1<<ZONE_ORDER.index(z) for z in p['pi_authorized'])}
+#define NI04_BACKUP_MS {p['emergency_backup_ms']}
 #define NI04_ZONE_GUARDS {{{guards}}}
 #define NI04_GUARD {q['guard_mC']}
 #define NI04_EMERGENCY {q['emergency_mC']}
@@ -178,14 +177,20 @@ def validate_dt(dts,p=CFG):
         check(cells(zone,'thermal-sensors')==cells(node(dts,'tmu'),'phandle')+[index],z+' TMU')
         trips=node(zone,'trips')
         names=re.findall(r'^\t+([\w-]+) \{',trips,re.M)
-        check(len(set(names))==len(names)==8,z+' slots')
+        ends={'big':'pre-switch-on alert2 hardlimit pause','mid':'pre-switch-on alert2 hardlimit pause',
+              'little':'pre-switch-on alert2 alert3 alert4','g3d':'alert1 hardlimit alert3 alert4',
+              'isp':'alert2 alert3 alert4 alert5','tpu':'alert1 alert2 alert3 alert4'}
+        third={'isp':'alert1','tpu':'control'}.get(z,'passive')
+        check(names==['cold','switch-on',third,*ends[z].split(),'hot'],z+' slot order')
         slots[z]=[(name,cells(node(trips,name),'temperature')[0],
                         cells(node(trips,name),'hysteresis')[0]) for name in names]
         check('type = "hot";' in node(trips,'hot'),z+' hot')
+        if z in CDEV:
+            check(slots[z][2][2]==5000,z+' A2 hysteresis')
         if z not in CDEV:
             check('cooling-maps' not in zone and 'type = "passive";' not in trips,z+' unexpected control')
             continue
-        for name,kind in [('switch-on','passive'),('passive','passive'),(strong_node(z),'active')]:
+        for name,kind in [('switch-on','passive'),('passive','passive')]:
             check('type = "'+kind+'";' in node(trips,name),z+' '+name+' mode')
         count={'big':2,'mid':2,'little':4}
         actors=[gpu] if z=='g3d' else [node(dts,'cpu@'+format(n*256,'x')) for n in range(CPU[z],CPU[z]+count[z])]
@@ -223,6 +228,64 @@ def validate_config(config):
     check(not re.search(r'^CONFIG_.*UFS.*=[ym]$',config,re.M),'UFS')
 
 
+def compare_a2(dts,folder):
+    """Compare the compiled device tree to both local overlay-0 Oriole DVT FDTs."""
+    import hashlib
+    slots,_=validate_dt(dts)
+    def cells(s,key):
+        m=re.search(r'^\s*'+re.escape(key)+r' = <([^>]+)>;',s,re.M)
+        return [int(x,0) for x in m[1].split()] if m else []
+    for n in range(2):
+        stock=(folder/f'a2-{n}.dts').read_text()
+        check('model = "Oriole DVT"' in stock,'factory overlay')
+        for part in ('cc','cv','temp'):
+            key='google,chg-'+part+'-limits'
+            check(cells(stock,key) and cells(stock,key)==cells(dts,key),key)
+        for i,z in enumerate(ZONE_ORDER):
+            body=stock.split('thermal-zones {',1)[1].split(': '+z.upper()+' {',1)[1].split('\n\t\t};',1)[0]
+            pairs=[(int(x,0),int(y,0)) for x,y in re.findall(
+                r'temperature = <(\w+)>;\s+hysteresis = <(\w+)>;',body)]
+            check(pairs==[(t,h) for _,t,h in slots[z]],z+' A2 temperature/hysteresis')
+            ctr=stock.split(f'tmuctrl_{i}:',1)[1].split('\n\t};',1)[0]
+            check('tmu_name = "'+z.upper()+'";' in ctr and cells(ctr,'id')==[i],z+' TMU')
+            if z=='isp':
+                check('use-pi-thermal;' not in ctr and 'hardlimit_enable;' not in ctr,'ISP')
+                continue
+            row=CFG['a2'][z]
+            check('use-pi-thermal;' in ctr and pairs[1][0]==row[0] and pairs[2][0]==row[1],z+' A2 PI')
+            for prop,v in zip(('sustainable_power','k_po','k_pu','k_i','i_max','integral_cutoff',
+                               'polling_delay_on','polling_delay_off'),row[5:]+[CFG['timing']['passive_ms'],0]):
+                check(cells(ctr,prop)==[v],z+' '+prop)
+            for j,prop,clear in [(2,'hardlimit','hardlimit_clr'),(3,'pause','resume')]:
+                threshold=row[j]
+                check((prop+'_enable;' in ctr)==bool(threshold),z+' '+prop)
+                if threshold:
+                    check(cells(ctr,prop+'_threshold')==[threshold//1000] and
+                          cells(ctr,clear+'_threshold')==[threshold//1000-5],z+' '+clear)
+            if z=='big':
+                check('cpu_hw_throttling_enable;' in ctr and
+                      cells(ctr,'cpu_hw_throttling_trigger_threshold')==[103] and
+                      cells(ctr,'cpu_hw_throttling_clr_threshold')==[98],'Big HW')
+        print('Oriole DVT DTB',n,'· 48/48 температур и гистерезисов, PI, hardlimit, pause, MSC сверены')
+    def pinned(name,sha):
+        raw=(folder/name).read_bytes()
+        check(hashlib.sha256(raw).hexdigest()==sha,name)
+        return json.loads(raw)
+    hal=pinned('thermal_info_config.json','e61199d92a5f9d466bb64a7fd1d4731258f42b056d07236f264ddb7de0150614')
+    power=pinned('powerhint.json','8584099596b0c5b82f413cff151cddee31a58e3e91959d7395129dc17e972212')
+    sensors={x['Name']:x for x in hal['Sensors']}
+    skin=CFG['surface']
+    for prop,field in [('HotThreshold','external_mC'),('HotHysteresis','hysteresis_mC')]:
+        check([round(float(v)*1000) for v in sensors['VIRTUAL-SKIN'][prop][1:]]==skin[field],prop)
+    check(float(sensors['VIRTUAL-SKIN-HINT']['HotThreshold'][1])*1000==skin['hint_light_mC'],'LIGHT')
+    check(float(sensors['battery']['HotThreshold'][-1])*1000==CFG['battery_android_shutdown_mC'],'battery')
+    light={x['Node']:x['Value'] for x in power['Actions'] if x['PowerHint']=='THERMAL_VIRTUAL-SKIN-HINT_LIGHT'}
+    for z in CDEV:
+        check([int(light[z.capitalize()+name+'TempSet']) for name in ('SwitchOn','Control')]==skin['hint_cpu_gpu_mC'],z+' hint')
+    print('HAL и Power HAL · совпадают SHA-256, пороги батареи, поверхности и LIGHT')
+    print('Сверка конфигурации. Физический PI заблокирован. Сведения об аппаратном исполнении отсутствуют.')
+
+
 def document(dts,config):
     validate_config(config)
     shell=(HERE.parent/'mobile/desktop342/nura-thermal').read_text()
@@ -230,17 +293,20 @@ def document(dts,config):
     for name,key in [('peak','cold_mC'),('batt','graphics_battery_dC')]:
         check(re.findall(name+r'<([0-9]+)',shell)==[str(startup[key])],'Phoc '+name)
     slots,opp=validate_dt(dts)
-    print('# NI-04.1 · собранный профиль рабочего стола\n')
+    print('# NI-04.2 · собранный профиль рабочего стола\n')
     print('Из vendor_boot DTB, kernel.config и сверенного limits.h. Физические показания появятся только при запуске.\n')
     print(active_text()+'\n')
-    print('|Зона|Пуск / цель или вторая ступень / усиление, °C|Возврат, °C|Governor и привод|')
-    print('|---|---|---:|---|')
+    print('|Зона|Слоты A2 вход / цель / hardlimit / pause / hot, °C|Активное регулирование|Возврат, °C|Исполнитель и ограничение|Физически подтверждено|')
+    print('|---|---|---|---:|---|---|')
     for z,guard in zone_guards().items():
-        points=' / '.join(f'{v/1000:g}' for v in CFG['desktop'].get(z,[]))
-        mode='power_allocator при проверенной EM, иначе step_wise' if z in CPU else 'step_wise'
-        control=mode+' · '+CDEV[z] if z in CDEV else 'наблюдение без привода'
-        print(f'|{z}|{points or "—"}|{guard/1000:g}|{control}|')
-    print('|Батарея|—|%g / %g аварийно|MAX170xx, отдельный контроль|'%
+        raw=CFG['a2'].get(z,[None]*4+[115000])
+        points=' / '.join('—' if v is None else f'{v/1000:g}' for v in raw[:5])
+        mode='step_wise от 70 °C' if z in CPU else 'нет рабочей PI'
+        reason={'big':'нет подтверждения HW и pause','mid':'нет подтверждения pause',
+                'little':'нет отдельного hardlimit','g3d':'нет EM, только аварийное охлаждение',
+                'tpu':'нет привода','isp':'оповещения, PI отсутствует в A2'}[z]
+        print(f'|{z}|{points}|{mode}|{guard/1000:g}|{CDEV.get(z,"TMU")} · {reason}|нет|')
+    print('|Батарея|HAL 60|профиль MSC|%g / %g аварийно|MAX170xx / MAX77759|нет|'%
           (CFG['qualification']['battery_dC']/10,CFG['qualification']['battery_emergency_dC']/10))
     print('\n## Штатные OPP из DTB, МГц\n')
     for z,values in opp.items():
@@ -339,7 +405,7 @@ def cold(kernel, snapshots, policies, *, native=None):
 def topology(rows):
     check(len(rows)==3,'three thermal snapshots required')
     prev=None
-    unverified=['fault shutdown','skin','TPU/ISP cooling','GPU EM','hot control response']
+    unverified=['A2 PI locked','GPU emergency only','fault shutdown','skin','TPU/ISP cooling','GPU EM','hot control response']
     for r in rows:
         n=r['native']
         check(not r.get('capture_faults') and n['errors']==0 and 0<=n['actors']<=7,'ACPM/TMU')
@@ -358,9 +424,9 @@ def topology(rows):
             actor=z in CPU and n['actors'] & (1<<list(CPU).index(z))
             check(zone['policy']==('power_allocator' if actor else 'step_wise'),z+' governor')
             _,_,hard,_,_,budget,*_=CFG['a2'][z]
-            switch,target,strong=CFG['desktop'][z]
+            switch=CFG['a2'][z][0]
             links={(l['trip'],l['mC']) for l in zone['links'] if l['type']==c}
-            check(links==({('passive',switch),('passive',target),('active',strong)}|({('active',hard)} if hard else set()))
+            check(len(links)==len(zone['links']) and not actor and links==({('passive' if z in CPU else 'active',switch)}|({('active',hard)} if hard else set()))
                   and zone['budget_mW']==budget,z+' binding')
             dev=r['cooling'][c]
             opp=r['opp_khz'][z]
@@ -372,7 +438,7 @@ def topology(rows):
               ('active','suspended','resuming','suspending') and r['opp_khz']['g3d'][0]==151000,'Devfreq')
     for i,z in enumerate(CPU):
         if not n['actors'] & (1<<i):
-            unverified.append('power actor '+z+' (step_wise)')
+            unverified.append('PI locked '+z+' (step_wise)')
     for i,count in enumerate(n['irq']):
         if count==rows[0]['native']['irq'][i]:
             unverified.append('IRQ'+str(i)+' event')
@@ -385,6 +451,8 @@ if __name__=='__main__':
         print(linux_dtsi(),end='')
     elif sys.argv[1:]==['--header']:
         print(header(CFG),end='')
+    elif sys.argv[1]=='--compare-a2':
+        compare_a2(Path(sys.argv[2]).read_text(),Path(sys.argv[3]))
     elif len(sys.argv)==3:
         document(Path(sys.argv[1]).read_text(),Path(sys.argv[2]).read_text())
     else:

@@ -4,12 +4,12 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 p=$HOME/Apps/LinuxPhone
-w=$p/work/ni041
+w=$p/work/ni042
 [[ $PWD == "$w/src/oriole-safe-a2/lab/interactive" ]]
-[[ $(git branch --show-current) == codex/nura-ni04.1 && -z $(git status --porcelain) ]]
+[[ $(git branch --show-current) == codex/nura-ni04.2 && -z $(git status --porcelain) ]]
 base=$(cat "$w/passed")
-[[ $base == "$w"/repack.*/oriole-interactive-04.1 ]]
-out=$p/outputs/oriole-interactive-04.1
+[[ $base == "$w"/repack.*/oriole-interactive-04.2 ]]
+out=$p/outputs/oriole-interactive-04.2
 [[ ! -e $out && ! -L $out ]]
 v=$(mktemp -d "$p/outputs/.ni039.XXXXXXXX")
 cp -a --reflink=auto "$base"/. "$v/"
@@ -37,9 +37,12 @@ bash gpu-cc.sh -Wall -Wextra -Werror mobile/probe.c mobile/render392.c -o "$w/pr
 python3 -B ni04/policy.py --header | cmp - ni04/limits.h
 if grep -aq 'N04 VM' "$v/Image";then exit 1;fi
 if grep -Ei 'ufs|\.ko.*ufs' "$v/checks/modules."*;then exit 1;fi
-"$p/work/ni041/physical/scripts/dtc/dtc" -qq -I dtb -O dts "$v/gs101-oriole.dtb" > "$w/039.dts"
+"$p/work/ni042/physical/scripts/dtc/dtc" -qq -I dtb -O dts "$v/gs101-oriole.dtb" > "$w/039.dts"
 python3 -B ni04/policy.py "$w/039.dts" "$v/kernel.config" > "$v/ACTIVE_POLICY.md"
 cmp ni04/ACTIVE_POLICY.md "$v/ACTIVE_POLICY.md"
+python3 -B ni04/policy.py --compare-a2 "$w/039.dts" "$w" > "$v/checks/a2.txt"
+grep -q 'N04 critical+hot callbacks=12' "$w/virt.log"
+grep -q 'N04 VM 0 0' "$w/virt.log"
 rc=0
 python3 -B "$w/src/research/ni038/topology.py" "$v/kernel.config" --dts "$w/039.dts" > "$v/checks/topology.json" || rc=$?
 [[ $rc == 1 ]]

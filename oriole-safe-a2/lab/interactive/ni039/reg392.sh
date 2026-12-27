@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 p=$HOME/Apps/LinuxPhone
-x=$(mktemp -d "$p/work/ni041/reg.XXXXXXXX")
+x=$(mktemp -d "$p/work/ni042/reg.XXXXXXXX")
 export ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1
 clang -O1 -Wall -Wextra -Werror -fsanitize=address,undefined test392.c -o "$x/test"
 "$x/test"

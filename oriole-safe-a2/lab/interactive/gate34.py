@@ -50,10 +50,10 @@ def eligible34(logs,identity,mode,revision,issues=None):
                 key=lambda x:(x/'attempt').stat().st_mtime_ns,reverse=True)
     for d in runs:
         try:
-            if (d/'attempt').read_text().strip()!='NI-04.1':continue
+            if (d/'attempt').read_text().strip()!='NI-04.2':continue
             cfg=data(d,'ni03.json')
             if cfg['build']!=build34() or cfg['revision']!=revision:continue
-            if cfg.get('release')!='NI-04.1':return deny('release mismatch')
+            if cfg.get('release')!='NI-04.2':return deny('release mismatch')
             wire=cfg.get('wire39')
             if wire=='devfreq' and cfg['mode']!='probe':return deny('devfreq mode')
             if cfg['mode'] in ('display','probe') and wire not in (cfg['mode'],'devfreq'):return deny('wire/mode')
@@ -69,4 +69,4 @@ def eligible34(logs,identity,mode,revision,issues=None):
             if want=='probe':return True
             want='probe'
         except (OSError,ValueError,KeyError,AttributeError,IndexError,TypeError):return deny(d.name+' · incomplete evidence')
-    return deny('missing matching NI-04.1 '+want)
+    return deny('missing matching NI-04.2 '+want)

@@ -17,10 +17,9 @@
     "tpu":[70000,90000,98000,108000,115000,200,60,60,20,5,20]
   },
   "units":{"temperature":"mC","battery":"dC","frequency":"kHz","time":"ms"},
-  "desktop":{
-    "big":[70000,75000,78000], "mid":[70000,75000,78000],
-    "little":[70000,75000,78000], "g3d":[50000,55000,58000]
-  },
+  "pi_authorized":[],
+  "fallback":"guarded",
+  "emergency_backup_ms":1000,
   "monitor_only":["tpu","isp"],
   "timing":{"idle_ms":100,"passive_ms":50,"response_ms":100,"rise_mC_s":45360,"reserve_mC":2000},
   "startup":{"android_battery_dC":350,"cold_mC":55000,"graphics_mC":65000,"cold_battery_dC":380,"graphics_battery_dC":400},

@@ -14,6 +14,8 @@ static struct thermal_cooling_device *mock;
 static bool match(struct thermal_zone_device *tz, const struct thermal_trip *t,
                   struct thermal_cooling_device *c, struct cooling_spec *spec)
 {
+	if (t->type == THERMAL_TRIP_CRITICAL)
+		return false;
 	if (t->type == THERMAL_TRIP_ACTIVE)
 		spec->lower = spec->upper = 3;
 	return c == mock;
@@ -100,7 +102,7 @@ static int __init run_zone(bool ipa, int index)
 	};
 	struct thermal_zone_device *tz;
 	char pa[] = "power_allocator";
-	int points[] = { 38000, 40000, p[0]-1000, p[0]+1000, p[1], p[2], p[0]-4000, 39000 };
+	int points[] = { 38000, 40000, p[0]-1000, p[0]+1000, p[1], p[1]+8000, p[0]-4000, 39000 };
 	int i, ret = -EINVAL;
 
 	if (ipa) {
@@ -113,7 +115,7 @@ static int __init run_zone(bool ipa, int index)
 	mock = thermal_cooling_device_register("ni04-test", NULL, &actor);
 	if (IS_ERR(mock))
 		return PTR_ERR(mock);
-	tz = thermal_zone_device_register_with_trips("ni04-test", trips, ipa ? 2 : 3, NULL,
+	tz = thermal_zone_device_register_with_trips(ipa ? "big-thermal" : "ni04-test", trips, ipa ? 2 : 1, NULL,
 						     &ops, &params, 0, 0);
 	if (IS_ERR(tz))
 		goto out;
@@ -142,10 +144,53 @@ out:
 	mock = NULL;
 	return ret;
 }
+static int stops;
+static void record_stop(struct thermal_zone_device *tz)
+{
+	stops++;
+}
+
+static int __init verify_guards(void)
+{
+	static const int guards[] = NI04_ZONE_GUARDS;
+	static const struct thermal_zone_device_ops ops = {
+		.get_temp = read_temp, .critical = record_stop, .hot = record_stop,
+	};
+
+	for (int i = 0; i < ARRAY_SIZE(guards); i++) {
+		struct thermal_trip trips[] = {
+			{ .type = THERMAL_TRIP_HOT, .temperature = 115000 },
+			{ .type = THERMAL_TRIP_CRITICAL, .temperature = guards[i] },
+		};
+		struct thermal_zone_device *tz;
+		int before = stops;
+
+		temp = guards[i] - 1000;
+		tz = thermal_zone_device_register_with_trips("test-guard", trips, 2, NULL,
+							     &ops, NULL, 0, 0);
+		if (IS_ERR(tz))
+			return -ENODEV;
+		thermal_zone_device_enable(tz);
+		if (stops != before)
+			return -EINVAL;
+		temp = guards[i];
+		thermal_zone_device_update(tz, THERMAL_EVENT_UNSPECIFIED);
+		if (stops != before + 1)
+			return -EINVAL;
+		temp = 115000;
+		thermal_zone_device_update(tz, THERMAL_EVENT_UNSPECIFIED);
+		thermal_zone_device_unregister(tz);
+		if (stops != before + 2)
+			return -EINVAL;
+	}
+	pr_info("N04 critical+hot callbacks=%d\n", stops);
+	return 0;
+}
+
 static int __init ni04_vm(void)
 {
-	int sw = run_zone(false, 0) || run_zone(false, 3);
-	int pa = run_zone(true, 0);
+	int sw = run_zone(false, 0);
+	int pa = run_zone(true, 0) || verify_guards();
 
 	pr_info("N04 VM %d %d\n", sw, pa);
 	kernel_power_off();

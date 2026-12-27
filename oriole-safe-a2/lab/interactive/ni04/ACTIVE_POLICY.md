@@ -1,18 +1,18 @@
-# NI-04.1 · собранный профиль рабочего стола
+# NI-04.2 · собранный профиль рабочего стола
 
 Из vendor_boot DTB, kernel.config и сверенного limits.h. Физические показания появятся только при запуске.
 
-Потолки A55/A76/X1 в МГц · на проверке 1803/1999/1745, после неё Linux 1803/2253/2802. Более строгий QoS имеет приоритет. Старт, цель или вторая ступень, усиление в °C · big 70/75/78 · mid 70/75/78 · little 70/75/78 · g3d 50/55/58. До передачи управления предел SoC 70 °C. Возврат в графическом сеансе при достижении в °C · big 90, mid 90, little 90, g3d 70, isp 70, tpu 70, аккумулятор 42. Аварийные пределы SoC и батареи 90 и 46 °C.
+Потолки A55/A76/X1 в МГц · на проверке 1803/1999/1745, после неё Linux 1803/2253/2802. Более строгий QoS имеет приоритет. Защищённый сеанс, PI A2 заблокирован. CPU step_wise от 70 °C. GPU без раннего лимита. До передачи управления предел SoC 70 °C. Возврат в графическом сеансе при достижении в °C · big 90, mid 90, little 90, g3d 70, isp 70, tpu 70, аккумулятор 42. Аварийные пределы SoC и батареи 90 и 46 °C.
 
-|Зона|Пуск / цель или вторая ступень / усиление, °C|Возврат, °C|Governor и привод|
-|---|---|---:|---|
-|big|70 / 75 / 78|90|power_allocator при проверенной EM, иначе step_wise · cpufreq-cpu6|
-|mid|70 / 75 / 78|90|power_allocator при проверенной EM, иначе step_wise · cpufreq-cpu4|
-|little|70 / 75 / 78|90|power_allocator при проверенной EM, иначе step_wise · cpufreq-cpu0|
-|g3d|50 / 55 / 58|70|step_wise · devfreq-1c500000.gpu|
-|isp|—|70|наблюдение без привода|
-|tpu|—|70|наблюдение без привода|
-|Батарея|—|42 / 46 аварийно|MAX170xx, отдельный контроль|
+|Зона|Слоты A2 вход / цель / hardlimit / pause / hot, °C|Активное регулирование|Возврат, °C|Исполнитель и ограничение|Физически подтверждено|
+|---|---|---|---:|---|---|
+|big|70 / 90 / 103 / 108 / 115|step_wise от 70 °C|90|cpufreq-cpu6 · нет подтверждения HW и pause|нет|
+|mid|70 / 90 / 98 / 108 / 115|step_wise от 70 °C|90|cpufreq-cpu4 · нет подтверждения pause|нет|
+|little|70 / 95 / — / — / 115|step_wise от 70 °C|90|cpufreq-cpu0 · нет отдельного hardlimit|нет|
+|g3d|70 / 90 / 98 / — / 115|нет рабочей PI|70|devfreq-1c500000.gpu · нет EM, только аварийное охлаждение|нет|
+|isp|— / — / — / — / 115|нет рабочей PI|70|TMU · оповещения, PI отсутствует в A2|нет|
+|tpu|70 / 90 / 98 / 108 / 115|нет рабочей PI|70|TMU · нет привода|нет|
+|Батарея|HAL 60|профиль MSC|42 / 46 аварийно|MAX170xx / MAX77759|нет|
 
 ## Штатные OPP из DTB, МГц
 
@@ -23,10 +23,10 @@
 
 ## Слоты TMU в порядке DTB, °C (гистерезис в скобках)
 
-* big · cold 20 (5), switch-on 70 (2), passive 75 (15), pre-switch-on 55 (2), alert2 78 (5), hardlimit 103 (5), pause 108 (5), hot 115 (3)
-* mid · cold 20 (5), switch-on 70 (2), passive 75 (15), pre-switch-on 55 (2), alert2 78 (5), hardlimit 98 (5), pause 108 (5), hot 115 (3)
-* little · cold 20 (5), switch-on 70 (2), passive 75 (15), pre-switch-on 55 (2), alert2 78 (5), alert3 103 (5), alert4 110 (5), hot 115 (3)
-* g3d · cold 20 (5), switch-on 50 (2), passive 55 (15), alert1 58 (5), hardlimit 98 (5), alert3 104 (4), alert4 108 (3), hot 115 (3)
+* big · cold 20 (5), switch-on 70 (2), passive 90 (5), pre-switch-on 55 (2), alert2 95 (5), hardlimit 103 (5), pause 108 (5), hot 115 (3)
+* mid · cold 20 (5), switch-on 70 (2), passive 90 (5), pre-switch-on 55 (2), alert2 95 (5), hardlimit 98 (5), pause 108 (5), hot 115 (3)
+* little · cold 20 (5), switch-on 70 (2), passive 95 (5), pre-switch-on 55 (2), alert2 100 (5), alert3 103 (5), alert4 110 (5), hot 115 (3)
+* g3d · cold 20 (5), switch-on 70 (2), passive 90 (5), alert1 95 (5), hardlimit 98 (5), alert3 104 (4), alert4 108 (3), hot 115 (3)
 * isp · cold 20 (5), switch-on 70 (2), alert1 95 (5), alert2 98 (5), alert3 103 (5), alert4 108 (5), alert5 110 (5), hot 115 (5)
 * tpu · cold 20 (5), switch-on 70 (2), control 90 (5), alert1 95 (5), alert2 98 (5), alert3 104 (4), alert4 108 (5), hot 115 (3)
 

@@ -17,9 +17,14 @@ class Policy(unittest.TestCase):
         self.assertGreater(surface(values,True)['mC'],surface(values,False)['mC'])
 
     def test_locked(self):
-        for mutate in [lambda p:p['desktop'].update(big=[70000,95000,96000]),
-                       lambda p:p['desktop'].update(g3d=[70000,75000,78000]),
-                       lambda p:p['desktop'].update(mid=[70000,75000,80000]),
+        for mutate in [lambda p:p.update(desktop={'big':[70000,75000,78000]}),
+                       lambda p:p.update(pi_authorized=['big']),
+                       lambda p:p.update(pi_authorized=['mid']),
+                       lambda p:p.update(pi_authorized=['little']),
+                       lambda p:p.update(pi_authorized=['g3d']),
+                       lambda p:p.update(pi_authorized=['tpu']),
+                       lambda p:p.update(pi_authorized=['isp']),
+                       lambda p:p.update(emergency_backup_ms=0),
                        lambda p:p['units'].update(temperature='C'),
                        lambda p:p['writers']['cpu'].append('worker'),
                        lambda p:p['writers'].update(gpu=[]),
@@ -33,10 +38,10 @@ class Policy(unittest.TestCase):
             with self.assertRaises(ValueError):
                 header(p)
 
-    @unittest.skipUnless(os.getenv('NI041_DTS'),'requires compiled tree')
+    @unittest.skipUnless(os.getenv('NI042_DTS'),'requires compiled tree')
     def test_compiled_bindings(self):
-        dts=Path(os.environ['NI041_DTS']).read_text()
-        config=Path(os.environ['NI041_CONFIG']).read_text()
+        dts=Path(os.environ['NI042_DTS']).read_text()
+        config=Path(os.environ['NI042_CONFIG']).read_text()
         validate_dt(dts)
         validate_config(config)
         for key in ['GS101_ACPM_TMU','CPU_FREQ_THERMAL','DEVFREQ_THERMAL','CHARGER_MAX77759']:

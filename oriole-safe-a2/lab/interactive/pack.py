@@ -13,7 +13,7 @@ def put(file,data):
 def item(file):return [digest(file.read_bytes()),file.stat().st_size]
 def avb(*args):return run(sys.executable,B/'avb/avbtool.py',*args)
 def main():
-    require(V.name=='oriole-interactive-04.1' and files(Path(os.environ['Z']),display_fix=True)==67108864,'output or kernel')
+    require(V.name=='oriole-interactive-04.2' and files(Path(os.environ['Z']),display_fix=True)==67108864,'output or kernel')
     require(files(T,timer=7)==67108864,'reference timer')
     require(run('git','-C',B/'avb','rev-parse','HEAD').strip()==b'0008bdd99e5fb385dfdc1d94c84e065eed271fc9','AVB rev')
     sp.run(['git','-C',B/'avb','diff','--quiet','HEAD','--','avbtool.py','libavb'],check=True)
@@ -30,7 +30,7 @@ def main():
     original=(T/'gs101-oriole.dtb').read_bytes()
     require(digest(original)=='52a668d33f932e8c9ae02984be4899b7b67246c7eea03ddae151b06ed8b19af8','reference DTB')
     require(len(original)==dt.stat().st_size and
-            item(dt)[0]=='0dcd7b7255b405e7d653a7df10c922939b3464006b29a3d3226a4af416ca1e9f','thermal DTB')
+            item(dt)[0]=='bfec7b057f94295352684d965e517fd5d99d2c7c9c241bd665f47672d5098955','thermal DTB')
     from .ni04.policy import validate_dt
     validate_dt(run(K/'scripts/dtc/dtc','-qq','-I','dtb','-O','dts',dt).decode())
     old=(T/'boot.img').read_bytes()

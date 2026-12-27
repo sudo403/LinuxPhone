@@ -32,7 +32,7 @@ def synthetic(d,legacy,*,big16=33000):
     (d/'stream').mkdir(parents=True)
     def put(name,data):
         (d/(name+'.json')).write_text(json.dumps(data))
-    label='NI-03.6.1' if legacy else 'NI-04.1'
+    label='NI-03.6.1' if legacy else 'NI-04.2'
     put('ni03',dict(mode='power',release=label,transport='physical-usb',wire39='power',
                     revision=ev.PREV if legacy else 'mock',build=ev.OLD_BUILD if legacy else ev.gate34.build34()))
     ident='f'*64
@@ -86,16 +86,15 @@ def synthetic(d,legacy,*,big16=33000):
             from lab.interactive.ni04.policy import CDEV,CFG
             idx=(3,8,17).index(i)
             r=dict(index=idx,wire='power',start_us=t-1,us=t,irq={'0':1,'1':0},
-                   native=dict(actors=7,errors=0,irq=[1,0],samples=[i]*6),
+                   native=dict(actors=0,errors=0,irq=[1,0],samples=[i]*6),
                    zones={z:{} for z in ('isp','tpu','bat')},cooling={},opp_khz={},cpu={},
                    gpu=dict(governor='simple_ondemand',runtime='suspended'))
             for z,c in CDEV.items():
                 _,_,h,_,_,budget,*_=CFG['a2'][z]
-                a,b,strong=CFG['desktop'][z]
-                links=[dict(type=c,trip='passive',mC=m) for m in (a,b)]
-                links.append(dict(type=c,trip='active',mC=strong))
+                a=CFG['a2'][z][0]
+                links=[dict(type=c,trip='active' if z=='g3d' else 'passive',mC=a)]
                 if h:links.append(dict(type=c,trip='active',mC=h))
-                r['zones'][z]=dict(policy='step_wise' if z=='g3d' else 'power_allocator',links=links,budget_mW=budget)
+                r['zones'][z]=dict(policy='step_wise',links=links,budget_mW=budget)
                 r['cooling'][c]=dict(max=1,state=0)
                 r['cooling'][c]['max']=2
                 r['opp_khz'][z]=[151000,762000,CFG['limits_kHz'][z]]
@@ -184,7 +183,7 @@ class Suite(unittest.TestCase):
         kernel=(d/'phone-kmsg.txt').read_text()
         policies,_=st.wire_records(path)
         snapshots=ev.extra(path)[0]
-        stock=st.native_limits('NI-04.1')
+        stock=st.native_limits('NI-04.2')
         ev.cold(kernel,snapshots,policies,native=stock)
         for row in policies:
             if row['policy_id']==6:
@@ -222,7 +221,9 @@ class Suite(unittest.TestCase):
         snaps=ev.extra(path)[0]
         self.assertIn('GPU EM',topology(snaps))
         for mutate in [
-                lambda r:r['native'].update(errors=1),lambda r:r['native'].update(actors=0),
+                lambda r:r['native'].update(errors=1),lambda r:r['native'].update(actors=7),
+                lambda r:r['zones']['g3d']['links'].append(dict(type='devfreq-1c500000.gpu',trip='active',mC=58000)),
+                lambda r:r['zones']['mid'].update(policy='power_allocator'),
                 lambda r:r['native'].update(samples=[1]*6),
                 lambda r:r['cooling'].clear(),lambda r:r['zones']['big']['links'].pop(0),
                 lambda r:r['gpu'].update(governor='performance')]:
@@ -233,7 +234,7 @@ class Suite(unittest.TestCase):
         for r in snaps:
             r['native']['actors']=0
             for z in ('little','mid','big'):r['zones'][z]['policy']='step_wise'
-        self.assertIn('power actor big (step_wise)',topology(snaps))
+        self.assertIn('PI locked big (step_wise)',topology(snaps))
 
     def test_html_optional(self):
         with patch.object(s.Journal,'optional_report',side_effect=OSError):

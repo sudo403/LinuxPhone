@@ -1,6 +1,6 @@
 {
   "boot.img": [
-    "dab321eb6617ab1ee0e39ce6e40ceb62d1c1f5e883cfaa4f2723c37cf8cadfe4",
+    "e75c17d0a87c4fe6f40762a1d2f3587f89b53eb4dec72995365e71429034a3c5",
     67108864
   ],
   "ram-overlays.img": [
@@ -8,7 +8,7 @@
     3440
   ],
   "vendor_boot.img": [
-    "04477a32bcd47f3f4d861e558e8dd436c318b334d607dedcdafb522c2bb6d1ef",
+    "9260e5727580e0433eb1c91ff3d05284d4388e974e24840a4360b70b3fbdc3f0",
     131072
   ]
 }

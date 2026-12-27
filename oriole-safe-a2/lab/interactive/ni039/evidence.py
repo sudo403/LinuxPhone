@@ -216,7 +216,7 @@ def scene_evidence(scene,snapshots,samples,marks,flight):
 
 def verify(d,stage,identity,revision,*,export=None):
     mode=PLAN[stage][0]
-    release='NI-04.1'
+    release='NI-04.2'
     require(not os.path.lexists(d/'collector-failed'),'INCOMPLETE · отказ сборщика ACM')
     cfg=load(d/'ni03.json')
     require(not d.is_symlink() and cfg['transport']=='physical-usb' and cfg['release']==release
@@ -391,7 +391,7 @@ def desktop_chain(logs,identity,rev,until):
     prior=[]
     for d in history(logs):
         require(not (d/'attempt').is_symlink(),'подмена attempt')
-        if (d/'attempt').read_text().strip()!='NI-04.1':
+        if (d/'attempt').read_text().strip()!='NI-04.2':
             continue
         cfg=load(d/'ni03.json')
         require(cfg.get('direct') is True and cfg['revision']==rev and
@@ -410,7 +410,7 @@ def chain(logs,identity,rev,until=None):
     for d in history(logs):
         label=(d/'attempt').read_text().strip()
         require(not (d/'attempt').is_symlink(),'подмена attempt')
-        if label!='NI-04.1':
+        if label!='NI-04.2':
             continue
         stage=load(d/'ni03.json')['wire39']
         require(stage in PLAN,'неизвестный режим')

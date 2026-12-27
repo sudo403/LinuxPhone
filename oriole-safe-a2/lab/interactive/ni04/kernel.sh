@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 p=$HOME/Apps/LinuxPhone
-w=$p/work/ni041
+w=$p/work/ni042
 k=$w/linux
 ref=$p/work/ni02/kbuild-reference
 ndk=/opt/android-sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64
@@ -19,7 +19,7 @@ python3 -B "$(dirname "$0")/policy.py" --header | cmp - "$(dirname "$0")/limits.
 cp "$(dirname "$0")/limits.h" "$k/drivers/thermal/ni04-limits.h"
 if [[ $1 == physical ]];then
  # Derive the thermal properties from one source. pack.py still requires
- # the pinned NI-04.1 DTB before making any physical kit.
+ # the pinned NI-04.2 DTB before making any physical kit.
  dt=arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
  python3 -B "$(dirname "$0")/policy.py" --dtsi > "$w/thermal.dtsi"
  cat "$p/work/ni03/linux/$dt" "$w/thermal.dtsi" > "$k/$dt.new"
@@ -36,6 +36,7 @@ if [[ $1 == physical ]];then bind+=(--ro-bind "$ref/certs/signing_key.pem" /out/
  mkdir -p "$w/vthermal"
  cp -a --reflink=auto "$k/drivers/thermal/." "$w/vthermal/"
  cp "$(dirname "$0")/virt.c" "$w/vthermal/ni04virt.c"
+ echo 'CFLAGS_gov_power_allocator.o += -DNI042_VIRT' >> "$w/vthermal/Makefile"
  echo 'thermal_sys-y += ni04virt.o' >> "$w/vthermal/Makefile"
  bind+=(--ro-bind "$p/work/ni037n/kernel/certs/signing_key.pem" /out/certs/signing_key.pem
         --ro-bind "$w/vthermal" /linux/drivers/thermal)
