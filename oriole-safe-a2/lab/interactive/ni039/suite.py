@@ -413,8 +413,13 @@ def show(folder):
     print(d['source'],d['status'],d.get('reason',''))
     for k,r in d['steps'].items():
         print(k,r['status'],{a:r[a] for a in ('android','peaks_mC','cpu_peak_MHz','gpu_peak_MHz',
-                'cooling','cold','manual','unverified','unverified_partial','network','gpu','scaling','reason') if a in r})
-    print('Смена физической политики не допущена.',folder/'suite.json')
+                'cpu_owner','confirmed_caps_kHz','guard_mC','cooling','cold','manual','unverified','unverified_partial','network','gpu','scaling','reason') if a in r})
+    if d['source']=='physical-program' and any(r.get('status')=='PASS' and r.get('cpu_owner')=='linux' and r.get('cold')
+           for r in d['steps'].values()):
+        print('Подтверждено снятие стартовых ограничений CPUFreq. Реакция на нагрев оценивается отдельно.')
+    else:
+        print('Снятие стартовых ограничений CPUFreq по полному журналу не подтверждено.')
+    print(folder/'suite.json')
     if (folder/'REPORT.html').is_file():
         print(folder/'REPORT.html')
 
