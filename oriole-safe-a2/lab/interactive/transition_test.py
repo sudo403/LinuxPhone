@@ -1,4 +1,4 @@
-"""NI-04.4 host-only integration. Fake USB sysfs, transport clients, monitor and time."""
+"""NI-04.4.1 host-only integration. Fake USB sysfs, transport clients, monitor and time."""
 import contextlib
 import io
 import json
@@ -188,8 +188,11 @@ class Trial(unittest.TestCase):
                 self.reboots+=1
                 if self.failure=='reboot':
                     return reply(b'',b'error',1)
+                self.assertAlmostEqual(kw['timeout'],30.)
                 if self.failure=='reboot_timeout':
-                    raise subprocess.TimeoutExpired(argv,6)
+                    self.now+=kw['timeout']
+                    raise subprocess.TimeoutExpired(argv,kw['timeout'])
+                self.now+=getattr(self,'adb_delay',0.)
                 return reply(b'',b'')
             if q=='battery':
                 return reply('level: 90\nscale: 100\n')
@@ -216,7 +219,7 @@ class Trial(unittest.TestCase):
             return reply(props[q]+'\n')
         self.assertEqual(argv[0],app.FB)
         if argv[3]!='getvar':
-            self.assertIn('RAM NI-04.4',self.answers)
+            self.assertIn('RAM NI-04.4.1',self.answers)
             self.assertIn(argv[3],('stage','boot'))
             self.transfers.append((argv[3],Path(q).name))
             if self.failure=='during_stage':
@@ -247,7 +250,7 @@ class Trial(unittest.TestCase):
             self.assertEqual(self.checks,1)
             self.answers.append('ДА')
             return 'ДА'
-        if '[RAM NI-04.4]' in prompt:
+        if '[RAM NI-04.4.1]' in prompt:
             self.assertTrue((self.r/'reason-before.log').exists())
             if self.failure=='before_stage':
                 raise KeyboardInterrupt
@@ -255,8 +258,8 @@ class Trial(unittest.TestCase):
                 return ''
             if self.failure=='changed_after':
                 self.log('host-usb',f'KERNEL[{self.now}] remove /usb2/{PORT} (usb)\n')
-            self.answers.append('RAM NI-04.4')
-            return 'RAM NI-04.4'
+            self.answers.append('RAM NI-04.4.1')
+            return 'RAM NI-04.4.1'
         self.fail('unexpected prompt '+prompt)
 
     def exercise(self, failure='', manual=False, fastboot=False, long_linux=False, no_ota=False):
@@ -288,7 +291,7 @@ class Trial(unittest.TestCase):
                 self.assertEqual(len(self.transfers),3 if returned else int(after))
             else:
                 app.main()
-                self.assertEqual(self.answers,['ДА','RAM NI-04.4'])
+                self.assertEqual(self.answers,['ДА','RAM NI-04.4.1'])
                 self.assertEqual(self.transfers,[('stage','ram-overlays.img'),
                     ('stage','vendor_boot.img'),('boot','boot.img')])
                 self.assertTrue((self.r/'after.json').exists())
@@ -394,7 +397,19 @@ class Trial(unittest.TestCase):
     def test_ramdump(self):self.exercise('ramdump')
     def test_changed_baseline(self):self.exercise('baseline')
     def test_reboot_error(self):self.exercise('reboot')
-    def test_reboot_timeout(self):self.exercise('reboot_timeout')
+    def test_reboot_timeout(self):
+        self.exercise('reboot_timeout')
+        self.assertIn('ADB reboot bootloader', (self.r/'stop.txt').read_text())
+        self.assertAlmostEqual(self.now,130.)
+    def test_slow_adb(self):
+        self.adb_delay=6.27
+        self.exercise()
+    def test_slow_adb_deadline_shared(self):
+        self.adb_delay=8.51
+        self.exercise('timeout')
+    def test_no_wire_header(self):
+        from lab.interactive.report import parse_events
+        self.assertNotIn('NI-02',parse_events([])[-1])
     def test_cancel_confirmation(self):self.exercise('cancel')
     def test_disconnect_after_confirmation(self):self.exercise('changed_after')
     def test_ctrl_c_wait(self):self.exercise('interrupt')

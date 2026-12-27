@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-w="$HOME/Apps/LinuxPhone/work/ni044"
+w="$HOME/Apps/LinuxPhone/work/ni0441"
 p="$HOME/Apps/LinuxPhone"
 bash kernel.sh virtual
 timeout 75 bwrap --unshare-all --new-session --die-with-parent --clearenv \

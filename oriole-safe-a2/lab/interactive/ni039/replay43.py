@@ -13,7 +13,7 @@ def replay(run,out):
     digest=ev.sha(path)
     config=ev.load(run/'ni03.json')
     android='INCOMPLETE'
-    if config['release']=='NI-04.3':
+    if config['release'] in ('NI-04.3','NI-04.4'):
         before,after=[ev.load(run/(k+'.json')) for k in ('android','after')]
         identity=before['id']
         ev.baseline(run,identity)
@@ -24,7 +24,7 @@ def replay(run,out):
             raise ValueError('incomplete return')
         android='VERIFIED · OTA '+(after.get('ota') or 'UNKNOWN')
     elif config['release']!='NI-04.2' or not (run/'stop.txt').is_file():
-        raise ValueError('expected NI-04.2 or NI-04.3')
+        raise ValueError('expected NI-04.2, NI-04.3 or NI-04.4')
     out.mkdir(mode=0o700)
     journal=Journal(out.parent,{'desktop':True,'limits':'Офлайн-разбор '+config['release']+'. Исходный STOP сохранён. '+android},dry=True,folder=out)
     journal.data.update(status='STOP',source='offline-replay',reason='Android '+android)

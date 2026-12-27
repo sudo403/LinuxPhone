@@ -120,3 +120,48 @@ class Daily(unittest.TestCase):
                 client.network(Mock())
             self.assertTrue(client.net39['reconnected'] and client.net39['https'])
             for b in buses:b.close.assert_called_once()
+
+
+class KernelFault(unittest.TestCase):
+    lines = [
+        '3,275,160084,-;clk: probe with driver clk failed with error -22',
+        '1,444,431303,-;Unable to handle kernel NULL pointer dereference at virtual address 0',
+        '0,456,431342,-;Internal error: Oops: 96000004 [#1] SMP',
+        '4,460,431380,-;Workqueue: events_unbound deferred_probe_work_func',
+        '4,462,431418,-;pc : panfrost_devfreq_init+0x58/0x374',
+        '4,475,431494,-;Call trace:',
+        '12,532,12539215,-;NI031 ERROR stage=Receive code=Emergency_49 fn=gate31 errno=0 reason=7 bytes=176160768',
+    ]
+    gui = [dict(return_reason=7,mono_us=12496888,handoff=0)]
+
+    def test_kernel_before_graphics_receive_and_heartbeat(self):
+        end=termination(self.gui,True,self.lines)
+        self.assertEqual(end['code'],'kernel')
+        self.assertTrue(end['transport_lost'] and end['primary']['null'] and end['primary']['call_trace'])
+        self.assertEqual(end['primary']['pc'],'panfrost_devfreq_init+0x58/0x374')
+        self.assertEqual(len(end['kernel']['driver_errors']),1)
+        self.assertFalse(end['thermal_recorded'])
+        self.assertEqual(end['automatic_return'],'UNCONFIRMED')
+        self.assertEqual(len(end['secondary']),2)
+        self.assertIn('из-за отказа графики',end['secondary'][1])
+
+    def test_gui_only(self):
+        end=termination(self.gui,True,self.lines[-1:])
+        self.assertEqual(end['code'],'graphics')
+        self.assertIn('из-за отказа графики',end['secondary'][0])
+
+    def test_panic_and_partial(self):
+        panic='0,500,433000,-;Kernel panic - not syncing: Fatal exception'
+        self.assertEqual(termination([],True,[panic])['primary']['kind'],'Kernel panic')
+        self.assertEqual(termination([],kernel=self.lines[:2])['primary']['kind'],'NULL pointer dereference')
+        end=termination([],kernel=self.lines+[panic])
+        self.assertEqual(end['primary']['kind'],'Kernel Oops')
+        self.assertIn('Затем Kernel panic',end['description'])
+        self.assertNotIn('из-за отказа графики',end['description'])
+
+    def test_no_forged_or_unrelated_fault(self):
+        lines=[self.lines[0],self.lines[5],'12,4,512,-;Kernel panic','6,1,0,-;Kernel command line: oops=panic panic=5']
+        self.assertEqual(termination([],True,lines)['code'],'transport')
+        self.assertEqual(termination(self.gui,False,lines)['code'],'graphics')
+        end=termination(self.gui,False,self.lines[:-1]+[self.lines[-1].replace('12539215','20')])
+        self.assertEqual(len(end['secondary']),1)

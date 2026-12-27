@@ -104,7 +104,7 @@ def thermal_detail(folder,rows):
 
 class Journal:
     def __init__(self,logs,plan,dry=False,*,folder=None):
-        self.folder=folder or logs/time.strftime('ni044-suite-%Y%m%d-%H%M%S')
+        self.folder=folder or logs/time.strftime('ni0441-suite-%Y%m%d-%H%M%S')
         if folder is None:
             self.folder.mkdir(mode=0o700)
         else:
@@ -137,7 +137,7 @@ class Journal:
         data={}
         end=supplement(folder,samples,thermal,data)
         row['termination']=end
-        if end.get('initiator'):
+        if end.get('initiator') or end['code'] in ('kernel','graphics'):
             self.data.update(status='STOP',validation_error=self.data.get('reason'),reason=end['description'])
             row.update(status='STOP',verdict='STOP',reason=end['description'])
         key='thermal_partial' if partial else 'thermal'
@@ -231,7 +231,7 @@ class Journal:
             print("Диагностика HTML недоступна",type(exc).__name__)
 
     def optional_report(self,d):
-        md=['# NI-04.4 · '+d['status']+' · '+d['source'],d.get('reason',''),
+        md=['# NI-04.4.1 · '+d['status']+' · '+d['source'],d.get('reason',''),
             'PASS означает проверку этапа. '+d['program'].get('limits','')+
             ' EM и аварийные IRQ требуют отдельного доказательства.']
         if d.get('repair'):
@@ -247,6 +247,8 @@ class Journal:
                     def degrees(mc):
                         return '—' if mc is None else f'{mc/1000:.2f}'
                     cause = thermal.get('termination',{}).get('description','нет данных')
+                    for driver in thermal.get('termination',{}).get('kernel',{}).get('driver_errors',[])[:12]:
+                        blocks.append('<p>Отдельная ошибка инициализации · '+escape(driver['message'])+'</p>')
                     if thermal.get('termination',{}).get('initiator'):
                         blocks.append(f'<p>Проверка непрерывности отдельно от причины. Разрывов heartbeat более 1,5 с · {len(thermal["heartbeat_gaps_us"])}. '
                                       f'Отметок потери USB · {thermal["usb_losses"]}. '
@@ -293,7 +295,7 @@ class Journal:
                     fast[k]=ev.load(detail)['temperature_us_mC_mean5_mean30']
                     blocks.append(f'<a href="{k}.detail.json">Измерения, IRQ и частоты CPU в кГц</a>')
         dump(self.folder/'REPORT.md','\n\n'.join(md)+'\n')
-        header='<meta charset=utf-8><title>NI-04.4</title><style>body{font:16px system-ui;background:#102338;color:#def;max-width:970px;margin:2em auto}a{color:#6ee}details,select{padding:10px}summary{cursor:pointer}pre{overflow:auto}canvas{width:100%}td,th{padding:.4em;text-align:right;border-bottom:1px solid #365267}</style>'
+        header='<meta charset=utf-8><title>NI-04.4.1</title><style>body{font:16px system-ui;background:#102338;color:#def;max-width:970px;margin:2em auto}a{color:#6ee}details,select{padding:10px}summary{cursor:pointer}pre{overflow:auto}canvas{width:100%}td,th{padding:.4em;text-align:right;border-bottom:1px solid #365267}</style>'
         page=header+'<h1>'+escape(md[0])+'</h1><p>'+escape(md[1]+' '+md[2])+'</p>'
         if d.get('repair'):
             page+='<p>'+escape(md[3])+'</p>'

@@ -63,9 +63,9 @@ def live(run):
             from .stability351 import wire_records
             events=list(Path(run).glob('*/events.jsonl'))
             if len(events)==1:
-                end=termination(wire_records(events[0])[1])
-                if guard_file(run):
-                    return termination([],kernel=(run/'phone-kmsg.txt').read_text(errors='replace').splitlines())['description']
+                path=run/'phone-kmsg.txt'
+                kernel=path.read_text(errors='replace').splitlines() if path.is_file() and not path.is_symlink() else []
+                end=termination(wire_records(events[0])[1],kernel=kernel)
                 if end['code']!='unknown':
                     return end['description']
         return outcome([beat],rows,tail(rows,'state').get('status',-1),load(run,'ni03',{}).get('mode'))
@@ -98,6 +98,7 @@ def summarize(d):
     proof=load(d,'composition',{})
     reason=outcome([{**(power[-1] if power else {}),**(display[-1] if display else {})}],perf,state.get('status',-1),mode)
     from .stability351 import evidence,compact
+    if session.get('termination',{}).get('code')=='kernel':reason=session['termination']['description']
     if guard_file(d):reason=termination([],kernel=(d/'phone-kmsg.txt').read_text(errors='replace').splitlines())['description']
     out=[compact(evidence(d)),d.name+' · '+(reason or session.get('phase') or 'Причина не установлена')]
     operations=load(d,'cpufreq-operations',[])
@@ -206,6 +207,83 @@ def kernel_trigger(kernel):
                 reset_mechanism='UNKNOWN')
 
 
+def kernel_events(lines):
+    """Keep LOG_KERN failures separate from initramfs diagnostics and transport loss."""
+    import re
+    faults, drivers, receive = [], [], []
+    trace = False
+    for line in lines:
+        m = re.fullmatch(r'(\d+),\d+,(\d+),[^;]*;(.*)', line)
+        if not m:
+            continue
+        priority, us, msg = int(m[1]), int(m[2]), m[3].strip()
+        if priority == 12 and msg.startswith('NI031 ERROR stage=Receive '):
+            fields = dict(re.findall(r'\b(code|reason|bytes|fn)=(\w+)', msg))
+            if fields.get('bytes','').isdigit() and fields.get('reason','').isdigit():
+                receive.append(dict(us=us, **fields))
+        if priority > 7:
+            continue
+        if re.search(r'\b(?:probe (?:with driver .*? )?failed|probe of .*? failed|failed to (?:probe|initialize|initialise)|initialization failed|init failed)\b', msg, re.I):
+            drivers.append(dict(us=us, message=msg[:180]))
+        if msg == 'Call trace:':
+            trace = True
+        if 'NULL pointer dereference' in msg:
+            faults.append(dict(kind='NULL pointer dereference', us=us, null=True))
+        elif re.match(r'(?:Internal error: )?(?:Kernel )?Oops\b', msg):
+            if faults and faults[-1]['kind']=='NULL pointer dereference' and 0 <= us-faults[-1]['us'] < 1000000:
+                faults[-1].update(kind='Kernel Oops', oops_us=us)
+            else:
+                faults.append(dict(kind='Kernel Oops', us=us))
+        elif msg.startswith('Kernel panic'):
+            faults.append(dict(kind='Kernel panic', us=us))
+        elif faults and 0 <= us-faults[-1]['us'] < 1000000:
+            pc = re.match(r'pc\s*:\s*([\w.]+)(?:\+0x[0-9a-f]+/0x[0-9a-f]+)?', msg)
+            if pc:
+                faults[-1].setdefault('pc',pc[0].split(':',1)[1].strip())
+            if msg == 'Call trace:':
+                faults[-1]['call_trace'] = True
+            if msg.startswith('Workqueue:'):
+                faults[-1]['workqueue'] = msg[10:][:100].strip()
+    return dict(faults=faults, driver_errors=drivers, receive_errors=receive, call_trace=trace)
+
+
+def receive_stop(events, gui, after):
+    for rx in events['receive_errors']:
+        if rx['us'] <= after:
+            continue
+        cause = (gui and gui['mono_us'] <= rx['us'] and rx['reason']=='7' and
+                 rx.get('fn')=='gate31' and rx.get('code','').startswith('Emergency_'))
+        return ('передача SquashFS прервана'+(' из-за отказа графики' if cause else '')+
+                         ' на '+rx['bytes']+' байтах')
+    return ''
+
+
+def kernel_failure(events, final, lost):
+    fault = events['faults'][0]
+    text = fault['kind']
+    if fault.get('pc'):
+        text += ' в ' + fault['pc']
+    if fault.get('null') and fault['kind']=='Kernel Oops':
+        text += ' (NULL pointer dereference)'
+    if any(f['kind']=='Kernel panic' for f in events['faults'][1:]):
+        text += '. Затем Kernel panic'
+    secondary = []
+    gui = next((r for r in final if r['return_reason']==7 and r.get('mono_us',0)>fault['us']),None)
+    if gui:
+        secondary.append('графика недоступна до handoff (GUI 7)' if gui.get('handoff')==0 else 'отказ графики (GUI 7)')
+    delivery = receive_stop(events, gui, fault['us'])
+    if delivery:
+        secondary.append(delivery)
+    if secondary:
+        text += '. Далее ' + ', '.join(secondary)
+    thermal = any(r['return_reason'] in (3,4) for r in final)
+    text += '. Температурная авария ' + ('зарегистрирована' if thermal else 'не зарегистрирована')
+    text += '. Автоматический аварийный возврат не подтверждён'
+    return dict(code='kernel',description=text,primary=fault,secondary=secondary,
+                thermal_recorded=thermal,automatic_return='UNCONFIRMED',kernel=events,
+                transport_lost=lost,reason=final[-1]['return_reason'] if final else None)
+
+
 def guard_file(folder):
     path=Path(folder)/'phone-kmsg.txt'
     if not path.is_file() or path.is_symlink():
@@ -214,12 +292,16 @@ def guard_file(folder):
 
 
 def termination(life,lost=False,kernel=()):
+    events=kernel_events(kernel)
     guard=kernel_trigger(kernel)
+    final=[r for r in life if r.get('return_reason')]
+    extra={'kernel':events} if any(events.values()) else {}
     if guard:
         text=('Аварийный температурный возврат по запросу ядра' if guard['reboot_us']
               else 'Критическая температура по сообщению ядра, запрос сброса не зафиксирован')
-        return dict(code='thermal',description=text,transport_lost=lost,reason=None,**guard)
-    final=[r for r in life if r.get('return_reason')]
+        return dict(code='thermal',description=text,transport_lost=lost,reason=None,**guard,**extra)
+    if events['faults']:
+        return kernel_failure(events,final,lost)
     signals={lifecycle_reason(r['return_reason'],r.get('return_source')) for r in final}
     if len(signals)==1:
         code=signals.pop()
@@ -229,5 +311,14 @@ def termination(life,lost=False,kernel=()):
         code='transport'
     else:
         code='unknown'
-    return dict(code=code,description=NAMES[code],transport_lost=lost,
+    text = NAMES[code]
+    if code=='graphics':
+        gui = final[0]
+        if gui.get('handoff')==0:
+            text = 'Графика недоступна до handoff (GUI 7)'
+        delivery = receive_stop(events, gui, gui.get('mono_us',0)) if gui.get('mono_us') else ''
+        if delivery:
+            text += '. Далее ' + delivery
+            extra['secondary'] = [delivery]
+    return dict(code=code,description=text,transport_lost=lost,**extra,
                 reason=final[-1]['return_reason'] if final else None)

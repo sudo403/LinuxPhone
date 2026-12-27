@@ -13,7 +13,7 @@ def put(file,data):
 def item(file):return [digest(file.read_bytes()),file.stat().st_size]
 def avb(*args):return run(sys.executable,B/'avb/avbtool.py',*args)
 def main():
-    require(V.name=='oriole-interactive-04.4' and files(Path(os.environ['Z']),display_fix=True)==67108864,'output or kernel')
+    require(V.name=='oriole-interactive-04.4.1' and files(Path(os.environ['Z']),display_fix=True)==67108864,'output or kernel')
     require(files(T,timer=7)==67108864,'reference timer')
     require(run('git','-C',B/'avb','rev-parse','HEAD').strip()==b'0008bdd99e5fb385dfdc1d94c84e065eed271fc9','AVB rev')
     sp.run(['git','-C',B/'avb','diff','--quiet','HEAD','--','avbtool.py','libavb'],check=True)
@@ -46,6 +46,11 @@ def main():
     header=bytearray(old[:4096])
     struct.pack_into('<II',header,8,len(kernel),len(ram))
     cmd=old[44:1580].rstrip(b'\0')+b' gs101_drm.nur_60hz=1 gs101_drm.hibernation=0'
+    # A dead deferred-probe worker can leave device_shutdown waiting forever.
+    # A fatal Oops must use Linux emergency_restart outside orderly shutdown.
+    require(cmd.split().count(b'panic=0')==1 and not any(
+        arg.startswith((b'oops=',b'panic=')) and arg!=b'panic=0' for arg in cmd.split()),'panic policy')
+    cmd=cmd.replace(b'panic=0',b'oops=panic panic=5')
     require(len(cmd)<1536,'command line')
     header[44:1580]=cmd.ljust(1536,b'\0')
     image=bytes(header)+kernel+bytes(-len(kernel)%4096)+ram+bytes(-len(ram)%4096)

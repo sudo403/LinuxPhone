@@ -216,7 +216,7 @@ def scene_evidence(scene,snapshots,samples,marks,flight):
 
 def verify(d,stage,identity,revision,*,export=None):
     mode=PLAN[stage][0]
-    release='NI-04.4'
+    release='NI-04.4.1'
     require(not os.path.lexists(d/'collector-failed'),'INCOMPLETE · отказ сборщика ACM')
     cfg=load(d/'ni03.json')
     require(not d.is_symlink() and cfg['transport']=='physical-usb' and cfg['release']==release
@@ -259,7 +259,8 @@ def verify(d,stage,identity,revision,*,export=None):
         if export is not None:
             import shutil
             shutil.copytree(tmp,export)
-    from lab.interactive.diagnosis35 import kernel_trigger
+    from lab.interactive.diagnosis35 import kernel_trigger, kernel_events
+    require(not kernel_events(kernel.splitlines())['faults'],'авария ядра')
     require(not kernel_trigger(kernel.splitlines()),'температурная защита ядра')
     status=load(d/'session-status.json')
     require(status['android_verified'] and gate34.thermal_ok(load(d/'display-report.json')),
@@ -397,7 +398,7 @@ def desktop_chain(logs,identity,rev,until):
     prior=[]
     for d in history(logs):
         require(not (d/'attempt').is_symlink(),'подмена attempt')
-        if (d/'attempt').read_text().strip()!='NI-04.4':
+        if (d/'attempt').read_text().strip()!='NI-04.4.1':
             continue
         cfg=load(d/'ni03.json')
         require(cfg.get('direct') is True and cfg['revision']==rev and
@@ -416,7 +417,7 @@ def chain(logs,identity,rev,until=None):
     for d in history(logs):
         label=(d/'attempt').read_text().strip()
         require(not (d/'attempt').is_symlink(),'подмена attempt')
-        if label!='NI-04.4':
+        if label!='NI-04.4.1':
             continue
         stage=load(d/'ni03.json')['wire39']
         require(stage in PLAN,'неизвестный режим')
