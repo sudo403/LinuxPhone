@@ -1,0 +1,43 @@
+--- app.c
++++ app.c
+@@ -34,6 +34,7 @@
+     }
+     return "other";
+ }
++#include "frames.h"
+ static void nodes(void) {
+     DIR *dir=opendir("/proc/self/fd");
+     if (!dir) return;
+@@ -44,7 +45,7 @@
+         ssize_t n=readlinkat(dirfd(dir),entry->d_name,path,sizeof path-1);
+         if (n<1) continue;
+         path[n]=0;
+-        if (!strncmp(path,"/dev/dri/renderD",16)) gpu++;
++        if (!strncmp(path,"/dev/dri/renderD",16)) {gpu++; sample_node(entry->d_name);}
+         if (!strcmp(path,"/dmabuf:") || !strcmp(path,"anon_inode:dmabuf")) buf++;
+     }
+     closedir(dir);
+@@ -52,6 +53,7 @@
+ }
+ static void context(void) {
+     nodes();
++    dl_iterate_phdr(library, NULL);
+     void *egl=dlopen("libEGL.so.1",RTLD_NOW|RTLD_NOLOAD);
+     if (!egl) return;
+     Obj (*display)(void)=dlsym(egl,"eglGetCurrentDisplay");
+@@ -100,6 +102,7 @@
+                    getpid(),application(),type(r),type(display(w)),ms()-started,!!getenv("LIBGL_ALWAYS_SOFTWARE"));
+             if (frame && frame(w) && connect && dlsym(RTLD_DEFAULT,"g_signal_handler_disconnect"))
+                 signal_id=connect(frame(w),"after-paint",painted,NULL,NULL,1);
++            if (signal_id) measure(frame(w));
+             if (!signal_id) context();
+             drop(w);
+             return 0;
+@@ -110,6 +113,7 @@
+ }
+ __attribute__((constructor)) static void setup(void) {
+     unsetenv("LD_PRELOAD");
++    unsetenv("LD_LIBRARY_PATH");
+     if (getuid()!=10000 || geteuid()!=getuid() || !dlsym(RTLD_DEFAULT,"gtk_native_get_renderer")) return;
+     unsigned (*timer)(unsigned,Source,Obj)=LOOK(g_timeout_add,unsigned(*)(unsigned,Source,Obj));
+     started=ms();

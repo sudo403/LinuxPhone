@@ -1,0 +1,24 @@
+#!/bin/sh
+# Keep the loader environment local to this image and its validated GUI entry point.
+set -eu
+case "${1:-}" in
+ /usr/bin/gnome-control-center|/usr/bin/phosh-mobile-settings|/usr/bin/nautilus|/usr/bin/loupe|/usr/bin/gnome-system-monitor) ;;
+ *) exit 64 ;;
+esac
+base=/opt/ni05-mesa
+unset LD_PRELOAD LD_LIBRARY_PATH GBM_BACKENDS_PATH
+[ "$(id -u)" = 10000 ] || exec "$@"
+case "$(cat /run/nura/mode 2>/dev/null)" in
+ gpu|goff)
+    unset LIBGL_ALWAYS_SOFTWARE GSK_RENDERER
+    if timeout -k 1 4 env LD_LIBRARY_PATH="$base/lib" "$base/probe"; then
+        export GDK_DISABLE="${GDK_DISABLE:+$GDK_DISABLE,}gl-api"
+        export LD_LIBRARY_PATH="$base/lib"
+    else
+        rc=$?
+        logger -p user.warning -t ni05 "NI050 fallback app=${1##*/} probe_rc=$rc renderer=cairo" || :
+        export GSK_RENDERER=cairo
+    fi ;;
+esac
+export LD_PRELOAD="$base/app.so${LD_LIBRARY_PATH:+:$base/lib/libGLESv2.so.2}"
+exec "$@"
