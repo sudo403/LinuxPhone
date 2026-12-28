@@ -18,6 +18,13 @@ import factory
 
 USB=Path('/sys/bus/usb/devices')
 FASTBOOT='/usr/bin/fastboot'
+ADB='/usr/bin/adb'
+ANDROID={'ro.product.device':'oriole','sys.boot_completed':'1','ro.boot.slot_suffix':'_a',
+         'ro.build.id':factory.BUILD.upper().removeprefix('ORIOLE-'),
+         'ro.bootloader':factory.BL,'ro.boot.flash.locked':'0','ro.boot.vbmeta.device_state':'unlocked',
+         'ro.boot.verifiedbootstate':'orange','ro.boot.dtbo_idx':'0','ro.virtual_ab.enabled':'true',
+         'ro.boot.dynamic_partitions':'true',
+         'ro.boot.vbmeta.digest':'502a7043479019440632504b565b66fb21cddda5953f2de2e6264c1984b8eeb8'}
 STEPS=(('stage','ram-overlays.img'),('stage','vendor_boot.img'),('boot','boot.img'))
 EXPECTED={'product':'oriole','version-bootloader':factory.BL,'version-baseband':factory.RADIO,
           'current-slot':'a','slot-count':'2','is-userspace':'no','unlocked':'yes',
@@ -62,7 +69,18 @@ def check(root):
 def client(args,seconds=6):
     r=subprocess.run(args,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=seconds,
                      env={'PATH':'/usr/bin','LC_ALL':'C'})
+    if args[0]==ADB and args[3:]==['shell','dumpsys','-t','2','android.os.UpdateEngineService']:
+        # Stock Android may restrict DUMP. Only an unavailable service may
+        # fall back to the explicit OTA confirmation, never a transport failure.
+        if not r.stdout.strip() and re.fullmatch(
+                r"(?:Can't find service: android\.os\.UpdateEngineService|Permission Denial: [^\n]+)",
+                r.stderr.strip(),re.I):
+            return ''
     require(r.returncode==0,'Ошибка клиента USB')
+    if args[0]==ADB:
+        # A newly started local server can print its startup notices on stderr.
+        require(not r.stderr.strip() or args[1:]==['devices'],'Неоднозначный ответ ADB')
+        return r.stdout.strip()
     return (r.stdout+'\n'+r.stderr).strip()
 
 
@@ -97,10 +115,110 @@ def attr(path):
         return ''
 
 
-def send(root,s,pins,events):
+def pixel_port():
+    ports=[x for x in USB.iterdir() if attr(x/'idVendor')=='18d1' and
+           re.fullmatch(r'\d+-[\d.]+',x.name)]
+    require(len(ports)==1,'Подключите один Pixel по USB в Android или штатном Fastboot')
+    return ports[0]
+
+
+def same_port(port,s,fastboot):
+    pid=attr(port/'idProduct')
+    require(pixel_port()==port and attr(port/'serial')==s and pid and
+            (pid=='4ee0')==fastboot,'Смена устройства, USB-порта или режима')
+
+
+def authorized(port,s):
+    deadline=time.monotonic()+120
+    notified=False
+    while True:
+        same_port(port,s,False)
+        lines=client([ADB,'devices']).splitlines()
+        require(len(lines)==2 and lines[0].strip()=='List of devices attached',
+                'Нужен один Pixel с USB-отладкой. Проверьте кабель и разрешение ADB')
+        fields=lines[1].split()
+        require(len(fields)==2 and fields[0]==s,'ADB не совпадает с USB-портом')
+        if fields[1]=='device':
+            require(client([ADB,'-s',s,'get-serialno'])==s,'Смена устройства ADB')
+            return
+        require(fields[1] in ('offline','unauthorized') and time.monotonic()<deadline,
+                'Нет авторизации ADB. Разблокируйте Pixel и проверьте USB-отладку')
+        if not notified:
+            print('Разблокируйте Pixel и разрешите отладку по USB. Ожидаю до 120 с.',flush=True)
+            notified=True
+        time.sleep(2)
+
+
+def android_checks(s):
+    def shell(*args):
+        return client([ADB,'-s',s,'shell',*args])
+    for key,value in ANDROID.items():
+        require(shell('getprop',key)==value,'Android A2 · '+key)
+    require(set(shell('getprop','gsm.version.baseband').split(','))=={factory.RADIO},
+            'Android A2 · версия модема')
+    battery=shell('dumpsys','battery')
+    def number(text,key):
+        values=re.findall(r'(?mi)^\s*'+key+r':\s*(-?\d+)\s*$',text)
+        require(len(values)==1,'Нет достоверного показания · '+key)
+        return int(values[0])
+    require('UPDATES STOPPED' not in battery.upper() and number(battery,'health')==2 and
+            number(battery,'scale')==100 and 70<=number(battery,'level')<=100,
+            'Проверьте состояние батареи и заряд Pixel от 70%')
+    thermal=shell('dumpsys','thermalservice')
+    require(100<=number(battery,'temperature')<=350 and number(thermal,'Thermal Status')==0
+            and not re.search(r'(?i)override\s*[:=]\s*true',thermal),'Дайте Pixel остыть')
+    status=shell('dumpsys','-t','2','android.os.UpdateEngineService')
+    ops=re.findall(r'(?im)^\s*(?:CURRENT_OP|current status|status)\s*[:=]\s*(\S+)\s*$',status)
+    if not ops:
+        require(not re.search(r'UPDATE_STATUS_|(?:CURRENT_OP|current status|status)\s*[:=]',status,re.I),
+                'Неоднозначный статус OTA')
+        print('UpdateEngine не сообщает статус. Использую подтверждение владельца об отсутствии OTA.',flush=True)
+    else:
+        require(ops==['UPDATE_STATUS_IDLE'] and
+                re.findall(r'UPDATE_STATUS_[A-Z_]+',status,re.I)==ops,'Обновление Android активно или ожидает перезапуска')
+
+
+def enter_bootloader(result):
+    port=pixel_port()
+    s=attr(port/'serial')
+    require(re.fullmatch(r'[a-zA-Z0-9_.-]{1,96}',s),'Недоступен идентификатор USB')
+    if attr(port/'idProduct')=='4ee0':
+        result['entry']='fastboot'
+        print('Pixel уже в Fastboot. Проверяю загрузчик.',flush=True)
+    else:
+        result['entry']='android'
+        print('Проверяю Android A2, батарею, температуру и OTA.',flush=True)
+        require(os.access(ADB,os.X_OK),'Для входа из Android необходим /usr/bin/adb')
+        authorized(port,s)
+        android_checks(s)
+        require(not client([FASTBOOT,'devices']),'Обнаружено другое устройство в Fastboot')
+        same_port(port,s,False)
+        print('Перевожу Pixel в Fastboot через ADB. Ожидаю до 30 с.',flush=True)
+        deadline=time.monotonic()+30
+        result['steps'].append('adb reboot bootloader requested')
+        require(not client([ADB,'-s',s,'reboot','bootloader'],30),'Неоднозначный ответ на переход в Fastboot')
+        while True:
+            remaining=deadline-time.monotonic()
+            require(remaining>0,'Fastboot не появился за 30 с. Проверьте экран Pixel и подключение')
+            vendor,serial=attr(port/'idVendor'),attr(port/'serial')
+            require(vendor in ('','18d1') and serial in ('',s),'Смена устройства при переходе')
+            if vendor=='18d1' and serial==s and attr(port/'idProduct')=='4ee0':
+                listing=client([FASTBOOT,'devices'],min(6,remaining))
+                if listing:
+                    require(re.fullmatch(re.escape(s)+r'\s+fastboot',listing),'Неоднозначный Fastboot')
+                    break
+            time.sleep(.25)
+    same_port(port,s,True)
+    gate(s)
+    result['steps'].append('fastboot verified')
+    return s,port
+
+
+def send(root,s,pins,events,port):
     for op,name in STEPS:
         gate(s)
         require(digest(root/name)==pins[name][0],'Подмена '+name)
+        same_port(port,s,True)
         ack=client([FASTBOOT,'-s',s,op,str(root/name)],45 if op=='boot' else 15)
         require('FAILED' not in ack and ack.count('OKAY')==(2 if op=='boot' else 1)
                 and (op!='boot' or re.search(r'Booting\s+OKAY',ack)),op)
@@ -144,9 +262,9 @@ def observe(s,port,result):
             # Optional return proof only. Do not require a running Android at entry.
             try:
                 def prop(k):
-                    return client(['/usr/bin/adb','-s',s,'shell','getprop',k])
+                    return client([ADB,'-s',s,'shell','getprop',k])
                 if prop('sys.boot_completed')=='1' and prop('ro.product.device')=='oriole' and \
-                   prop('ro.boot.slot_suffix')=='_a' and prop('ro.build.id')==factory.BUILD.upper().removeprefix('ORIOLE-'):
+                   prop('ro.boot.slot_suffix')=='_a' and prop('ro.build.id')==ANDROID['ro.build.id']:
                     result['android']='PASS'
                     return
             except (ValueError,OSError,subprocess.SubprocessError):
@@ -168,32 +286,40 @@ def main():
         return factory.check(a.archive)
     require(a.archive is None,'Архив только для factory-check')
     pins=check(ROOT)
-    print('PASS · автономный комплект Rescue. Одна RAM-загрузка из штатного Fastboot, без UFS.')
+    print('PASS · автономный комплект Rescue. Одна RAM-загрузка без UFS. Из Android переход в Fastboot автоматический.')
     if a.mode=='check' or a.dry_run:
-        print('Офлайн · без USB. При запуске будут проверены oriole A2, слот A, отсутствие snapshot и лимит.')
+        print('Офлайн · без USB. Android A2 → ADB → Fastboot или прямой вход из Fastboot. Проверки слота A, snapshot и лимита RAM.')
         return
     require(os.getuid()!=0 and sys.stdin.isatty() and sys.stdout.isatty(),'Только терминал владельца без root')
     print('Только для своего Pixel 6 oriole A2, один кабель, резервная копия проверена. '
           'OTA не идёт и не ожидает перезапуска, батарея ≥70%, аппарат холодный. '
           'Fastboot не подтверждает температуру и полный статус OTA. При сомнениях остановитесь. '
-          'Риск зависания. Потребуется ручной перезапуск. Диагностика до 30 с, затем обычный restart.')
-    require(input('Разрешить одну загрузку Rescue? Введите RESCUE  ')=='RESCUE','Отменено')
+          'При зависании может потребоваться ручной перезапуск. Диагностика до 30 с, затем обычный restart.')
+    print('В Android проверю состояние Pixel и один раз перезагружу его через ADB в Fastboot. '
+          'Если Fastboot уже открыт, сразу проверю загрузчик.')
+    require(input('Для подтверждения отсутствия OTA и разрешения одной загрузки Rescue введите RESCUE  ').strip()=='RESCUE','Отменено')
     result=dict(acm='NOT TESTED',android='INCOMPLETE',steps=[],samples=[],status='INCOMPLETE')
     dest=Path(tempfile.mkdtemp(prefix='nura-rescue-',dir=Path.home()))/'report.json'
     print('Отчёт',dest,flush=True)
     try:
         with (ROOT/'SHA256SUMS').open() as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-            s=select()
-            ports=[x for x in USB.iterdir() if attr(x/'idVendor')=='18d1' and
-                   attr(x/'idProduct')=='4ee0' and attr(x/'serial')==s]
-            require(len(ports)==1,'Неоднозначный порт')
-            gate(s)
-            send(ROOT,s,pins,result['steps'])
-            observe(s,ports[0],result)
+            s,port=enter_bootloader(result)
+            print('Fastboot проверен. Передаю Rescue в RAM.',flush=True)
+            send(ROOT,s,pins,result['steps'],port)
+            print('Ожидаю диагностику ACM и возврат Android. Не отключайте кабель.',flush=True)
+            observe(s,port,result)
             require(result['android']=='PASS' and len(result['samples'])>=2,'Нет доказательства ACM или возврата')
             result['status']='PASS'
             print('PASS · ACM и возврат Android A2')
+    except ValueError as exc:
+        result['status']='STOP'
+        result['reason']=str(exc)
+        raise
+    except (OSError,KeyboardInterrupt,subprocess.SubprocessError):
+        result['status']='STOP'
+        result['reason']='Операция прервана или USB недоступен'
+        raise
     finally:
         dest.write_text(json.dumps(result,indent=2)+'\n')
 

@@ -38,6 +38,7 @@ def image(path):
 
 boot='<p>Ручной выбор владельца. Слоты A и B принадлежат Android. Обозначения поколений Nura относятся только к файлам виртуального стенда.</p>'
 boot+='<h3>Рабочий стол</h3>'+flow('Android A2','ABL Fastboot','RAM boot v4','PID 1','USB · SquashFS','Phoc + Phosh')
+boot+='<h3>Rescue из Android</h3>'+flow('Android A2','Подтверждение RESCUE','ADB → Fastboot','RAM Rescue','Возврат')
 boot+='<h3>При отказе основного ядра</h3>'+flow('Кнопки','ABL Fastboot','Носитель Rescue','Ядро без DRM','ACM + датчики','RESTART')
 boot+='<p>Критический момент наступает до PID 1. При зависании без аппаратного сброса потребуется ручной перезапуск. В память загружается один выбранный комплект.</p>'
 section('architecture','Загрузка и восстановление',boot+appendix('RECOVERY_ARCHITECTURE','Границы отказов и защитные проверки')+appendix('ACTIVE_CONFIG','Действующие профили'))
