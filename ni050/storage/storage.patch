@@ -1,0 +1,419 @@
+--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
+@@ -241,19 +241,17 @@
+ #include "gs101-oriole-camera.dtsi"
+ #include "gs101-oriole-modem.dtsi"
+ 
+-/* Lab boot: leave internal storage and its enable GPIO to the bootloader.
+- * No Linux UFS probe, including the PHY. Do not toggle VCC in late cleanup.
+- */
++/* NI050 dedicated image. Host driver still gated on qualification. */
+ &ufs_0 {
+-	status = "disabled";
++	status = "okay";
+ };
+ 
+ &ufs_0_phy {
+-	status = "disabled";
++	status = "okay";
+ };
+ 
+ &ufs_0_fixed_vcc_reg {
+-	status = "disabled";
++	status = "okay";
+ };
+ /* Generated from ni04/policy.json */
+ &{/firmware/power-management/tmu} {
+--- a/drivers/phy/samsung/phy-gs101-ufs.c
++++ b/drivers/phy/samsung/phy-gs101-ufs.c
+@@ -145,17 +145,7 @@
+ 	"ref_clk",
+ };
+ 
+-/*
+- * Local (Pixel 6, S.2.3): like Android's ufs30_cal_done_wait (PHY_EMB_CAL_WAIT,
+- * gs101/ufs-cal-if.c) wait at most 100 x 40 µs and then carry on
+- * without error. After a prematurely aborted system sleep the PHY is
+- * not unpowered and is still in the Hibern8 state (PLL off), so the
+- * "cal done" indication does not come. Mainline returned -ETIMEDOUT: phy_power_on
+- * failed, power_count stayed 0, the clock enable count was incremented by one,
+- * and since exynos_ufs_phy_init() then skipped phy_exit(), init_count grew -
+- * from then on samsung_ufs_phy_init() no longer ran and the PRE_INIT calibration
+- * was missing before every further link startup.
+- */
++/* NI050: missing RX_CAL_DONE is fatal even after a previous sleep. */
+ static int gs101_phy_wait_for_calibration(struct phy *phy, u8 lane)
+ {
+ 	struct samsung_ufs_phy *ufs_phy = get_samsung_ufs_phy(phy);
+@@ -172,11 +162,9 @@
+ 				 sleep_us, timeout_us);
+ 
+ 	if (err)
+-		dev_info(ufs_phy->dev,
+-			 "Kalibrierung Spur %u nicht fertig, weiter wie Android\n",
+-			 lane);
+-
+-	return 0;
++		dev_err(ufs_phy->dev, "NI050 STOP lane=%u calibration=%d status=%x\n",
++			lane, err, val);
++	return err;
+ }
+ 
+ #define DELAY_IN_US	40
+--- a/drivers/phy/samsung/phy-samsung-ufs.c
++++ b/drivers/phy/samsung/phy-samsung-ufs.c
+@@ -123,6 +123,8 @@
+ 	 * calibration value can be programed
+ 	 */
+ out:
++	if (err)
++		return err;
+ 	switch (ufs_phy->ufs_phy_state) {
+ 	case CFG_PRE_INIT:
+ 		ufs_phy->ufs_phy_state = CFG_POST_INIT;
+@@ -184,10 +186,14 @@
+ 		return ret;
+ 	}
+ 
+-	if (ss_phy->ufs_phy_state == CFG_PRE_INIT) {
++	if (ss_phy->ufs_phy_state != CFG_PRE_INIT)
++		ret = -EINVAL;
++	else
+ 		ret = samsung_ufs_phy_calibrate(phy);
+-		if (ret)
+-			dev_err(ss_phy->dev, "ufs phy calibration failed\n");
++	if (ret) {
++		dev_err(ss_phy->dev, "NI050 STOP calibration=%d\n", ret);
++		clk_bulk_disable_unprepare(ss_phy->drvdata->num_clks, ss_phy->clks);
++		samsung_ufs_phy_ctrl_isol(ss_phy, true);
+ 	}
+ 
+ 	return ret;
+--- a/drivers/ufs/host/ufs-exynos.c
++++ b/drivers/ufs/host/ufs-exynos.c
+@@ -242,11 +242,8 @@
+ 	struct ufs_hba *hba = ufs->hba;
+ 	u32 reg;
+ 
+-	/* Enable WriteBooster */
+-	hba->caps |= UFSHCD_CAP_WB_EN;
+-
+-	/* Enable clock gating and hibern8 */
+-	hba->caps |= UFSHCD_CAP_CLK_GATING | UFSHCD_CAP_HIBERN8_WITH_CLK_GATING;
++	/* NI050: keep WB, gating and automatic Hibern8 disabled. */
++	hba->quirks |= UFSHCD_QUIRK_BROKEN_AUTO_HIBERN8;
+ 
+ 	/* set ACG to be controlled by UFS_ACG_DISABLE */
+ 	reg = hci_readl(ufs, HCI_IOP_ACG_DISABLE);
+@@ -1068,6 +1065,8 @@
+ 			ufs->avail_ln_rx, ufs->avail_ln_tx);
+ 	}
+ 
++	if (ufs->avail_ln_rx != 2 || ufs->avail_ln_tx != 2)
++		return -ENOLINK;
+ 	phy_set_bus_width(generic_phy, ufs->avail_ln_rx);
+ 
+ 	if (generic_phy->power_count) {
+@@ -1177,11 +1176,17 @@
+ 	/* unipro */
+ 	exynos_ufs_config_unipro(ufs);
+ 
+-	if (ufs->drv_data->pre_link)
+-		ufs->drv_data->pre_link(ufs);
++	/* Need the lane count BEFORE running the per-lane GS101 tables. */
++	if (ufshcd_dme_get(hba, UIC_ARG_MIB(PA_AVAILRXDATALANES), &ufs->avail_ln_rx) ||
++	    ufshcd_dme_get(hba, UIC_ARG_MIB(PA_AVAILTXDATALANES), &ufs->avail_ln_tx) ||
++	    ufs->avail_ln_rx != 2 || ufs->avail_ln_tx != 2)
++		return -ENOLINK;
++	if (ufs->drv_data->pre_link && ufs->drv_data->pre_link(ufs))
++		return -EIO;
+ 
+ 	/* m-phy */
+-	exynos_ufs_phy_init(ufs);
++	if (exynos_ufs_phy_init(ufs))
++		return -EIO;
+ 	if (!(ufs->opts & EXYNOS_UFS_OPT_SKIP_CONFIG_PHY_ATTR)) {
+ 		exynos_ufs_config_phy_time_attr(ufs);
+ 		exynos_ufs_config_phy_cap_attr(ufs);
+@@ -1267,7 +1272,8 @@
+ 		}
+ 	}
+ 
+-	phy_calibrate(generic_phy);
++	if (phy_calibrate(generic_phy))
++		return -EIO;
+ 
+ 	if (ufs->drv_data->post_link)
+ 		ufs->drv_data->post_link(ufs);
+@@ -2218,6 +2224,10 @@
+ 	const struct ufs_hba_variant_ops *vops = &ufs_hba_exynos_ops;
+ 	const struct exynos_ufs_drv_data *drv_data =
+ 		device_get_match_data(dev);
++
++	/* No runtime switch in userspace. Deliberately absent in the lab DTB. */
++	if (!device_property_read_bool(dev, "nura,storage-qualification-complete"))
++		return dev_err_probe(dev, -EPERM, "NI050 BLOCKED UFS qualification pending\n");
+ 
+ 	if (drv_data && drv_data->vops)
+ 		vops = drv_data->vops;
+@@ -2428,6 +2438,7 @@
+ 	.remove = exynos_ufs_remove,
+ 	.driver	= {
+ 		.name	= "exynos-ufshc",
++		.suppress_bind_attrs = true,
+ 		.pm	= &exynos_ufs_pm_ops,
+ 		.of_match_table = exynos_ufs_of_match,
+ 	},
+--- a/drivers/ufs/core/ufshcd.c
++++ b/drivers/ufs/core/ufshcd.c
+@@ -40,6 +40,8 @@
+ #include "ufs_bsg.h"
+ #include "ufshcd-crypto.h"
+ #include <linux/unaligned.h>
++#include "ni050-disk.h"
++#include "ni050-host.h"
+ 
+ #define CREATE_TRACE_POINTS
+ #include "ufs_trace.h"
+@@ -54,12 +56,12 @@
+ 	UIC_CMD_TIMEOUT_MAX	= 5000,
+ };
+ /* NOP OUT retries waiting for NOP IN response */
+-#define NOP_OUT_RETRIES    10
++#define NOP_OUT_RETRIES    1
+ /* Timeout after 50 msecs if NOP OUT hangs without response */
+ #define NOP_OUT_TIMEOUT    50 /* msecs */
+ 
+ /* Query request retries */
+-#define QUERY_REQ_RETRIES 3
++#define QUERY_REQ_RETRIES 1
+ /* Query request timeout */
+ enum {
+ 	QUERY_REQ_TIMEOUT_MIN     = 1,
+@@ -77,7 +79,7 @@
+ #define UFS_UIC_COMMAND_RETRIES 3
+ 
+ /* maximum number of link-startup retries */
+-#define DME_LINKSTARTUP_RETRIES 3
++#define DME_LINKSTARTUP_RETRIES 0
+ 
+ /* maximum number of reset retries before giving up */
+ #define MAX_HOST_RESET_RETRIES 5
+@@ -747,6 +749,11 @@
+ {
+ 	int err;
+ 
++	if (READ_ONCE(ni_stage) != NI_COLD || READ_ONCE(ni_stopped)) {
++		ni_stop("reset");
++		return;
++	}
++	WRITE_ONCE(ni_stage, NI_LINK);
+ 	err = ufshcd_vops_device_reset(hba);
+ 
+ 	if (!err) {
+@@ -2657,6 +2664,13 @@
+ {
+ 	lockdep_assert_held(&hba->uic_cmd_mutex);
+ 
++	if (READ_ONCE(ni_stopped) || READ_ONCE(ni_stage) != NI_LINK ||
++	    !ni_uic(uic_cmd->command, uic_cmd->argument1,
++		    uic_cmd->argument2, uic_cmd->argument3)) {
++		ni_stop("UIC");
++		return -EPERM;
++	}
++	pr_info_ratelimited("NI050 ALLOW UIC %x %x\n", uic_cmd->command, uic_cmd->argument1);
+ 	if (!ufshcd_ready_for_uic_cmd(hba)) {
+ 		dev_err(hba->dev,
+ 			"Controller not ready to accept UIC commands\n");
+@@ -2697,6 +2711,8 @@
+ 	ret = __ufshcd_send_uic_cmd(hba, uic_cmd);
+ 	if (!ret)
+ 		ret = ufshcd_wait_for_uic_cmd(hba, uic_cmd);
++	if (ret)
++		ni_stop("UIC_result");
+ 
+ 	mutex_unlock(&hba->uic_cmd_mutex);
+ 
+@@ -3099,6 +3115,17 @@
+ 	int err = 0;
+ 	struct ufs_hw_queue *hwq = NULL;
+ 
++	if (READ_ONCE(ni_stopped) || READ_ONCE(ni_stage) != NI_SCAN ||
++	    hba->ufshcd_state != UFSHCD_STATE_OPERATIONAL ||
++	    !ni_cdb(cmd->cmnd, cmd->cmd_len, cmd->sc_data_direction == DMA_FROM_DEVICE,
++		    scsi_bufflen(cmd), cmd->device->lun, READ_ONCE(ni_lun),
++		    READ_ONCE(ni_lba), ni_bs, ni_blocks)) {
++		pr_warn_ratelimited("NI050 DENY SCSI %x\n", cmd->cmnd[0]);
++		set_host_byte(cmd, DID_NO_CONNECT);
++		scsi_done(cmd);
++		return 0;
++	}
++	pr_info_ratelimited("NI050 ALLOW SCSI %x\n", cmd->cmnd[0]);
+ 	switch (hba->ufshcd_state) {
+ 	case UFSHCD_STATE_OPERATIONAL:
+ 		break;
+@@ -3363,6 +3390,13 @@
+ 	struct request *rq = scsi_cmd_to_rq(cmd);
+ 	blk_status_t sts;
+ 
++	if (!ni_dev_ok(lrbp->ucd_req_ptr)) {
++		ni_stop("UPIU");
++		return -EPERM;
++	}
++	pr_info_ratelimited("NI050 ALLOW UPIU %x %x %x\n",
++			    lrbp->ucd_req_ptr->header.transaction_code,
++			    lrbp->ucd_req_ptr->qr.opcode, lrbp->ucd_req_ptr->qr.idn);
+ 	rq->timeout = msecs_to_jiffies(timeout);
+ 	sts = blk_execute_rq(rq, true);
+ 	if (sts != BLK_STS_OK)
+@@ -5072,7 +5106,7 @@
+ 	do {
+ 		err = ufshcd_query_flag(hba, UPIU_QUERY_OPCODE_READ_FLAG,
+ 					QUERY_FLAG_IDN_FDEVICEINIT, 0, &flag_res);
+-		if (!flag_res)
++		if (err || !flag_res)
+ 			break;
+ 		usleep_range(500, 1000);
+ 	} while (ktime_before(ktime_get(), timeout));
+@@ -5176,7 +5210,7 @@
+ {
+ 	int retry;
+ 
+-	for (retry = 3; retry > 0; retry--) {
++	for (retry = 1; retry > 0; retry--) {
+ 		if (ufshcd_is_hba_active(hba))
+ 			/* change controller state to "reset state" */
+ 			ufshcd_hba_stop(hba);
+@@ -5184,7 +5218,8 @@
+ 		/* UniPro link is disabled at this point */
+ 		ufshcd_set_link_off(hba);
+ 
+-		ufshcd_vops_hce_enable_notify(hba, PRE_CHANGE);
++		if (ufshcd_vops_hce_enable_notify(hba, PRE_CHANGE))
++			return -EIO;
+ 
+ 		/* start controller initialization sequence */
+ 		ufshcd_hba_start(hba);
+@@ -5215,9 +5250,7 @@
+ 	/* enable UIC related interrupts */
+ 	ufshcd_enable_intr(hba, UFSHCD_UIC_MASK);
+ 
+-	ufshcd_vops_hce_enable_notify(hba, POST_CHANGE);
+-
+-	return 0;
++	return ufshcd_vops_hce_enable_notify(hba, POST_CHANGE);
+ }
+ 
+ int ufshcd_hba_enable(struct ufs_hba *hba)
+@@ -5365,7 +5398,9 @@
+ 
+ link_startup:
+ 	do {
+-		ufshcd_vops_link_startup_notify(hba, PRE_CHANGE);
++		ret = ufshcd_vops_link_startup_notify(hba, PRE_CHANGE);
++		if (ret)
++			goto out;
+ 
+ 		ret = ufshcd_dme_link_startup(hba);
+ 
+@@ -5609,7 +5644,10 @@
+ 	sdev->set_dbd_for_ms = 1;
+ 
+ 	/* allow SCSI layer to restart the device in case of errors */
+-	sdev->allow_restart = 1;
++	sdev->allow_restart = 0;
++	sdev->skip_vpd_pages = 1;
++	/* No dependency links or extra Query from blind SCSI scans. */
++	return 0;
+ 
+ 	/* REPORT SUPPORTED OPERATION CODES is not supported */
+ 	sdev->no_report_opcodes = 1;
+@@ -6666,6 +6704,8 @@
+ 	int err;
+ 	u32 status = 0;
+ 	hba = container_of(work, struct ufs_hba, eeh_work);
++	ni_stop("exception");
++	return;
+ 
+ 	err = ufshcd_get_ee_status(hba, &status);
+ 	if (err) {
+@@ -7025,6 +7065,8 @@
+ 	int pmc_err;
+ 
+ 	hba = container_of(work, struct ufs_hba, eh_work);
++	ni_stop("EH");
++	return;
+ 
+ 	dev_info(hba->dev,
+ 		 "%s started; HBA state %s; powered %d; shutting down %d; saved_err = 0x%x; saved_uic_err = 0x%x; force_reset = %d%s\n",
+@@ -7576,6 +7618,9 @@
+ 	struct request *req;
+ 	unsigned long flags;
+ 	int task_tag, err;
++
++	ni_stop("TM");
++	return -EPERM;
+ 
+ 	/*
+ 	 * blk_mq_alloc_request() is used here only to get a free tag.
+@@ -8302,6 +8347,9 @@
+ 	unsigned long flags;
+ 	int retries = MAX_HOST_RESET_RETRIES;
+ 
++	ni_stop("host_reset");
++	return -EPERM;
++
+ 	spin_lock_irqsave(hba->host->host_lock, flags);
+ 	do {
+ 		/*
+@@ -9609,6 +9657,7 @@
+ {
+ 	struct ufs_hba *hba = shost_priv(scmd->device->host);
+ 
++	ni_stop("timeout");
+ 	if (!hba->pm_op_in_progress) {
+ 		/* Activate the error handler in the SCSI core. */
+ 		return SCSI_EH_NOT_HANDLED;
+@@ -11406,8 +11455,10 @@
+ 	if (hba->mcq_enabled)
+ 		ufshcd_config_mcq(hba);
+ 
+-	if (hba->quirks & UFSHCD_QUIRK_SKIP_PH_CONFIGURATION)
++	if (hba->quirks & UFSHCD_QUIRK_SKIP_PH_CONFIGURATION) {
++		err = -EPERM;
+ 		goto initialized;
++	}
+ 
+ 	/* Debug counters initialization */
+ 	ufshcd_clear_dbg_ufs_stats(hba);
+@@ -11415,15 +11466,29 @@
+ 	/* UniPro link is active now */
+ 	ufshcd_set_link_active(hba);
+ 
+-	/* Verify device initialization by sending NOP OUT UPIU */
++	WRITE_ONCE(ni_stage, NI_NOP);
+ 	err = ufshcd_verify_dev_init(hba);
+ 	if (err)
+ 		goto out_release;
++	WRITE_ONCE(ni_stage, NI_INIT);
+ 
+ 	/* Initiate UFS initialization, and waiting until completion */
+ 	err = ufshcd_complete_dev_init(hba);
+ 	if (err)
+ 		goto out_release;
++
++	/* Deliberately skip parameter programming, WB, WLUNs and async scan. */
++	ufshcd_process_probe_result(hba, probe_start, 0);
++	err = ni_inventory(hba);
++	WRITE_ONCE(ni_stage, NI_END);
++	if (err || READ_ONCE(ni_stopped))
++		ni_stop("inventory");
++	else
++		pr_info("NI050 COMPLETE\n");
++	ufshcd_pm_qos_init(hba);
++	ufshcd_release(hba);
++	/* Leave runtime PM pinned. No reset/reprobe on inconsistent metadata. */
++	return 0;
+ 
+ 	err = ufshcd_device_params_init(hba);
+ 	if (err)
