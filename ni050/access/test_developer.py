@@ -27,7 +27,7 @@ class Access(unittest.TestCase):
     def test_lock(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            (root/'session').write_text('3 7\n')
+            (root/'session').write_text('3 7 1\n')
             (root/'trusted').touch()
             worker = Mock()
             worker.poll.return_value = None
@@ -43,3 +43,25 @@ class Access(unittest.TestCase):
         for key in ('', 'ssh-rsa data', 'command=foo ssh-ed25519 data', 'ssh-ed25519 invalid'):
             with self.assertRaises(ValueError):
                 dev.key_info(key)
+
+    def test_journal(self):
+        rows = [dict(PRIORITY='3',MESSAGE='unused'),dict(PRIORITY='4',_BOOT_ID='unused')]
+        block = '\n'.join(map(json.dumps,rows))
+        with patch.object(dev,'output',return_value=block):
+            self.assertEqual(dev.journal_summary(),dict(errors=1,warnings=1))
+        with patch.object(dev,'output',return_value='malformed'):
+            self.assertIsNone(dev.journal_summary())
+
+    def test_slots_and_restart(self):
+        self.assertEqual(len(set(dev.trusted(x) for x in '1234')),4)
+        for slot in ('5','0','../','1;other'):
+            with self.assertRaises(ValueError):
+                dev.trusted(slot)
+        with patch.multiple(dev, permitted=Mock(return_value=True),interface_index=Mock(return_value=7),
+                            CONSENT=Mock(exists=Mock(return_value=False))),patch.object(dev.sp,'run') as action:
+            with self.assertRaises(PermissionError):
+                dev.restart_local('3','sshd.service')
+            action.assert_not_called()
+            dev.restart_local('3','systemd-resolved.service')
+            action.assert_called_once_with(['/usr/bin/systemctl','try-restart','systemd-resolved.service'],
+                                           check=True,timeout=25)

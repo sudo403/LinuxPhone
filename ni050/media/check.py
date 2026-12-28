@@ -32,6 +32,13 @@ def frame(call):
         assert call(args, fragment, 1) == b""
     call(["--raw10", "67", "64", "RGGB"], raw, 2)
     call(["--raw10", "68", "64", "XXXX"], raw, 2)
+    red=struct.pack("<HH",1023,128)*1640
+    blue=struct.pack("<HH",256,55)*1640
+    buf=b"\xff"*6560+(red+blue)*1231+b"\xff"*6560
+    args=["--imx355-gb10"]
+    assert call(args,buf,0)==b"P6\n1640 1231\n959\n"+struct.pack(">HHH",959,128,0)*1640*1231
+    for bad in (buf[:-1],buf+b"\0",buf[:6561]+b"\xff"+buf[6562:]):
+        assert call(args,bad,1)==b""
     call(["--capture-one", "/dev/videoinvalid"], b"", 1)
 
 
@@ -72,7 +79,7 @@ def build(out):
                     env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
                     if len(cmd) == 2:
                         env["LD_LIBRARY_PATH"] = str(QEMU.parent.parent/"lib")
-                    run = sp.run([*cmd, *args], input=data, capture_output=True, env=env, timeout=5)
+                    run = sp.run([*cmd, *args], input=data, capture_output=True, env=env, timeout=25)
                     assert run.returncode == code, (cmd, run.returncode, run.stderr)
                     if name == "gga" and code == 0:
                         assert json.loads(run.stdout)["fixes"] == 2
@@ -82,7 +89,7 @@ def build(out):
                         assert run.stdout == baseline
                 return run.stdout
             tests(call)
-    return "PASS host ASan/UBSan and ARM64 qemu-user, RAW10 and NMEA"
+    return "PASS host ASan/UBSan and ARM64 qemu-user, packed RAW10, 3280x2464 GB10 metadata/black level and NMEA"
 
 
 if __name__ == "__main__":

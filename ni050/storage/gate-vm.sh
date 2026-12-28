@@ -5,9 +5,9 @@ set -euo pipefail
 umask 077
 n=$(dirname "$(realpath "$0")")
 p=$(realpath "$n/../../../../..")
-v=$p/outputs/oriole-interactive-05.1/storage-probe
+v=$p/outputs/oriole-interactive-05.2/storage-probe
 k=$(realpath "$1")
-x=$(mktemp -d "$p/work/ni051/gate.XXXXXXXX")
+x=$(mktemp -d "$p/work/ni052/gate.XXXXXXXX")
 mkdir "$x/vm"
 echo "$x"
 cmp "$k/arch/arm64/boot/Image" "$v/Image"

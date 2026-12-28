@@ -5,7 +5,7 @@ umask 077
 n=$(dirname "$(realpath "$0")")
 p=$(realpath "$n/../../../../..")
 v=$(realpath "$1")
-x=$(mktemp -d "$p/work/ni051/virt.XXXXXXXX")
+x=$(mktemp -d "$p/work/ni052/virt.XXXXXXXX")
 mkdir "$x/vm"
 echo "$x"
 cp "$p/work/no-ufs/vm/"{fixture,no-overlay}.dtb "$x/vm"

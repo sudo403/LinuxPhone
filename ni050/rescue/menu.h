@@ -11,7 +11,7 @@ enum page { HEALTH, RETURN, COUNT };
 static void paint(struct frame *f, struct sample s, int remaining, enum page page) {
     char buf[32];
     box(f,0,0,f->w,f->h,PANEL);
-    label(f,12,24,1,MINT,"NURA / NI-05.1");
+    label(f,12,24,1,MINT,"NURA / NI-05.2");
     label(f,12,43,2,LIGHT,"RECOVERY");
     label(f,12,70,1,MUTED,"GS101   RAM ONLY   NO UFS");
     const char *rows[]={"SYSTEM DIAGNOSTICS","RETURN TO ANDROID"};
@@ -32,9 +32,9 @@ static void paint(struct frame *f, struct sample s, int remaining, enum page pag
         label(f,12,199,1,LIGHT,"VOLUME TO CANCEL");
     }
     rect(f,12,251,156,1,RULE);
-    label(f,12,266,1,MUTED,"UNAVAILABLE");
-    label(f,12,282,1,MUTED,"BOOT / ROLLBACK / DISK");
-    label(f,12,298,1,MUTED,"VERIFY / RESTORE / OFF");
+    label(f,12,266,1,MUTED,"UFS OFF   NO A/B ROOT");
+    label(f,12,282,1,MUTED,"ROLLBACK UNAVAILABLE");
+    label(f,12,298,1,MUTED,"IMAGE CHECK ON HOST");
     label(f,12,334,1,BLUE,"VOLUME UP OR DOWN TO MOVE");
     snprintf(buf,sizeof buf,"AUTO RETURN IN %d S",remaining);
     label(f,12,362,1,LIGHT,buf);
@@ -63,6 +63,7 @@ static void menu(int rx,int tx,long start){
     struct frame f;
     int fb=-1,input=-1,driver,index,shown=-1;
     enum page page=HEALTH;
+    int reported=-1;
     struct sample s={0};
     while(1){
         long elapsed=now()-start;
@@ -85,12 +86,16 @@ static void menu(int rx,int tx,long start){
                 (void)write(tx,"R",1);
                 _exit(0);
             }
+            if(reported!=(int)page){
+                if(write(tx,page==RETURN?"1":"0",1)==1)reported=page;
+            }
             shown=-1;
         }
         int left=30-elapsed/1000;
         if(shown!=left){
             paint(&f,s,left,page);
             if(!submit(fb,&f))_exit(1);
+            if(reported!=(int)page && write(tx,page==RETURN?"1":"0",1)==1)reported=page;
             shown=left;
         }
         usleep(50000);

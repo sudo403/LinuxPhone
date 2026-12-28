@@ -61,11 +61,44 @@ def interface_index():
     return int(Path('/sys/class/net/usb0/ifindex').read_text())
 
 
-def authorize(sid, tty, reader):
+def trusted(slot):
+    if slot not in ('1','2','3','4'):
+        raise ValueError('trust slot')
+    return STORE/('trusted' if slot=='1' else 'trusted.'+slot)
+
+
+def journal_summary():
+    # Request no log messages. Do not export even the implicit cursor or boot ID.
+    result = dict(errors=0, warnings=0)
+    try:
+        lines = output('/usr/bin/journalctl','--boot','--no-pager','-n','128','-p','warning',
+                       '--output=json','--output-fields=PRIORITY',
+                       '-u','nura-developer.service','-u','nura-desktop.service')
+        for line in lines.splitlines():
+            priority = json.loads(line)['PRIORITY']
+            if priority not in ('0','1','2','3','4'):
+                return None
+            result['warnings' if priority=='4' else 'errors'] += 1
+        return result
+    except (ValueError, KeyError, OSError, TypeError, sp.SubprocessError):
+        return None
+
+
+def restart_local(sid, unit):
+    # Local administration only. No command, filename or argument from SFTP.
+    if (unit not in ('systemd-resolved.service','bluetooth.service')
+            or not permitted(sid, interface_index()) or CONSENT.exists()):
+        raise PermissionError('stop file transfer and obtain local approval')
+    sp.run(['/usr/bin/systemctl','try-restart',unit],check=True,timeout=25)
+
+
+def authorize(sid, tty, reader, slot='1'):
     idx = interface_index()
     if not permitted(sid,idx):
         raise PermissionError('local unlocked session and USB NCM required')
-    trust = STORE/'trusted'
+    if CONSENT.exists():
+        raise PermissionError('session already active')
+    trust = trusted(slot)
     known = trust.exists()
     if known:
         key, fp = key_info(trust.read_text())
@@ -80,7 +113,7 @@ def authorize(sid, tty, reader):
     if not known:
         write(trust,key,0o600)
     CONSENT.parent.mkdir(mode=0o700,exist_ok=True)
-    write(CONSENT,f'{sid} {idx}\n',0o600)
+    write(CONSENT,f'{sid} {idx} {slot}\n',0o600)
     try:
         sp.run(['/usr/bin/systemctl','start',UNIT],check=True,timeout=20)
     except BaseException:
@@ -89,14 +122,14 @@ def authorize(sid, tty, reader):
 
 
 def serve():
-    sid, raw = CONSENT.read_text().split()
+    sid, raw, slot = CONSENT.read_text().split()
     idx = int(raw)
     if not permitted(sid,idx):
         raise PermissionError('approval expired')
-    key = key_info((STORE/'trusted').read_text())[0]
+    key = key_info(trusted(slot).read_text())[0]
     write(RUNTIME/'client.pub','restrict '+key,0o644)
     # Only health data. No journal messages or filenames from the owner's home.
-    info = dict(kernel=os.uname().release, uptime_s=int(time.monotonic()),
+    info = dict(journal=journal_summary(),kernel=os.uname().release, uptime_s=int(time.monotonic()),
                 failed_units=len(output('/usr/bin/systemctl','list-units','--failed','--plain',
                                         '--no-legend','--no-pager').splitlines()))
     write(STORE/'drop/export/status.json', json.dumps(info)+'\n',0o644)
@@ -117,13 +150,16 @@ if __name__ == '__main__':
     os.umask(0o077)
     if sys.argv[1:] == ['serve']:
         serve()
-    elif len(sys.argv) == 3 and sys.argv[1] == 'enable':
+    elif len(sys.argv) in (3,4) and sys.argv[1] == 'enable':
         with open('/dev/tty','w') as terminal, open('/dev/tty','r') as reader:
-            authorize(sys.argv[2],terminal,reader)
+            authorize(sys.argv[2],terminal,reader,*sys.argv[3:])
+    elif len(sys.argv)==4 and sys.argv[1]=='restart-local':
+        restart_local(*sys.argv[2:])
     elif sys.argv[1:] in (['disable'],['revoke']):
         CONSENT.unlink(missing_ok=True)
         if sys.argv[1] == 'revoke':
-            (STORE/'trusted').unlink(missing_ok=True)
+            for slot in ('1','2','3','4'):
+                trusted(slot).unlink(missing_ok=True)
         sp.run(['/usr/bin/systemctl','stop',UNIT],check=True,timeout=15)
     else:
-        raise SystemExit('enable SESSION | disable | revoke')
+        raise SystemExit('enable SESSION [1..4] | disable | revoke | restart-local SESSION UNIT')

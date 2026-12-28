@@ -40,13 +40,30 @@ static int ni_read_one(void *ctx, u64 n, u8 *buf)
 	struct scsi_device *sdev = ctx;
 	u8 c[16] = { [0] = READ_16, [13] = 1 };
 	int resid = -1, rc;
-	const struct scsi_exec_args args = { .resid = &resid };
+	struct scsi_sense_hdr sense = {};
+	const struct scsi_exec_args args = { .resid = &resid, .sshdr = &sense };
 
 	if (READ_ONCE(ni_stopped))
 		return -EIO;
 	put_unaligned_be64(n, c + 2);
 	WRITE_ONCE(ni_lba, n);
 	rc = scsi_execute_cmd(sdev, c, REQ_OP_DRV_IN, buf, ni_bs, HZ * 2, 0, &args);
+	/* An INQUIRY does not consume a power-on Unit Attention. Only a
+	 * rejected first header request with zero bytes transferred may
+	 * consume one extra command. Never change CDB, LU or DMA direction.
+	 */
+	if (n == 1 && rc == SAM_STAT_CHECK_CONDITION && resid == ni_bs &&
+	    (sense.response_code == 0x70 || sense.response_code == 0x72) &&
+	    sense.sense_key == UNIT_ATTENTION && sense.asc == 0x29 &&
+	    !sense.ascq && !READ_ONCE(ni_stopped)) {
+		pr_info("NI052 UA power-on LU %u\n", ni_lun);
+		resid = -1;
+		rc = scsi_execute_cmd(sdev, c, REQ_OP_DRV_IN, buf, ni_bs,
+				      HZ * 2, 0, &args);
+	}
+	if (rc)
+		pr_info("NI052 READ failed %d %d %x %x %x %x\n", rc, resid,
+			sense.response_code, sense.sense_key, sense.asc, sense.ascq);
 	WRITE_ONCE(ni_lba, 0);
 	if (rc || resid || READ_ONCE(ni_stopped))
 		return -EIO;

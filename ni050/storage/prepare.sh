@@ -15,6 +15,8 @@ for path in arch/arm64/boot/dts/exynos/google/gs101-oriole.dts \
   install -Dm644 "$src/$path" "$overlay/$path"
 done
 patch --batch --fuzz=0 -p1 -d "$overlay" < "$here/storage.patch"
+patch --batch --fuzz=0 -p1 -d "$overlay" < "$here/ni052.patch"
+echo '&pcie_1 { status = "disabled"; };' >> "$overlay/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts"
 # Inline the two includes so a read-only mount of each changed file suffices.
 sed -i -e "/^#include \"ni050-disk.h\"$/ { r $here/ni050-disk.h
 d

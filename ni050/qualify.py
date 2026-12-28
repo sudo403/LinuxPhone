@@ -10,7 +10,7 @@ import sys
 n=Path(__file__).resolve().parent
 w=n.parents[1]
 p=w.parents[1]
-o=p/'outputs/oriole-interactive-05.1'
+o=p/'outputs/oriole-interactive-05.2'
 src=n.parent/'oriole-safe-a2/lab/interactive'
 
 

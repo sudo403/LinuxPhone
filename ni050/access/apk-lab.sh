@@ -18,6 +18,9 @@ bwrap --unshare-all --uid 1000 --gid 1000 --new-session --die-with-parent --clea
     --ro-bind "$host"/usr/lib /opt/extra --ro-bind "$host"/usr/bin/qemu-aarch64 /opt/qemu \
     --setenv PATH /usr/bin:/bin /opt/hostlib/ld-linux-x86-64.so.2 --library-path /opt/hostlib /opt/sh -eu -c '
 arm(){ /opt/hostlib/ld-linux-x86-64.so.2 --library-path /opt/extra:/opt/hostlib /opt/qemu "$@"; }
+urls=$(arm /usr/bin/apk --root /tmp --keys-dir /etc/apk/keys --arch aarch64 \
+    --no-network --no-cache --repositories-file /dev/null -X /incoming --simulate fetch --recursive --url tree)
+case "$urls" in *musl-*.apk*tree-*.apk*|*tree-*.apk*musl-*.apk*) :;; *) exit 2;; esac
 arm /usr/bin/apk --usermode --root /tmp --keys-dir /etc/apk/keys --initdb --arch aarch64 \
     --no-network --no-cache --no-scripts --repositories-file /dev/null -X /incoming add tree
 arm /tmp/usr/bin/tree --version

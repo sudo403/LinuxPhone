@@ -5,7 +5,7 @@ umask 077
 n=$(dirname "$(realpath "$0")")
 w=$(realpath "$n/../..")
 p=$(realpath "$w/../..")
-v=$p/outputs/oriole-interactive-05.1
+v=$p/outputs/oriole-interactive-05.2
 t=$(realpath "${2:?build directory}")
 k="$t/$1"
 python3 -IB "$n/qualify.py" "$k"
@@ -31,7 +31,7 @@ case "$1" in
     python3 -IB "$n/release.py" portable
     tar -czf "$v/recovery-kit.tar.gz" -C "$v" recovery-kit
   else
-    cp "$n/storage/"{layout.py,STORAGE_PROBE.md,UFS_COMMAND_POLICY.md} "$d/"
+    cp "$n/storage/"{layout.py,acm52.py,STORAGE_PROBE.md,UFS_COMMAND_POLICY.md} "$d/"
     echo 'BLOCKED · Не разрешён даже старт. VCC и служебные команды непротестированы. Драйвер останавливается до инициализации host.' > "$d/BLOCKED.txt"
   fi
   python3 -IB "$n/storage/audit.py" "$1" "$k" "$d" > "$d/checks/storage.json"
@@ -46,18 +46,11 @@ case "$1" in
   echo 'BLOCKED · Не запускать. Требуется проверить питание, DMA, CSI и транспорт GNSS. Модули не загружаются автоматически.' > "$d/BLOCKED.txt"
   ;;
  wifi-probe)
-  d=$v/wifi-probe
-  mkdir "$d"
-  python3 -IB "$n/wifi/verify.py" "$k" > "$d/driver.json"
-  cp "$k/arch/arm64/boot/"{Image,dts/exynos/google/gs101-oriole.dtb} "$d/"
-  cp "$k/.config" "$d/kernel.config"
+  python3 -IB "$n/wifi/verify.py" "$k" > "$v/checks/driver.json"
   cp "$k/Module.symvers" "$w/symbols/wifi-probe/"
-  cp "$k.dhd/bcmdhd4389.ko" "$w/symbols/wifi-probe/"
-  find "$k/install" -type f -name 'bcmdhd4389.ko*' -exec cp '{}' "$d/" \;
-  cp "$w/firmware-check.txt" "$d/"
-  cp "$n/wlan-lab/client.conf" "$n/docs/"{WIFI,BLUETOOTH}.md "$k/gs101-oriole-bt.dtb" "$d/"
-  python3 -IB "$n/storage/audit.py" wifi-probe "$k" > "$d/storage.json"
-  echo 'BLOCKED · Не запускать. PCIe1 может подать питание уже во время probe. Не квалифицированы HSI2, калибровка, регион и загрузка DHD.' > "$d/BLOCKED.txt"
+  NI050_BUILD="$t" bash "$n/../oriole-safe-a2/lab/interactive/ni039/repack.sh" --candidate wifi-probe
+  python3 -IB "$n/release.py" connectivity
+  python3 -IB "$n/storage/audit.py" wifi-probe "$k" "$v/connectivity" > "$v/checks/connectivity-storage.json"
   ;;
  *) exit 2;;
 esac

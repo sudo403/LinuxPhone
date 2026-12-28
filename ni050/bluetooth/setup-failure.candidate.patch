@@ -1,0 +1,23 @@
+--- a/drivers/bluetooth/hci_bcm.c
++++ b/drivers/bluetooth/hci_bcm.c
+@@ -750 +750 @@
+-static int bcm_setup(struct hci_uart *hu)
++static int bcm_setup_controller(struct hci_uart *hu)
+@@ -843,0 +844,17 @@
++	return err;
++}
++
++/* Candidate only. On early setup failure the core closes the UART without
++ * calling hdev->shutdown. Reuse the normal power-off helper only for GS101.
++ * Caller still receives the original failure. Test with combo WLAN active
++ * and with a partial HCD queue before considering this for production.
++ */
++static int bcm_setup(struct hci_uart *hu)
++{
++	struct bcm_data *bcm = hu->priv;
++	int err;
++
++	err = bcm_setup_controller(hu);
++	if (err && hu->serdev && bcm->dev && bcm->dev->wie_android &&
++	    bcm->dev->res_enabled)
++		bcm_aus(hu->hdev);

@@ -1,0 +1,68 @@
+#!/usr/bin/python3 -IB
+"""Aggregate counts only. Never expose adapter addresses or remote device names."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+
+
+def main():
+    run = '/run/user/' + str(os.getuid())
+    os.environ.update(LC_ALL='C', XDG_RUNTIME_DIR=run, DBUS_SESSION_BUS_ADDRESS='unix:path='+run+'/bus')
+    until = time.monotonic() + 5
+
+    def read(*args):
+        try:
+            return subprocess.check_output(args, text=True, errors='replace', stderr=subprocess.DEVNULL,
+                timeout=min(1.5, max(0.05, until - time.monotonic())))
+        except (OSError, subprocess.SubprocessError):
+            return ''
+
+    def pulse(key):
+        try:
+            data = json.loads(read('pactl','--format=json','list',key))
+            return [v for v in data if type(v) is dict] if isinstance(data,list) else []
+        except ValueError:
+            return []
+
+    sinks = pulse('sinks')
+    sources = pulse('sources')
+    streams = pulse('sink-inputs')
+    default = read('pactl','get-default-sink').strip()
+    source = read('pactl','get-default-source').strip()
+    hci = list(Path('/sys/class/bluetooth').glob('hci[0-9]*'))
+    bluez = read('systemctl','is-active','bluetooth.service').strip() == 'active'
+    have_bus = bool(hci and bluez)
+    prop = ['busctl','--system','--auto-start=no','get-property','org.bluez',
+            '/org/bluez/hci0','org.bluez.Adapter1']
+    powered = have_bus and read(*prop,'Powered').strip() == 'b true'
+    devices = read('bluetoothctl','devices','Paired') if powered else ''
+    connected = read('bluetoothctl','devices','Connected') if powered else ''
+    cards = list(Path('/proc/asound').glob('card[0-9]*'))
+    # pw-top ERR aggregates graph errors, including xruns. No node names.
+    top = read('pw-top','-b','-n','1').splitlines()
+    errors = [int(row[8]) for line in top[1:] if len(row:=line.split())>=9 and row[8].isdecimal()]
+    print(json.dumps(dict(
+        graph_errors=sum(errors) if errors else -1,
+        bluez_active=bluez, hci_count=len(hci), bt_powered=powered,
+        uart16_bound=Path('/sys/bus/platform/devices/175b0000.serial/driver').is_dir(),
+        bt_paired=sum(s.startswith('Device ') for s in devices.splitlines()),
+        bt_connected=sum(s.startswith('Device ') for s in connected.splitlines()),
+        alsa_cards=len(cards), usb_cards=sum((d/'usbid').is_file() for d in cards),
+        pipewire_pulse='PipeWire' in read('pactl','info'),
+        pipewire_nodes=read('pw-cli','ls','Node').count('PipeWire:Interface:Node'),
+        wireplumber=bool(read('wpctl','status')), sinks=len(sinks), sources=len(sources),
+        sink_default=any(default==s.get('name') for s in sinks),
+        source_default=any(source==s.get('name') for s in sources),
+        dummy_default=default=='auto_null', relay_default=default=='nura_usb',
+        a2dp_sinks=sum(s.get('name','').startswith('bluez_output.') for s in sinks),
+        a2dp_default=default.startswith('bluez_output.'),
+        sink_running=sum(s.get('state')=='RUNNING' for s in sinks),
+        playback_streams=len(streams),
+        firefox_streams=sum('firefox' in str(s.get('properties',{}).get('application.process.binary','')).lower()
+                           for s in streams)),separators=(',',':')))
+
+
+if __name__ == '__main__':
+    main()

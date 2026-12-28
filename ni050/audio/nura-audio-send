@@ -1,0 +1,62 @@
+#!/usr/bin/python3 -IB
+"""Private output-only PipeWire FIFO. Stdout is raw PCM on an established SSH session."""
+import contextlib
+import fcntl
+import os
+from pathlib import Path
+import select
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+
+
+def ctl(*args):
+    return subprocess.check_output(['pactl', *args], text=True, timeout=4,
+                                   stderr=subprocess.DEVNULL).strip()
+
+
+def finish(*_):
+    raise SystemExit(0)
+
+
+def relay(runtime):
+    with open(runtime/'nura-audio.lock','a') as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if 'PipeWire' not in ctl('info') or 'nura_usb' in ctl('list','short','sinks'):
+            raise ValueError('pulse')
+        with tempfile.TemporaryDirectory(prefix='nura-audio-',dir=runtime) as folder:
+            pipe = Path(folder)/'stream'
+            os.mkfifo(pipe, 0o600)
+            with open(pipe, 'r+b', buffering=0) as pcm:
+                mod = ctl('load-module','module-pipe-sink','sink_name=nura_usb',
+                          'format=s16le','rate=48000','channels=2','file='+str(pipe),
+                          'sink_properties=device.description=Nura_USB')
+                if not mod.isdecimal():
+                    raise ValueError('module')
+                try:
+                    if not stat.S_ISFIFO(pipe.stat().st_mode) or pipe.stat().st_ino != os.fstat(pcm.fileno()).st_ino:
+                        raise ValueError('fifo')
+                    print('Nura_USB: выберите этот выход на телефоне. Для остановки Ctrl+C.',file=sys.stderr)
+                    while True:
+                        ready,_,_ = select.select([pcm,0],[],[],1)
+                        if 0 in ready and not os.read(0,1):
+                            return
+                        if pcm in ready:
+                            sys.stdout.buffer.write(os.read(pcm.fileno(),16384))
+                            sys.stdout.buffer.flush()
+                finally:
+                    with contextlib.suppress(OSError,subprocess.SubprocessError):
+                        ctl('unload-module',mod)
+
+
+if __name__=='__main__':
+    runtime=Path('/run/user')/str(os.getuid())
+    os.environ.update(LC_ALL='C',XDG_RUNTIME_DIR=str(runtime),PULSE_SERVER='unix:'+str(runtime/'pulse/native'))
+    for sig in (signal.SIGTERM,signal.SIGHUP,signal.SIGINT):
+        signal.signal(sig,finish)
+    try:
+        relay(runtime)
+    except (OSError,subprocess.SubprocessError,ValueError):
+        sys.exit('Nura_USB: канал закрыт или недоступен.')

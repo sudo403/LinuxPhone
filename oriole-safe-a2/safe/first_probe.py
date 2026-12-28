@@ -55,7 +55,7 @@ def files(kit, second=False, *, avb_probe=False, timer=None, display_usb=False, 
     require(timer in (None, 7, 27, 43) and sum(map(bool,(second,avb_probe,timer,display_usb,display_fix,interactive)))<=1, "ambiguous kit")
     manifest = 'lab/second/images.json' if second else 'lab/first/images.json'
     if interactive:
-        manifest = 'lab/interactive/images.json'
+        manifest = 'lab/interactive/connectivity/images.json' if Path(kit).name == 'connectivity' else 'lab/interactive/images.json'
     elif display_fix:
         manifest = "lab/display/images-a2.json"
     elif display_usb:

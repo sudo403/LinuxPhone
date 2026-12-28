@@ -6,6 +6,10 @@ SPENT='2:A:B:0'
 B='3:B:-:0'
 hash_file() {
     local text
+    if [ "$FULL" = 1 ]; then
+        verify --sha256 "$1"
+        return $?
+    fi
     text=$(sha256sum "$1") || return 1
     echo "${text%% *}"
 }
@@ -76,11 +80,11 @@ mount_root() {
     mount -t overlay -o "nodev,nosuid,lowerdir=/lower,upperdir=$dir/upper,workdir=$dir/work" overlay /merged || return 1
     if [ "$FULL" = 1 ]; then
         chroot /merged /usr/bin/busybox test -s /usr/lib/apk/db/installed || return 1
-        # The 05.1-only binary distinguishes the unmodified generation B from A.
+        # The 05.2-only binary distinguishes the unmodified generation B from A.
         if [ "$slot" = B ]; then
-            [ -x /merged/usr/local/bin/nura-edge ] || return 1
+            [ -x /merged/usr/local/bin/nura-audio-status ] || return 1
         else
-            [ ! -e /merged/usr/local/bin/nura-edge ] || return 1
+            [ ! -e /merged/usr/local/bin/nura-audio-status ] || return 1
         fi
     else
         [ "$(cat /merged/etc/nura-base)" = "$slot" ] || return 1

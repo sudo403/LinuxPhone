@@ -1,4 +1,4 @@
-"""Local release checks, one attended NI-05.1 boot, or offline reports."""
+"""Local release checks, one attended NI-05.2 boot, or offline reports."""
 import argparse, errno, fcntl, hashlib, json, os, re, shutil, signal, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 F=Path(__file__).resolve().parents[2]
@@ -11,7 +11,11 @@ from lab.interactive.gate34 import build34,eligible34
 from lab.interactive.host03 import session
 from lab.interactive.ni039 import evidence
 P=F.parents[3]
-V=P/'outputs/oriole-interactive-05.1/desktop'
+V=P/'outputs/oriole-interactive-05.2/desktop'
+sys.path.insert(1,str(F.parent))
+selection52=None
+def pins52():
+    return F/'lab/interactive'/('connectivity' if V.name=='connectivity' else '')
 BASE=P/'logs/first.atvDR5eW'
 FB='/usr/bin/fastboot'
 ADB='/usr/bin/adb'
@@ -30,12 +34,12 @@ def host_revision():
 
 def check_host():
     rev=(V/'REVISION').read_text().strip()
-    require(re.fullmatch('[0-9a-f]{40}',rev) and host_revision()==rev,'ревизия NI-05.1')
-    pin=F.parents[1]/'RELEASE_SHA256'
+    require(re.fullmatch('[0-9a-f]{40}',rev) and host_revision()==rev,'ревизия NI-05.2')
+    pin=F.parents[1]/('CONNECTIVITY_SHA256' if V.name=='connectivity' else 'RELEASE_SHA256')
     require(pin.is_file() and not pin.is_symlink() and evidence.sha(V/'SHA256SUMS')==pin.read_text().strip(),
-            'изменён манифест NI-05.1')
+            'изменён манифест NI-05.2')
     for name in ('monitor.py','host-log.sh','host-check.sh','nura-run','70-nura-pixel6.rules','images.json','root03.digest'):
-        require((V/name).read_bytes()==(F/'lab/interactive'/name).read_bytes(),'host tool '+name)
+        require((V/name).read_bytes()==((pins52() if name in ('images.json','root03.digest') else F/'lab/interactive')/name).read_bytes(),'host tool '+name)
     return rev
 
 
@@ -47,11 +51,11 @@ def check():
         '3213dfd84c0a555fed72bc46d1bb1f276076210815b16316be1083c097b807e8',3759378442)
     sp.run(['sha256sum','-c',V/'checks/client.sha256'],check=True)
     sp.run(['avbtool','verify_image','--image',V/'boot.img','--key',V/'test-public.pem'],check=True)
-    size,digest=(F/'lab/interactive/root03.digest').read_text().split()
+    size,digest=(pins52()/'root03.digest').read_text().split()
     verify_file(V/'nura.sqfs',digest,int(size))
     require(files(V,interactive=True)==67108864,'images')
     require(read(BASE/'stock.json')['id']==read(BASE/'baseline.json')['id'],'baseline')
-    print('NI-05.1 · offline OK',rev)
+    print('NI-05.2 · offline OK',rev)
 
 USB = Path('/sys/bus/usb/devices')
 CLIENT_ENV = {'PATH': '/usr/bin', 'LC_ALL': 'C'}
@@ -436,7 +440,7 @@ class Attempt:
         return 'STOP до передачи образов · образы не отправлены'+detail+' · '+reason
 
 def transmit(r,s,gate,attempt):
-    save(r/'attempt','NI-05.1\n')
+    save(r/'attempt','NI-05.2\n')
     pipe=os.open(r/'fb.pipe',os.O_WRONLY|os.O_NONBLOCK|os.O_NOFOLLOW)
     try:
         for op,name,sec in [('stage','ram-overlays.img',15),('stage','vendor_boot.img',15),('boot','boot.img',45)]:
@@ -514,8 +518,10 @@ def locked_trial(attempt, manual, mode):
     desktop=session.Session(r,port,mode,V/'nura.sqfs')
     desktop.wire39=wire
     desktop.direct=direct
+    desktop.radio52=V.name=='connectivity'
+    desktop.selection52=selection52
     try:
-        save(r/'ni03.json',json.dumps(dict(release='NI-05.1',transport='physical-usb',build=build34(),revision=(V/'REVISION').read_text().strip() if (V/'REVISION').is_file() else '',mode=mode,wire39=wire,direct=direct,port=port,pid=android_pid,acm_reader=1)))
+        save(r/'ni03.json',json.dumps(dict(release='NI-05.2',transport='physical-usb',profile=V.name,build=build34(V.name),revision=(V/'REVISION').read_text().strip() if (V/'REVISION').is_file() else '',mode=mode,wire39=wire,direct=direct,port=port,pid=android_pid,acm_reader=1)))
         desktop.prepare()
         for n in ('stock.json','baseline.json'):shutil.copyfile(BASE/n,r/n)
         require(read(r/'baseline.json')['id']==identity, 'смена baseline')
@@ -583,7 +589,7 @@ def locked_trial(attempt, manual, mode):
             return records
         records=preflight()
         timing='Автовозврат после пробы, возможен отказ.' if mode in ('power','probe','display') else 'Нет таймера возврата.'
-        yes(f'NI-05.1 · {mode}, одна временная загрузка. {timing} Разрешаете?','RAM NI-05.1')
+        yes(f'NI-05.2 · {mode}, одна временная загрузка. {timing} Разрешаете?','RAM NI-05.2')
         sp.run(['bash',V/'host-check.sh'],check=True)
         print('Повторно проверяю Fastboot перед передачей',flush=True)
         records=preflight()
@@ -668,11 +674,11 @@ def latest(*,optional=False):
     paths=[x for x in (P/'logs').glob('ni.*') if x.is_dir() and not x.is_symlink() and
            (x/'ni03.json').is_file() and not (x/'ni03.json').is_symlink()]
     def current(x):
-        try:return read(x/'ni03.json').get('release')=='NI-05.1'
+        try:return read(x/'ni03.json').get('release')=='NI-05.2'
         except (OSError,ValueError,AttributeError):return False
     paths=list(filter(current,paths))
     if optional and not paths:return None
-    require(paths,'нет локального сеанса NI-05.1')
+    require(paths,'нет локального сеанса NI-05.2')
     return max(paths,key=lambda x:(x/'ni03.json').stat().st_mtime_ns)
 
 
@@ -682,7 +688,7 @@ def verify_return():
     with (P/'logs/.ni-lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         r=latest()
-        require((r/'attempt').read_text().strip()=='NI-05.1','не было передачи')
+        require((r/'attempt').read_text().strip()=='NI-05.2','не было передачи')
         identity=read(BASE/'baseline.json')['id']
         before=read(r/'android.json')
         config=read(r/'ni03.json')
@@ -729,6 +735,16 @@ def prepare_usb():
 def main():
     os.umask(0o077)
     require(os.geteuid()!=0,'не запускайте от root')
+    global V
+    if sys.argv[1:]==['chime']:
+        from ni050.audio import chime
+        sys.exit(chime.main())
+    if sys.argv[1:]==['listen']:
+        from ni050.audio import listen
+        sys.exit(listen.main())
+    if sys.argv[1:2] in (['check-connectivity'],['connectivity']):
+        V=V.with_name('connectivity')
+        sys.argv[1]='check' if sys.argv[1]=='check-connectivity' else 'desktop'
     if sys.argv[1:2] in (['test-all'],['desktop']):
         from lab.interactive.ni039 import suite
         return suite.main(sys.modules[__name__],sys.argv[2:],desktop=sys.argv[1]=='desktop')
@@ -757,9 +773,12 @@ def main():
                          key=lambda x:(x/'attempt').stat().st_mtime_ns,default=None)
         require(run and not run.is_symlink() and run.resolve().parent==logs.resolve() and run.name.startswith('ni.') and run.is_dir(),'укажите каталог logs/ni.*')
         marker=(run/'attempt').read_text().strip()
-        if marker!='NI-05.1':
-            print('Исторический сеанс',marker,'· без переноса допуска на NI-05.1')
+        if marker!='NI-05.2':
+            print('Исторический сеанс',marker,'· без переноса допуска на NI-05.2')
         print(summarize(run))
+        if marker=="NI-05.2":
+            from lab.interactive.host03 import hardware52
+            hardware52.review(run)
         print(eligibility_report(read(BASE/'baseline.json')['id'],run).splitlines()[-1])
         return
     if a.op=='eligibility':
@@ -771,9 +790,9 @@ def main():
     if a.op=='report':
         run=a.run or latest(optional=True)
         if run is None:
-            summary=V.parent/'reports/NI-05.1.html'
-            require(summary.is_file(),'нет локального отчёта NI-05.1')
-            print('Физического сеанса NI-05.1 ещё нет. Сводный отчёт', summary)
+            summary=V.parent/'reports/NI-05.2.html'
+            require(summary.is_file(),'нет локального отчёта NI-05.2')
+            print('Физического сеанса NI-05.2 ещё нет. Сводный отчёт', summary)
             return
         if a.run or (run/'report-error.txt').exists():
             require(not run.is_symlink() and run.resolve().parent==(P/'logs').resolve(),'требуется каталог сеанса в logs')
@@ -796,7 +815,7 @@ def main():
     elif a.op=='status':
         run=latest(optional=not a.speed)
         if run is None:
-            print('NI-05.1 · физических сеансов Desktop пока нет. Проверка комплекта — ./nura-run check')
+            print('NI-05.2 · физических сеансов Desktop пока нет. Проверка комплекта — ./nura-run check')
             return
         print(run,read(run/'ni03.json')['mode'])
         for item in ('desktop.log','return.log','result.txt','stop.txt'):
@@ -804,7 +823,7 @@ def main():
                 for line in (run/item).read_text().splitlines()[-4:]:print(line)
         if a.speed:session.speed()
     elif a.op=='boot':
-        require(a.mode is not None,'укажите режим явно; первая проба NI-05.1 — --power-probe')
+        require(a.mode is not None,'укажите режим явно; первая проба NI-05.2 — --power-probe')
         attempt=Attempt()
         attempt.standalone=True
         try:

@@ -29,5 +29,5 @@ def build_app(target):
     exe=target/'nura-graphics'
     sp.run(['bash',src/'gpu-cc.sh','-std=gnu11','-Wall','-Wextra','-Werror',src/'gpu.c','-o',exe],check=True)
     return exe.read_bytes()
-def archive(init,app):
-    return gzip.decompress(cpio({'init':init,**runtime(app)},graphics=True))
+def archive(init,app,extra=None):
+    return gzip.decompress(cpio({'init':init,**runtime(app),**(extra or {})},graphics=True))

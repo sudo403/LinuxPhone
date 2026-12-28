@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Build a Bluetooth-only derivative of the Wi-Fi DTB with Kbuild's libfdt.
+// Verify the immutable dual-radio DTB with the matching libfdt.
 #include <stdio.h>
 #include <libfdt.h>
 
@@ -24,10 +24,13 @@ static void status(const char *path, const char *value)
 	CHECK(p && size == strlen(value) + 1 && !memcmp(p, value, size));
 }
 
-static void set(const char *path, const char *value)
+static void enabled(const char *path)
 {
-	CHECK(!fdt_setprop_string(blob, node(path), "status", value));
-	status(path, value);
+	int size;
+	if (fdt_getprop(blob, node(path), "status", &size))
+		status(path, "okay");
+	else
+		CHECK(size == -FDT_ERR_NOTFOUND);
 }
 
 static uint32_t cell(const char *path, const char *name, int count, int i)
@@ -36,6 +39,21 @@ static uint32_t cell(const char *path, const char *name, int count, int i)
 	const fdt32_t *p = fdt_getprop(blob, node(path), name, &size);
 	CHECK(p && size == 4 * count);
 	return fdt32_to_cpu(p[i]);
+}
+
+static void gpio(const char *path, const char *prop, const char *bank, unsigned pin, unsigned flags)
+{
+	int n = fdt_node_offset_by_phandle(blob, cell(path, prop, 3, 0));
+	CHECK(n >= 0 && !strcmp(fdt_get_name(blob, n, NULL), bank));
+	CHECK(cell(path, prop, 3, 1) == pin && cell(path, prop, 3, 2) == flags);
+}
+
+static void rail(const char *prop, const char *expected)
+{
+	int n = fdt_node_offset_by_phandle(blob, cell(PCIE1, prop, 1, 0));
+	int len;
+	const char *name = fdt_getprop(blob, n, "regulator-name", &len);
+	CHECK(name && len == strlen(expected)+1 && !memcmp(name, expected, len));
 }
 
 static void common(void)
@@ -60,7 +78,7 @@ static void common(void)
 
 int main(int argc, char **argv)
 {
-	CHECK(argc == 3);
+	CHECK(argc == 2);
 	FILE *in = fopen(argv[1], "rb");
 	CHECK(in);
 	size_t n = fread(blob, 1, sizeof(blob), in);
@@ -70,15 +88,25 @@ int main(int argc, char **argv)
 	CHECK(!fdt_open_into(blob, blob, sizeof(blob)));
 	common();
 	status(PCIE1, "okay");
-	status(BT, "disabled");
-	set(PCIE1, "disabled");
-	set("/wlan", "disabled");
-	set("/regulator-wlan-en", "disabled");
-	set(BT, "okay");
-	CHECK(!fdt_pack(blob));
-	common();
-	n = fdt_totalsize(blob);
-	FILE *out = fopen(argv[2], "wb");
-	CHECK(out && fwrite(blob, 1, n, out) == n && !fclose(out));
+	enabled(BT);
+	enabled("/wlan");
+	enabled("/regulator-wlan-en");
+	CHECK(!fdt_node_check_compatible(blob, node(PCIE1), "google,gs101-pcie"));
+	CHECK(!fdt_node_check_compatible(blob, node("/wlan"), "android,bcmdhd_wlan"));
+	CHECK(cell(PCIE1, "linux,pci-domain", 1, 0) == 0);
+	CHECK(cell(PCIE1, "num-lanes", 1, 0) == 1);
+	CHECK(cell(PCIE1, "max-link-speed", 1, 0) == 2);
+	gpio(PCIE1, "reset-gpios", "gph2-gpio-bank", 0, 1);
+	gpio("/regulator-wlan-en", "gpio", "gpp14-gpio-bank", 2, 0);
+	gpio("/wlan", "wl_host_wake", "gpa7-gpio-bank", 0, 0);
+	CHECK(cell("/regulator-wlan-en", "startup-delay-us", 1, 0) == 200000);
+	rail("vdd085-supply", "vdd085_pcie1");
+	rail("vdd18-supply", "vdd18_pcie1");
+	for (int i = 0; i < 38; i += 2)
+		CHECK(fdt_node_offset_by_phandle(blob, cell(PCIE1, "clocks", 38, i)) ==
+		      node(SOC "clock-controller@14400000"));
+	CHECK(cell(PCIE1, "samsung,pmu-syscon", 2, 1) == 0x3ec4);
+	CHECK(fdt_node_offset_by_phandle(blob, cell(PCIE1, "vpcie-supply", 1, 0)) ==
+	      node("/regulator-wlan-en"));
 	return 0;
 }

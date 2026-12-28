@@ -72,6 +72,10 @@ def main():
     }.items():
         cases.append((4096, case, error, ["boot_a", "userdata"]))
 
+    for mode in ("current", "descriptor", "deferred", "late", "twice", "key", "asc", "ascq", "host", "negative", "zero", "partial", "over", "stop"):
+        error = None if mode in ("current", "descriptor") else "header_io"
+        cases.append((4096,"ua_"+mode,error,list(android["sda"])))
+
     env = dict(os.environ, LD_LIBRARY_PATH=str(qemu.parent.parent / "lib"))
     proof = []
     with tempfile.TemporaryDirectory(dir=out) as temp:
@@ -80,6 +84,8 @@ def main():
             disk = (b"".join(fixture(bs, case, v) for v in android.values()) if case == "four"
                     else fixture(bs, case, names))
             budget = (4 if case == "four" else 1) * (2 + 2*16384//bs)
+            if case in ("ua_current", "ua_descriptor"):
+                budget += 1
             image.write_bytes(disk)
             sha = hashlib.sha256(disk).hexdigest()
             baseline = None
@@ -94,6 +100,8 @@ def main():
                 baseline = (r.stdout, r.stderr)
             reads = int(r.stderr.strip().split("=")[-1] or 0)
             assert reads <= budget
+            if case.startswith("ua_") and error:
+                assert reads == (2 if case in ("ua_late", "ua_twice") else 1)
             if error:
                 if error == "STOP":
                     assert reads == 0
@@ -111,6 +119,8 @@ def main():
                     (out / "four.json").write_text(json.dumps(data, indent=2, ensure_ascii=False))
                     malformed(r.stdout.replace("GEOMETRY 3 4096", "GEOMETRY 3 1024"))
                     malformed(r.stdout.replace("GEOMETRY 2", "GEOMETRY 3"))
+                elif case.startswith("ua_"):
+                    assert data["disks"][0]["android_exact"] == ["sda"]
                 elif case == "valid":
                     assert data["disks"][0]["android_exact"] == [list(android)[(512,1024,2048,4096).index(bs)]]
                 else:

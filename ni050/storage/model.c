@@ -40,7 +40,10 @@
 #define be16_to_cpu(n) (n)
 
 struct scsi_device { char model[17]; };
-struct scsi_exec_args { int *resid; };
+#define SAM_STAT_CHECK_CONDITION 2
+#define UNIT_ATTENTION 6
+struct scsi_sense_hdr { u8 response_code, sense_key, asc, ascq; };
+struct scsi_exec_args { int *resid; struct scsi_sense_hdr *sshdr; };
 struct ufs_hba {
 	void *host, *dev;
 	struct { unsigned max_lu_supported; } dev_info;
@@ -73,7 +76,14 @@ static struct scsi_device *__scsi_add_device(void *, int, int, unsigned, void *)
 static void scsi_device_put(struct scsi_device *s) { assert(s); }
 static int device_property_count_u64(void *, const char *);
 static int device_property_read_u64_array(void *, const char *, u64 *, unsigned);
+/* Match kernel sign comparison diagnostics in the unchanged embedded source.
+ * resid is int. ni_bs is constrained to [512,4096] before ni_read_one.
+ * Negative resid converted to unsigned cannot equal those valid sizes.
+ */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wsign-compare"
 #include "ni050-host.h"
+#pragma GCC diagnostic pop
 
 static int fd;
 static unsigned shift, reads, attempts;
@@ -141,6 +151,20 @@ static int scsi_execute_cmd(struct scsi_device *s, const u8 *c, int dir, void *d
 	assert(s == &dev && timeout == 2 * HZ && !retries && ni_stage == NI_SCAN);
 	assert(ni_cdb(c, 16, dir == REQ_OP_DRV_IN, bs, ni_lun, ni_lun, ni_lba, ni_bs, ni_blocks));
 	reads++;
+	if ((!strncmp(mode, "ua_", 3) && !fault("ua_late") && reads == 1) ||
+	    (fault("ua_twice") && reads == 2) || (fault("ua_late") && reads == 2)) {
+		*a->sshdr = (struct scsi_sense_hdr) {
+			.response_code = fault("ua_deferred") ? 0x71 : fault("ua_descriptor") ? 0x72 : 0x70,
+			.sense_key = fault("ua_key") ? 3 : UNIT_ATTENTION,
+			.asc = fault("ua_asc") ? 0x28 : 0x29,
+			.ascq = fault("ua_ascq") ? 1 : 0
+		};
+		*a->resid = fault("ua_negative") ? -1 : fault("ua_zero") ? 0 :
+			    fault("ua_partial") ? (int)bs - 1 : fault("ua_over") ? (int)bs + 1 : (int)bs;
+		if (fault("ua_stop"))
+			ni_stop("injected");
+		return fault("ua_host") ? 0x10002 : SAM_STAT_CHECK_CONDITION;
+	}
 	if (reads == 2 && fault("timeout")) {
 		ni_stop("timeout");
 		return -ETIMEDOUT;

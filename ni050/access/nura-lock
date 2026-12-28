@@ -1,0 +1,8 @@
+# Dedicated local lock. Only the privileged lock broker may invoke this stack.
+auth requisite pam_succeed_if.so quiet user = nura
+auth requisite pam_faillock.so preauth silent dir=/var/lib/nura/screen-failures deny=3 unlock_time=300 fail_interval=900
+auth [success=2 default=ignore] pam_exec.so quiet quiet_log expose_authtok /usr/bin/python3 -IB /usr/lib/nura/screen52.py verify
+auth optional pam_faillock.so authfail dir=/var/lib/nura/screen-failures deny=3 unlock_time=300 fail_interval=900
+auth requisite pam_deny.so
+auth required pam_faillock.so authsucc dir=/var/lib/nura/screen-failures deny=3 unlock_time=300 fail_interval=900
+account required pam_unix.so

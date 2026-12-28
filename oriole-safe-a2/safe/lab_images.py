@@ -19,8 +19,10 @@ def cpio(files,*,graphics=False):
     entries.append(('dev/console',0o20600,b'',5,1))
     if graphics:
         entries.extend((s,0o40755,b'',0,0) for s in ('lib','usr','usr/lib','usr/lib/gbm'))
+    if graphics and 'lib/modules/bcmdhd4389.ko' in files:
+        entries.extend((s,0o40755,b'',0,0) for s in ('lib/firmware','lib/firmware/brcm','lib/modules'))
     for name,data in files.items():
-        require((re.fullmatch(r'[A-Za-z0-9_./-]+',name) or (graphics and name=='usr/lib/libstdc++.so.6')) and '..' not in name and not name.startswith('/'),'path')
+        require((re.fullmatch(r'[A-Za-z0-9_./-]+',name) or (graphics and name in ('usr/lib/libstdc++.so.6','lib/firmware/brcm/BCM4389C1.google,gs101-oriole.hcd'))) and '..' not in name and not name.startswith('/'),'path')
         mode=0o100755 if name.startswith('bin/') or name in ('init','external') or (graphics and name=='lib/ld-musl-aarch64.so.1') else 0o100444
         entries.append((name,mode,data,0,0))
     entries.append(('TRAILER!!!',0,b'',0,0))

@@ -270,5 +270,16 @@ class Checks(TestCase):
             owner.select()
 
 
+class Telemetry52(TestCase):
+    def test_events(self):
+        result=dict(menu=[],samples=[],exit='not received')
+        for state in (b'0 0 0',b'0 0 0',b'1 1 0',b'1 1 2'):
+            owner.receive52(b'NURA52 RESCUE 70 260 45000 3900000 '+state,result)
+        owner.receive52(b'NURA52 RESCUE 70 260 45000 3900000 0 1 9',result)
+        self.assertEqual(len(result['samples']),4)
+        self.assertEqual([m['page'] for m in result['menu']],['health','return'])
+        self.assertEqual(result['exit'],'owner')
+
+
 if __name__=='__main__':
     main()

@@ -3,16 +3,19 @@ from pathlib import Path
 import sys,hashlib,json,stat,re,subprocess as sp
 d=Path(sys.argv[1]).resolve()
 here=Path(__file__).resolve().parent
+radio=d.name=='connectivity'
+pins=here/'connectivity' if radio else here
 def sha(p):
     with p.open('rb') as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
-size,h=(here/'root03.digest').read_text().split()
+size,h=(pins/'root03.digest').read_text().split()
 assert (d/'nura.sqfs').stat().st_size==int(size) and sha(d/'nura.sqfs')==h
 assert h.encode() in (d/'init').read_bytes()
-assert (d/'images.json').read_bytes()==(here/'images.json').read_bytes()
-for name,(digest,size) in json.loads((here/'images.json').read_text()).items():
+assert (d/'images.json').read_bytes()==(pins/'images.json').read_bytes()
+for name,(digest,size) in json.loads((pins/'images.json').read_text()).items():
     assert sha(d/name)==digest and (d/name).stat().st_size==size
 cfg=(d/'kernel.config').read_text()
-assert not re.search('^CONFIG_(.*UFS.*|PCIE_GS101|PSTORE|DEVMEM|NVMEM_SYSFS|USB_DUMMY_HCD|VIRTIO_BLK)=[ym]$',cfg,re.M)
+assert re.findall('^CONFIG_PCIE_GS101=(.*)$',cfg,re.M)==(['y'] if radio else [])
+assert not re.search('^CONFIG_(.*UFS.*|PSTORE|DEVMEM|NVMEM_SYSFS|USB_DUMMY_HCD|VIRTIO_BLK)=[ym]$',cfg,re.M)
 for key in ('SQUASHFS','SQUASHFS_ZSTD','OVERLAY_FS','TMPFS','MODULE_SIG_FORCE','USB_CONFIGFS_ACM','USB_CONFIGFS_NCM'):
     assert 'CONFIG_'+key+'=y' in cfg.splitlines()
 for name in ['modules.order','modules.builtin']:

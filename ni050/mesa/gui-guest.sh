@@ -15,6 +15,9 @@ if [[ "$stage" = 2 ]]; then
 fi
 systemctl is-active nura-desktop.service
 lab systemctl --user is-active mobi.phosh.OSK.service
+if lab wpctl status >/dev/null && lab pactl info >/dev/null && lab pw-cli ls Node >/dev/null; then echo AUDIO52_PASS; fi
+lab /usr/local/bin/nura-audio-status || :
+echo OSK52_WARNINGS "$(journalctl -b -o cat --no-pager | grep -c 'Unable to toggle OSK' || :)"
 osk(){
  lab gdbus call --session --dest sm.puri.OSK0 --object-path /sm/puri/OSK0 --method sm.puri.OSK0.SetVisible "$1"
 }
@@ -35,7 +38,7 @@ PY
  for i in {1..36}; do grep -q PAINT /run/entry.log && break; sleep 1; done
 fi
 if osk true; then
- if (( await_attach )); then sleep 10; else sleep 4; fi
+ if (( await_attach )); then sleep 30; else sleep 4; fi
  echo CAPTURE_osk!
  sleep 3
  if osk false; then echo OSK_HIDDEN; fi
@@ -63,11 +66,11 @@ app(){
  pid=$!
  echo "OPEN $label"
  if (( await_attach )); then
-  limit=58
-  [[ "$label" != mobile ]] || limit=100
+  limit=140
+  [[ "$label" != mobile ]] || limit=205
   # Software GL under TCG may need more than a minute for its first buffer.
-  [[ "$label" != softpipe ]] || limit=160
-  [[ "$label" != firefox ]] || limit=200
+  [[ "$label" != softpipe ]] || limit=280
+  [[ "$label" != firefox ]] || limit=375
   for (( i=0; i<limit; i+=2 )); do
    kill -0 "$pid" 2>/dev/null || break
    if grep -qE '[.]attach[(]wl_buffer' "/run/$label.log"; then

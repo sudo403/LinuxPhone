@@ -40,12 +40,15 @@ struct phy {
 	int power_count;
 };
 struct exynos_ufs {
+	unsigned *sysreg, iocc_offset, iocc_mask, iocc_val;
 	struct phy *phy;
 	struct ufs_hba *hba;
-	int avail_ln_rx, avail_ln_tx, opts;
+	int avail_ln_rx, avail_ln_tx, opts, rx_sel_idx;
+	unsigned long mclk_rate;
 	struct variant { int (*pre_link)(struct exynos_ufs *); } *drv_data;
 };
 struct ufs_hba {
+	unsigned regs[4];
 	int quirks;
 	struct exynos_ufs *ufs;
 	struct { int wb_enabled, wb_buf_flush_enabled, rtc_type, rtc_time_baseline; } dev_info;
@@ -114,7 +117,12 @@ static u32 sample(unsigned addr, unsigned delay, unsigned budget)
 #define ufshcd_print_pwr_info(h) ((void)0)
 #define ufshcd_disable_device_tx_lcc(h) (assert(false), 0)
 #define ufshcd_validate_link_params(h) (sim.fault==NEGOTIATION ? -ENOLINK : 0)
-#define ufshcd_readl(...) ((void)0)
+enum { REG_CONTROLLER_ENABLE, REG_UTP_TRANSFER_REQ_DOOR_BELL,
+       REG_UTP_TASK_REQ_DOOR_BELL, REG_UIC_ERROR_CODE_PHY_ADAPTER_LAYER };
+#define UFS_GS101_SHARABLE 3
+#define UFS_SHAREABILITY_OFFSET 0x710
+#define regmap_read(r,o,p) ((*(p)=*(r))==~0u ? -EIO : 0)
+static u32 ufshcd_readl(struct ufs_hba *h, unsigned reg) { return h->regs[reg]; }
 #define ufshcd_make_hba_operational(h) (++sim.operational, 0)
 #define ni_stop(why) (ni_stopped=true)
 #define cmpxchg(p,o,n) ({ __typeof__(*(p)) v = *(p); if (v==(o)) *(p)=(n); v; })
@@ -241,12 +249,97 @@ static void test_reserved(void)
 	assert(submissions == 4);
 }
 
+static void test_handoff(void)
+{
+	struct ufs_hba host = {};
+	unsigned status = 3;
+	struct exynos_ufs ufs = { .hba = &host, .iocc_offset = 0x710,
+				  .iocc_mask = 3, .iocc_val = 3 };
+
+	assert(ni052_check_handoff(&ufs) == -EINVAL);
+	ufs.sysreg = &status;
+	ufs.iocc_offset++;
+	assert(ni052_check_handoff(&ufs) == -EINVAL);
+	ufs.iocc_offset--;
+	ufs.iocc_mask--;
+	assert(ni052_check_handoff(&ufs) == -EINVAL);
+	ufs.iocc_mask++;
+	ufs.iocc_val = 0;
+	assert(ni052_check_handoff(&ufs) == -EINVAL);
+	ufs.iocc_val = 3;
+	status = ~0u;
+	assert(ni052_check_handoff(&ufs) == -EIO);
+	for (status = 0; status < 3; status++)
+		assert(ni052_check_handoff(&ufs) == -EIO);
+	status |= 0x10;
+	for (int i = 0; i < 3; i++) {
+		host.regs[i] = 1;
+		assert(ni052_check_handoff(&ufs) == -EBUSY);
+		host.regs[i] = 0;
+	}
+	assert(!ni052_check_handoff(&ufs));
+}
+
+/* Only the GS101 variant below uses real packed UIC attributes. */
+#undef UIC_ARG_MIB
+#undef ufshcd_dme_get
+#define UIC_ARG_MIB_SEL(id,index) (((u32)(id) << 16) | (index))
+#define UIC_ARG_MIB(id) UIC_ARG_MIB_SEL(id,0)
+#define for_each_ufs_rx_lane(u,i) for (i=(u)->rx_sel_idx; i<(u)->rx_sel_idx+(u)->avail_ln_rx; i++)
+#define for_each_ufs_tx_lane(u,i) for (i=0; i<(u)->avail_ln_tx; i++)
+#define NSEC_PER_SEC 1000000000UL
+#define NSEC_PER_MSEC 1000000UL
+#define TX_LINE_RESET_TIME 3200
+#define RX_LINE_RESET_TIME 1000
+#define DIV_ROUND_UP(a,b) (((a)+(b)-1)/(b))
+#define unipro_writel(...) ((void)0)
+enum {
+	VND_TX_CLK_PRD=0xaa, VND_TX_CLK_PRD_EN=0xa9,
+	VND_TX_LINERESET_PVALUE0=0xad, VND_TX_LINERESET_PVALUE1=0xac, VND_TX_LINERESET_PVALUE2=0xab,
+	VND_RX_CLK_PRD=0x12, VND_RX_CLK_PRD_EN=0x11,
+	VND_RX_LINERESET_VALUE0=0x1d, VND_RX_LINERESET_VALUE1=0x1c, VND_RX_LINERESET_VALUE2=0x1b,
+	PA_LOCAL_TX_LCC_ENABLE=0x155e, N_DEVICEID=0x3000, N_DEVICEID_VALID=0x3001,
+	T_CONNECTIONSTATE=0x4020, T_PEERDEVICEID=0x4021, CPORT_IDLE=0, CPORT_CONNECTED=1
+};
+static int calls, fail_at, connected;
+static int ufshcd_dme_set(struct ufs_hba *h, u32 attr, u32 value)
+{
+	assert(h && ni_uic(2, attr, 0, value));
+	assert(!connected || attr != UIC_ARG_MIB(T_PEERDEVICEID));
+	return ++calls == fail_at ? -EIO : 0;
+}
+
+static int ufshcd_dme_get(struct ufs_hba *h, u32 attr, u32 *value)
+{
+	assert(h && attr == UIC_ARG_MIB(T_CONNECTIONSTATE) && ni_uic(1, attr, 0, 0));
+	*value = connected;
+	return ++calls == fail_at ? -EIO : 0;
+}
+#include "prelink.inc"
+
+static void test_dme(void)
+{
+	struct ufs_hba host = {};
+	struct exynos_ufs ufs = { .hba=&host, .avail_ln_rx=2, .avail_ln_tx=2,
+				  .mclk_rate=150000000, .rx_sel_idx=4 };
+	for (connected=0; connected<=1; connected++) {
+		int budget=39-connected;
+		for (fail_at=0; fail_at<=budget; fail_at++) {
+			calls=0;
+			assert(gs101_ufs_pre_link(&ufs)==(fail_at ? -EIO : 0));
+			assert(calls==(fail_at ? fail_at : budget));
+		}
+	}
+}
+
 int main(void)
 {
 	assert(!DME_LINKSTARTUP_RETRIES);
 	for (int i = 0; i < CASES; i++)
 		test(i);
 	test_reserved();
-	printf("%d HCE/PHY/link scenarios, reset, UIC, reserved UPIU and STOP guards passed\n", CASES);
+	test_handoff();
+	test_dme();
+	printf("%d HCE/PHY/link scenarios, 12 handoff cases, 79 DME cases, reset, UIC, reserved UPIU and STOP guards passed\n", CASES);
 	return 0;
 }

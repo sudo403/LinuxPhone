@@ -1,6 +1,9 @@
 // One authoritative clock. No display, tty, kmsg or gadget I/O in PID 1.
 #include "handoff.h"
 #include "diag.h"
+#ifdef NI052_RADIO
+#include "record52.h"
+#endif
 #include "perf32.h"
 #include "startup341.h"
 #include "admission342.h"
@@ -45,6 +48,12 @@ static void capture(struct shared *s) {
         s->l.g.fault = 1;
         if(s->gpu32&&s->handoff==2)request(&s->l,GUI);
       }
+#ifdef NI052_RADIO
+      int fault52=0;
+      r=record52(b,sizeof b,&fault52);
+      if(fault52) s->l.g.fault=1;
+      if(!r) continue;
+#endif
       // Keep monitoring the GPU even when the bounded raw-log store fills.
       if (s->kmsg_error == ENOSPC || (size_t)r > KMSG_SIZE - n) {
         s->kmsg_error = ENOSPC;
@@ -189,6 +198,10 @@ int main(void) {
   if (s == MAP_FAILED ||
       mount("devtmpfs", "/dev", "devtmpfs", MS_NOEXEC | MS_NOSUID, "mode=0755"))
     finish_timer(start);
+#ifdef NI052_RADIO
+  extern void radio52_report(void);
+  radio52_report();
+#endif
   ctx31=s;
   s->start_ns = start;
   s->deadline_ns = UINT64_MAX;

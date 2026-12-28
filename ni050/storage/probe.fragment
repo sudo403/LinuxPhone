@@ -18,3 +18,7 @@ CONFIG_PHY_SAMSUNG_UFS=y
 # CONFIG_SWAP is not set
 # CONFIG_SUSPEND is not set
 # CONFIG_HIBERNATION is not set
+# CONFIG_KEXEC is not set
+# CONFIG_KEXEC_FILE is not set
+# CONFIG_VFIO is not set
+# CONFIG_PM_DEBUG is not set

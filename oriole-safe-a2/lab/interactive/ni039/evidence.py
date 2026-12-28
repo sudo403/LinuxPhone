@@ -216,12 +216,12 @@ def scene_evidence(scene,snapshots,samples,marks,flight):
 
 def verify(d,stage,identity,revision,*,export=None):
     mode=PLAN[stage][0]
-    release='NI-05.1'
+    release='NI-05.2'
     require(not os.path.lexists(d/'collector-failed'),'INCOMPLETE · отказ сборщика ACM')
     cfg=load(d/'ni03.json')
     require(not d.is_symlink() and cfg['transport']=='physical-usb' and cfg['release']==release
             and cfg['mode']==mode and cfg['revision']==revision
-            and cfg['build']==gate34.build34()
+            and (cfg['build']==gate34.build34(cfg['profile']) if 'profile' in cfg else cfg['build']==gate34.build34())
             and cfg['wire39']==stage,'чужая сборка, режим или транспорт')
     require(not (d/'attempt').is_symlink() and (d/'attempt').read_text().strip()==release and
             not os.path.lexists(d/'stop.txt') and not (d/'result.txt').is_symlink() and
@@ -374,6 +374,9 @@ def verify(d,stage,identity,revision,*,export=None):
     net=None
     if mode=='gpu':
         net=load(d/'network39.json')
+        if cfg.get('profile')=='connectivity':
+            if not net.get('initial_usb_verified'):findings.append('USB · исходный маршрут не подтверждён')
+            if not net.get('hardware52',{}).get('wlan',{}).get('ok'):findings.append('Wi-Fi · нет отдельного подтверждения')
         require(net.get('dns') and net.get('https') and net.get('shared') and net.get('closed')
                 and (direct or net.get('recovered')),'USB Network Probe не подтверждён')
     return dict(stage=stage,finalization=closing,acm=capture,source='physical-usb',android=True,update_engine=ota,stream_sha256=sha(path),
@@ -398,11 +401,11 @@ def desktop_chain(logs,identity,rev,until):
     prior=[]
     for d in history(logs):
         require(not (d/'attempt').is_symlink(),'подмена attempt')
-        if (d/'attempt').read_text().strip()!='NI-05.1':
+        if (d/'attempt').read_text().strip()!='NI-05.2':
             continue
         cfg=load(d/'ni03.json')
         require(cfg.get('direct') is True and cfg['revision']==rev and
-                cfg['mode']==cfg['wire39']=='gpu' and cfg['build']==gate34.build34(),
+                cfg['mode']==cfg['wire39']=='gpu' and (cfg['build']==gate34.build34(cfg['profile']) if 'profile' in cfg else cfg['build']==gate34.build34()),
                 'другой план или ревизия')
         require_android(load(d/'after.json'),identity)
         require((d/'result.txt').is_file() and not (d/'stop.txt').exists(),'не подтверждён возврат Android')
@@ -417,7 +420,7 @@ def chain(logs,identity,rev,until=None):
     for d in history(logs):
         label=(d/'attempt').read_text().strip()
         require(not (d/'attempt').is_symlink(),'подмена attempt')
-        if label!='NI-05.1':
+        if label!='NI-05.2':
             continue
         stage=load(d/'ni03.json')['wire39']
         require(stage in PLAN,'неизвестный режим')

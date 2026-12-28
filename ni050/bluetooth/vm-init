@@ -1,0 +1,124 @@
+#!/bin/sh
+# No hardware is accessible in this ARM64 guest.
+[ "$$" = 1 ] || exit 2
+export PATH=/usr/bin:/usr/lib/bluetooth:/bin
+/usr/bin/busybox --install -s /bin
+mount -t proc proc /proc && mount -t sysfs sysfs /sys || exit 1
+grep -qw nura_h4_fixture=1 /proc/cmdline &&
+    [ "$(tr -d '\000' </sys/firmware/devicetree/base/compatible)" = linux,dummy-virt ] || exit 1
+trap 'echo "H4 VM failure"; tail -24 /tmp/blue.log; poweroff -f; sleep 60' EXIT
+set -ex
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /dev/shm /etc /var/lib/bluetooth /run/dbus /run/user/0 /root
+mount -t devpts devpts /dev/pts
+echo 'root:x:0:0:root:/root:/bin/sh' >/etc/passwd
+echo 'root:x:0:' >/etc/group
+echo 'localhost' >/etc/hostname
+cat /proc/sys/kernel/random/uuid | tr -d '-' >/etc/machine-id
+cat >/etc/fixture.conf <<'BUS'
+<busconfig>
+  <type>system</type>
+  <listen>unix:path=/run/dbus/system_bus_socket</listen>
+  <policy context="default">
+    <allow user="root"/>
+    <allow own="*"/>
+    <allow send_destination="*"/>
+    <allow receive_sender="*"/>
+  </policy>
+</busconfig>
+BUS
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket
+export DBUS_SESSION_BUS_ADDRESS=$DBUS_SYSTEM_BUS_ADDRESS
+export XDG_RUNTIME_DIR=/run/user/0 HOME=/root GIO_USE_VFS=local
+chmod 700 /run/user/0
+dbus-daemon --config-file=/etc/fixture.conf --fork
+bluetoothd -n -P input,hog,avrcp,network,sap,bap,mcp,vcp,micp,csip,bass,asha > /tmp/blue.log 2>&1 &
+daemon=$!
+property(){
+    method=$1
+    shift
+    gdbus call --system -d org.bluez -o /org/bluez/hci0 -m org.freedesktop.DBus.Properties."$method" org.bluez.Adapter1 "$@"
+}
+pipewire &
+sleep 1
+wireplumber &
+policy=$!
+pipewire-pulse &
+sleep 3
+kill -0 "$daemon"
+pactl info |grep -F 'on PipeWire'
+pw-cli ls Node >/dev/null
+for i in $(seq 1 20); do
+    if wpctl status |grep -F "WirePlumber [client]"; then break; fi
+    sleep 1
+done
+wpctl status
+kill -0 "$policy"
+head -c 48000 /dev/zero | aplay -q -D null -f S16_LE -c2 -r48000
+module=$(pactl load-module module-null-sink sink_name=nura_receiver)
+sleep 2
+pactl set-default-sink nura_receiver
+pactl set-default-source nura_receiver.monitor
+sleep 2
+pactl list short sinks
+pactl list short sources
+pactl get-default-source
+pactl get-default-sink
+pactl set-sink-volume nura_receiver 10%
+pactl get-sink-volume nura_receiver |grep -q '10%'
+pactl set-sink-mute nura_receiver 1
+pactl get-sink-mute nura_receiver |grep -q yes
+pactl set-sink-mute nura_receiver 0
+pactl get-sink-mute nura_receiver |grep -q no
+echo 'AUDIO virtual sink volume mute PASS'
+mkfifo /tmp/test
+exec 9<> /tmp/test
+stream=$(pactl load-module module-pipe-sink sink_name=nura_usb format=s16le rate=48000 channels=2 file=/tmp/test sink_properties=device.description=Nura_USB)
+pactl set-default-sink nura_usb
+sleep 2
+pactl get-default-sink
+pactl get-default-sink | grep -q nura_usb
+head -c 38400 /dev/zero | pacat -d nura_usb --playback --rate=48000 --channels=2 &
+[ "$(timeout 30 head -c 16000 /tmp/test | wc -c)" = 16000 ]
+pactl unload-module "$stream"
+pactl unload-module "$module"
+echo 'AUDIO FIFO PASS'
+h4-fixture &
+controller=$!
+for i in $(seq 1 80); do
+    kill -0 "$controller"
+    if property Get Powered >/dev/null 2>&1; then break; fi
+    sleep .25
+done
+property Get Powered
+echo 'H4 Adapter1 available'
+property Set Powered '<false>'
+property Set Powered '<true>'
+property Get Powered | grep -F '<true>'
+echo 'H4 powered on'
+sleep 3
+for i in $(seq 1 20);do
+    if grep -qi 'A2DPSource/sbc' /tmp/blue.log;then break;fi
+    sleep 1
+done
+grep 'Endpoint registered' /tmp/blue.log |head -10
+grep -i 'A2DPSource/sbc' /tmp/blue.log >/dev/null
+echo 'AUDIO A2DP source SBC registered'
+property Set Powered '<false>'
+property Get Powered | grep -F '<false>'
+echo 'H4 powered off'
+kill "$controller"
+wait "$controller" || :
+for i in $(seq 1 40);do
+    if ! property Get Powered >/dev/null 2>&1;then break;fi
+    sleep .25
+done
+kill -0 "$daemon"
+if property Get Powered >/dev/null 2>&1;then exit 1;fi
+echo 'H4 removed'
+kill "$daemon"
+wait "$daemon" || :
+trap - EXIT
+echo 'H4 PASS virtual PTY only'
+poweroff -f
+sleep 60

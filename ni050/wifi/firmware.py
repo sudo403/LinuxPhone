@@ -1,4 +1,4 @@
-"""Extract only the five common BCM files from the pinned local factory image."""
+"""Extract only the seven common BCM files from the pinned local factory image."""
 import hashlib
 import json
 import os
@@ -23,6 +23,8 @@ def prepare(p,out):
     expected={'fw_bcmdhd.bin','bcmdhd.cal','bcmdhd.cal_ROW','bcmdhd_clm.blob','bcmdhd_clm.blob_ROW'}
     if data['pkgver']!='20.101.91' or len(data['entries'])!=len(expected):
         raise ValueError('manifest')
+    sys.path.insert(0,str(here/"wifi"))
+    from install52 import extra
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         sparse=Path(tmp)/'vendor.sparse'
         raw=Path(tmp)/'vendor.ext4'
@@ -48,6 +50,10 @@ def prepare(p,out):
             print('PASS',name,len(b),item['sha256'])
         if expected or out.exists() or out.is_symlink():
             raise ValueError('incomplete or destination occupied')
+        for name, expected_data in extra.items():
+            value=sp.check_output(["debugfs","-R","cat /firmware/"+name,raw],stderr=sp.DEVNULL)
+            if hashlib.sha256(value).hexdigest()!=expected_data: raise ValueError(name)
+            (staged/name).write_bytes(value)
         staged.rename(out)
 
 

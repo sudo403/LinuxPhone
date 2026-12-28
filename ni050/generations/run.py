@@ -16,8 +16,8 @@ sys.path.insert(0,str(HERE.parents[1]/'oriole-safe-a2'))
 from safe.lab_images import cpio
 
 KERNEL='e2e31c4c9d4820a09a16b2fb52cf1ede1ce1ddcc05050f5f51d8bc9e51646c5e'
-BASE='b104c37c63e6198a6488bb1b1ed914ee06bde40a992d0c8d0121a0518cd832a2'
-CURRENT='7337012f8b8be8b188f8786082e1e328013c8f9240caaf07694caa384ebe2f63'
+BASE='7337012f8b8be8b188f8786082e1e328013c8f9240caaf07694caa384ebe2f63'
+CURRENT='3430e9d5353727f59b465443e47f880e1563b9e6057b302e89802104a1448718'
 PACKAGES={'APKINDEX.tar.gz':'b8700b3b2d330bb47790b160be90511767c4b4c0b5f5dcde4b7c6025e1b822b0',
           'tree-2.3.2-r0.apk':'3164024cebb52ce0ffcf182299d66658ba364147830b172186e80159c0593429',
           'musl-1.2.6-r7.apk':'7fc44f067557ca23e9cc70cb871a14c0fb27ae8b49f39c1bc68ced109b224b5f'}
@@ -45,7 +45,7 @@ def run(*args):
 
 def provision(p,tmp,baseline=False,full=False):
     kernel=p/'work/ni03/virtual/arch/arm64/boot/Image'
-    image=p/'work'/('ni050' if baseline else 'ni051')/'nura.sqfs'
+    image=p/'work'/('ni051' if baseline else 'ni052')/'nura.sqfs'
     source=BASE if baseline else CURRENT
     require(sha(kernel)==KERNEL and sha(image)==source,'unrecognized reference')
     sysup=tmp/'transfer'
@@ -76,7 +76,7 @@ def provision(p,tmp,baseline=False,full=False):
         target=sysup/directory/f'nura_{version}.sqfs'
         if full:
             # Keep both release files immutable and unmodified, even in the transfer test.
-            shutil.copyfile(p/'work/ni050/nura.sqfs' if slot=='A' else image,target)
+            run('cp','--reflink=auto',p/'work/ni051/nura.sqfs' if slot=='A' else image,target)
             require(sha(target)==(BASE if slot=='A' else CURRENT),'unexpected generation')
         else:
             run(*loader,tools/'usr/bin/mksquashfs',mini,target,'-noappend','-all-root','-no-progress',
@@ -86,8 +86,8 @@ def provision(p,tmp,baseline=False,full=False):
     require(sha(sysup/'installed/nura_2.sqfs')==images['B'] and
             sha(sysup/'installed/nura_1.sqfs')==images['A'],'transfer mismatch')
     (seed/'installed').mkdir()
-    shutil.copy(sysup/'installed/nura_1.sqfs',seed/'A/root.sqfs')
-    shutil.copy(sysup/'installed/nura_2.sqfs',seed/'installed/nura_2.sqfs')
+    (sysup/'installed/nura_1.sqfs').rename(seed/'A/root.sqfs')
+    (sysup/'installed/nura_2.sqfs').rename(seed/'installed/nura_2.sqfs')
     cc='/opt/android-sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang'
     run(cc,'-static','-O2','-Wall','-Werror','-s',HERE/'barrier.c','-o',tmp/'barrier')
     # The signing key is ephemeral. Only a test public key enters initramfs.
@@ -164,7 +164,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('workspace',type=Path)
     parser.add_argument('output',type=Path)
-    parser.add_argument('--baseline',action='store_true',help='test the pinned NI-05.0 input')
+    parser.add_argument('--baseline',action='store_true',help='test the pinned NI-05.1 input')
     parser.add_argument('--full',action='store_true',help='use both entire release images on a 3 GiB virtual disk')
     args=parser.parse_args()
     if args.full and args.baseline:parser.error('choose one mode')

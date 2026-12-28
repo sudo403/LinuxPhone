@@ -248,6 +248,21 @@ def send(root,s,pins,events,port):
         events.append(op+' '+name)
 
 
+def receive52(line,result):
+    m=re.fullmatch(rb'NURA52 RESCUE (-?\d{1,3}) (-?\d{1,4}) (-?\d{1,6}) (-?\d{1,8}) ([012]) (\d{1,4}) ([0-4])',line.rstrip())
+    if not m:return
+    bat,temp,peak,uv,page,changes,why=map(int,m.groups())
+    menu=['health','return','no-display'][page]
+    item=dict(page=menu,sequence=changes)
+    if len(result['menu'])<256 and (not result['menu'] or result['menu'][-1]!=item):
+        result['menu'].append(item)
+    if why:
+        result['exit']=['unknown','timer','owner','health','sensor-stream'][why]
+    if len(result['samples'])<160:
+        result['samples'].append([bat,temp,peak,uv])
+    result['acm']='PASS'
+
+
 def observe(s,port,result):
     deadline=time.monotonic()+190
     fd=None
@@ -273,12 +288,7 @@ def observe(s,port,result):
                     lines=data.split(b'\n')
                     data=lines.pop()[-128:]
                     for line in lines:
-                        m=re.fullmatch(rb'NURA50 RESCUE (\d{1,3}) (\d{1,3}) (\d{1,5}) (\d{7})',line.rstrip())
-                        if m:
-                            sample=list(map(int,m.groups()))
-                            if len(result['samples'])<160:
-                                result['samples'].append(sample)
-                            result['acm']='PASS'
+                        receive52(line,result)
                 continue
             if attr(port/'idVendor')!='18d1' or attr(port/'serial')!=s or attr(port/'idProduct')=='4ee0':
                 continue
@@ -333,7 +343,9 @@ def main():
     print('В Android проверю состояние Pixel и один раз перезагружу его через ADB в Fastboot. '
           'Если Fastboot уже открыт, сразу проверю загрузчик.')
     require(input('Для подтверждения отсутствия OTA и разрешения одной загрузки Rescue введите RESCUE  ').strip()=='RESCUE','Отменено')
-    result=dict(acm='NOT TESTED',android='INCOMPLETE',steps=[],samples=[],status='INCOMPLETE')
+    import uuid
+    result=dict(version='NI-05.2',run=uuid.uuid4().hex,boot_sha256=digest(ROOT/'boot.img'),
+                ufs='disabled',generations=[],menu=[],exit='not received',acm='NOT TESTED',android='INCOMPLETE',steps=[],samples=[],status='INCOMPLETE')
     dest=Path(tempfile.mkdtemp(prefix='nura-rescue-',dir=Path.home()))/'report.json'
     print('Отчёт',dest,flush=True)
     try:

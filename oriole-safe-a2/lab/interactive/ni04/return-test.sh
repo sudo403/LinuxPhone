@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../../.."
 export P="$HOME/Apps/LinuxPhone" PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1
-w="$P/work/ni051"
+w="$P/work/ni052"
 v="$P/outputs/oriole-interactive-04.4-adb"
 export X="$(mktemp -d "$w/return.XXXXXXXX")"
 echo "$X"

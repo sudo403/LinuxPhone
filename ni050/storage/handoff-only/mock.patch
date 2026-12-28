@@ -1,0 +1,64 @@
+--- a/drivers/ufs/host/ufs-exynos.c
++++ b/drivers/ufs/host/ufs-exynos.c
+@@ -262,0 +263,3 @@
++#ifdef __KERNEL__
++#error "NI052 synthetic handoff-only experiment must stay outside kernel builds"
++#endif
+@@ -265,26 +268,7 @@
+-	struct ufs_hba *hba = ufs->hba;
+-	u32 reg;
+-	int ret = ni052_check_handoff(ufs);
+-
+-	if (ret)
+-		return dev_err_probe(hba->dev, ret, "NI052 STOP handoff\n");
+-
+-	/* NI050: keep WB, gating and automatic Hibern8 disabled. */
+-	hba->quirks |= UFSHCD_QUIRK_BROKEN_AUTO_HIBERN8;
+-
+-	/* set ACG to be controlled by UFS_ACG_DISABLE */
+-	reg = hci_readl(ufs, HCI_IOP_ACG_DISABLE);
+-	hci_writel(ufs, reg & (~HCI_IOP_ACG_DISABLE_EN), HCI_IOP_ACG_DISABLE);
+-
+-	/*
+-	 * gs101_ufs_suspend() asserts the reset line of the storage device. That only
+-	 * fits "link off": Android therefore sets spm_lvl 5
+-	 * (exynos_ufs_override_hba_params). With the core default 3 (Hibern8)
+-	 * every Hibern8 exit after system suspend fails.
+-	 */
+-	hba->spm_lvl = UFS_PM_LVL_5;
+-
+-	/* Android exynos_ufs_probe: register idle-ip (busy, the clocks are running) */
+-	ufs->idle_ip = exynos_get_idle_ip_index(dev_name(hba->dev));
+-
+-	return 0;
++	int ret;
++
++	if (!ufs || !ufs->hba)
++		return -EINVAL;
++	ret = ni052_check_handoff(ufs);
++	/* Even a matching idle snapshot is not permission to change the HCI. */
++	return ret ? ret : -ECANCELED;
+@@ -2276,20 +2260,3 @@
+-	int err;
+-	struct device *dev = &pdev->dev;
+-	const struct ufs_hba_variant_ops *vops = &ufs_hba_exynos_ops;
+-	const struct exynos_ufs_drv_data *drv_data =
+-		device_get_match_data(dev);
+-
+-	/* No runtime switch in userspace. Deliberately absent in the lab DTB. */
+-	if (!device_property_read_bool(dev, "nura,storage-qualification-complete") ||
+-	    !device_property_present(dev, "pinctrl-0") ||
+-	    !device_property_present(dev, "vcc-supply"))
+-		return dev_err_probe(dev, -EPERM, "NI050 BLOCKED UFS qualification pending\n");
+-
+-	if (drv_data && drv_data->vops)
+-		vops = drv_data->vops;
+-
+-	err = ufshcd_pltfrm_init(pdev, vops);
+-	if (err)
+-		dev_err(dev, "ufshcd_pltfrm_init() failed %d\n", err);
+-
+-	return err;
++	/* Deny every platform entry. Only the mock calls drv_init directly. */
++	(void)pdev;
++	return -EPERM;

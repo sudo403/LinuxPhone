@@ -156,6 +156,7 @@ def diagnose(net,cancel,port,dev,alpine,package=None):
     if not live():return metrics
     metrics['host']=laptop(net)
     if alpine.get('ok') and live():
+        metrics['package_cached']=bool(package and package['ok'])
         metrics['package']=package if package and package['ok'] else package_result(*ssh(PACKAGE))
     metrics['ok']=bool(alpine.get('ok') and alpine.get('dns_rc')==0 and second.get('ok')
                        and second.get('dns') and second.get('ipv4') and second.get('default_route')

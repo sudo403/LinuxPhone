@@ -1,0 +1,135 @@
+--- a/src/lockscreen.c
++++ b/src/lockscreen.c
+@@ -84,4 +84,7 @@
+   /* info page */
+   GtkWidget          *box_info;
++  GtkWidget          *sw_notifications;
++  GtkGesture         *keypad_drag;
++  double              keypad_drag_distance;
+   GtkWidget          *box_datetime;
+   GtkListBox         *list_calls;
+@@ -344,4 +347,105 @@
+   if (signals[WAKEUP_OUTPUT])
+     g_signal_emit (self, signals[WAKEUP_OUTPUT], 0);
++}
++
++
++/* Nura NI-05.2: an upward drag in free space only requests the existing
++ * authentication page. No state, PIN, PAM or session changes here.
++ */
++static gboolean
++can_request_keypad (PhoshLockscreen *self)
++{
++  PhoshLockscreenPrivate *priv = phosh_lockscreen_get_instance_private (self);
++
++  return priv->require_unlock &&
++         gtk_widget_get_mapped (priv->box_info) &&
++         gtk_widget_is_sensitive (priv->box_info) &&
++         !priv->extra_page &&
++         hdy_deck_get_visible_child (priv->deck) == priv->box_info &&
++         !hdy_deck_get_transition_running (priv->deck) &&
++         hdy_carousel_get_interactive (HDY_CAROUSEL (priv->carousel)) &&
++         hdy_carousel_get_position (HDY_CAROUSEL (priv->carousel)) == 0;
++}
++
++
++static void
++on_keypad_drag_begin (PhoshLockscreen *self, double x, double y, GtkGesture *gesture)
++{
++  PhoshLockscreenPrivate *priv = phosh_lockscreen_get_instance_private (self);
++  GtkWidget *area = priv->sw_notifications;
++  int ax, ay;
++
++  priv->keypad_drag_distance = 0;
++  /* The top panel and the whole notifications scroller (calls, media and
++   * notification rows) keep their own gestures. Fail closed on re-layout.
++   */
++  if (!can_request_keypad (self) || y < 32 ||
++      !gtk_widget_translate_coordinates (GTK_WIDGET (self), priv->box_info, x, y, &ax, &ay) ||
++      ax < 0 || ax >= gtk_widget_get_allocated_width (priv->box_info) ||
++      ay < 0 || ay >= gtk_widget_get_allocated_height (priv->box_info))
++    goto deny;
++
++  if (gtk_widget_get_mapped (area)) {
++    if (!gtk_widget_translate_coordinates (GTK_WIDGET (self), area, x, y, &ax, &ay))
++      goto deny;
++    if (ax >= 0 && ax < gtk_widget_get_allocated_width (area) &&
++        ay >= 0 && ay < gtk_widget_get_allocated_height (area))
++      goto deny;
++  }
++
++  priv->keypad_drag_distance = CLAMP (y / 8.0, 24.0, 64.0);
++  return;
++
++deny:
++  gtk_gesture_set_state (gesture, GTK_EVENT_SEQUENCE_DENIED);
++}
++
++
++static void
++on_keypad_drag_update (PhoshLockscreen *self, double dx, double dy, GtkGesture *gesture)
++{
++  PhoshLockscreenPrivate *priv = phosh_lockscreen_get_instance_private (self);
++
++  if (!priv->keypad_drag_distance || MAX (fabs (dx), fabs (dy)) < 8)
++    return;
++
++  if (!can_request_keypad (self) || -dy < 2.0 * fabs (dx)) {
++    priv->keypad_drag_distance = 0;
++    gtk_gesture_set_state (gesture, GTK_EVENT_SEQUENCE_DENIED);
++    return;
++  }
++
++  gtk_gesture_set_state (gesture, GTK_EVENT_SEQUENCE_CLAIMED);
++}
++
++
++static void
++on_keypad_drag_end (PhoshLockscreen *self, double dx, double dy, GtkGesture *gesture)
++{
++  PhoshLockscreenPrivate *priv = phosh_lockscreen_get_instance_private (self);
++  GdkEventSequence *sequence = gtk_gesture_get_last_updated_sequence (gesture);
++  const GdkEvent *event = gtk_gesture_get_last_event (gesture, sequence);
++  double distance = priv->keypad_drag_distance;
++
++  priv->keypad_drag_distance = 0;
++  if (distance > 0 && sequence && event && gdk_event_get_event_type (event) == GDK_TOUCH_END &&
++      gtk_gesture_get_sequence_state (gesture, sequence) == GTK_EVENT_SEQUENCE_CLAIMED &&
++      -dy >= distance && -dy >= 2.0 * fabs (dx) && can_request_keypad (self))
++    show_unlock_page (self);
++}
++
++
++static void
++install_keypad_drag (PhoshLockscreen *self)
++{
++  PhoshLockscreenPrivate *priv = phosh_lockscreen_get_instance_private (self);
++
++  priv->keypad_drag = gtk_gesture_drag_new (GTK_WIDGET (self));
++  gtk_gesture_single_set_touch_only (GTK_GESTURE_SINGLE (priv->keypad_drag), TRUE);
++  gtk_event_controller_set_propagation_phase (GTK_EVENT_CONTROLLER (priv->keypad_drag),
++                                               GTK_PHASE_CAPTURE);
++  g_signal_connect_swapped (priv->keypad_drag, "drag-begin", G_CALLBACK (on_keypad_drag_begin), self);
++  g_signal_connect_swapped (priv->keypad_drag, "drag-update", G_CALLBACK (on_keypad_drag_update), self);
++  g_signal_connect_swapped (priv->keypad_drag, "drag-end", G_CALLBACK (on_keypad_drag_end), self);
+ }
+
+@@ -1025,4 +1129,5 @@
+   PhoshLockscreenPrivate *priv = phosh_lockscreen_get_instance_private (self);
+
++  g_clear_object (&priv->keypad_drag);
+   g_clear_object (&priv->notification_settings);
+   g_clear_handle_id (&priv->idle_timer, g_source_remove);
+@@ -1224,4 +1329,5 @@
+   /* info page */
+   gtk_widget_class_bind_template_child_private (widget_class, PhoshLockscreen, box_info);
++  gtk_widget_class_bind_template_child_private (widget_class, PhoshLockscreen, sw_notifications);
+   gtk_widget_class_bind_template_child_private (widget_class, PhoshLockscreen, box_datetime);
+   gtk_widget_class_bind_template_child_private (widget_class, PhoshLockscreen, lbl_clock);
+@@ -1253,4 +1359,6 @@
+
+   gtk_widget_init_template (GTK_WIDGET (self));
++
++  install_keypad_drag (self);
+
+   /* LTR doesn't work for the deck

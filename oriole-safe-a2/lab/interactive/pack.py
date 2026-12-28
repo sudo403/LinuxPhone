@@ -13,7 +13,9 @@ def put(file,data):
 def item(file):return [digest(file.read_bytes()),file.stat().st_size]
 def avb(*args):return run(sys.executable,B/'avb/avbtool.py',*args)
 def main():
-    require(V.name=='oriole-interactive-05.1' and files(Path(os.environ['Z']),display_fix=True)==67108864,'output or kernel')
+    radio=K.name=='wifi-probe'
+    pinsdir=src/'connectivity' if radio else src
+    require(V.name==('connectivity' if radio else 'oriole-interactive-05.2') and files(Path(os.environ['Z']),display_fix=True)==67108864,'output or kernel')
     require(files(T,timer=7)==67108864,'reference timer')
     require(run('git','-C',B/'avb','rev-parse','HEAD').strip()==b'0008bdd99e5fb385dfdc1d94c84e065eed271fc9','AVB rev')
     sp.run(['git','-C',B/'avb','diff','--quiet','HEAD','--','avbtool.py','libavb'],check=True)
@@ -23,14 +25,17 @@ def main():
     require(item(T/'test.avbpubkey')[0]=='8f6b3babe486297b9892d55aea258542df8ebfcbd8c5e028c9c5c60026fb60f7','key pin')
     require(run('openssl','pkey','-in',key,'-pubout')==(T/'test-public.pem').read_bytes(),'same key')
     cfg=(K/'.config').read_text()
-    audit_config(cfg,json.loads((F/'profiles/ni02.json').read_text())['config'])
+    audit_config(cfg,dict(json.loads((F/'profiles/ni02.json').read_text())['config'],PCIE_GS101='y' if radio else 'n'))
     require(not re.search(r'^CONFIG_(?:.*UFS.*|USB_DUMMY_HCD)=[my]$',cfg,re.M),'storage or virtual kernel')
     require((K/'include/config/kernel.release').read_text().strip()=='7.3.10-gs101-a2-diagnostic','release')
     dt=K/'arch/arm64/boot/dts/exynos/google/gs101-oriole.dtb'
     original=(T/'gs101-oriole.dtb').read_bytes()
     require(digest(original)=='52a668d33f932e8c9ae02984be4899b7b67246c7eea03ddae151b06ed8b19af8','reference DTB')
-    require(len(original)==dt.stat().st_size and
-            item(dt)[0]=='bfec7b057f94295352684d965e517fd5d99d2c7c9c241bd665f47672d5098955','thermal DTB')
+    if radio:
+        require(item(dt)[0]==(pinsdir/'dtb.sha256').read_text().strip(),'connectivity DTB')
+    else:
+        require(len(original)==dt.stat().st_size and
+                item(dt)[0]=='bfec7b057f94295352684d965e517fd5d99d2c7c9c241bd665f47672d5098955','thermal DTB')
     from .ni04.policy import validate_dt
     validate_dt(run(K/'scripts/dtc/dtc','-qq','-I','dtb','-O','dts',dt).decode())
     old=(T/'boot.img').read_bytes()
@@ -40,7 +45,7 @@ def main():
     build(temp,T/'vendor.cpio.lz4',[src/'ui.c',src/'input.c',src/'power.c',src/'usb.c',src/'receive03.c'])
     kernel=run('lz4','-q','-l','-9','-c',K/'arch/arm64/boot/Image')
     plain=run('lz4','-qdc',data=kernel)
-    require(digest(plain)==(src/'kernel/image.sha256').read_text().strip(),'NI-03 kernel pin')
+    require(digest(plain)==(pinsdir/'kernel/image.sha256').read_text().strip(),'NI-03 kernel pin')
     require(all(t in plain for t in (b'NI03-FG observe',b'NI03-ILIM',b'nura_jobs',b'nura_aafv_mv')),'observer markers')
     ram=(temp/'generic.cpio.lz4').read_bytes()
     header=bytearray(old[:4096])
@@ -75,7 +80,12 @@ def main():
     put(temp/'initramfs',ram)
     vendor=(T/'vendor_boot.img').read_bytes()
     require(vendor.count(original)==1,'vendor DTB')
-    put(temp/'vendor_boot.img',vendor.replace(original,dt.read_bytes()))
+    def aligned(b): return b+bytes(-len(b)%2048)
+    require(struct.unpack_from('<II',vendor,8)==(4,2048) and vendor[6144:].startswith(aligned(original)),'vendor layout')
+    vendor=bytearray(vendor.replace(aligned(original),aligned(dt.read_bytes())))
+    struct.pack_into('<I',vendor,2100,dt.stat().st_size)
+    put(temp/'vendor_boot.img',vendor)
+    if radio: shutil.copyfile(temp/'radio.json',checks/'radio.json')
     put(temp/'gs101-oriole.dtb',dt.read_bytes())
     for k in ('ram-overlays.img','vendor.cpio.lz4','bootconfig',
               'test-public.pem','test.avbpubkey','host-log.sh','monitor.py','timing.py'):

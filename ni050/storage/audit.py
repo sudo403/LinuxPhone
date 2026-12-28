@@ -27,7 +27,7 @@ def inspect(profile, kernel, kit=None):
     if probe:
         for key in ("BLK_DEV_SD BLK_DEV_SR CHR_DEV_SG CHR_DEV_ST BLK_DEV_BSG SCSI_UFS_BSG "
                     "RPMB SCSI_UFS_CRYPTO SCSI_UFS_HWMON SCSI_UFS_FAULT_INJECTION SWAP SUSPEND "
-                    "HIBERNATION PCI WLAN EXT4_FS F2FS_FS BTRFS_FS SQUASHFS DRM").split():
+                    "HIBERNATION KEXEC KEXEC_FILE VFIO PM_DEBUG PCI WLAN EXT4_FS F2FS_FS BTRFS_FS SQUASHFS DRM").split():
             require(key not in cfg, key)
     dts = subprocess.check_output([kernel/"scripts/dtc/dtc", "-qqq", "-I", "dtb", "-O", "dts", dtb],
                                   text=True)
@@ -37,7 +37,7 @@ def inspect(profile, kernel, kit=None):
         node = re.findall(rf"^\s*{name} \{{([^{{}}]*)\}};", dts, re.M)
         require(len(node) == 1, name)
         nodes[name] = node[0]
-        expected = "okay" if (probe and name != "regulator-1") or name.startswith("pcie") else "disabled"
+        expected = "okay" if (probe and name in ("ufs@14700000","phy@14704000")) or (not probe and name.startswith("pcie")) else "disabled"
         require(f'status = "{expected}";' in node[0], name + " status")
     require('"ufs-vcc"' in nodes["regulator-1"], "regulator")
     require('0x214 0x04' in nodes["ufs@14700000"] and 'dma-coherent;' in nodes["ufs@14700000"], "IRQ/DMA")
@@ -46,7 +46,7 @@ def inspect(profile, kernel, kit=None):
         require("nura,verified-gpt-geometry" not in dts, "unexpected GPT grant")
     binary = image.read_bytes()
     require(binary[56:60] == b"ARM\x64", "ARM64 Image")
-    for tag in (b"NI050 BLOCKED UFS qualification pending", b"NI050 STOP lane=",
+    for tag in (b"NI050 BLOCKED UFS qualification pending", b"NI050 STOP lane=", b"NI052 STOP handoff",
                 b"NI050 GEOMETRY ", b"NI050 DENY SCSI", b"NI050 GPT ", b"NI050 COMPLETE"):
         require((tag in binary) == probe, tag)
     sm = (kernel/"System.map").read_text()

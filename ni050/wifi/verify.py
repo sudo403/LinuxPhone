@@ -18,6 +18,16 @@ def require(cond,what):
         raise ValueError(what)
 
 
+def check_dt(dt):
+    lib=here.parents[4]/'work/ni0441/linux/scripts/dtc/libfdt'
+    with tempfile.TemporaryDirectory() as tmp:
+        checker=Path(tmp)/'check'
+        sp.run(['gcc','-O2','-Wall','-Werror','-I',lib,here/'radios.c',
+                *(lib/(x+'.c') for x in ('fdt','fdt_ro','fdt_rw','fdt_wip')),
+                '-o',checker],check=True)
+        sp.run([checker,dt],check=True)
+
+
 def verify(out):
     cmd=(out.with_suffix('.dhd')/'.dhd_linux.o.cmd').read_text()
     require('-DDHD_MODULE_INIT_FORCE_SUCCESS' not in cmd and '-DBCMDHD_MODULAR' in cmd, 'module errno')
@@ -37,8 +47,7 @@ def verify(out):
         block=text.split(node+' {',1)[1].split('};',1)[0]
         require('status = "'+status+'";' in block,node)
     require('android,bcmdhd_wlan' in text and 'wl_host_wake' in text,'wake')
-    bt=out/'gs101-oriole-bt.dtb'
-    sp.run(['bash',here/'radios.sh',dt,bt],check=True)
+    check_dt(dt)
     module,=(out/'install').rglob('bcmdhd4389.ko*')
     plain=(out.with_suffix('.dhd')/'bcmdhd4389.ko').read_bytes()
     b=sp.check_output(['zstd','-dc',module]) if module.suffix=='.zst' else module.read_bytes()
@@ -64,7 +73,8 @@ def verify(out):
     return dict(driver='bcmdhd4389',release=release,sha256=hashlib.sha256(b).hexdigest(),
                 signature='PASS',symbols=len(required),providers=sorted({exported[x] for x in required}),
                 panfrost=offsets(out),pcie0='disabled',pcie1='okay',pcie1_spi=509,
-                bluetooth='disabled in WLAN DTB',bt_only_dtb=hashlib.sha256(bt.read_bytes()).hexdigest(),
+                bluetooth='serial16 serdev BCM4389',dtb=hashlib.sha256(dt.read_bytes()).hexdigest(),
+                dhd_revision='23fc2ef99f47e7a4c0f62a7c404f9fe718f2853b',
                 radio='NOT TESTED')
 
 

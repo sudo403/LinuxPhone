@@ -62,7 +62,7 @@ def lab(root):
             else:
                 raise AssertionError('unapproved')
             access.authorize('7',io.StringIO(),io.StringIO(client+'USB\n'))
-            assert access.CONSENT.read_text() == '7 4\n'
+            assert access.CONSENT.read_text() == '7 4 1\n'
             assert (root/'trusted').read_text() == client
     access.write(root/'client.pub','restrict '+client,0o644)
     opts = ['-F','/dev/null','-i',root/'laptop','-o','IdentitiesOnly=yes','-o','IdentityAgent=none',

@@ -136,17 +136,26 @@ static int acm(void) {
 }
 // The only data crossing USB are fixed-format measurements. If the gadget
 // blocks it cannot hold either the thermal loop or the parent's deadline.
+// state 0: running, 1: timer, 2: menu, 3: health, 4: lost samples
+struct event52 { struct sample value; int page,changes,state; };
+#ifdef STORAGE_ONLY
+#include "../storage/export52.h"
+#endif
 static void transmit(int pipefd) {
   int fd = acm();
   if (fd < 0) {
     note("RESCUE ACM unavailable\n");
     _exit(1);
   }
-  struct sample s;
-  while (read(pipefd, &s, sizeof s) == sizeof s) {
+  struct event52 event;
+  while (read(pipefd, &event, sizeof event) == sizeof event) {
+#ifdef STORAGE_ONLY
+    export52(fd);
+#endif
+    struct sample s=event.value;
     char b[128];
-    int n = snprintf(b, sizeof b, "NURA50 RESCUE %d %d %d %d\n", s.bat, s.temp,
-                     s.peak, s.uv);
+    int n = snprintf(b, sizeof b, "NURA52 RESCUE %d %d %d %d %d %d %d\n", s.bat, s.temp,
+                     s.peak, s.uv,event.page,event.changes,event.state);
     if (n > 0 && n < (int)sizeof b)
       (void)write(fd, b, n);
   }
@@ -201,29 +210,42 @@ static void monitor(long start) {
     close(ui[0]); close(action[1]);
   }
 #endif
+  struct event52 event = {.page=2};
   int good = 0;
   long last = start;
   for (;;) {
     long t = now();
-    if (t < start || t - start >= 30000 || t - last > 1500)
+    if (t < start || t - start >= 29900 || t - last > 1500) {
+      event.state=(t>=start && t-start>=29900)?1:4;
       break;
+    }
     struct sample s;
     ssize_t n = read(a[0], &s, sizeof s);
     if (n == sizeof s) {
       last = t;
+      event.value=s;
       if (safe(s)) {
         good = 1;
 #ifdef LOCAL_MENU
         if (display > 0) {
           char cmd;
           (void)write(ui[1], &s, sizeof s);
-          if (read(action[0], &cmd, 1) == 1 && cmd == 'R')
-            break;
+          for (int budget=8; budget>0 && read(action[0],&cmd,1)==1;--budget){
+            if(cmd=='R'){event.state=2;break;}
+            if(cmd=='0'||cmd=='1'){
+              int page=cmd-'0';
+              if(event.page!=2 && event.page!=page)event.changes++;
+              event.page=page;
+              (void)write(b[1],&event,sizeof event);
+            }
+          }
+          if(event.state)break;
         }
 #endif
-        (void)write(b[1], &s, sizeof s);
+        (void)write(b[1], &event, sizeof event);
       } else if (good || s.peak >= NI04_GUARD || s.temp >= NI04_BAT ||
                  (s.bat >= 0 && s.bat < 30) || t - start >= 5000) {
+        event.state=3;
         note("RESCUE health stop\n");
         break;
       }
@@ -231,6 +253,9 @@ static void monitor(long start) {
       break;
     usleep(50000);
   }
+  if(!event.state)event.state=4;
+  (void)write(b[1],&event,sizeof event);
+  if(event.state==1 || event.state==2)usleep(50000);
 #ifdef LOCAL_MENU
   if (display > 0)
     kill(display, SIGKILL);

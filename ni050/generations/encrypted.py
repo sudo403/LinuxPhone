@@ -14,7 +14,7 @@ def main(p, destination, baseline):
     destination.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(dir=destination, prefix='encrypted-vm-'))
     print(tmp, flush=True)
-    image = p/'work'/('ni050' if baseline else 'ni051')/'nura.sqfs'
+    image = p/'work'/('ni051' if baseline else 'ni052')/'nura.sqfs'
     source = BASE if baseline else CURRENT
     require(sha(image) == source, 'reference mismatch')
     tools = p/'work/live/hostdb'

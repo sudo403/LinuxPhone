@@ -44,7 +44,7 @@ def guards(out, storage):
     require(len(bytes.fromhex(proof)) == 32, 'proof')
     run(CC,'-static','-fno-pie','-std=gnu11','-Wall','-Wextra','-Werror','-O2',
         '-ffunction-sections','-fdata-sections','-Wl,--gc-sections,--build-id=none',
-        * ([] if storage else ['-DLOCAL_MENU']), '-DSECONDS=7','-DPROOF="'+proof+'"','-I',src/'ni04',
+        * (['-DSTORAGE_ONLY'] if storage else ['-DLOCAL_MENU']), '-DSECONDS=7','-DPROOF="'+proof+'"','-I',src/'ni04',
         out/'guard.c',here/'init.c','-o',out/'init.elf')
     run(NDK/'bin/llvm-strip','-o',out/'init',out/'init.elf')
     elf = run(NDK/'bin/llvm-readelf','-hl',out/'init')

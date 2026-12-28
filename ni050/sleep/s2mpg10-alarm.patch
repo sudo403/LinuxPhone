@@ -1,0 +1,12 @@
+--- a/drivers/rtc/rtc-s5m.c
++++ b/drivers/rtc/rtc-s5m.c
+@@ -20,0 +21 @@
++#include <linux/mfd/samsung/s2mpg10.h>
+@@ -280,0 +282,7 @@
++		/* Offset 0x08 is INT3M on this PMIC, not STATUS2. */
++		ret = regmap_read(info->s5m87xx->regmap_pmic, S2MPG10_PMIC_STATUS2,
++				  &val);
++		if (ret < 0)
++			return ret;
++		val &= S2MPS_ALARM0_STATUS;
++		break;

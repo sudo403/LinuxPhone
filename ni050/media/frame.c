@@ -60,6 +60,39 @@ static int convert(const uint8_t *data, unsigned w, unsigned h, unsigned stride,
 	return fflush(stdout) != 0;
 }
 
+/* The external gs101-mipi-csis driver uses 16-bit little endian samples.
+ * Its 3280 x 2464 GB10 has a metadata row before a native RGGB raster.
+ * Drop that row and the unpaired last row. Do not interpret padding.
+ * Black level 64/1023 per the IMX355 simple-pipeline helper; linear RGB. */
+static int front(const uint8_t *data, unsigned w, unsigned h, unsigned stride)
+{
+	uint8_t row[3280 * 3];
+	if (w < 64 || w > 3280 || (w & 1) || h < 64 || h > 2464 ||
+	    (h & 1) || stride != w * 2)
+		return 1;
+	for (unsigned i = stride + 1; i < (h - 1) * stride; i += 2)
+		if (data[i] > 3)
+			return 1;
+	printf("P6\n%u %u\n959\n", w/2, (h-2)/2);
+	for (unsigned y=1; y+1<h; y+=2) {
+		for (unsigned x=0; x<w; x+=2) {
+			unsigned a[4];
+			for (unsigned k=0;k<4;k++) {
+				const uint8_t *p=data+(y+k/2)*stride+2*(x+k%2);
+				unsigned v=p[0]+256u*p[1];
+				a[k]=v>64 ? v-64 : 0;
+			}
+			unsigned rgb[3]={a[0],(a[1]+a[2]+1)/2,a[3]};
+			for (unsigned k=0;k<3;k++) {
+				row[3*x+2*k]=rgb[k]>>8;
+				row[3*x+2*k+1]=rgb[k]&255;
+			}
+		}
+		if (fwrite(row,3,w,stdout)!=w)return 1;
+	}
+	return fflush(stdout)!=0;
+}
+
 static int capture(int fd)
 {
 	struct v4l2_capability cap = {};
@@ -76,16 +109,21 @@ static int capture(int fd)
 	int rc = 1;
 	const char *order = NULL;
 
-	if (ioctl(fd, VIDIOC_QUERYCAP, &cap) ||
-	    memcmp(cap.driver, "gs101-csis", sizeof("gs101-csis")) ||
-	    ioctl(fd, VIDIOC_G_FMT, &fmt) ||
-	    !valid(f->width, f->height, f->bytesperline))
+	if (ioctl(fd, VIDIOC_QUERYCAP, &cap) || ioctl(fd, VIDIOC_G_FMT, &fmt))
+		return 1;
+	int imx355 = !memcmp(cap.driver, "gs101-mipi-csis", sizeof("gs101-mipi-csis"));
+	if (imx355) {
+		if (f->pixelformat!=V4L2_PIX_FMT_SGBRG10 || f->width!=3280 ||
+		    f->height!=2464 || f->bytesperline!=6560)
+			return 1;
+	} else if (memcmp(cap.driver, "gs101-csis", sizeof("gs101-csis")) ||
+	           !valid(f->width, f->height, f->bytesperline))
 		return 1;
 	for (unsigned i = 0; i < 4; i++)
 		if (bayer[i].pixel == f->pixelformat)
 			order = bayer[i].order;
 	size_t bytes = f->bytesperline * f->height;
-	if (!order || f->sizeimage < bytes || f->sizeimage > 96u << 20 ||
+	if ((!imx355 && !order) || f->sizeimage < bytes || f->sizeimage > 96u << 20 ||
 	    ioctl(fd, VIDIOC_REQBUFS, &req) || req.count != 3)
 		return 1;
 	copy = malloc(bytes);
@@ -116,13 +154,21 @@ out:
 		if (maps[i] && maps[i] != MAP_FAILED)
 			munmap(maps[i], len[i]);
 	if (!rc)
-		rc = convert(copy, f->width, f->height, f->bytesperline, order);
+		rc = imx355 ? front(copy, f->width, f->height, f->bytesperline) : convert(copy, f->width, f->height, f->bytesperline, order);
 	free(copy);
 	return rc;
 }
 
 int main(int argc, char **argv)
 {
+	if (argc == 2 && !strcmp(argv[1], "--imx355-gb10")) {
+		const size_t size=6560u*2464;
+		uint8_t *data=malloc(size);
+		int rc=!data || fread(data,1,size,stdin)!=size || fgetc(stdin)!=EOF ||
+		       ferror(stdin) || front(data,3280,2464,6560);
+		free(data);
+		return rc;
+	}
 	if (argc == 3 && !strcmp(argv[1], "--capture-one")) {
 		struct stat st;
 		if (strncmp(argv[2], "/dev/video", 10) || !argv[2][10] ||

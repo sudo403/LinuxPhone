@@ -91,12 +91,16 @@ def default_safe(name):
 INDEX44 = """export LC_ALL=C
 date_s=$(date +%s)
 ca=0; test -s /etc/ssl/certs/ca-certificates.crt && ca=1
-route=0; ip -4 route show default | grep -q 'via 10[.]77[.]0[.]1 ' && route=1
+usb_route() {
+ ip -4 route get 1.1.1.1 | grep -Eq 'via 10[.]77[.]0[.]1 dev [^ ]+ .*src 10[.]77[.]0[.]2( |$)'
+}
+route=0; usb_route && route=1
 echo "SYS44 $date_s $ca $route"
 curl -q -4 --noproxy '*' --silent --show-error --fail --range 0-0 --output /dev/null \
  --connect-timeout 4 --max-time 8 --write-out '\\nWEB44 %{http_code} %{ssl_verify_result} %{time_namelookup} %{time_connect} %{time_appconnect} %{size_download}\\n' \
  https://dl-cdn.alpinelinux.org/alpine/edge/main/aarch64/APKINDEX.tar.gz 2>&1
 echo "RC44 $?"
+usb_route && echo USB52
 """
 
 
@@ -109,6 +113,7 @@ def web44(data, ssh):
     rc=re.search(r'^RC44 (\d{1,3})$',data,re.M)
     web=re.search(r'^WEB44 (\d{3}) (-?\d{1,8}) ([0-9]{1,3}\.\d+) ([0-9]{1,3}\.\d+) ([0-9]{1,3}\.\d+) (\d{1,12})$',data,re.M)
     if system:
+        detail['usb_route']=system[3]=='1' and 'USB52' in data.splitlines()
         detail.update(clock_delta_s=int(system[1])-int(time.time()),ca_bundle=system[2]=='1',default_route=system[3]=='1')
     if rc:
         n=int(rc[1])
@@ -351,7 +356,7 @@ class Session:
         # Avoid leaking a session credential into redirected console logs.
         with open('/dev/tty', 'w') as terminal:
             print('Временный PIN lab ·', self.pin, '· не записывайте экран ноутбука', file=terminal, flush=True)
-        self.record("PROGRESS · ожидание приёмника NI-05.1")
+        self.record("PROGRESS · ожидание приёмника NI-05.2")
         self.worker = threading.Thread(target=self.work, daemon=True)
         self.worker.start()
 
@@ -457,6 +462,7 @@ class Session:
         self.net39={}
         relink=None
         direct = bool(getattr(self, "direct", False))
+        probed52=False
         seen = False
         events, = self.run.glob('*/events.jsonl')
         while not self.cancel.wait(.8):
@@ -565,10 +571,15 @@ class Session:
                                         ('DNS', detail.get('dns_rc') == 0),
                                         ('HTTPS Alpine', detail.get('ok')),
                                         ('HTTPS kernel.org', extra.get('kernel_org', {}).get('ok')),
-                                        ('репозиторий apk', (extra.get('package') or {}).get('ok'))]))
+                                        ('apk (предыдущий результат)' if extra.get('package_cached') else 'репозиторий apk', (extra.get('package') or {}).get('ok'))]))
                             self.net39['probe']=detail
+                            self.record('Проба сети через SSH · '+('маршрут USB' if detail.get('usb_route') else 'иной маршрут или неизвестен'))
                             self.record('NCM probe '+json.dumps(detail,sort_keys=True))
                         result = internet_probe(self.cancel, self.port, dev, save_probe)
+                        if direct and not self.cancel.is_set():
+                            from . import session, hardware52
+                            hardware52.run(self,session,probed52)
+                            probed52=True
                         if stage in ('netprobe','gpu'):
                             if self.cancel.is_set():
                                 return
@@ -640,7 +651,7 @@ class Session:
         self.cancel.set()
         self.close_lease()
         if self.worker:
-            self.worker.join(timeout=20)
+            self.worker.join(timeout=65 if getattr(self,'radio52',False) else 20)
         if getattr(self,'wire39',None) in ('netprobe','gpu'):
             closed=bool(self.worker and not self.worker.is_alive() and self.bus is None)
             write(self.run/'network39.json',json.dumps(dict(getattr(self,'net39',{}),closed=closed)))

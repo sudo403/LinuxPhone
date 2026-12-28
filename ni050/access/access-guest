@@ -1,0 +1,79 @@
+#!/bin/sh
+set -eu
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin LC_ALL=C
+[ "$$" = 1 ] && grep -qw nura_access52 /proc/cmdline && [ "$(cat /sys/block/vdb/serial)" = 'acc52scratch' ] || exit 2
+finish() {
+    if [ "$?" != 0 ]; then
+        echo "ACC52 FAIL $step"
+        if [ -f /run/polkit.log ]; then
+            grep -iE 'error|fail|cannot|denied|acquir' /run/polkit.log | tail -10
+        fi
+    fi
+    sync
+    busybox poweroff -f
+}
+step=guard
+trap finish EXIT
+umask 077
+ulimit -c 0
+mkdir -p /dev/mapper /run/cryptsetup /run/dbus /state /var/lib/nura
+dd if=/dev/urandom of=/run/testkey bs=64 count=1 2>/dev/null
+step=format
+cryptsetup luksFormat --type luks2 --batch-mode --key-file /run/testkey --pbkdf-memory 32768 \
+ --pbkdf-parallel 1 --pbkdf-force-iterations 4 /dev/vdb
+unlock(){
+ cryptsetup open --type luks2 --key-file /run/testkey /dev/vdb nura-data
+}
+unlock
+mke2fs -q -F -t ext4 /dev/mapper/nura-data
+mount -t ext4 -o nosuid,nodev,noexec /dev/mapper/nura-data /state
+mkdir -p /state/identity /state/records/faillock /state/records/screen-failures
+cp -a /etc/. /state/identity/
+mkdir -p /state/identity/pam.d /state/identity/polkit-1/rules.d
+cp /etc/pam.d/nura-login /etc/pam.d/nura-admin /etc/pam.d/nura-lock /state/identity/pam.d/
+cp /etc/polkit-1/rules.d/00-nura-admin.rules /state/identity/polkit-1/rules.d/
+mount --bind /state/identity /etc
+mount --bind /state/records /var/lib/nura
+step=identity
+for who in nura nura-admin nura-dev; do
+ id "$who" >/dev/null 2>&1 && exit 2
+done
+i=1200
+for name in nura nura-admin nura-dev; do
+ i=$((i+1))
+ echo "$name:x:$i:$i::/home/$name:/bin/sh" >>/etc/passwd
+ echo "$name:!:20000:0:99999:7:::" >>/etc/shadow
+ echo "$name:x:$i:" >>/etc/group
+done
+passwd -l root >/dev/null 2>&1
+chmod 600 /etc/shadow
+step=pam_policy
+grep -q pam_exec.so /etc/pam.d/nura-lock
+test -x /usr/bin/python3
+test -s /usr/lib/nura/screen52.py
+step=pam
+python3 -IB /usr/lib/nura/lab52.py
+step=polkit
+dbus-uuidgen >/etc/machine-id
+chmod 644 /etc/machine-id
+chmod 755 /etc /run/dbus /etc/polkit-1 /etc/polkit-1/rules.d
+dbus-daemon --system --fork
+step=polkit_start
+setpriv --reuid="$(id -u polkitd)" --regid="$(id -g polkitd)" --clear-groups /usr/lib/polkit-1/polkitd >/run/polkit.log 2>&1 &
+pid=$!
+for i in $(seq 1 25); do
+    kill -0 "$pid"
+    if busctl --system --no-pager --acquired list 2>/dev/null | grep -q '^org.freedesktop.PolicyKit1 '; then break; fi
+    sleep 1
+done
+step=action
+pkaction --action-id org.nura.developer.enable | grep -qx org.nura.developer.enable
+for uid in 1201 1203; do
+ rc=0
+ setpriv --reuid="$uid" --regid="$uid" --clear-groups sh -c 'pkcheck --action-id org.nura.developer.enable --process "$$"' >/dev/null 2>&1 || rc=$?
+ step="pkcheck-$rc"
+ [ "$rc" = 1 ]
+done
+echo "ACC52 Polkit action and nonlocal denials"
+kill "$pid"
+echo "ACC52 PASS"

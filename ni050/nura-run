@@ -8,19 +8,21 @@ case "${1:-}" in
     [[ $# == 1 ]]
     sha256sum --strict --quiet -c SHA256SUMS
     desktop/nura-run check
+    connectivity/nura-run check-connectivity
     recovery-kit/nura-run check
-    echo 'PASS · файлы NI-05.1. UFS, Media и радио физически закрыты. Обращений к USB не было.'
+    echo 'PASS · файлы NI-05.2. Два Desktop и Recovery. Физический доступ к UFS закрыт. Обращений к USB не было.'
     ;;
   rescue|factory-check)
     exec recovery-kit/nura-run "$@";;
   connectivity)
-    shift
-    exec ./nura-run wifi-probe "$@";;
-  storage-probe|wifi-probe|media)
+    exec connectivity/nura-run "$@";;
+  listen|chime)
+    exec desktop/nura-run "$@";;
+  storage-probe)
     [[ $# == 1 || ( $# == 2 && $2 == --dry-run ) ]] || exit 2
     (cd "$1"; sha256sum --strict --quiet -c SHA256SUMS; cat BLOCKED.txt)
     [[ $# == 2 ]] || exit 3;;
   desktop|diagnose|report|status|logs|verify-return|ssh|push|pull)
     exec desktop/nura-run "$@";;
-  *) echo 'nura-run check | desktop [--dry-run] | rescue [--dry-run | --check-android] | storage-probe [--dry-run] | connectivity [--dry-run] | wifi-probe [--dry-run] | media [--dry-run] | status | diagnose | report | factory-check --archive ZIP'; exit 2;;
+  *) echo 'nura-run check | desktop [--dry-run] | rescue [--dry-run | --check-android] | storage-probe [--dry-run] | connectivity [--dry-run] | listen | chime | status | diagnose | report | factory-check --archive ZIP'; exit 2;;
 esac

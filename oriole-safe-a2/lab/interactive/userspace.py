@@ -23,16 +23,52 @@ __attribute__((noreturn)) void finish_timer(U deadline) {
 '''+init.decode()[init.decode().rindex('    storage();'):]
     # Read-only diagnostic mounts without freezing the superblocks needed by systemd.
     a=a.replace('"sysfs",SAFE|MS_RDONLY,0)', '"sysfs",SAFE,0)||SC(mount,0,"/sys",0,SAFE|MS_REMOUNT|MS_BIND|MS_RDONLY,0)').replace('"/proc",0,SAFE|MS_REMOUNT|MS_RDONLY','"/proc",0,SAFE|MS_REMOUNT|MS_BIND|MS_RDONLY')
+    k=Path(os.environ.get('K',''))
+    radio=k.name=='wifi-probe'
+    pins=src/'connectivity' if radio else src
+    if radio:
+        first=a.index('    long fd=SC(openat,AT_FDCWD,"/proc/sys/kernel/modules_disabled"')
+        last=a.index('    if(!text_is("/first.vendor"',first)
+        lock=a[first:last].replace('readfile("/proc/modules")!=0','!modules52()')
+        a=a[:first]+a[last:]
+        a=a.replace('    note("TIMER guards OK', '    extern void radio52(void); radio52();\n'+lock+'    note("TIMER guards OK')
+        a=a.replace('U verify_timer_guards(void)', '''
+static int modules52(void) {
+    long n=readfile("/proc/modules");
+    if(!n)return 1;
+    if(n<12||!prefix(buf,"bcmdhd4389 ")||buf[n-1]!='\\n')return 0;
+    int live=0;
+    for(long i=0;i<n-1;i++){
+        if(buf[i]=='\\n')return 0;
+        if(i+6<=n&&prefix(buf+i," Live "))live=1;
+    }
+    return live;
+}
+U verify_timer_guards(void)''')
+        require(a.count('radio52();')==1 and 'modules52()' in a,'radio guards')
     (dest/'guards.c').write_text(a)
     from lab.interactive.prepare import prepare
     prepare(dest)
     args=[CC,'-std=gnu11','-static','-O2','-I',dest,'-fno-pie','-Wl,--build-id=none','-ffunction-sections','-fdata-sections','-Wl,--gc-sections','-Wall','-Wextra','-Werror','-I',src,'-DPROOF="'+proof.decode().strip()+'"']
     if any(w.name=='receive03.c' for w in workers):
         lib=Path(os.environ['B'])/'avb/libavb'
-        size,sha=(src/'root03.digest').read_text().split()
+        size,sha=(pins/'root03.digest').read_text().split()
         require(0<int(size)<2**31 and re.fullmatch('[a-f0-9]{64}',sha),'live pin')
         (dest/'root03.h').write_text(f'#define ROOT_SIZE {size}\n#define ROOT_HASH "{sha}"\n')
         args+=['-DAVB_COMPILATION','-I',lib,'-I',lib/'crypto',lib/'crypto/sha256_impl.c']
+    extra={}
+    if radio:
+        n=src.parents[2]/'ni050'
+        args+=['-DNI052_RADIO=1','-I',n/'wifi',src/'radio52.c']
+        root=dest/'radioram'
+        root.mkdir()
+        sp.run([sys.executable,'-IB',n/'wifi/ram52.py',k,root],check=True)
+        sp.run([sys.executable,'-IB',n/'bluetooth/firmware.py',Path(os.environ['P'])/'outputs/oriole-interactive-05.1/desktop/nura.sqfs',root],check=True)
+        extra={f.relative_to(root).as_posix():f.read_bytes() for f in sorted(root.rglob('*')) if f.is_file()}
+        import json
+        manifest={name:hashlib.sha256(data).hexdigest() for name,data in extra.items()}
+        require(len(extra)==9 and 'lib/modules/bcmdhd4389.ko' in extra, 'radio contents')
+        (dest/'radio.json').write_text(json.dumps(manifest,indent=2)+'\n')
     sp.run([*args,dest/'guards.c',src/'supervisor.c',*workers,dest/'atlas.S','-o',dest/'init.elf'],check=True)
     sp.run([NDK/'bin/llvm-strip','-o',dest/'init',dest/'init.elf'],check=True)
     elf=sp.check_output([NDK/'bin/llvm-readelf','-hl',dest/'init'])
@@ -41,7 +77,7 @@ __attribute__((noreturn)) void finish_timer(U deadline) {
     raw=gzip.decompress(cpio({'init':(dest/'init').read_bytes()}))
     if any(w.name=='usb.c' for w in workers) and any(w.name=='ui.c' for w in workers):
         from .runtime02 import archive,build_app
-        raw=archive((dest/'init').read_bytes(),build_app(dest))
+        raw=archive((dest/'init').read_bytes(),build_app(dest),extra)
     ram=sp.check_output(['lz4','-q','-l','-9','-c'],input=raw)
     (dest/'generic.cpio.lz4').write_bytes(ram)
     print('init',len((dest/'init').read_bytes()),'ramdisk',len(ram))

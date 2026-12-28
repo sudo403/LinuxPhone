@@ -2,8 +2,10 @@
 import json,hashlib
 from pathlib import Path
 
-def build34():
+def build34(profile="desktop"):
     root=Path(__file__).resolve().parent
+    if profile not in ("desktop","connectivity"):raise ValueError("profile")
+    if profile=="connectivity":root=root/profile
     return hashlib.sha256((root/'images.json').read_bytes()+(root/'root03.digest').read_bytes()).hexdigest()
 
 def accepted34(diag,perf,display):
@@ -50,10 +52,10 @@ def eligible34(logs,identity,mode,revision,issues=None):
                 key=lambda x:(x/'attempt').stat().st_mtime_ns,reverse=True)
     for d in runs:
         try:
-            if (d/'attempt').read_text().strip()!='NI-05.1':continue
+            if (d/'attempt').read_text().strip()!='NI-05.2':continue
             cfg=data(d,'ni03.json')
             if cfg['build']!=build34() or cfg['revision']!=revision:continue
-            if cfg.get('release')!='NI-05.1':return deny('release mismatch')
+            if cfg.get('release')!='NI-05.2':return deny('release mismatch')
             wire=cfg.get('wire39')
             if wire=='devfreq' and cfg['mode']!='probe':return deny('devfreq mode')
             if cfg['mode'] in ('display','probe') and wire not in (cfg['mode'],'devfreq'):return deny('wire/mode')
@@ -69,4 +71,4 @@ def eligible34(logs,identity,mode,revision,issues=None):
             if want=='probe':return True
             want='probe'
         except (OSError,ValueError,KeyError,AttributeError,IndexError,TypeError):return deny(d.name+' · incomplete evidence')
-    return deny('missing matching NI-05.1 '+want)
+    return deny('missing matching NI-05.2 '+want)

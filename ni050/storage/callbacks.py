@@ -14,7 +14,7 @@ files = {
     "phy/samsung/phy-gs101-ufs.c": ["gs101_phy_wait_for_calibration"],
     "phy/samsung/phy-samsung-ufs.c": ["samsung_ufs_phy_init", "samsung_ufs_phy_calibrate",
                                      "samsung_ufs_phy_power_on"],
-    "ufs/host/ufs-exynos.c": ["exynos_ufs_phy_init", "exynos_ufs_pre_link"],
+    "ufs/host/ufs-exynos.c": ["gs101_ufs_pre_link", "ni052_check_handoff", "exynos_ufs_phy_init", "exynos_ufs_pre_link"],
     "ufs/core/ufshcd.c": ["ufshcd_hba_execute_hce", "ufshcd_link_startup",
                            "ufshcd_device_reset", "ni_uic", "__ufshcd_send_uic_cmd",
                            "ni_query", "ni_dev_ok", "ufshcd_issue_dev_cmd"],
@@ -44,10 +44,14 @@ for source, names in files.items():
         matches = re.findall(pattern, src, re.M | re.S)
         if len(matches) != 1:
             raise ValueError(name)
-        chunks += matches
+        if name == "gs101_ufs_pre_link":
+            link = matches[0]
+        else:
+            chunks += matches
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp)
     inc = path / "callbacks.inc"
+    (path / "prelink.inc").write_text(link+"\n")
     inc.write_text("\n".join(chunks) + "\n")
     ndk = Path(os.environ.get("NDK_BIN", "/opt/android-sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin"))
     common = ["-std=c11", "-Wall", "-Werror", "-O1", "-I", path, base/"callbacks.c"]
@@ -60,4 +64,4 @@ with tempfile.TemporaryDirectory() as tmp:
     if host != arm:
         raise ValueError("cross architecture mismatch")
     print(json.dumps({"result": host.strip(), "targets": ["host ASan+UBSan", "ARM64 QEMU user"],
-                      "functions": files, "overlay_sha256": sources, "source_sha256": hashlib.sha256(inc.read_bytes()).hexdigest()}, indent=2))
+                      "functions": files, "link_sha256": hashlib.sha256(link.encode()).hexdigest(), "overlay_sha256": sources, "source_sha256": hashlib.sha256(inc.read_bytes()).hexdigest()}, indent=2))

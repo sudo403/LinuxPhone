@@ -1,0 +1,11 @@
+{
+  "lib/firmware/bcmdhd.cal_ROW": "e61a7b10d47eaa888738b1f8a41599459a68aab434d927e3be67694e88395867",
+  "lib/firmware/bcmdhd_clm.blob_ROW": "e19979f8cf745617262b04f534afd75ac05225ccece2a545b6cd96236fd43466",
+  "lib/firmware/brcm/BCM4389C1.google,gs101-oriole.hcd": "450f8c66f76b96da65c83f5d380922f55e1e4a4e661cd61b0109c53249e0d8d1",
+  "lib/firmware/filter_ie": "fdf8b81e6791f09390c77632774c5057d30925ab4aac2453982a0e9cd0b6da85",
+  "lib/firmware/fw_bcmdhd.bin": "3a6dbf5a726304f83e154ff1b265a06c77d669506eb5c784fd864f10bdda6533",
+  "lib/firmware/regulatory.db": "5560f4f0fdac7d1bb2adf8d4d083f39e3bee5ba55192feadadc091df55a813eb",
+  "lib/firmware/regulatory.db.p7s": "5dd27969661bed1e021ce435f535a53f201705bda14c2dba0db6353d1cdc6fff",
+  "lib/firmware/sarconfig.info": "6334020771da5bbe7758fcf3cb3548227edcd11f285e39738a93109802603440",
+  "lib/modules/bcmdhd4389.ko": "dfba5e4494798bf80c85d4238aded0e9c6db6c0a9e29fa2055a7bbc83b7a2f98"
+}

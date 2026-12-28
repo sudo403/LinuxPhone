@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
-d=$1/bcmdhd-gs101
-rev=fecace473f446620fde4786d2c2341e4d42e68f0
+d=${NURA_DHD_SRC:-"$1/work/ni052/wifi52/dhd"}
+rev=23fc2ef99f47e7a4c0f62a7c404f9fe718f2853b
 test "$(git -C "$d" rev-parse HEAD)" = "$rev"
 mkdir "$2"
 git -C "$d" archive "$rev" | tar -xf - -C "$2"
@@ -35,12 +35,12 @@ for file,prior,after in [
 	if (!of_device_is_available(root_node) || dhd_wlan_init_mac_addr())
 		return -EINVAL;
 	dhd_wlan_init_hardware_info();
-	if (strcmp(val_sku, "ROW") || !strcmp(val_revision, "NA"))
+	if (strcmp(val_sku, "ROW") || strcmp(val_revision, "MP1.0"))
 		return -ENODEV;
 
 	wlan_reg_on = of_get_named_gpio(root_node,"""),
     ('dhd_custom_google.c', b'#ifdef USE_CID_CHECK\n\tsetbit(&platform_hw_info.avail_bmap, NO_EXT_NAME);\n#endif',
-     b'/* NI-05.1: no unsuffixed calibration fallback */'),
+     b'/* NI-05.2: no unsuffixed calibration fallback */'),
     ('dhd_custom_google.c', b'if (!isset(&platform_hw_info.avail_bmap, i)) {',
      b'if (i != SKU_ONLY || !isset(&platform_hw_info.avail_bmap, i)) {'),
     ('dhd_linux.c', b'\t\tapply_clm = clm_path;',

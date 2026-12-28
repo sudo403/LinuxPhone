@@ -11,7 +11,7 @@ n=Path(__file__).resolve().parent
 s=n.parent
 w=s.parent
 p=w.parents[1]
-o=p/'outputs/oriole-interactive-05.1'
+o=p/'outputs/oriole-interactive-05.2'
 i=s/'oriole-safe-a2/lab/interactive'
 os.umask(0o077)
 
@@ -63,47 +63,51 @@ def portable():
     print('PASS relocated standalone, corrupt boot refused by both SHA and AVB')
 
 
-def desktop():
-    src=Path((w/'passed').read_text().strip())
-    require(src.parent.parent==w and src.name=='oriole-interactive-05.1','stage')
-    out=o/'desktop'
+def desktop(profile='desktop'):
+    src=Path((w/('passed-'+profile)).read_text().strip())
+    require(src.parent.parent==w and src.name==('connectivity' if profile=='connectivity' else 'oriole-interactive-05.2'),'stage')
+    out=o/profile
     shutil.copytree(src,out)
     shutil.copy(n/'nura-run',o)
     for name in ('boot.img','initramfs','Image','kernel.config','nura.sqfs','images.json','root03.digest'):
         require(sha(out/name)==sha(src/name),name)
+    if profile=='connectivity':
+        require(sha(out/'ram-overlays.img')==sha(p/'outputs/oriole-interactive-04.4.1/ram-overlays.img'),'overlay')
+        return
     for name in ('Image','kernel.config','gs101-oriole.dtb','ram-overlays.img','vendor_boot.img'):
         require(sha(out/name)==sha(p/'outputs/oriole-interactive-04.4.1'/name),name)
     print('PASS Desktop image, DTB, vendor and overlay match NI-04.4.1')
 
 
 def docs():
-    for name in """README HANDOFF CHANGES KNOWN_ISSUES REPORT-051 PHYSICAL_TEST_PLAN
-            STORAGE_AND_UFS PERSISTENT_SYSTEM UPDATE_AND_ROLLBACK WIFI BLUETOOTH GNSS CAMERAS
-            MODEM AUDIO POWER_MANAGEMENT USB_NETWORK USB_DEVELOPMENT USER_SECURITY FINGERPRINT
-            GRAPHICS_AND_GESTURES TELEMETRY_FIX REGRESSION_REPORT SOURCE_REFERENCES
-            HARDWARE_SUPPORT_MATRIX HARDWARE_DEPENDENCIES ANDROID_VS_NURA""".split():
+    for name in """README HANDOFF CHANGES KNOWN_ISSUES REPORT-052 PHYSICAL_TEST_PLAN
+            STORAGE_AND_INSTALLATION UFS_BRINGUP PERSISTENT_SYSTEM WIFI_BRINGUP WIFI_PROVISIONING
+            BLUETOOTH_BRINGUP AUDIO_BRINGUP GNSS CAMERAS MODEM VIDEO_DECODING POWER_MANAGEMENT
+            BATTERY_HEALTH SENSORS USB_DEVELOPMENT USER_SECURITY REGRESSION_REPORT SOURCE_REFERENCES
+            HARDWARE_SUPPORT_MATRIX HARDWARE_BLOCKERS GRAPHICS_AND_GESTURES LOCK_SCREEN BACK_GESTURE""".split():
         shutil.copy(n/'docs'/(name+'.md'),o)
-    for name in ('WIFI.md','BLUETOOTH.md'):
-        shutil.copy(o/name,o/'wifi-probe')
     shutil.copy(n/'rescue/README.md',o/'RECOVERY.md')
     shutil.copy(n/'README.md',o/'BUILD.md')
     shutil.copy(n/'nura-run',o)
-    shutil.copy(i/'ni04/RECOVERY.md',o/'desktop')
+    for folder in ('desktop','connectivity'):
+        shutil.copy(i/'ni04/RECOVERY.md',o/folder)
 
 
 def finalize():
     sp.run([sys.executable,"-IB",n/"verify_release.py",o],check=True)
     require(not sp.check_output(['git','status','--porcelain'],cwd=s),'dirty')
     rev=sp.check_output(['git','rev-parse','HEAD'],cwd=s)
-    for d in ('desktop','rescue','wifi-probe','storage-probe','media'):
+    for d in ('desktop','rescue','connectivity','storage-probe'):
         path=o/d
         (path/'REVISION').write_bytes(rev)
         h=sums(path)
+        if d=='connectivity':
+            (w/'CONNECTIVITY_SHA256').write_text(h+'\n')
         if d=='desktop':
             (w/'RELEASE_SHA256').write_text(h+'\n')
     (o/'REVISION').write_bytes(rev)
-    print('NI-05.1 SHA256SUMS',sums(o))
+    print('NI-05.2 SHA256SUMS',sums(o))
 
 
 if __name__=='__main__':
-    {'portable':portable,'desktop':desktop,'docs':docs,'final':finalize}[sys.argv[1]]()
+    {'portable':portable,'desktop':desktop,'connectivity':lambda:desktop('connectivity'),'docs':docs,'final':finalize}[sys.argv[1]]()

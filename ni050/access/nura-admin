@@ -1,0 +1,6 @@
+auth requisite pam_succeed_if.so quiet user = nura-admin
+auth requisite pam_faillock.so preauth silent dir=/var/lib/nura/faillock deny=3 unlock_time=300 fail_interval=900
+auth [success=1 default=bad] pam_unix.so
+auth [default=die] pam_faillock.so authfail dir=/var/lib/nura/faillock deny=3 unlock_time=300 fail_interval=900
+auth required pam_faillock.so authsucc dir=/var/lib/nura/faillock deny=3 unlock_time=300 fail_interval=900
+account required pam_unix.so

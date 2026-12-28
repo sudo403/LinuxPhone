@@ -1,0 +1,156 @@
+--- a/drivers/ufs/host/ufs-exynos.c
++++ b/drivers/ufs/host/ufs-exynos.c
+@@ -239,0 +240,23 @@
++/*
++ * NI052: only after admission + clocks, before ACG, reset or a DMA request.
++ * An idle HCI alone does not attest to S2MPU or the firmware PRDT format.
++ * Require firmware-provided IOCC rather than programming undocumented state.
++ */
++static int ni052_check_handoff(struct exynos_ufs *ufs)
++{
++	struct ufs_hba *hba = ufs->hba;
++	unsigned int val;
++
++	if (!ufs->sysreg || ufs->iocc_offset != UFS_SHAREABILITY_OFFSET ||
++	    ufs->iocc_mask != UFS_GS101_SHARABLE || ufs->iocc_val != ufs->iocc_mask)
++		return -EINVAL;
++	if (regmap_read(ufs->sysreg, ufs->iocc_offset, &val) ||
++	    (val & ufs->iocc_mask) != ufs->iocc_val)
++		return -EIO;
++	if (ufshcd_readl(hba, REG_CONTROLLER_ENABLE) ||
++	    ufshcd_readl(hba, REG_UTP_TRANSFER_REQ_DOOR_BELL) ||
++	    ufshcd_readl(hba, REG_UTP_TASK_REQ_DOOR_BELL))
++		return -EBUSY;
++	return 0;
++}
++
+@@ -243,0 +267,4 @@
++	int ret = ni052_check_handoff(ufs);
++
++	if (ret)
++		return dev_err_probe(hba->dev, ret, "NI052 STOP handoff\n");
+@@ -263 +290 @@
+-	return exynos_ufs_shareability(ufs);
++	return 0;
+@@ -579 +606 @@
+-		goto out;
++		return -ENODEV;
+@@ -597,0 +625,2 @@
++	if (!ufs->mclk_rate || !pclk_rate)
++		return -ERANGE;
+@@ -1279 +1308 @@
+-		ufs->drv_data->post_link(ufs);
++		return ufs->drv_data->post_link(ufs);
+@@ -1306,2 +1335 @@
+-			dev_warn(dev, "can't get an offset from sysreg. Set to default value\n");
+-			ufs->iocc_offset = UFS_SHAREABILITY_OFFSET;
++			return -EINVAL;
+@@ -2108 +2136,2 @@
+-	ufshcd_dme_set(hba, UIC_ARG_MIB(0x200), 0x40);
++	if (ufshcd_dme_set(hba, UIC_ARG_MIB(0x200), 0x40))
++		return -EIO;
+@@ -2111,12 +2140,20 @@
+-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_CLK_PRD, i),
+-			       DIV_ROUND_UP(NSEC_PER_SEC, ufs->mclk_rate));
+-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_CLK_PRD_EN, i), 0x0);
+-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_LINERESET_VALUE2, i),
+-			       (rx_line_reset_period >> 16) & 0xFF);
+-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_LINERESET_VALUE1, i),
+-			       (rx_line_reset_period >> 8) & 0xFF);
+-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_LINERESET_VALUE0, i),
+-			       (rx_line_reset_period) & 0xFF);
+-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x2f, i), 0x69);
+-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x84, i), 0x1);
+-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x25, i), 0xf6);
++		if (ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_CLK_PRD, i),
++			       DIV_ROUND_UP(NSEC_PER_SEC, ufs->mclk_rate)))
++			return -EIO;
++		if (ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_CLK_PRD_EN, i), 0x0))
++			return -EIO;
++		if (ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_LINERESET_VALUE2, i),
++			       (rx_line_reset_period >> 16) & 0xFF))
++			return -EIO;
++		if (ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_LINERESET_VALUE1, i),
++			       (rx_line_reset_period >> 8) & 0xFF))
++			return -EIO;
++		if (ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_LINERESET_VALUE0, i),
++			       (rx_line_reset_period) & 0xFF))
++			return -EIO;
++		if (ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x2f, i), 0x69))
++			return -EIO;
++		if (ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x84, i), 0x1))
++			return -EIO;
++		if (ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x25, i), 0xf6))
++			return -EIO;
+@@ -2126,18 +2163,29 @@
+-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_TX_CLK_PRD, i),
+-			       DIV_ROUND_UP(NSEC_PER_SEC, ufs->mclk_rate));
+-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_TX_CLK_PRD_EN, i),
+-			       0x02);
+-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_TX_LINERESET_PVALUE2, i),
+-			       (tx_line_reset_period >> 16) & 0xFF);
+-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_TX_LINERESET_PVALUE1, i),
+-			       (tx_line_reset_period >> 8) & 0xFF);
+-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_TX_LINERESET_PVALUE0, i),
+-			       (tx_line_reset_period) & 0xFF);
+-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x04, i), 1);
+-		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x7F, i), 0);
+-	}
+-
+-	ufshcd_dme_set(hba, UIC_ARG_MIB(0x200), 0x0);
+-	ufshcd_dme_set(hba, UIC_ARG_MIB(PA_LOCAL_TX_LCC_ENABLE), 0x0);
+-	ufshcd_dme_set(hba, UIC_ARG_MIB(N_DEVICEID), 0x0);
+-	ufshcd_dme_set(hba, UIC_ARG_MIB(N_DEVICEID_VALID), 0x1);
++		if (ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_TX_CLK_PRD, i),
++			       DIV_ROUND_UP(NSEC_PER_SEC, ufs->mclk_rate)))
++			return -EIO;
++		if (ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_TX_CLK_PRD_EN, i),
++			       0x02))
++			return -EIO;
++		if (ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_TX_LINERESET_PVALUE2, i),
++			       (tx_line_reset_period >> 16) & 0xFF))
++			return -EIO;
++		if (ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_TX_LINERESET_PVALUE1, i),
++			       (tx_line_reset_period >> 8) & 0xFF))
++			return -EIO;
++		if (ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_TX_LINERESET_PVALUE0, i),
++			       (tx_line_reset_period) & 0xFF))
++			return -EIO;
++		if (ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x04, i), 1))
++			return -EIO;
++		if (ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x7F, i), 0))
++			return -EIO;
++	}
++
++	if (ufshcd_dme_set(hba, UIC_ARG_MIB(0x200), 0x0))
++		return -EIO;
++	if (ufshcd_dme_set(hba, UIC_ARG_MIB(PA_LOCAL_TX_LCC_ENABLE), 0x0))
++		return -EIO;
++	if (ufshcd_dme_set(hba, UIC_ARG_MIB(N_DEVICEID), 0x0))
++		return -EIO;
++	if (ufshcd_dme_set(hba, UIC_ARG_MIB(N_DEVICEID_VALID), 0x1))
++		return -EIO;
+@@ -2153,5 +2201,10 @@
+-	if (ufshcd_dme_get(hba, UIC_ARG_MIB(T_CONNECTIONSTATE), &connt) ||
+-	    connt != CPORT_CONNECTED)
+-		ufshcd_dme_set(hba, UIC_ARG_MIB(T_PEERDEVICEID), 0x1);
+-	ufshcd_dme_set(hba, UIC_ARG_MIB(T_CONNECTIONSTATE), CPORT_CONNECTED);
+-	ufshcd_dme_set(hba, UIC_ARG_MIB(0xA006), 0x8000);
++	if (ufshcd_dme_get(hba, UIC_ARG_MIB(T_CONNECTIONSTATE), &connt))
++		return -EIO;
++	if (connt != CPORT_CONNECTED) {
++		if (ufshcd_dme_set(hba, UIC_ARG_MIB(T_PEERDEVICEID), 0x1))
++			return -EIO;
++	}
++	if (ufshcd_dme_set(hba, UIC_ARG_MIB(T_CONNECTIONSTATE), CPORT_CONNECTED))
++		return -EIO;
++	if (ufshcd_dme_set(hba, UIC_ARG_MIB(0xA006), 0x8000))
++		return -EIO;
+@@ -2164,0 +2218 @@
++	int ret;
+@@ -2173 +2227 @@
+-	ufshcd_dme_set(hba, UIC_ARG_MIB(PA_SAVECONFIGTIME), 0x3e8);
++	ret = ufshcd_dme_set(hba, UIC_ARG_MIB(PA_SAVECONFIGTIME), 0x3e8);
+@@ -2176 +2230 @@
+-	return 0;
++	return ret ? -EIO : 0;

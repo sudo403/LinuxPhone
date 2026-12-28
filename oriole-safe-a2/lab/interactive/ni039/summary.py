@@ -104,7 +104,7 @@ def thermal_detail(folder,rows):
 
 class Journal:
     def __init__(self,logs,plan,dry=False,*,folder=None):
-        self.folder=folder or logs/time.strftime('ni051-suite-%Y%m%d-%H%M%S')
+        self.folder=folder or logs/time.strftime('ni052-suite-%Y%m%d-%H%M%S')
         if folder is None:
             self.folder.mkdir(mode=0o700)
         else:
@@ -231,7 +231,7 @@ class Journal:
             print("Диагностика HTML недоступна",type(exc).__name__)
 
     def optional_report(self,d):
-        md=['# NI-05.1 · '+d['status']+' · '+d['source'],d.get('reason',''),
+        md=['# NI-05.2 · '+d['status']+' · '+d['source'],d.get('reason',''),
             'PASS означает проверку этапа. '+d['program'].get('limits','')+
             ' EM и аварийные IRQ требуют отдельного доказательства.']
         if d.get('repair'):
@@ -242,6 +242,32 @@ class Journal:
         for k,r in self.rows.items():
             title=r['status']+' · '+('Phosh · RAM' if d['program'].get('desktop') else ev.PLAN[k][1])
             if k=='gpu' and 'run' in r:
+                net=r.get('network') or {}
+                signals=net.get('hardware52',{})
+                if signals:
+                    def flag(value):
+                        return 'да' if value is True else 'нет' if value is False else 'нет данных'
+                    audio=signals.get('audio',{})
+                    wlan=signals.get('wlan',{})
+                    panel=signals.get('sensors',{})
+                    fields=[('PipeWire Pulse',audio.get('pipewire_pulse')),('WirePlumber',audio.get('wireplumber')),
+                            ('USB через SSH выбран',audio.get('relay_default')),
+                            ('UPower видит батарею',panel.get('battery_exported'))]
+                    if d['program'].get('profile')=='connectivity':
+                        ctrl=signals.get('bluetooth',{})
+                        def bit(name):
+                            value=ctrl.get(name)
+                            return bool(value) if type(value) is int and value>=0 else None
+                        fields=[('UART16',bit('uart16_bound')),('HCI через UART16',bit('hci_uart16')),
+                                ('BlueZ Adapter1',bit('adapter')),('rfkill hardware',bit('hard_blocked')),
+                                ('исходный маршрут USB',net.get('initial_usb_verified')),
+                                ('Wi-Fi · отдельный маршрут, HTTPS, APK и IRQ',wlan.get('ok')),
+                                ('BlueZ',audio.get('bluez_active')),('Bluetooth включён',audio.get('bt_powered')),
+                                ('A2DP выбран',audio.get('a2dp_default'))]+fields
+                    status=' · '.join(key+' — '+flag(value) for key,value in fields)
+                    md.extend(['','Последняя проба оборудования',status])
+                    blocks.append('<h2>Последняя проба оборудования</h2><p>'+escape(status)+'</p>'
+                                  '<p>PASS этапа не доказывает слышимость звука или работу радиоканала.</p>')
                 thermal=r.get('thermal') or r.get('thermal_partial')
                 if isinstance(thermal,dict):
                     def degrees(mc):
@@ -295,7 +321,7 @@ class Journal:
                     fast[k]=ev.load(detail)['temperature_us_mC_mean5_mean30']
                     blocks.append(f'<a href="{k}.detail.json">Измерения, IRQ и частоты CPU в кГц</a>')
         dump(self.folder/'REPORT.md','\n\n'.join(md)+'\n')
-        header='<meta charset=utf-8><title>NI-05.1</title><style>body{font:16px system-ui;background:#102338;color:#def;max-width:970px;margin:2em auto}a{color:#6ee}details,select{padding:10px}summary{cursor:pointer}pre{overflow:auto}canvas{width:100%}td,th{padding:.4em;text-align:right;border-bottom:1px solid #365267}</style>'
+        header='<meta charset=utf-8><title>NI-05.2</title><style>body{font:16px system-ui;background:#102338;color:#def;max-width:970px;margin:2em auto}a{color:#6ee}details,select{padding:10px}summary{cursor:pointer}pre{overflow:auto}canvas{width:100%}td,th{padding:.4em;text-align:right;border-bottom:1px solid #365267}</style>'
         page=header+'<h1>'+escape(md[0])+'</h1><p>'+escape(md[1]+' '+md[2])+'</p>'
         if d.get('repair'):
             page+='<p>'+escape(md[3])+'</p>'

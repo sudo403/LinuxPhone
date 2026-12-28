@@ -1,5 +1,5 @@
 #!/bin/bash
-# NI-05.1. Каждый профиль получает собственные .config, generated/ и O=.
+# NI-05.2. Каждый профиль получает собственные .config, generated/ и O=.
 set -euo pipefail
 umask 077
 n=$(dirname "$(realpath "$0")")
@@ -48,11 +48,19 @@ case "$1" in
   cat "$k/$dt" "$n/media/isolate.dtsi" > "$out.dts"
   bind+=(--ro-bind "$out.dts" "/linux/$dt");;
  wifi-probe)
-  cfg -e BT -e BT_LE -e BT_HIDP -e UHID -e BT_HCIUART -e BT_HCIUART_BCM -d BT_HCIUART_QCA -d BT_HCIUART_LL -d BT_HCIUART_MRVL -e PCIE_GS101 -e CFG80211 -e RFKILL -e WLAN_VENDOR_BROADCOM
+  cfg -e BT -e BT_RFCOMM -e BT_BREDR -e CRYPTO_CMAC -e CRYPTO_LIB_SHA256 -e BT_LE -e BT_HIDP -e UHID -e BT_HCIUART -e BT_HCIUART_BCM -d BT_HCIUART_QCA -d BT_HCIUART_LL -d BT_HCIUART_MRVL -e PCIE_GS101 -e CFG80211 -e RFKILL -e WLAN_VENDOR_BROADCOM
   extra+=(modules_prepare)
   bash "$n/wifi/source.sh" "$p" "$out.dhd"
   dt=arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
-  cat "$k/$dt" "$n/wifi/isolate.dtsi" > "$out.dts"
+  overlay=$out.overlay
+  mkdir "$overlay"
+  bash "$n/bluetooth/prepare.sh" "$k" "$overlay"
+  for file in drivers/bluetooth/{btbcm,hci_bcm}.c; do
+    bind+=(--ro-bind "$overlay/$file" "/linux/$file")
+  done
+  cat "$k/$dt" > "$out.dts"
+  printf '\n&pcie_0 { status = "disabled"; };\n' >> "$out.dts"
+  (cd "$overlay"; sha256sum drivers/bluetooth/*.c) > "$out.patch-hashes"
   bind+=(--bind "$out.dhd" /dhd --ro-bind "$out.dts" "/linux/$dt")
   ;;
 esac

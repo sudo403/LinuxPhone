@@ -1,4 +1,4 @@
-"""NI-05.1 host IPv4 web lease. Standalone, no shell or project imports."""
+"""NI-05.2 host IPv4 web lease. Standalone, no shell or project imports."""
 import json
 import os
 from pathlib import Path

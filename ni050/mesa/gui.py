@@ -12,20 +12,20 @@ import tempfile
 parser = argparse.ArgumentParser()
 parser.add_argument('--await-attach', action='store_true',
                     help='wait for real Wayland buffer attachments on slow TCG')
-parser.add_argument('--image', type=Path, help='regular NI-05.1 SquashFS')
+parser.add_argument('--image', type=Path, help='regular NI-05.2 SquashFS')
 parser.add_argument('--sha256', help='expected image sha256, required with --image')
 args = parser.parse_args()
 here = Path(__file__).resolve().parent
 project = Path(os.environ.get('P', Path.home()/'Apps/LinuxPhone'))
-out = project/'work/ni051/gui-results'
-image = args.image or project/'work/ni051/nura.sqfs'
+out = project/'work/ni052/gui-results'
+image = args.image or project/'work/ni052/nura.sqfs'
 fixture = here.parents[1]/'research/permanent-installation'
 native = here.parents[1]/'research/native'
 interactive = here.parents[1]/'oriole-safe-a2/lab/interactive'
 kernel = project/'work/ni039/virtual/arch/arm64/boot/Image'
 os.umask(0o077)
 out.mkdir(exist_ok=True)
-stage = Path(tempfile.mkdtemp(prefix='gui.', dir=project/'work/ni051/mesa'))
+stage = Path(tempfile.mkdtemp(prefix='gui.', dir=project/'work/ni052/mesa'))
 print(stage, flush=True)
 tools = stage/'scripts'
 tools.mkdir()
@@ -74,7 +74,7 @@ guest = edit(guest, 'copy_file("/fixture.sh"', '''
  CHECK03(mount("tmpfs",ROOT03 "/tmp","tmpfs",MS_NODEV|MS_NOSUID,"mode=1777,size=128m,noswap"));
  copy_file("/fixture.sh"''')
 runner = edit(runner, 'time.monotonic()-start<480', 'time.monotonic()-start<840')
-runner = edit(runner, 'current NI036 Phosh/systemd', 'NI-05.1 Phosh/systemd')
+runner = edit(runner, 'current NI036 Phosh/systemd', 'NI-05.2 Phosh/systemd')
 runner = edit(runner, "'-smp','8','-m','3584'", "'-smp','4','-m','2880'")
 runner = edit(runner, "'guest_ram_mib':3584,'vcpus':8", "'guest_ram_mib':2880,'vcpus':4")
 if args.await_attach:
@@ -84,8 +84,8 @@ if args.await_attach:
     os.sched_setaffinity(0, set(allowed if len(allowed) <= 6 else allowed[::2][:4]))
     runner = edit(runner, "'-smp','4','-m','2880'", "'-smp','8','-m','2880'")
     runner = edit(runner, "'guest_ram_mib':2880,'vcpus':4", "'guest_ram_mib':2880,'vcpus':8")
-    runner = edit(runner, 'time.monotonic()-start<840', 'time.monotonic()-start<1450')
-    guest = edit(guest, 'TimeoutStartSec=680', 'TimeoutStartSec=1080')
+    runner = edit(runner, 'time.monotonic()-start<840', 'time.monotonic()-start<2820')
+    guest = edit(guest, 'TimeoutStartSec=680', 'TimeoutStartSec=2400')
 runner = edit(runner, '   # An operator', '''   for tag in ('osk','hidden','settings','mobile','nautilus','monitor','loupe','softpipe','firefox'):
     if ('CAPTURE_'+tag+'!') in s and not (w/f'boot{stage}-{tag}.png').exists():
      q=QMP(sock)
@@ -134,7 +134,7 @@ subprocess.run([sys.executable, '-Bu', tools/'run-full-persistent.py', '--worksp
                 '--tree-apk', project/'work/ni036/persistent/downloads/tree-2.3.2-r0.apk'], check=True)
 result = json.loads((vm/'full-result.json').read_text())
 log = (vm/'boot1.private.log').read_text(errors='replace')
-required = ['TLS_NAT_OK','NCM_RESTORED','LINK_RESTORED','TLS_BAD_CA_60','OSK_HIDDEN',
+required = ['AUDIO52_PASS','TLS_NAT_OK','NCM_RESTORED','LINK_RESTORED','TLS_BAD_CA_60','OSK_HIDDEN',
             'APP_OK settings','APP_OK mobile','APP_OK nautilus','APP_OK monitor',
             'APP_OK loupe','APP_OK firefox','WL_PROBE_FALLBACK']
 if args.await_attach:

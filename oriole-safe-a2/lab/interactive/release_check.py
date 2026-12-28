@@ -41,7 +41,8 @@ def unpack_cpio(data):
         files[name] = (mode, major, minor, content)
 
 
-pins = json.loads((here / 'images.json').read_bytes())
+pin_dir=here/'connectivity' if kit.name=='connectivity' else here
+pins = json.loads((pin_dir / 'images.json').read_bytes())
 for name, (sha, size) in pins.items():
     blob = (kit / name).read_bytes()
     check(len(blob) == size and hashlib.sha256(blob).hexdigest() == sha, name)
@@ -55,9 +56,18 @@ rd = boot[offset:offset + r]
 check(rd == (kit / 'generic.cpio.lz4').read_bytes() == (kit / 'initramfs').read_bytes(), 'ramdisk')
 check(kernel == (kit / 'Image.lz4').read_bytes(), 'kernel')
 plain = subprocess.check_output(['lz4', '-qdc'], input=kernel)
-check(hashlib.sha256(plain).hexdigest() == (here / 'kernel/image.sha256').read_text().strip(), 'unpacked Image')
+check(hashlib.sha256(plain).hexdigest() == (pin_dir / 'kernel/image.sha256').read_text().strip(), 'unpacked Image')
 raw = subprocess.check_output(['lz4', '-qdc'], input=rd)
 files = unpack_cpio(raw)
+if kit.name=='connectivity':
+    for d in ('lib/firmware','lib/firmware/brcm','lib/modules'):
+        check(files.pop(d)==(0o40755,0,0,b''), d)
+    radio=json.loads((pin_dir/'radio.json').read_bytes())
+    check(radio==json.loads((kit/'checks/radio.json').read_bytes()) and len(radio)==9,'radio inventory')
+    for name,h in radio.items():
+        mode,major,minor,data=files.pop(name)
+        check((mode,major,minor)==(0o100444,0,0) and hashlib.sha256(data).hexdigest()==h,name)
+    check(hashlib.sha256((kit/'gs101-oriole.dtb').read_bytes()).hexdigest()==(pin_dir/'dtb.sha256').read_text().strip(),'radio dtb')
 for d in 'dev bin sys proc run modules tmp lib usr usr/lib usr/lib/gbm'.split():
     check(files.pop(d) == (0o40755, 0, 0, b''), d)
 check(files.pop('dev/console') == (0o20600, 5, 1, b''), 'console')

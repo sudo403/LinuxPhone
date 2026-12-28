@@ -36,7 +36,7 @@ def selected(app,plan):
 
 def program(app,desktop=False):
     kits={}
-    for release,root in [('NI-05.1',app.V)]:
+    for release,root in [('NI-05.2',app.V)]:
         rev=(root/'REVISION').read_text().strip()
         require(re.fullmatch('[a-f0-9]{40}',rev),'revision')
         names=('images.json','root03.digest','SHA256SUMS','nura-run')
@@ -54,6 +54,9 @@ def program(app,desktop=False):
     if desktop:
         plan.update(desktop=True,steps=[['gpu','gpu','Один сеанс · холодная проверка QoS CPU 0/4/6 и GPU, '
                                         'GLES и Phosh с USB-интернетом',DESKTOP]])
+    if desktop and app.V.name=='connectivity':
+        plan['profile']='connectivity'
+        plan['steps'][0][2]+=' · экспериментальные PCIe1, DHD BCM4389, Bluetooth UART16, BlueZ и A2DP. UFS отключён.'
     return plan
 
 
@@ -104,7 +107,7 @@ def offline(app):
     for cmd in 'adb fastboot avbtool sha256sum git bwrap sudo udevadm loginctl ip ssh ssh-keygen journalctl nmcli dnsmasq'.split():
         require(shutil.which(cmd,path='/usr/bin'), 'не найден '+cmd)
     require(importlib.util.find_spec('dbus'),'python-dbus')
-    sp.run([app.V/'nura-run','check'],cwd=app.V,check=True)
+    sp.run([app.V/'nura-run','check-connectivity' if app.V.name=='connectivity' else 'check'],cwd=app.V,check=True)
     app.check_host()
 
 
@@ -151,7 +154,7 @@ def cool(app,identity,stop,journal):
     # A prior collector failure can leave Android return unrecorded. Match
     # the original identity and fingerprint, never retroactively award PASS.
     prior=next((d for d in reversed(ev.history(app.P/'logs'))
-                if (d/'attempt').read_text().strip() in ('NI-03.9.2','NI-04','NI-04.1','NI-04.2','NI-04.3','NI-04.4','NI-04.4.1','NI-05.0','NI-05.1')),None)
+                if (d/'attempt').read_text().strip() in ('NI-03.9.2','NI-04','NI-04.1','NI-04.2','NI-04.3','NI-04.4','NI-04.4.1','NI-05.0','NI-05.1','NI-05.2')),None)
     if prior:
         prior_cfg=ev.load(prior/'ni03.json')
         require(prior_cfg['port']==port,'нужен исходный USB-порт до сверки возврата')
@@ -216,7 +219,7 @@ class Permit:
 
 
 def prompts(stage):
-    release='NI-05.1'
+    release='NI-05.2'
     mode=ev.PLAN[stage][0]
     timing='Автовозврат после пробы, возможен отказ.' if mode in ('power','probe','display') else 'Нет таймера возврата.'
     return [(FIRST,'ДА'),(f'{release} · {mode}, одна временная загрузка. {timing} Разрешаете?','RAM '+release)]
@@ -241,7 +244,7 @@ def child(app,stage,plan,permit,stopfile,device):
         check()
         require(not expected,'не завершены проверки допуска')
         # Also catch same-size substitution since the offline check.
-        pins=plan['kits']['NI-05.1']['sha256']
+        pins=plan['kits']['NI-05.2']['sha256']
         for name,sha in pins.items():
             require(ev.sha(api.V/name)==sha,'изменён '+name)
         check()
@@ -312,7 +315,7 @@ def launch(app,stage,plan,permit,journal,device):
         raise Stop('проверка launcher остановлена · '+run.name+'/stop.txt')
     if code and run and (run/'result.txt').is_file():
         # Preserve the concrete refusal even if a child failed during replay.
-        ev.verify(run,stage,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-05.1']['revision'])
+        ev.verify(run,stage,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-05.2']['revision'])
     require(code==0 and run,'неполный запуск или STOP · проверьте исходный журнал и возврат Android')
     return run
 
@@ -326,13 +329,24 @@ def sources(run):
 
 
 def history(logs):
-    return [d for d in ev.history(logs) if (d/'attempt').read_text().strip()=='NI-05.1']
+    return [d for d in ev.history(logs) if (d/'attempt').read_text().strip()=='NI-05.2']
 
 
 def evidence_chain(logs,identity,revision,plan,until):
     if plan.get('desktop'):
         return ev.desktop_chain(logs,identity,revision,until)
     return ev.chain(logs,identity,revision,until)
+
+
+def previous_desktop(app,prior):
+    # Revalidate the last successful session with its own pinned artifacts.
+    # This never transfers an admission result between kernels.
+    saved=ev.load(prior/'suite.json')['program']
+    name=saved.get('profile','desktop')
+    require(saved.get('desktop') and name in ('desktop','connectivity'),'предыдущий профиль')
+    from types import SimpleNamespace
+    view=SimpleNamespace(V=app.V.with_name(name),host_revision=app.host_revision,BASE=app.BASE)
+    return program(view,desktop=True)
 
 
 def restore(logs,prior,plan,identity,revision):
@@ -411,7 +425,7 @@ def run_steps(app,plan,permit,journal,identity,revision):
 
 
 def recent(logs,physical=True):
-    return max((d for d in logs.glob('ni051-suite-????????-??????') if not d.is_symlink()
+    return max((d for d in logs.glob('ni052-suite-????????-??????') if not d.is_symlink()
                 and (not physical or not (d/'offline').exists())),default=None)
 
 
@@ -437,6 +451,8 @@ def main(app,args,*,desktop=False):
     for arg in ('status','report','resume','dry-run'):
         group.add_argument('--'+arg,action='store_true')
     parser.add_argument('--only-devfreq',action='store_true',help='с --resume провести только Devfreq')
+    radio=desktop and app.V.name=='connectivity'
+    if radio:parser.add_argument('--no-wifi-profile',action='store_true')
     a=parser.parse_args(args)
     require(not a.only_devfreq or (a.resume and not desktop),'одна проба требует --resume')
     logs=app.P/'logs'
@@ -454,7 +470,7 @@ def main(app,args,*,desktop=False):
             if prior:
                 plan=program(app,desktop=desktop)
                 try:
-                    restore(logs,prior,plan,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-05.1']['revision'])
+                    restore(logs,prior,plan,ev.load(app.BASE/'baseline.json')['id'],plan['kits']['NI-05.2']['revision'])
                 except Exception as exc:
                     print('INCOMPLETE · исходные данные не перепроверены ·',exc)
                     print(target/'REPORT.html')
@@ -470,7 +486,7 @@ def main(app,args,*,desktop=False):
         plan=program(app,desktop=desktop)
         order=order_for(plan)
         identity=ev.load(app.BASE/'baseline.json')['id']
-        rev=plan['kits']['NI-05.1']['revision']
+        rev=plan['kits']['NI-05.2']['revision']
         offline(app)
         require(plan==selected(app,plan),'программа изменена во время проверки')
         prefix=[]
@@ -486,7 +502,7 @@ def main(app,args,*,desktop=False):
             review=True
         elif desktop and prior and ev.load(prior/'suite.json')['status']=='PASS':
             # A separate owner invocation always repeats local cold admission.
-            require(len(restore(logs,prior,plan,identity,rev))==1,'не проверен прошлый сеанс')
+            require(len(restore(logs,prior,previous_desktop(app,prior),identity,rev))==1,'не проверен прошлый сеанс')
         else:
             require(not history(logs) and not prior,'предыдущая программа или попытка · проверьте --status и --resume')
         laptop()
@@ -497,6 +513,13 @@ def main(app,args,*,desktop=False):
             show(prior)
             resolution=input('Разберите причину остановки. Только после устранения введите «УСТРАНЕНО » и описание без личных данных. ')
             require(resolution.startswith('УСТРАНЕНО ') and len(resolution.strip())>20,'не подтверждён разбор')
+        if radio:
+            from ni050.wifi import wlan52
+            app.selection52=None if a.no_wifi_profile else wlan52.pick()
+            if app.selection52 is not None:
+                print('Согласие включает передачу активной сети',app.selection52.title,
+                      'в RAM Nura через проверенный SSH. Для ручного выбора отмените и укажите --no-wifi-profile.')
+            else:print('Передачи профиля нет. Выберите сеть в Настройках Nura.')
         try:
             permit=Permit(plan,len(prefix),input,a.only_devfreq)
         except (Stop,EOFError,KeyboardInterrupt):

@@ -15,6 +15,12 @@ QUERIES = {
 'display': """cat /sys/class/drm/card*-DSI-*/modes; dumpsys display | grep -oE 'width=[0-9]+, height=[0-9]+, fps=[0-9.]+' | sort -u""",
 }
 
+QUERIES.update({
+    'ufs52': """for f in /sys/block/sd[a-d]/{size,queue/logical_block_size,device/vendor,device/model,device/rev,sd*/start,sd*/size} /sys/devices/platform/14700000.ufs/device_descriptor/{manufacturer_id,specification_version}; do echo "$f $(cat "$f" 2>/dev/null || echo unavailable)"; done; grep -E ' sd[a-d][0-9]*$' /proc/partitions""",
+    'battery52': """for f in /sys/class/power_supply/{battery,maxfg}/{charge_full,charge_full_design,cycle_count,capacity,charge_counter,health,voltage_now,current_now,temp,capacity_level}; do echo "$f $(cat "$f" 2>/dev/null || echo unavailable)"; done; dumpsys battery | grep -Ei '^  (health|level|scale|status|temperature|voltage|charge counter|cycle count|charging status|charge full|battery health|battery capacity|state of health):'""",
+    'wireless52': r"""for d in /sys/bus/pci/devices/0001:*/ /sys/bus/platform/devices/*{pcie,bt,serial,uart,bluetooth}*/; do echo "$d $(readlink "$d/driver")"; for k in vendor device revision irq power/runtime_status; do v=$(cat "$d/$k") && echo "$k=$v"; done; done; ls /vendor/firmware /vendor/etc/bluetooth /vendor/firmware_mnt/image /vendor/etc/wifi /vendor/firmware/wifi | grep -Ei 'bcm|dhd|4389|hcd|nvram|clm|wifi|wlan|bluetooth'; getprop | grep -Ei '^\[ro\.(vendor\.)?(bluetooth|bt|wifi)\.(uart|soc|chip|firmware|vendor)'""",
+    'runtime52': r"""cat /sys/class/video4linux/video*/name; grep -hoE 'name="(c2|OMX)\.[^"]+decoder[^"]*"' /vendor/etc/media_codecs*.xml | sort -u; ls /sys/class/{rtc,backlight,gnss}; ls /vendor/etc/gnss; cat /sys/class/backlight/*/{type,max_brightness}; ls /sys/class/sound | grep -E 'card|pcm'""",
+})
 def collect():
     matches = [line.split() for line in sp.check_output(['adb','devices','-l'],text=True).splitlines()
                if {'device','product:oriole','device:oriole','model:Pixel_6'} <= set(line.split())]
