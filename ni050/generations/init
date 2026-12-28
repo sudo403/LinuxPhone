@@ -1,0 +1,154 @@
+#!/bin/sh
+# This file is only an initramfs test driver. Never call as a host script.
+[ "$$" = 1 ] || exit 2
+export PATH=/bin
+/bin/busybox --install -s /bin
+die() {
+    echo "NI050 FAIL ${1:-unknown}"
+    sync
+    poweroff -f
+    while :; do sleep 5; done
+}
+mount -t proc proc /proc || die proc
+mount -t sysfs sysfs /sys || die sysfs
+mount -t devtmpfs devtmpfs /dev || die dev
+grep -qw nura_vm_only=1 /proc/cmdline || die guard
+for word in $(cat /proc/cmdline); do
+    case "$word" in scenario=*) scenario=${word#*=};; esac
+done
+for i in $(seq 1 50); do [ -b /dev/vda ] && break; sleep .1; done
+[ "$(cat /sys/block/vda/serial)" = nura050test ] || die virtual-drive
+mkdir /disk /merged /lower || die mountpoints
+mount -t ext4 -o nodev,nosuid /dev/vda /disk || die ext4
+[ -f /disk/nura050-virtual-only ] || die fixture
+. /catalog
+. /selector.sh
+checkpoint() {
+    [ "$scenario" = "cut-$1" ] || return 0
+    echo "NI050 CUT $1"
+    while :; do sleep 10; done
+}
+install_package() {
+    mount -o bind /disk/repo /merged/repo || return 1
+    chroot /merged /usr/bin/apk --initdb --arch aarch64 --no-cache --no-scripts --no-network \
+        --no-progress --repositories-file /etc/apk/repositories -X /repo add tree || return 1
+    umount /merged/repo
+}
+assert_selection() {
+    echo "NI050 select=$selected trial=$trial"
+    [ "$selected" = "$1" ] && [ "$trial" = "$2" ] || die wrong-selection
+}
+verify_user() {
+    [ "$(cat /disk/home/demo/document.txt)" = 'Nura sample' ] &&
+        [ "$(cat /disk/home/demo/wallpaper)" = 'file:///usr/share/backgrounds/nura/nura-1.png' ] &&
+        [ "$(hash_file /merged/usr/share/backgrounds/nura/nura-1.png)" = "$WALL" ]
+}
+smoke() {
+    local schema=1
+    [ "$selected" = A ] || schema=2
+    verify_user && [ "$(cat /merged/etc/nura-settings)" = "schema=$schema theme=dark" ] &&
+        chroot /merged /usr/bin/apk --no-network info -e tree &&
+        chroot /merged /usr/bin/tree --version
+}
+verified_a() {
+    assert_selection A no
+    smoke || die lost-A-data
+}
+discard() {
+    # VM fixture simulates an explicit operator decision after verified A.
+    verified_a
+    publish "$A" || die reset
+    [ ! -L /disk/B ] || die unsafe
+    rm -rf /disk/B || die cleanup
+}
+case "$scenario" in
+    first)
+        [ ! -e /disk/meta.0 ] && [ ! -e /disk/meta.1 ] && publish "$A" || die provision
+        boot
+        assert_selection A no
+        mkdir -p /disk/home/demo || die home
+        echo 'Nura sample' > /disk/home/demo/document.txt || die document
+        echo 'file:///usr/share/backgrounds/nura/nura-1.png' > /disk/home/demo/wallpaper || die wallpaper
+        echo 'schema=1 theme=dark' > /merged/etc/nura-settings || die config
+        install_package && smoke || die package
+        ;;
+    cut-part|cut-staged|cut-first-1:A:B:1|request|bad-image|bad-upper)
+        boot
+        discard
+        prepare || die staging
+        case "$scenario" in
+            bad-image) echo broken > /disk/B/root.sqfs || die inject ;;
+            bad-upper) echo damaged > /disk/B/upper/etc/nura-base || die inject ;;
+        esac
+        ;;
+    cut-first-2:A:B:0)
+        boot
+        die survived-cut
+        ;;
+    cut-first-3:B:-:0)
+        boot
+        assert_selection B yes
+        install_package && commit || die commit
+        die survived-commit-cut
+        ;;
+    restore)
+        boot
+        assert_selection Rescue no
+        # Repair is never automatic. VM admin knows independently which A is trusted.
+        validate_base A && publish "$A" || die repair
+        boot
+        verified_a
+        ;;
+    failed-smoke)
+        boot
+        assert_selection B yes
+        [ "$(read_state)" = "$SPENT" ] || die budget
+        if smoke >/dev/null 2>&1; then die inherited-database; fi
+        echo 'NI050 intentional failed smoke'
+        ;;
+    corrupt-budget)
+        boot
+        verified_a
+        [ "$(read_state)" = "$SPENT" ] || die expected-spent
+        echo torn > /disk/meta.0 || die inject
+        ;;
+    lost-spent)
+        boot
+        verified_a
+        [ "$(read_state)" = "$SPENT" ] || die expected-spent
+        write_one 1 "$PENDING" || die inject
+        ;;
+    rollback)
+        boot
+        verified_a
+        [ "$(read_state)" = "$SPENT" ] || die expected-spent
+        ;;
+    full)
+        boot
+        discard
+        if dd if=/dev/zero of=/disk/fill bs=64k 2>/run/err; then die expected-ENOSPC; fi
+        grep -qi 'no space left' /run/err || die write
+        if prepare; then die accepted-full; fi
+        rm /disk/fill || die cleanup
+        [ "$(read_state)" = "$A" ] && smoke || die lost-state
+        ;;
+    commit)
+        boot
+        assert_selection B yes
+        if chroot /merged /usr/bin/apk --no-network info -e tree >/dev/null 2>&1; then die shared-apk; fi
+        install_package && commit || die commit
+        ;;
+    confirmed)
+        boot
+        assert_selection B no
+        smoke && [ "$(read_state)" = "$B" ] && validate_base A &&
+            [ "$(cat /disk/A/upper/etc/nura-settings)" = 'schema=1 theme=dark' ] || die lost-B-data
+        ;;
+    *) die scenario ;;
+esac
+close_root || die unmount
+barrier /disk && umount /disk || die flush
+echo "NI050 PASS $scenario"
+sleep .3
+poweroff -f
+while :; do sleep 1; done

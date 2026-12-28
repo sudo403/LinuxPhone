@@ -1,0 +1,14 @@
+[Transfer]
+ProtectVersion=1
+
+[Source]
+Type=regular-file
+Path=/source
+MatchPattern=nura_@v.sqfs
+
+[Target]
+Type=regular-file
+Path=/installed
+MatchPattern=nura_@v.sqfs
+Mode=0444
+InstancesMax=2
