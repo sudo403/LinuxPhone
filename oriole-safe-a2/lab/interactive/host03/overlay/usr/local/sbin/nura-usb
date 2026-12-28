@@ -12,9 +12,27 @@ for path in /sys/class/net/*; do
     iface=$(basename "$path")
 done
 [ -n "$iface" ]
+ifindex=$(cat "/sys/class/net/$iface/ifindex")
 # This UUID is owned only by this service invocation. Never delete another
 # profile by name, touch Wi-Fi, or save a connection to persistent storage.
+owner=/run/nura-usb.owner
+# NM can restore a temporary profile from /run after the daemon exits.
+# Only retry cleanup for our exact UUID from this boot's root-owned tmpfs.
+if [ -f "$owner" ]; then
+    previous=$(cat "$owner")
+    printf '%s\n' "$previous" | grep -Eq '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+    if name=$(LC_ALL=C timeout 8 nmcli --wait 5 -g connection.id con show uuid "$previous" 2>/dev/null); then
+        [ "$name" = nura03 ]
+        timeout 10 nmcli --wait 8 con delete uuid "$previous" >/dev/null
+    else
+        # Missing profile is fine. A failing daemon must not erase ownership.
+        [ "$?" = 10 ] || exit 1
+    fi
+    rm -f "$owner"
+fi
 uuid=$(cat /proc/sys/kernel/random/uuid)
+printf '%s\n' "$uuid" > "$owner.new"
+mv "$owner.new" "$owner"
 child=
 cleanup() {
     trap - EXIT INT TERM
@@ -22,7 +40,9 @@ cleanup() {
         kill "$child" 2>/dev/null || true
         wait "$child" 2>/dev/null || true
     fi
-    nmcli --wait 5 con delete uuid "$uuid" >/dev/null 2>&1 || true
+    if timeout 10 nmcli --wait 8 con delete uuid "$uuid" >/dev/null 2>&1; then
+        rm -f "$owner"
+    fi
 }
 trap cleanup EXIT
 trap 'exit 0' INT TERM
@@ -47,4 +67,17 @@ fi
 printf '<6>NURA_HOSTKEY %s\n' "$(ssh-keygen -y -f server | cut -d' ' -f1,2)" >/dev/kmsg
 /usr/bin/sshd -D -e -f /etc/nura-sshd.conf &
 child=$!
-wait "$child"
+# sshd can survive a vanished IP address. Trigger the unit's bounded
+# Restart=on-failure recovery on device replacement or loss of this profile.
+profile_active() {
+    [ "$(cat "/sys/class/net/$iface/ifindex" 2>/dev/null)" = "$ifindex" ] || return 1
+    state=$(LC_ALL=C timeout 8 nmcli --wait 5 -g GENERAL.STATE con show uuid "$uuid" 2>/dev/null) || return 1
+    [ "$state" = activated ]
+}
+while kill -0 "$child" 2>/dev/null; do
+    sleep 5
+    profile_active || exit 1
+done
+# Any unsolicited exit of the foreground listener requires a fresh session.
+wait "$child" || exit 1
+exit 1

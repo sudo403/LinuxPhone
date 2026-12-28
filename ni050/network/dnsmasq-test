@@ -1,0 +1,3 @@
+#!/bin/bash
+# User namespaces have a single mapped UID. Keep dnsmasq in the foreground.
+exec /test-dnsmasq --no-daemon "$@"

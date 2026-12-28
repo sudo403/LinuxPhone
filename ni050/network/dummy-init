@@ -1,0 +1,41 @@
+#!/bin/sh
+[ "$$" = 1 ] || exit 1
+export PATH=/bin
+/bin/busybox --install -s /bin
+stop() {
+    echo "NET50 STOP $1"
+    poweroff -f
+    while :; do sleep 1; done
+}
+mount -t devtmpfs devtmpfs /dev || stop dev
+mount -t proc proc /proc || stop proc
+mount -t sysfs sysfs /sys || stop sys
+[ -e /sys/class/udc/dummy_udc.0 ] || stop dummy_udc
+[ "$(cat /sys/block/vda/serial)" = nura050net ] || stop VM
+[ "$(cat /sys/block/vda/ro)" = 1 ] || stop readonly
+echo 1 > /proc/sys/kernel/modules_disabled || stop modules
+mkdir /lower /merged /ram || stop dirs
+mount -t tmpfs -o size=512m tmpfs /ram || stop ram
+mkdir /ram/upper /ram/work || stop upper
+mount -t squashfs -o ro,nodev /dev/vda /lower || stop squash
+mount -t overlay -o lowerdir=/lower,upperdir=/ram/upper,workdir=/ram/work overlay /merged || stop overlay
+for m in dev proc sys; do mount -o move /$m /merged/$m || stop bind; done
+mkdir -p /merged/dev/shm /merged/dev/pts
+mount -t devpts devpts /merged/dev/pts || stop devpts
+mount -t tmpfs -o mode=1777 tmpfs /merged/dev/shm || stop shm
+mount -t tmpfs -o mode=1777 tmpfs /merged/tmp || stop tmp
+mount -t tmpfs -o mode=0755 tmpfs /merged/run || stop run
+cp /guest /service /server.py /tls.cert /tls.local /cert9.db /filter.nft /merged/run/ || stop scripts
+chmod 600 /merged/run/tls.local
+if [ -f /bin/test-usb ]; then
+    cp /bin/test-usb /merged/usr/local/sbin/nura-usb || stop candidate
+    echo 'NET50 candidate script in RAM overlay'
+fi
+cat > /merged/run/start <<'BASH'
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+/usr/bin/bash /run/guest && echo 'NET50 PASS' || echo 'NET50 STOP guest'
+sleep .3
+/usr/bin/busybox poweroff -f
+while :; do sleep 1; done
+BASH
+exec switch_root /merged /usr/bin/bash /run/start
