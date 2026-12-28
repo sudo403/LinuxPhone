@@ -15,7 +15,7 @@ sys.path.insert(0,str(HERE.parents[1]/'oriole-safe-a2'))
 from safe.lab_images import cpio
 
 KERNEL='e2e31c4c9d4820a09a16b2fb52cf1ede1ce1ddcc05050f5f51d8bc9e51646c5e'
-BASE='8a5ac40221639e8ce9efe02337ed512eb010b0f71fadf6f8a9244beedd7ed32a'
+BASE='b104c37c63e6198a6488bb1b1ed914ee06bde40a992d0c8d0121a0518cd832a2'
 PACKAGES={'APKINDEX.tar.gz':'b8700b3b2d330bb47790b160be90511767c4b4c0b5f5dcde4b7c6025e1b822b0',
           'tree-2.3.2-r0.apk':'3164024cebb52ce0ffcf182299d66658ba364147830b172186e80159c0593429',
           'musl-1.2.6-r7.apk':'7fc44f067557ca23e9cc70cb871a14c0fb27ae8b49f39c1bc68ced109b224b5f'}
