@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../../.."
 export P="$HOME/Apps/LinuxPhone" PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1
-w="$P/work/ni0441"
+w="$P/work/ni050"
 v="$P/outputs/oriole-interactive-04.4-adb"
 export X="$(mktemp -d "$w/return.XXXXXXXX")"
 echo "$X"
@@ -19,7 +19,7 @@ run() {
  timeout -k 3 55 bwrap --unshare-all --new-session --die-with-parent --clearenv \
   --ro-bind "$P/work/build2/hostdb" / --ro-bind "$P/work/ni03/qmods/usr/lib/qemu" /usr/lib/qemu \
   --dev /dev --proc /proc --tmpfs /tmp --ro-bind "$X/vm" /vm \
-  --ro-bind "$w/physical/arch/arm64/boot/Image" /tmp/Image \
+  --ro-bind "${NI050_BUILD:?}/physical/arch/arm64/boot/Image" /tmp/Image \
   /usr/bin/qemu-system-aarch64 -M virt,gic-version=3 -cpu max -accel tcg,thread=multi \
   -smp 2 -m 1024 -nodefaults -no-reboot -monitor none -serial stdio -display none -nic none \
   -kernel /tmp/Image -append 'console=ttyAMA0 loglevel=7 cma=128M rdinit=/init oops=panic panic=5 module.sig_enforce=1 bootconfig' "$@"

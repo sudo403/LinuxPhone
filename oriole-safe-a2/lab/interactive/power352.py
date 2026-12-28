@@ -8,7 +8,7 @@ def summary(d,verified=None,require352=None,require036=None,*,release=None):
     if release is None:release=read(d,"ni03",{}).get("release")
     policy=read(d,'cpufreq-operations',[]);life=read(d,'lifecycle',[]);perf=read(d,'performance',[])
     if verified is None:verified=read(d,'session-status',{}).get('android_verified',False)
-    current=release in ('NI-03.6','NI-03.6.1','NI-04.2','NI-04.3','NI-04.4','NI-04.4.1')
+    current=release in ('NI-03.6','NI-03.6.1','NI-04.2','NI-04.3','NI-04.4','NI-04.4.1','NI-05.0')
     if require036 is not None:current=require036
     if require352 is None:require352=current or release=='NI-03.5.2'
     proof=power_result(policy,life,perf,verified,require352,current,

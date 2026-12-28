@@ -1,0 +1,23 @@
+#!/bin/bash
+# Keep probes completely separate from the existing Desktop preflight.
+set -euo pipefail
+umask 077
+cd -- "$(dirname -- "$(realpath "$0")")"
+case "${1:-}" in
+  check)
+    [[ $# == 1 ]]
+    desktop/nura-run check
+    recovery-kit/nura-run check
+    sha256sum --strict --quiet -c SHA256SUMS
+    echo 'PASS · файлы NI-05.0. UFS и Wi-Fi физически закрыты. Обращений к USB не было.'
+    ;;
+  rescue|factory-check)
+    exec recovery-kit/nura-run "$@";;
+  storage-probe|wifi-probe)
+    [[ $# == 1 || ( $# == 2 && $2 == --dry-run ) ]] || exit 2
+    (cd "$1"; sha256sum --strict --quiet -c SHA256SUMS; cat BLOCKED.txt)
+    [[ $# == 2 ]] || exit 3;;
+  desktop|diagnose|report|status|logs|verify-return|ssh|push|pull)
+    exec desktop/nura-run "$@";;
+  *) echo 'nura-run check | desktop [--dry-run] | rescue [--dry-run] | storage-probe [--dry-run] | wifi-probe [--dry-run] | diagnose | report | factory-check --archive ZIP'; exit 2;;
+esac

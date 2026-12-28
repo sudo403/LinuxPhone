@@ -32,7 +32,7 @@ def synthetic(d,legacy,*,big16=33000):
     (d/'stream').mkdir(parents=True)
     def put(name,data):
         (d/(name+'.json')).write_text(json.dumps(data))
-    label='NI-03.6.1' if legacy else 'NI-04.4.1'
+    label='NI-03.6.1' if legacy else 'NI-05.0'
     put('ni03',dict(mode='power',release=label,transport='physical-usb',wire39='power',
                     revision=ev.PREV if legacy else 'mock',build=ev.OLD_BUILD if legacy else ev.gate34.build34()))
     ident='f'*64
@@ -183,7 +183,7 @@ class Suite(unittest.TestCase):
         kernel=(d/'phone-kmsg.txt').read_text()
         policies,_=st.wire_records(path)
         snapshots=ev.extra(path)[0]
-        stock=st.native_limits('NI-04.4.1')
+        stock=st.native_limits('NI-05.0')
         ev.cold(kernel,snapshots,policies,native=stock)
         for row in policies:
             if row['policy_id']==6:

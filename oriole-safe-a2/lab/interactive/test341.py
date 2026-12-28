@@ -1,4 +1,4 @@
-"""NI-04.4.1 offline regression tests. No client, bus or device access."""
+"""NI-05.0 offline regression tests. No client, bus or device access."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import json,struct,subprocess,zlib
@@ -41,7 +41,7 @@ def gates(d):
     (kit/'REVISION').write_text('lab')
     run=d/'ni.fixture';run.mkdir()
     assert 'no trial' in el.explain(d,'test',kit)
-    (run/'attempt').write_text('NI-04.4.1')
+    (run/'attempt').write_text('NI-05.0')
     (run/'ni03.json').write_text('{')
     assert 'FAIL · missing or malformed session' in el.explain(d,'test',kit,run)
     assert not gate34.eligible34(d,'test','display','lab')
@@ -95,4 +95,4 @@ with TemporaryDirectory() as tmp:
     packets()
     gates(Path(tmp))
     stabilization(Path(tmp))
-print('PASS NI-04.4.1 startup admission, denied, stale, limit, recovery, masks, phases, G33 and gate failures')
+print('PASS NI-05.0 startup admission, denied, stale, limit, recovery, masks, phases, G33 and gate failures')
