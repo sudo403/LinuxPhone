@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Oriole USB observer. No adb, fastboot, root escalation or shell execution."""
 import queue,threading
+from contextlib import contextmanager
 import argparse,datetime,fcntl,hashlib,json,os,re,select,signal,stat,subprocess,sys,termios,time,tty,uuid
 from pathlib import Path
 
@@ -19,11 +20,14 @@ class Log:
         self.base=base
         self.base.mkdir(parents=True,exist_ok=True,mode=0o700)
         self.fd=None
-        self.max_sync_ns=0
+        self.max_sync_ns=self.sync_ns=self.sync_count=0
+        self.dirty=self.batching=False
         self.boot=None
         self.rotate()
     def rotate(self):
-        if self.fd is not None: os.close(self.fd)
+        if self.fd is not None:
+            self.flush()
+            os.close(self.fd)
         stamp=datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
         self.run=self.base/(stamp+'-'+uuid.uuid4().hex[:8])
         self.run.mkdir(mode=0o700)
@@ -52,9 +56,26 @@ class Log:
             n=os.write(self.fd,data)
             if not n:raise OSError('short log write')
             data=data[n:]
+        self.dirty=True
+        if not self.batching:self.flush()
+    def flush(self):
+        if not self.dirty:return
         begin=time.monotonic_ns()
         os.fdatasync(self.fd)
-        self.max_sync_ns=max(self.max_sync_ns,time.monotonic_ns()-begin)
+        duration=time.monotonic_ns()-begin
+        self.max_sync_ns=max(self.max_sync_ns,duration)
+        self.sync_ns+=duration
+        self.sync_count+=1
+        self.dirty=False
+    @contextmanager
+    def batch(self):
+        # Append every record immediately. Commit one bounded group before
+        # returning to select, including on EOF, shutdown and parser errors.
+        self.batching=True
+        try:yield
+        finally:
+            self.batching=False
+            self.flush()
     def close(self):
         self.write('event','session-stop')
         os.close(self.fd)
@@ -110,6 +131,7 @@ class ACMReader:
         self.pending=queue.Queue(limit)
         self.stop=threading.Event()
         self.peak=self.total=self.last=self.max_poll_ns=self.max_delay_ns=0
+        self.max_ingest_ns=self.max_batch=self.batches=0
         self.end=None
         self.read_errno=0
         self.thread=threading.Thread(target=self.read,name='acm-rx',daemon=True)
@@ -150,13 +172,23 @@ class ACMReader:
             os.eventfd_write(self.notify,1)
 
     def receive(self,wire):
-        os.eventfd_read(self.notify)
-        try:
-            stamp,chunk=self.pending.get_nowait()
-        except queue.Empty:
-            return False
-        self.max_delay_ns=max(self.max_delay_ns,time.monotonic_ns()-stamp)
-        wire.ingest(chunk,False,stamp)
+        # Consume one semaphore unit per chunk. Leave the terminal wakeup
+        # queued for the caller if we just processed the last data chunk.
+        begin=time.monotonic_ns()
+        with wire.log.batch():
+            for count in range(1,33):
+                try:os.eventfd_read(self.notify)
+                except BlockingIOError:break
+                try:stamp,chunk=self.pending.get_nowait()
+                except queue.Empty:return False
+                now=time.monotonic_ns()
+                self.max_delay_ns=max(self.max_delay_ns,now-stamp)
+                wire.ingest(chunk,False,stamp)
+                end=time.monotonic_ns()
+                self.max_ingest_ns=max(self.max_ingest_ns,end-now)
+                self.max_batch=max(self.max_batch,count)
+                if self.pending.empty() or end-begin>=4000000:break
+            self.batches+=1
         return True
 
     def close(self,wire):
@@ -170,7 +202,9 @@ class ACMReader:
             wire.log.write('acm-rx',json.dumps(dict(
                 end=self.end,read_errno=self.read_errno,bytes=self.total,queued_peak=self.peak,last_ns=self.last,
                 end_ns=self.ended,max_poll_ns=self.max_poll_ns,max_delay_ns=self.max_delay_ns,
-                max_sync_ns=wire.log.max_sync_ns),separators=(',',':')))
+                max_sync_ns=wire.log.max_sync_ns,sync_count=wire.log.sync_count,
+                sync_ns=wire.log.sync_ns,max_ingest_ns=self.max_ingest_ns,
+                max_batch=self.max_batch,batches=self.batches),separators=(',',':')))
             if self.end!='tty EOF':
                 wire.log.write('event','acm-incomplete '+str(self.end))
         finally:
@@ -377,7 +411,8 @@ def main():
                 if reader is not None and x==reader.notify:continue
                 b=os.read(x,65536)
                 if sources[x]=='journal':
-                    try:kernel.feed(b)
+                    try:
+                        with log.batch():kernel.feed(b)
                     except (EOFError,ValueError) as exc:
                         del sources[x]
                         msg='kernel stream lost '+str(exc)

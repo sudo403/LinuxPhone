@@ -1,4 +1,5 @@
 """Only pseudoterminals and temporary files. No USB or boot operations."""
+import errno
 import json
 import os
 from pathlib import Path
@@ -51,7 +52,15 @@ class TestCapture(unittest.TestCase):
             self.assertEqual(proc.wait(2),0,err)
             self.assertEqual(reader.total,int(err.split()[0].split('=')[1]))
         self.assertTrue(delayed.once)
-        self.assertEqual(reader.end,'tty EOF')
+        # A Linux PTY hangup can race read(2), returning EIO instead of EOF.
+        # Accept both only here, after comparing the writer's exact byte count.
+        # Real transport errors still require an incomplete receipt.
+        if reader.read_errno:
+            self.assertEqual(reader.read_errno,errno.EIO)
+            self.assertEqual(reader.end,'read-error-'+str(errno.EIO))
+            self.assertIn('acm-incomplete '+reader.end,(log.run/'events.jsonl').read_text())
+        else:
+            self.assertEqual(reader.end,'tty EOF')
         self.assertGreater(log.max_sync_ns,3900000000)
         path=log.run/'events.jsonl'
         _,life=stability351.wire_records(path)
@@ -59,7 +68,10 @@ class TestCapture(unittest.TestCase):
         self.assertEqual([r['return_reason'] for r in life],[0,1])
         self.assertEqual(life[-1]['return_source'],1)
         print('PTY bytes',reader.total,'peak',reader.peak,'sync ms',log.max_sync_ns//1000000,'L351 received')
-        with path.open() as f,self.assertRaisesRegex(suite.Stop,'устаревшая очередь'):
+        self.assertGreater(reader.max_delay_ns,1_500_000_000)
+        # The receipt checks read termination before checking delivery lag.
+        reason='потеря данных ACM' if reader.read_errno else 'устаревшая очередь'
+        with path.open() as f,self.assertRaisesRegex(suite.Stop,reason):
             ev.receipt(f)
 
     def test_overflow(self):

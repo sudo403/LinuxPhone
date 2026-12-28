@@ -1,5 +1,7 @@
 """NI-03 uplink and file transfer. Never invokes ADB or Fastboot."""
 import ipaddress
+import fcntl
+import stat
 import json
 import os
 from pathlib import Path
@@ -275,6 +277,7 @@ class Session:
         self.worker = None
         self.pin = self.public = ''
         self.owns = False
+        self.runtime_fd = None
         self.sent = False
         self.bus = None
         self.bus_lock = threading.Lock()
@@ -284,6 +287,39 @@ class Session:
         with (self.run / 'desktop.log').open('a') as f:
             print(time.strftime('%FT%T%z'),time.monotonic_ns(),text,file=f,flush=True)
             os.fsync(f.fileno())
+
+    def claim_runtime(self):
+        # Flock lives with the runner. A killed runner cannot keep the directory
+        # locked. Never remove files from a previous version or another owner.
+        try:
+            ROOT.mkdir(mode=0o700)
+            fresh=True
+        except FileExistsError:
+            fresh=False
+        fd=os.open(ROOT,os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+        try:
+            fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            info=os.fstat(fd)
+            require(os.path.samestat(info,ROOT.lstat()) and info.st_uid==os.getuid()
+                    and info.st_mode & 0o777==0o700,'небезопасный runtime')
+            entries=list(ROOT.iterdir())
+            for path in entries:
+                item=path.lstat()
+                require(path.name in ('.lease50','port','id','id.pub','hosts','online') and
+                        stat.S_ISREG(item.st_mode) and item.st_uid==os.getuid() and item.st_nlink==1,
+                        'неизвестный файл runtime')
+            marker=ROOT/'.lease50'
+            if fresh:
+                marker.touch(mode=0o600,exist_ok=False)
+            else:
+                require(marker in entries and marker.stat().st_size==0,'неизвестный runtime')
+                for path in entries:
+                    if path!=marker:path.unlink()
+        except BaseException:
+            os.close(fd)
+            raise
+        self.runtime_fd=fd
+        self.owns=True
 
     def prepare(self):
         if self.mode == 'diagnostics':
@@ -299,8 +335,7 @@ class Session:
         require(not conflict(routes('show', 'table', 'all')), 'занята 10.77.0.0/29, используйте --desktop-offline')
         require(ROOT.parent.stat().st_uid == os.getuid() and not ROOT.parent.stat().st_mode & 0o077,
                 'небезопасный runtime')
-        ROOT.mkdir(mode=0o700)
-        self.owns = True
+        self.claim_runtime()
         write(ROOT / 'port', self.port)
         sp.run(['/usr/bin/ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', '',
                 '-f', str(ROOT / 'id')], check=True, timeout=8, env=ENV)
@@ -313,7 +348,7 @@ class Session:
         # Avoid leaking a session credential into redirected console logs.
         with open('/dev/tty', 'w') as terminal:
             print('Временный PIN lab ·', self.pin, '· не записывайте экран ноутбука', file=terminal, flush=True)
-        self.record("PROGRESS · ожидание приёмника NI-04.4.1")
+        self.record("PROGRESS · ожидание приёмника NI-05.0")
         self.worker = threading.Thread(target=self.work, daemon=True)
         self.worker.start()
 
@@ -381,6 +416,8 @@ class Session:
             except dbus.DBusException:
                 self.net39=dict(error=phase)
                 self.record('Нет системного D-Bus ноутбука · offline')
+                if direct and not self.cancel.wait(3):
+                    continue
                 return
             with self.bus_lock:
                 if self.cancel.is_set():
@@ -390,7 +427,9 @@ class Session:
             try:
                 require(default_safe(dev[0]), 'NCM стал основным маршрутом')
                 phase = 'NetworkManager / активация shared'
+                owner = bus.get_name_owner(NM) if direct else None
                 active = activate(bus, self.port, dev)
+                package = None
                 self.net39 = dict(interface=dev[0], ifindex=dev[1], profile='shared', reconnected=seen)
                 seen = True
                 phase = 'IPv4 / маршрут 10.77.0.2'
@@ -410,20 +449,25 @@ class Session:
                     if (not connected or time.monotonic() >= next_probe) and not ready(dev[0]):
                         (ROOT / 'online').unlink(missing_ok=True)
                         if connected:
-                            self.net39.update(route=False,dns=False,https=False)
+                            self.net39.update(route=False,dns=False,https=False,verified=False)
+                            package=None
+                            next_probe=0
                             connected=False
                             start=time.monotonic()
                         require(time.monotonic() < start + 30, 'нет NCM маршрута')
                         continue
-                    if direct and not connected:
+                    if direct:
+                        # A restarted NM can reuse the same object path.
+                        if bus.get_name_owner(NM)!=owner:
+                            raise RuntimeError('NM restarted')
                         props = dbus.Interface(bus.get_object(NM, active), 'org.freedesktop.DBus.Properties')
                         state = int(props.Get(NM + '.Connection.Active', 'State', timeout=3))
                         if state != 2:
-                            require(state == 1 and time.monotonic() < start+30, 'NM shared не активен')
+                            require(not connected and state == 1 and time.monotonic() < start+30, 'NM shared не активен')
                             continue
                         self.net39.update(shared=True, route=True,
                             forwarding=Path('/proc/sys/net/ipv4/ip_forward').read_text().strip()=='1')
-                        phase = 'ACM / ключ SSH'
+                        if not connected:phase = 'ACM / ключ SSH'
                     if not (ROOT / 'hosts').exists():
                         require(time.monotonic() < start + 120, 'нет SSH host key в kmsg')
                         key = host_key(events)
@@ -449,6 +493,13 @@ class Session:
                     if time.monotonic() >= next_probe:
                         require(interface(self.port)==dev and ready(dev[0]),'смена маршрута')
                         def save_probe(detail):
+                            nonlocal package
+                            if direct:
+                                from . import probe50, session
+                                extra=probe50.diagnose(session,self.cancel,self.port,dev,detail,package)
+                                package=extra.get('package') if extra.get('ok') else None
+                                detail['extended']=extra
+                                self.net39.update(verified=bool(extra.get('ok')))
                             self.net39['probe']=detail
                             self.record('NCM probe '+json.dumps(detail,sort_keys=True))
                         result = internet_probe(self.cancel, self.port, dev, save_probe)
@@ -489,8 +540,18 @@ class Session:
                     failure = str(exc) if isinstance(exc, Stop) else type(exc).__name__
                     self.net39 = dict(error=phase, reason=failure)
                     self.record('USB-сеть недоступна · '+phase+' · '+failure+' · автономный стол и возврат доступны')
-                    if direct and interface(self.port)!=dev:
-                        continue
+                    if direct:
+                        # Never repair conflicts or relax identity checks. Release
+                        # the private lease before waiting for another activation.
+                        self.close_lease(bus)
+                        (ROOT / 'online').unlink(missing_ok=True)
+                        if interface(self.port)!=dev:
+                            continue
+                        retry=(isinstance(exc,dbus.DBusException) or
+                               (isinstance(exc,RuntimeError) and str(exc)=='NM restarted') or
+                               failure in ('NM shared не активен','нет NCM маршрута','NCM не управляется NM'))
+                        if retry and not self.cancel.wait(3):
+                            continue
                     return
                 if not self.cancel.is_set():
                     self.record('NCM · ' + type(exc).__name__ + ' · профиль закрывается; offline и возврат доступны')
@@ -502,7 +563,7 @@ class Session:
                 self.close_lease(bus)
                 (ROOT / 'online').unlink(missing_ok=True)
             if direct and not self.cancel.is_set():
-                self.net39.update(disconnected=True)
+                self.net39.update(disconnected=True,last_verified=self.net39.get("verified"),verified=False)
                 self.record('NCM отключён · жду тот же порт, MAC и ключ сеанса')
                 continue
             if stage and (not relink or self.net39 or self.cancel.is_set()):
@@ -529,6 +590,9 @@ class Session:
             self.worker.join()
         if self.owns:
             shutil.rmtree(ROOT, ignore_errors=True)
+            if self.runtime_fd is not None:
+                os.close(self.runtime_fd)
+                self.runtime_fd=None
             self.owns = False
 
 def failure34(journal,sent):
