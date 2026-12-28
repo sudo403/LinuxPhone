@@ -1,0 +1,4 @@
+/* NI-05.0: only the WLAN root complex may bind. Never start the modem. */
+&pcie_0 {
+	status = "disabled";
+};

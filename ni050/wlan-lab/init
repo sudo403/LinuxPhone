@@ -1,0 +1,23 @@
+#!/bin/sh
+# Embedded in a disposable QEMU initramfs.
+set -eu
+export PATH=/bin
+busybox mount -t proc proc /proc
+busybox grep -qw ni050_hwsim /proc/cmdline
+busybox mount -t sysfs sys /sys
+busybox grep -q 'linux,dummy-virt' /sys/firmware/devicetree/base/compatible
+busybox mount -t devtmpfs devtmpfs /dev
+exec >/dev/console 2>&1 </dev/console
+echo 'NI050-WLAN boot'
+busybox mount -t tmpfs tmpfs /tmp
+busybox mkdir -p /tmp/upper /tmp/work
+busybox mount -t squashfs -o ro /dev/vda /lower
+busybox mount -t overlay overlay -o lowerdir=/lower,upperdir=/tmp/upper,workdir=/tmp/work /guest
+busybox mkdir -p /guest/run /guest/proc /guest/sys /guest/dev /guest/tmp
+busybox mount -t tmpfs tmpfs /guest/run
+busybox mount -t tmpfs tmpfs /guest/tmp
+busybox cp /lab/* /guest/run/
+busybox mount -o move /proc /guest/proc
+busybox mount -o move /sys /guest/sys
+busybox mount -o move /dev /guest/dev
+exec busybox switch_root /guest /bin/sh /run/guest.sh
