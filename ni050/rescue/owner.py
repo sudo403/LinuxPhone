@@ -19,6 +19,8 @@ import factory
 USB=Path('/sys/bus/usb/devices')
 FASTBOOT='/usr/bin/fastboot'
 ADB='/usr/bin/adb'
+UPDATE_QUERY=['shell','dumpsys','-t','2','android.os.UpdateEngineService']
+UPDATE_FAILED="Error with service 'android.os.UpdateEngineService' while dumping: FAILED_TRANSACTION"
 ANDROID={'ro.product.device':'oriole','sys.boot_completed':'1','ro.boot.slot_suffix':'_a',
          'ro.build.id':factory.BUILD.upper().removeprefix('ORIOLE-'),
          'ro.bootloader':factory.BL,'ro.boot.flash.locked':'0','ro.boot.vbmeta.device_state':'unlocked',
@@ -67,19 +69,29 @@ def check(root):
 
 
 def client(args,seconds=6):
-    r=subprocess.run(args,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=seconds,
-                     env={'PATH':'/usr/bin','LC_ALL':'C'})
-    if args[0]==ADB and args[3:]==['shell','dumpsys','-t','2','android.os.UpdateEngineService']:
+    # Only local command names go into reports. Never log -s, paths or raw replies.
+    adb=args[0]==ADB
+    cmd=args[3:] if args[1]=='-s' else args[1:]
+    label='ADB · '+' '.join(cmd) if adb else 'Fastboot · '+cmd[0]
+    try:
+        r=subprocess.run(args,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=seconds,
+                         env={'PATH':'/usr/bin','LC_ALL':'C'})
+    except subprocess.TimeoutExpired:
+        raise ValueError(label+' · истекло время ожидания') from None
+    if adb and cmd==UPDATE_QUERY and not r.stdout.strip():
         # Stock Android may restrict DUMP. Only an unavailable service may
         # fall back to the explicit OTA confirmation, never a transport failure.
-        if not r.stdout.strip() and re.fullmatch(
+        if r.returncode==0 and r.stderr.strip()==UPDATE_FAILED:
+            print('UpdateEngine · FAILED_TRANSACTION при чтении статуса OTA.',flush=True)
+            return ''
+        if re.fullmatch(
                 r"(?:Can't find service: android\.os\.UpdateEngineService|Permission Denial: [^\n]+)",
                 r.stderr.strip(),re.I):
             return ''
-    require(r.returncode==0,'Ошибка клиента USB')
-    if args[0]==ADB:
+    require(r.returncode==0,label+' · код выхода '+str(r.returncode))
+    if adb:
         # A newly started local server can print its startup notices on stderr.
-        require(not r.stderr.strip() or args[1:]==['devices'],'Неоднозначный ответ ADB')
+        require(not r.stderr.strip() or cmd==['devices'],label+' · неожиданное сообщение в stderr')
         return r.stdout.strip()
     return (r.stdout+'\n'+r.stderr).strip()
 
@@ -167,30 +179,41 @@ def android_checks(s):
     thermal=shell('dumpsys','thermalservice')
     require(100<=number(battery,'temperature')<=350 and number(thermal,'Thermal Status')==0
             and not re.search(r'(?i)override\s*[:=]\s*true',thermal),'Дайте Pixel остыть')
-    status=shell('dumpsys','-t','2','android.os.UpdateEngineService')
+    status=client([ADB,'-s',s,*UPDATE_QUERY])
     ops=re.findall(r'(?im)^\s*(?:CURRENT_OP|current status|status)\s*[:=]\s*(\S+)\s*$',status)
     if not ops:
         require(not re.search(r'UPDATE_STATUS_|(?:CURRENT_OP|current status|status)\s*[:=]',status,re.I),
                 'Неоднозначный статус OTA')
-        print('UpdateEngine не сообщает статус. Использую подтверждение владельца об отсутствии OTA.',flush=True)
-    else:
-        require(ops==['UPDATE_STATUS_IDLE'] and
-                re.findall(r'UPDATE_STATUS_[A-Z_]+',status,re.I)==ops,'Обновление Android активно или ожидает перезапуска')
+        return 'unavailable'
+    require(ops==['UPDATE_STATUS_IDLE'] and
+            re.findall(r'UPDATE_STATUS_[A-Z_]+',status,re.I)==ops,'Обновление Android активно или ожидает перезапуска')
+    return 'idle'
 
 
-def enter_bootloader(result):
+def connected_pixel():
     port=pixel_port()
     s=attr(port/'serial')
     require(re.fullmatch(r'[a-zA-Z0-9_.-]{1,96}',s),'Недоступен идентификатор USB')
+    return port,s
+
+
+def preflight(port,s):
+    print('Проверяю Android A2, батарею, температуру и OTA.',flush=True)
+    require(os.access(ADB,os.X_OK),'Для входа из Android необходим /usr/bin/adb')
+    authorized(port,s)
+    return android_checks(s)
+
+
+def enter_bootloader(result):
+    port,s=connected_pixel()
     if attr(port/'idProduct')=='4ee0':
         result['entry']='fastboot'
         print('Pixel уже в Fastboot. Проверяю загрузчик.',flush=True)
     else:
         result['entry']='android'
-        print('Проверяю Android A2, батарею, температуру и OTA.',flush=True)
-        require(os.access(ADB,os.X_OK),'Для входа из Android необходим /usr/bin/adb')
-        authorized(port,s)
-        android_checks(s)
+        result['ota']=preflight(port,s)
+        if result['ota']=='unavailable':
+            print('Статус OTA недоступен. Использую подтверждение владельца об отсутствии OTA.',flush=True)
         require(not client([FASTBOOT,'devices']),'Обнаружено другое устройство в Fastboot')
         same_port(port,s,False)
         print('Перевожу Pixel в Fastboot через ADB. Ожидаю до 30 с.',flush=True)
@@ -278,14 +301,26 @@ def main():
     os.umask(0o077)
     p=argparse.ArgumentParser(allow_abbrev=False)
     p.add_argument('mode',choices=['check','rescue','factory-check'])
-    p.add_argument('--dry-run',action='store_true')
+    options=p.add_mutually_exclusive_group()
+    options.add_argument('--dry-run',action='store_true')
+    options.add_argument('--check-android',action='store_true')
     p.add_argument('--archive',type=Path)
     a=p.parse_args()
+    require(not a.check_android or a.mode=='rescue','--check-android только для Rescue')
     if a.mode=='factory-check':
         require(a.archive is not None,'Укажите --archive с исходным ZIP A2')
         return factory.check(a.archive)
     require(a.archive is None,'Архив только для factory-check')
     pins=check(ROOT)
+    if a.check_android:
+        require(os.getuid()!=0,'Запустите без root')
+        print('Только чтение через ADB. Без перезагрузки и Fastboot.',flush=True)
+        port,s=connected_pixel()
+        require(attr(port/'idProduct')!='4ee0','Для проверки нужен Pixel в Android')
+        ota=preflight(port,s)
+        print('PASS · Android A2, батарея и температура.')
+        print('OTA · IDLE' if ota=='idle' else 'OTA · статус недоступен. Проверьте обновления в Android перед запуском Rescue.')
+        return
     print('PASS · автономный комплект Rescue. Одна RAM-загрузка без UFS. Из Android переход в Fastboot автоматический.')
     if a.mode=='check' or a.dry_run:
         print('Офлайн · без USB. Android A2 → ADB → Fastboot или прямой вход из Fastboot. Проверки слота A, snapshot и лимита RAM.')

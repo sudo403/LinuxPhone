@@ -1,6 +1,7 @@
 """Fake client and immutable fixtures only, no host USB access."""
 import hashlib
 import json
+import subprocess
 from contextlib import redirect_stdout
 from io import StringIO
 import tempfile
@@ -39,6 +40,7 @@ class Checks(TestCase):
             self.pins[name]=(hashlib.sha256(name.encode()).hexdigest(),len(name))
         self.vars=dict(owner.EXPECTED,serialno='fixture')
         self.vars['max-download-size']='0xf900000'
+        self.real_client=owner.client
         mock=patch.object(owner,'client',side_effect=self.client)
         mock.start()
         self.addCleanup(mock.stop)
@@ -157,6 +159,58 @@ class Checks(TestCase):
         with patch.object(owner.time,'sleep'):
             self.launch()
         self.assertEqual(self.actions.count(('adb','bootloader')),1)
+
+    def simulate_process(self,reply):
+        # Keep the actual client parser in the loop, including stderr and exit codes.
+        def run(args,**kw):
+            out=self.client(args)
+            if args[-1]=='android.os.UpdateEngineService':
+                return subprocess.CompletedProcess(args,*reply)
+            return subprocess.CompletedProcess(args,0,out,'')
+        self.enterContext(patch.object(owner.subprocess,'run',side_effect=run))
+        self.enterContext(patch.object(owner,'client',self.real_client))
+
+    def test_update_dump_failed_transaction(self):
+        self.android()
+        self.simulate_process((0,'',"Error with service 'android.os.UpdateEngineService' while dumping: FAILED_TRANSACTION\n"))
+        self.launch()
+        self.assertEqual(self.result['ota'],'unavailable')
+        self.assertEqual(tuple(self.actions),(('adb','bootloader'),*owner.STEPS))
+
+    def test_failed_transaction_cannot_mask_ota_or_usb_failure(self):
+        self.android()
+        for reply in [(1,'',owner.UPDATE_FAILED),(0,self.update,owner.UPDATE_FAILED),
+                      (0,'status: UPDATE_STATUS_DOWNLOADING',owner.UPDATE_FAILED),
+                      (0,'',owner.UPDATE_FAILED+'\nadb: device fixture offline'),
+                      (0,'','unexpected fixture'),(1,'','adb: device fixture offline')]:
+            with self.subTest(reply=reply):
+                self.simulate_process(reply)
+                with self.assertRaisesRegex(ValueError,'UpdateEngineService') as error:
+                    self.launch()
+                self.assertNotIn('fixture',str(error.exception))
+        self.assertFalse(self.actions)
+
+    def test_stderr_is_scoped_and_redacted(self):
+        for cmd in [['shell','dumpsys','battery'],['shell','getprop','ro.product.device'],
+                    ['reboot','bootloader']]:
+            for error in (owner.UPDATE_FAILED,'unexpected fixture'):
+                with patch.object(owner.subprocess,'run',return_value=subprocess.CompletedProcess([],0,'',error)), \
+                     self.assertRaisesRegex(ValueError,' '.join(cmd)) as caught:
+                    self.real_client([owner.ADB,'-s','fixture',*cmd])
+                self.assertNotIn('fixture',str(caught.exception))
+
+    def test_check_android_never_reboots_or_invokes_fastboot(self):
+        self.android()
+        self.simulate_process((0,'',owner.UPDATE_FAILED))
+        with patch.object(owner,'check',return_value=self.pins),patch.object(owner.os,'getuid',return_value=1000), \
+             patch('builtins.input') as ask,patch.object(owner.sys,'argv',['owner.py','rescue','--check-android']):
+            owner.main()
+        ask.assert_not_called()
+        self.assertFalse(self.actions)
+        calls=[c.args[0] for c in owner.subprocess.run.call_args_list]
+        self.assertEqual(calls[-1][-1],'android.os.UpdateEngineService')
+        self.assertTrue(all(a[0]==owner.ADB for a in calls))
+        self.assertIn('статус недоступен',owner.sys.stdout.getvalue())
 
     def test_wrong_device_after_reboot(self):
         self.android()

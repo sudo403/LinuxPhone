@@ -19,5 +19,5 @@ case "${1:-}" in
     [[ $# == 2 ]] || exit 3;;
   desktop|diagnose|report|status|logs|verify-return|ssh|push|pull)
     exec desktop/nura-run "$@";;
-  *) echo 'nura-run check | desktop [--dry-run] | rescue [--dry-run] | storage-probe [--dry-run] | wifi-probe [--dry-run] | diagnose | report | factory-check --archive ZIP'; exit 2;;
+  *) echo 'nura-run check | desktop [--dry-run] | rescue [--dry-run | --check-android] | storage-probe [--dry-run] | wifi-probe [--dry-run] | diagnose | report | factory-check --archive ZIP'; exit 2;;
 esac
