@@ -32,6 +32,9 @@ for source, names in files.items():
                         ("ufshcd_dispatch_uic_cmd(hba, uic_cmd);", 1),
                         ('ni_stop("TM");\n\treturn -EPERM;', 1),
                         ('ni_stop("host_reset");\n\treturn -EPERM;', 1),
+                        ('ni_stop("link_recovery");\n\treturn -EPERM;', 1),
+                        ('ni_stop("host_restore");\n\treturn -EPERM;', 1),
+                        ('xchg(&claimed, 1)', 1),
                         ('ni_stop("EH");\n\treturn;', 1)]:
             if src.count(call) != n:
                 raise ValueError("review dispatch site " + call)

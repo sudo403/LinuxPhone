@@ -1,0 +1,9 @@
+[Unit]
+Description=Nura edge navigation
+PartOf=graphical-session.target
+ConditionPathExists=!%h/.config/nura-no-edge
+
+[Service]
+ExecStart=/usr/local/bin/nura-edge
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX

@@ -4,7 +4,7 @@
 export PATH=/bin
 /bin/busybox --install -s /bin
 die() {
-    echo "NI050 FAIL ${1:-unknown}"
+    echo "NI051 FAIL ${1:-unknown}"
     sync
     poweroff -f
     while :; do sleep 5; done
@@ -17,30 +17,40 @@ for word in $(cat /proc/cmdline); do
     case "$word" in scenario=*) scenario=${word#*=};; esac
 done
 for i in $(seq 1 50); do [ -b /dev/vda ] && break; sleep .1; done
-[ "$(cat /sys/block/vda/serial)" = nura050test ] || die virtual-drive
+[ "$(cat /sys/block/vda/serial)" = nura051test ] || die virtual-drive
 mkdir /disk /merged /lower || die mountpoints
 mount -t ext4 -o nodev,nosuid /dev/vda /disk || die ext4
-[ -f /disk/nura050-virtual-only ] || die fixture
+[ -f /disk/nura051-virtual-only ] || die fixture
 . /catalog
 . /selector.sh
 checkpoint() {
     [ "$scenario" = "cut-$1" ] || return 0
-    echo "NI050 CUT $1"
+    echo "NI051 CUT $1"
     while :; do sleep 10; done
 }
 install_package() {
-    mount -o bind /disk/repo /merged/repo || return 1
+    mkdir -p /merged/repo && mount -o bind /disk/repo /merged/repo || return 1
+    if [ "$FULL" = 1 ]; then
+        : > /merged/tmp/repositories || return 1
+        chroot /merged /usr/bin/apk --no-cache --no-network --no-scripts --no-progress \
+            --repositories-file /tmp/repositories add /repo/aarch64/tree-2.3.2-r0.apk </dev/null && umount /merged/repo
+        return $?
+    fi
     chroot /merged /usr/bin/apk --initdb --arch aarch64 --no-cache --no-scripts --no-network \
         --no-progress --repositories-file /etc/apk/repositories -X /repo add tree || return 1
     umount /merged/repo
 }
 assert_selection() {
-    echo "NI050 select=$selected trial=$trial"
+    echo "NI051 select=$selected trial=$trial"
     [ "$selected" = "$1" ] && [ "$trial" = "$2" ] || die wrong-selection
 }
 verify_user() {
-    [ "$(cat /disk/home/demo/document.txt)" = 'Nura sample' ] &&
-        [ "$(cat /disk/home/demo/wallpaper)" = 'file:///usr/share/backgrounds/nura/nura-1.png' ] &&
+    [ "$(hash_file /merged/home/demo/.config/dconf/user)" = "$DCONF" ] &&
+        [ "$(cat "$firefox")" = 'user_pref("browser.startup.page", 0);' ] &&
+        [ "$(stat -c %a "$nm")" = 600 ] && grep -qx 'id=vm' "$nm" &&
+        [ "$(stat -c %a "$bt")" = 600 ] && grep -qx 'Discoverable=false' "$bt" &&
+        [ "$(cat /merged/home/demo/document.txt)" = 'Nura sample' ] &&
+        [ "$(cat /merged/home/demo/wallpaper)" = 'file:///usr/share/backgrounds/nura/nura-1.png' ] &&
         [ "$(hash_file /merged/usr/share/backgrounds/nura/nura-1.png)" = "$WALL" ]
 }
 smoke() {
@@ -61,16 +71,61 @@ discard() {
     [ ! -L /disk/B ] || die unsafe
     rm -rf /disk/B || die cleanup
 }
+nm=/merged/etc/NetworkManager/system-connections/vm.nmconnection
+bt=/merged/var/lib/bluetooth/vm/settings
+firefox=/merged/home/demo/.mozilla/firefox/test/prefs.js
+if [ "$scenario" = first ]; then
+    mkdir -p /disk/shared/home /disk/shared/etc/NetworkManager/system-connections /disk/shared/var/lib/bluetooth || die shared
+    echo 1 > /disk/shared/schema || die schema
+fi
+# Bounded audit ring. Store only a scenario identifier from this fixed harness.
+{ tail -n 7 /disk/boots 2>/dev/null; echo "$scenario"; } > /disk/boots.new &&
+    mv /disk/boots.new /disk/boots || die log
 case "$scenario" in
     first)
         [ ! -e /disk/meta.0 ] && [ ! -e /disk/meta.1 ] && publish "$A" || die provision
         boot
         assert_selection A no
-        mkdir -p /disk/home/demo || die home
-        echo 'Nura sample' > /disk/home/demo/document.txt || die document
-        echo 'file:///usr/share/backgrounds/nura/nura-1.png' > /disk/home/demo/wallpaper || die wallpaper
+        umask 077
+        mkdir -p /merged/home/demo/.config/dconf "${firefox%/*}" "${bt%/*}" || die home
+        cp /profile /merged/home/demo/.config/dconf/user || die dconf
+        echo 'user_pref("browser.startup.page", 0);' > "$firefox" || die firefox
+        printf '[connection]\nid=vm\ntype=ethernet\n' > "$nm" || die network
+        printf '[General]\nDiscoverable=false\n' > "$bt" || die bluetooth
+        touch /merged/tmp/volatile || die tmp
+        umask 022
+        echo 'Nura sample' > /merged/home/demo/document.txt || die document
+        echo 'file:///usr/share/backgrounds/nura/nura-1.png' > /merged/home/demo/wallpaper || die wallpaper
         echo 'schema=1 theme=dark' > /merged/etc/nura-settings || die config
         install_package && smoke || die package
+        ;;
+    reject)
+        boot
+        verified_a
+        [ ! -e /merged/tmp/volatile ] || die tmp
+        sig=/disk/installed/nura_2.sig
+        cp "$sig" /run/original && dd if=/dev/zero of="$sig" bs=64 count=1 || die inject
+        if prepare; then die unsigned; fi
+        cp /run/original "$sig" && verify "nura-virt-arm64:v2:schema2:$HASH_B" || die signature
+        echo 'schema=999' > /merged/etc/nura-settings || die inject
+        if prepare; then die bad-migration; fi
+        [ ! -e /disk/B ] && [ "$(read_state)" = "$A" ] || die modified
+        echo 'schema=1 theme=dark' > /merged/etc/nura-settings && smoke || die restore
+        echo 'NI051 rejected signature and incompatible schema'
+        ;;
+    previous)
+        boot
+        assert_selection B no
+        echo 2 > /disk/shared/schema || die inject
+        if previous; then die incompatible; fi
+        [ "$(read_state)" = "$B" ] || die changed
+        echo 1 > /disk/shared/schema && previous || die previous
+        verified_a
+        ;;
+    confirmed-a)
+        boot
+        verified_a
+        [ "$(wc -l < /disk/boots)" -eq 8 ] && [ "$(read_state)" = "$A" ] || die final
         ;;
     cut-part|cut-staged|cut-first-1:A:B:1|request|bad-image|bad-upper)
         boot
@@ -104,7 +159,7 @@ case "$scenario" in
         assert_selection B yes
         [ "$(read_state)" = "$SPENT" ] || die budget
         if smoke >/dev/null 2>&1; then die inherited-database; fi
-        echo 'NI050 intentional failed smoke'
+        echo 'NI051 intentional failed smoke'
         ;;
     corrupt-budget)
         boot
@@ -148,7 +203,7 @@ case "$scenario" in
 esac
 close_root || die unmount
 barrier /disk && umount /disk || die flush
-echo "NI050 PASS $scenario"
+echo "NI051 PASS $scenario"
 sleep .3
 poweroff -f
 while :; do sleep 1; done

@@ -105,6 +105,34 @@ check_path() {
 }
 check_path
 echo 'NI050-WLAN WPA2 profile DHCP DNS HTTPS'
+# Exercise >700 packets and verify both the route and the TLS payload.
+before=$(cat /sys/class/net/wlan0/statistics/rx_packets)
+fetch() {
+ curl --interface wlan0 --noproxy '*' --cacert /run/test.crt -fsS --max-time 60 -o "$2" "https://wlan.test/$1"
+}
+fetch bulk /run/bulk
+test "$(wc -c </run/bulk)" -eq 2097152
+test "$(sha256sum /run/bulk | cut -d' ' -f1)" = "5647f05ec18958947d32874eeb788fa396a05d0bab7c1b71f112ceb7e9b31eee"
+test "$(cat /sys/class/net/wlan0/statistics/rx_packets)" -gt "$((before + 700))"
+echo 'NI050-WLAN 2 MiB via wlan0 SHA256'
+fetch test.apk /run/test.apk
+cmp /run/test.apk /run/fixture.apk
+apk --no-network verify /run/test.apk
+mkdir -p /tmp/pkg/etc/apk
+cp -R /etc/apk/keys /tmp/pkg/etc/apk/
+apk --root /tmp/pkg --initdb --no-network --no-scripts add /run/test.apk </dev/null
+apk --root /tmp/pkg --no-network info -e alpine-baselayout-data
+echo 'NI050-WLAN signed APK installed in RAM'
+test -x /usr/lib/bluetooth/bluetoothd
+test -f /usr/share/applications/gnome-bluetooth-panel.desktop
+/usr/lib/bluetooth/bluetoothd --version
+bluetoothctl --version
+# No compositor is present. Distinguish a clean connection failure from
+# a missing ARM64 library, a crash or a hung optional client.
+rc=0
+XDG_RUNTIME_DIR=/run WAYLAND_DISPLAY=missing /usr/local/bin/nura-edge || rc=$?
+test "$rc" -eq 1
+echo "NI050-WLAN BlueZ tools and edge without display"
 # The ephemeral CA is not part of the system trust store.
 status=0
 curl --noproxy '*' -fs --max-time 12 https://wlan.test/ >/dev/null 2>&1 || status=$?

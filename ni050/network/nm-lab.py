@@ -113,6 +113,9 @@ else:
         check_stale()
         bus=activate()
         wait(active,'shared')
+        nat = out('nft','-n','list','table','ip','nm-shared-usbtest')
+        assert '10.77.0.0/29 ip daddr != 10.77.0.0/29 masquerade' in nat
+        print('PASS NM table and NAT predicate used by forward51',flush=True)
         check=watch_current()
         bus.close()
         wait(clean,'close')

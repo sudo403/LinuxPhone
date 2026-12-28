@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Construct only the five modified files. Never patch the baseline tree.
+# Construct only the six modified files. Never patch the baseline tree.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 src=$(realpath "$1")
@@ -10,7 +10,7 @@ test "$overlay" != "$src"
 mkdir -p "$overlay"
 test -z "$(ls -A "$overlay")"
 for path in arch/arm64/boot/dts/exynos/google/gs101-oriole.dts \
- drivers/phy/samsung/{phy-gs101-ufs,phy-samsung-ufs}.c \
+ drivers/phy/samsung/{phy-gs101-ufs,phy-samsung-ufs}.c drivers/phy/samsung/phy-samsung-ufs.h \
  drivers/ufs/{core/ufshcd,host/ufs-exynos}.c; do
   install -Dm644 "$src/$path" "$overlay/$path"
 done

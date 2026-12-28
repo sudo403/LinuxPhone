@@ -94,6 +94,7 @@ static pid_t spawn(struct shared *s, void (*work)(struct shared *),
 }
 
 #include "ni039/guard391.h"
+#include "ni039/beat51.h"
 // Publish only already collected data. A 1 Hz heartbeat can otherwise be
 // nearly two sensor periods old immediately before its next refresh.
 static void gate392(struct shared*s,struct cap391 c){
@@ -182,6 +183,7 @@ static int lost_supervisor(pid_t pid) {
 }
 int main(void) {
   uint64_t start = verify_timer_guards(), next = start;
+  struct publication51 publication = {0};
   struct shared *s = mmap(NULL, sizeof *s, PROT_READ | PROT_WRITE,
                           MAP_SHARED | MAP_ANONYMOUS, -1, 0);
   if (s == MAP_FAILED ||
@@ -395,10 +397,13 @@ int main(void) {
       }
     }
     if(l->reason)break;
-    if (now >= next) {
+    if (now >= next)
+      next = now + SEC;  // UI readiness and process checks only
+    uint64_t sampled = l->sensors;
+    if (s->handoff == 2 && now > sampled && now - sampled > 1500000000ULL)
+      request(l, SENSOR);
+    if (publish51(&publication, now, sampled))
       beat(s, now);
-      next = now + SEC;
-    }
     usleep(s->finish.phase==RUNNING392?50000:2000);
   }
   // A fault never waits for readback, serial I/O, a log flush or an ACK.

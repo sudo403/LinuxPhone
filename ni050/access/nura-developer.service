@@ -1,0 +1,22 @@
+[Unit]
+Description=Nura owner-approved USB development SFTP
+After=systemd-logind.service
+BindsTo=sys-subsystem-net-devices-usb0.device
+After=sys-subsystem-net-devices-usb0.device
+ConditionPathExists=/run/nura-consent/session
+
+[Service]
+Type=exec
+RuntimeDirectory=nura-developer
+RuntimeMaxSec=1h
+KillMode=control-group
+TimeoutStopSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictNetworkInterfaces=usb0
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
+ReadWritePaths=/run/nura-consent /var/lib/nura/developer/drop/incoming /var/lib/nura/developer/drop/export
+ExecStart=/usr/bin/python3 -IB /usr/lib/nura/developer.py serve
+ExecStopPost=-/usr/bin/unlink /run/nura-consent/session

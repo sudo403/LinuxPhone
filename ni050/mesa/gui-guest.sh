@@ -65,7 +65,9 @@ app(){
  if (( await_attach )); then
   limit=58
   [[ "$label" != mobile ]] || limit=100
-  [[ "$label" != firefox ]] || limit=155
+  # Software GL under TCG may need more than a minute for its first buffer.
+  [[ "$label" != softpipe ]] || limit=160
+  [[ "$label" != firefox ]] || limit=200
   for (( i=0; i<limit; i+=2 )); do
    kill -0 "$pid" 2>/dev/null || break
    if grep -qE '[.]attach[(]wl_buffer' "/run/$label.log"; then

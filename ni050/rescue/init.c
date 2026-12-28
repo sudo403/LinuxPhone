@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #define _GNU_SOURCE
-// Only PID 1 may restart. No disks, shell, user input, sockets or module
+// Only PID 1 may restart. No disks, shell, remote input, sockets or module
 // loader.
 #include "limits.h"
 #include <dirent.h>
@@ -160,6 +160,9 @@ static void sense(int fd) {
     usleep(250000);
   }
 }
+#ifdef LOCAL_MENU
+#include "menu.h"
+#endif
 static void monitor(long start) {
   int a[2], b[2];
   if (pipe2(a, O_CLOEXEC | O_NONBLOCK) || pipe2(b, O_CLOEXEC))
@@ -184,6 +187,20 @@ static void monitor(long start) {
   close(b[0]);
   if (fcntl(b[1], F_SETFL, O_NONBLOCK) < 0)
     return;
+#ifdef LOCAL_MENU
+  int ui[2], action[2];
+  pid_t display = -1;
+  if (!pipe2(ui, O_CLOEXEC | O_NONBLOCK) &&
+      !pipe2(action, O_CLOEXEC | O_NONBLOCK)) {
+    display = fork();
+    if (!display) {
+      close(a[0]); close(b[1]); close(ui[1]); close(action[0]);
+      menu(ui[0], action[1], start);
+      _exit(1);
+    }
+    close(ui[0]); close(action[1]);
+  }
+#endif
   int good = 0;
   long last = start;
   for (;;) {
@@ -196,6 +213,14 @@ static void monitor(long start) {
       last = t;
       if (safe(s)) {
         good = 1;
+#ifdef LOCAL_MENU
+        if (display > 0) {
+          char cmd;
+          (void)write(ui[1], &s, sizeof s);
+          if (read(action[0], &cmd, 1) == 1 && cmd == 'R')
+            break;
+        }
+#endif
         (void)write(b[1], &s, sizeof s);
       } else if (good || s.peak >= NI04_GUARD || s.temp >= NI04_BAT ||
                  (s.bat >= 0 && s.bat < 30) || t - start >= 5000) {
@@ -206,6 +231,10 @@ static void monitor(long start) {
       break;
     usleep(50000);
   }
+#ifdef LOCAL_MENU
+  if (display > 0)
+    kill(display, SIGKILL);
+#endif
   kill(reader, SIGKILL);
   if (usb > 0)
     kill(usb, SIGKILL);
@@ -243,5 +272,6 @@ int main(void) {
   s.uv = -1;
   assert(!safe(s));
   puts("PASS rescue health");
+  return 0;
 }
 #endif

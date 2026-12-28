@@ -8,7 +8,7 @@ import sys
 
 root, qemu = (Path(x).resolve() for x in sys.argv[1:])
 if root == Path("/") or not (root / "opt/ni05-mesa/run").is_file():
-    raise ValueError("NI-05.0 staged ARM64 root required")
+    raise ValueError("staged ARM64 root required")
 files = ["usr/bin/NetworkManager", "usr/bin/nmcli", "usr/bin/wpa_supplicant",
          "usr/bin/gnome-control-center", "usr/libexec/phosh", "usr/bin/phosh-mobile-settings",
          "usr/share/applications/gnome-wifi-panel.desktop", "opt/ni05-mesa/run",
@@ -56,5 +56,12 @@ for section, field, value in [("wifi", "mode", "infrastructure"),
         raise ValueError(field)
 if cfg.has_option("wifi-security", "psk"):
     raise ValueError("unexpected secret")
-print(json.dumps(dict(sha256=sha, profile="ARM64 offline round trip", backend="wpa_supplicant",
+sae = subprocess.check_output([*cmd, "modify", "wifi-sec.key-mgmt", "sae",
+                               "wifi-sec.pmf", "required"], input=reloaded, env=env)
+profile = configparser.ConfigParser()
+profile.read_string(sae.decode())
+if (profile.get("wifi-security", "key-mgmt") != "sae" or
+        profile.get("wifi-security", "pmf") != "3" or profile.has_option("wifi-security", "psk")):
+    raise ValueError("SAE profile")
+print(json.dumps(dict(sha256=sha, sae="profile only, PMF required", profile="ARM64 offline round trip", backend="wpa_supplicant",
                       desktop_service="masked", physical="BLOCKED"), indent=2))

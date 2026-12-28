@@ -58,6 +58,9 @@ static int ni_inventory(struct ufs_hba *hba)
 	u8 d[QUERY_DESC_MAX_SIZE] = {};
 	struct ni_table *t;
 	unsigned lun, i, count;
+	u64 blocks[NI_LUS], pinned[3 * NI_LUS];
+	u32 bs[NI_LUS], boot[NI_LUS];
+	const char *map = "nura,verified-gpt-geometry";
 	int rc;
 
 	WRITE_ONCE(ni_stage, NI_DESC);
@@ -73,9 +76,7 @@ static int ni_inventory(struct ufs_hba *hba)
 	hba->dev_info.max_lu_supported = count;
 	hba->luns_avail = count;
 	for (lun = 0; lun < count; lun++) {
-		unsigned shift, parts = 0;
-		struct scsi_device *sdev;
-		const char *error;
+		unsigned shift;
 
 		memset(d, 0, sizeof(d));
 		WRITE_ONCE(ni_stage, NI_DESC);
@@ -86,10 +87,35 @@ static int ni_inventory(struct ufs_hba *hba)
 		shift = d[UNIT_DESC_PARAM_LOGICAL_BLK_SIZE];
 		if (shift < 9 || shift > 12)
 			return -ERANGE;
-		ni_bs = 1u << shift;
-		ni_blocks = get_unaligned_be64(d + UNIT_DESC_PARAM_LOGICAL_BLK_COUNT);
-		if (!ni_geometry(ni_blocks, ni_bs))
+		bs[lun] = 1u << shift;
+		blocks[lun] = get_unaligned_be64(d + UNIT_DESC_PARAM_LOGICAL_BLK_COUNT);
+		boot[lun] = d[UNIT_DESC_PARAM_BOOT_LUN_ID];
+		if (!ni_geometry(blocks[lun], bs[lun]) || boot[lun] > 2)
 			return -ERANGE;
+		pr_info("NI050 GEOMETRY %u %u %llu %u\n",
+			lun, bs[lun], blocks[lun], boot[lun]);
+	}
+	/* Descriptor-only until every LU is independently identified. Never
+	 * derive authorization for an end-of-disk read from the disk itself.
+	 */
+	if (device_property_count_u64(hba->dev, map) != 3 * (int)count ||
+	    device_property_read_u64_array(hba->dev, map, pinned, 3 * count)) {
+		pr_info("NI050 BLOCKED geometry only\n");
+		return -EPERM;
+	}
+	for (lun = 0; lun < count; lun++)
+		if (pinned[3 * lun] != bs[lun] || pinned[3 * lun + 1] != blocks[lun] ||
+		    pinned[3 * lun + 2] != boot[lun])
+			return -ERANGE;
+	for (lun = 0; lun < count; lun++) {
+		struct scsi_device *sdev;
+		const char *error;
+		unsigned parts = 0;
+
+		if (READ_ONCE(ni_stopped))
+			return -EIO;
+		ni_bs = bs[lun];
+		ni_blocks = blocks[lun];
 		pr_info("NI050 LU %u %u %llu\n", lun, ni_bs, ni_blocks);
 		WRITE_ONCE(ni_lun, lun);
 		WRITE_ONCE(ni_stage, NI_SCAN);

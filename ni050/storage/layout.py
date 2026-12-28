@@ -55,11 +55,16 @@ def parse(lines, virtual=False):
     manf, version, count = take("UFS", 3)
     require(re.fullmatch("[a-f0-9]{4}", manf) and re.fullmatch("[a-f0-9]{4}", version)
             and 1 <= num(count) <= 4, "неизвестная геометрия UFS")
+    geometry = []
+    for lun in range(num(count)):
+        k, bs, blocks, boot = map(num, take("GEOMETRY", 4))
+        require(k == lun and bs in (512, 1024, 2048, 4096) and blocks * bs <= U64
+                and blocks > 3 + 2 * (16384 // bs) and boot <= 2, "недостоверная геометрия")
+        geometry.append((bs, blocks, boot))
     disks = []
     for lun in range(num(count)):
         index, bs, blocks = map(num, take("LU", 3))
-        require(index == lun and bs in (512, 1024, 2048, 4096)
-                and blocks * bs <= U64, "границы LU")
+        require(index == lun and (bs, blocks) == geometry[lun][:2], "расхождение с дескриптором LU")
         r = next(stream, [])
         model = "нет данных"
         if r[:1] == ["MODEL"]:
@@ -105,7 +110,7 @@ def parse(lines, virtual=False):
         if cursor <= last:
             add("интервал", cursor, last, "назначение неизвестно")
         add("резерв", last + 1, blocks - 1, "резерв и GPT")
-        disks.append(dict(lu=lun, model=model, bs=bs, blocks=blocks, usable=[first, last],
+        disks.append(dict(lu=lun, boot=geometry[lun][2], model=model, bs=bs, blocks=blocks, usable=[first, last],
                           primary=[1, width + 1], backup=[blocks - width - 1, blocks - 1],
                           android_exact=matches, rows=rows))
     take("COMPLETE", 0)

@@ -1,0 +1,75 @@
+#!/bin/sh
+# VM-only initramfs, no physical DT, disks, network or USB.
+[ "$$" = 1 ] || exit 2
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t proc proc /proc && mount -t sysfs sysfs /sys || exit 1
+grep -qw nura_h4_fixture=1 /proc/cmdline &&
+    [ "$(tr -d '\000' </sys/firmware/devicetree/base/compatible)" = linux,dummy-virt ] || exit 1
+trap 'echo "H4 VM failure"; poweroff -f; sleep 60' EXIT
+set -e
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /etc /var/lib/bluetooth /run/dbus
+mount -t devpts devpts /dev/pts
+echo 'root:x:0:0:root:/:/bin/sh' >/etc/passwd
+echo 'root:x:0:' >/etc/group
+echo 'localhost' >/etc/hostname
+cat /proc/sys/kernel/random/uuid | tr -d '-' >/etc/machine-id
+# A private bus in this single-user guest. No change to Desktop policy.
+cat >/etc/fixture.conf <<'BUS'
+<busconfig>
+  <type>system</type>
+  <listen>unix:path=/run/dbus/system_bus_socket</listen>
+  <policy context="default">
+    <allow user="root"/>
+    <allow own="*"/>
+    <allow send_destination="*"/>
+    <allow receive_sender="*"/>
+  </policy>
+</busconfig>
+BUS
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket
+dbus-daemon --config-file=/etc/fixture.conf --fork
+bluetoothd -n -P input,hog,audio,avrcp,a2dp,network,sap,bap,mcp,vcp,micp,csip,bass,asha &
+daemon=$!
+property(){
+    method=$1
+    shift
+    gdbus call --system -d org.bluez -o /org/bluez/hci0 -m org.freedesktop.DBus.Properties."$method" org.bluez.Adapter1 "$@"
+}
+sleep 1
+kill -0 "$daemon"
+h4-fixture &
+controller=$!
+for i in $(seq 1 80); do
+    kill -0 "$controller"
+    if property Get Powered >/dev/null 2>&1; then break; fi
+    sleep .25
+done
+property Get Powered
+echo 'H4 Adapter1 available'
+property Set Powered '<false>'
+property Get Powered | grep -F '<false>'
+property Set Powered '<true>'
+property Get Powered | grep -F '<true>'
+echo 'H4 powered on'
+property Set Powered '<false>'
+property Get Powered | grep -F '<false>'
+echo 'H4 powered off'
+kill "$controller"
+wait "$controller" || :
+for i in $(seq 1 40);do
+    if ! property Get Powered >/dev/null 2>&1;then break;fi
+    sleep .25
+done
+kill -0 "$daemon"
+if property Get Powered >/dev/null 2>&1;then exit 1;fi
+managed=$(gdbus call --system -d org.bluez -o / -m org.freedesktop.DBus.ObjectManager.GetManagedObjects)
+case "$managed" in *org.bluez.Adapter1*)exit 1;;esac
+echo 'H4 removed'
+kill "$daemon"
+wait "$daemon" || :
+trap - EXIT
+echo 'H4 PASS virtual PTY only'
+poweroff -f
+sleep 60

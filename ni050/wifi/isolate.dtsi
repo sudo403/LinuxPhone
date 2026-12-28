@@ -2,3 +2,10 @@
 &pcie_0 {
 	status = "disabled";
 };
+
+/* Keep serdev from powering up a second radio while qualifying PCIe. */
+&serial_16 {
+	bluetooth {
+		status = "disabled";
+	};
+};

@@ -11,7 +11,7 @@ n=Path(__file__).resolve().parent
 s=n.parent
 w=s.parent
 p=w.parents[1]
-o=p/'outputs/oriole-interactive-05.0'
+o=p/'outputs/oriole-interactive-05.1'
 i=s/'oriole-safe-a2/lab/interactive'
 os.umask(0o077)
 
@@ -65,7 +65,7 @@ def portable():
 
 def desktop():
     src=Path((w/'passed').read_text().strip())
-    require(src.parent.parent==w and src.name=='oriole-interactive-05.0','stage')
+    require(src.parent.parent==w and src.name=='oriole-interactive-05.1','stage')
     out=o/'desktop'
     shutil.copytree(src,out)
     shutil.copy(n/'nura-run',o)
@@ -76,19 +76,34 @@ def desktop():
     print('PASS Desktop image, DTB, vendor and overlay match NI-04.4.1')
 
 
+def docs():
+    for name in """README HANDOFF CHANGES KNOWN_ISSUES REPORT-051 PHYSICAL_TEST_PLAN
+            STORAGE_AND_UFS PERSISTENT_SYSTEM UPDATE_AND_ROLLBACK WIFI BLUETOOTH GNSS CAMERAS
+            MODEM AUDIO POWER_MANAGEMENT USB_NETWORK USB_DEVELOPMENT USER_SECURITY FINGERPRINT
+            GRAPHICS_AND_GESTURES TELEMETRY_FIX REGRESSION_REPORT SOURCE_REFERENCES
+            HARDWARE_SUPPORT_MATRIX HARDWARE_DEPENDENCIES ANDROID_VS_NURA""".split():
+        shutil.copy(n/'docs'/(name+'.md'),o)
+    for name in ('WIFI.md','BLUETOOTH.md'):
+        shutil.copy(o/name,o/'wifi-probe')
+    shutil.copy(n/'rescue/README.md',o/'RECOVERY.md')
+    shutil.copy(n/'README.md',o/'BUILD.md')
+    shutil.copy(n/'nura-run',o)
+    shutil.copy(i/'ni04/RECOVERY.md',o/'desktop')
+
+
 def finalize():
     sp.run([sys.executable,"-IB",n/"verify_release.py",o],check=True)
     require(not sp.check_output(['git','status','--porcelain'],cwd=s),'dirty')
     rev=sp.check_output(['git','rev-parse','HEAD'],cwd=s)
-    for d in ('desktop','rescue','wifi-probe','storage-probe'):
+    for d in ('desktop','rescue','wifi-probe','storage-probe','media'):
         path=o/d
         (path/'REVISION').write_bytes(rev)
         h=sums(path)
         if d=='desktop':
             (w/'RELEASE_SHA256').write_text(h+'\n')
     (o/'REVISION').write_bytes(rev)
-    print('NI-05.0 SHA256SUMS',sums(o))
+    print('NI-05.1 SHA256SUMS',sums(o))
 
 
 if __name__=='__main__':
-    {'portable':portable,'desktop':desktop,'final':finalize}[sys.argv[1]]()
+    {'portable':portable,'desktop':desktop,'docs':docs,'final':finalize}[sys.argv[1]]()

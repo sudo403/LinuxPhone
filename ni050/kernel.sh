@@ -1,5 +1,5 @@
 #!/bin/bash
-# NI-05.0. Каждый профиль получает собственные .config, generated/ и O=.
+# NI-05.1. Каждый профиль получает собственные .config, generated/ и O=.
 set -euo pipefail
 umask 077
 n=$(dirname "$(realpath "$0")")
@@ -10,7 +10,7 @@ k=$p/work/ni0441/linux
 ref=$p/work/ni02/kbuild-reference
 ndk=/opt/android-sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64
 config=$p/outputs/oriole-interactive-04.4.1/kernel.config
-case "$1" in physical|rescue|storage-probe|wifi-probe) ;; *) exit 2;; esac
+case "$1" in physical|rescue|storage-probe|wifi-probe|media) ;; *) exit 2;; esac
 out=$w/$1
 mkdir "$out"
 (
@@ -30,7 +30,8 @@ extra=(exynos/google/gs101-oriole.dtb)
 case "$1" in
  physical) extra+=(modules drivers/power/supply/max77759_fg_model.i);;
  rescue|storage-probe)
-  cfg -d DRM -d FB -d SOUND -d MEDIA_SUPPORT -d WLAN -d BT -d CFG80211 -d WIRELESS -d USB_VIDEO_CLASS -d HID -d USB_NET_DRIVERS -d INFINIBAND -d NET_VENDOR_BROADCOM -d NET_VENDOR_INTEL -d ETHERNET -d NETFILTER -d SQUASHFS -d OVERLAY_FS -d EXT4_FS -d BTRFS_FS -d XFS_FS -d F2FS_FS -d PCI -d USB_STORAGE -d BLK_DEV_SD
+  if [[ $1 == rescue ]]; then cfg -d DRM_PANFROST; else cfg -d DRM -d FB; fi
+  cfg -d SOUND -d MEDIA_SUPPORT -d WLAN -d BT -d CFG80211 -d WIRELESS -d USB_VIDEO_CLASS -d HID -d USB_NET_DRIVERS -d INFINIBAND -d NET_VENDOR_BROADCOM -d NET_VENDOR_INTEL -d ETHERNET -d NETFILTER -d SQUASHFS -d OVERLAY_FS -d EXT4_FS -d BTRFS_FS -d XFS_FS -d F2FS_FS -d PCI -d USB_STORAGE -d BLK_DEV_SD
   if [[ $1 == storage-probe ]]; then
     overlay=$out.overlay
     mkdir "$overlay"
@@ -40,8 +41,14 @@ case "$1" in
       bind+=(--ro-bind "$overlay/$file" "/linux/$file")
     done < <(cd "$overlay"; find . -type f -printf '%P\n' | sort)
   fi;;
+ media)
+  cfg -m VIDEO_IMX386 -m VIDEO_S5KGN1 -m VIDEO_AK7377
+  extra+=(modules)
+  dt=arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
+  cat "$k/$dt" "$n/media/isolate.dtsi" > "$out.dts"
+  bind+=(--ro-bind "$out.dts" "/linux/$dt");;
  wifi-probe)
-  cfg -e PCIE_GS101 -e CFG80211 -e RFKILL -e WLAN_VENDOR_BROADCOM
+  cfg -e BT -e BT_LE -e BT_HIDP -e UHID -e BT_HCIUART -e BT_HCIUART_BCM -d BT_HCIUART_QCA -d BT_HCIUART_LL -d BT_HCIUART_MRVL -e PCIE_GS101 -e CFG80211 -e RFKILL -e WLAN_VENDOR_BROADCOM
   extra+=(modules_prepare)
   bash "$n/wifi/source.sh" "$p" "$out.dhd"
   dt=arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
@@ -50,7 +57,7 @@ case "$1" in
   ;;
 esac
 run(){
- bwrap --unshare-all --new-session --die-with-parent --clearenv --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 --dev /dev --proc /proc --tmpfs /tmp --ro-bind "$ndk" /llvm --ro-bind "$k" /linux --bind "$out" /out --chdir /linux --setenv CCACHE_DISABLE 1 --setenv PATH /usr/bin:/llvm/bin:/tools --setenv LC_ALL C --setenv HOME /tmp --setenv KBUILD_BUILD_TIMESTAMP @0 --ro-bind "$p/work/bc" /tools/bc "${bind[@]}" --ro-bind /etc/ssl/openssl.cnf /etc/ssl/openssl.cnf make -j12 CONFIG_MODULE_SIG_KEY=/out/certs/signing_key.pem O=/out ARCH=arm64 LLVM=1 LD=/llvm/bin/ld.lld HOSTCC=gcc HOSTCXX=g++ KBUILD_BUILD_VERSION=1 KBUILD_BUILD_USER=pmos KBUILD_BUILD_HOST=oriole "$@"
+ bwrap --unshare-all --new-session --die-with-parent --clearenv --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 --dev /dev --proc /proc --tmpfs /tmp --ro-bind "$ndk" /llvm --ro-bind "$k" /linux --bind "$out" /out --chdir /linux --setenv CCACHE_DISABLE 1 --setenv PATH /usr/bin:/llvm/bin:/tools --setenv LC_ALL C --setenv HOME /tmp --setenv KBUILD_BUILD_TIMESTAMP @0 --ro-bind "$p/work/bc" /tools/bc "${bind[@]}" --ro-bind /etc/ssl/openssl.cnf /etc/ssl/openssl.cnf make -j"${JOBS:-10}" CONFIG_MODULE_SIG_KEY=/out/certs/signing_key.pem O=/out ARCH=arm64 LLVM=1 LD=/llvm/bin/ld.lld HOSTCC=gcc HOSTCXX=g++ KBUILD_BUILD_VERSION=1 KBUILD_BUILD_USER=pmos KBUILD_BUILD_HOST=oriole "$@"
 }
 run olddefconfig
 for key in USB_CONFIGFS_ACM GS101_ACPM_TMU BATTERY_MAX77759_FG_MODEL CHARGER_MAX77759 MODULE_SIG_FORCE CPU_FREQ_DEFAULT_GOV_SCHEDUTIL;do
@@ -60,10 +67,11 @@ if [[ $1 != storage-probe ]] && grep -E '^CONFIG_.*UFS.*=[ym]' "$out/.config";th
 if [[ $1 != wifi-probe ]] && grep -E '^CONFIG_PCIE_GS101=[ym]' "$out/.config";then exit 1;fi
 if [[ $1 == physical ]];then cmp "$config" "$out/.config";fi
 if [[ $1 == rescue || $1 == storage-probe ]];then
- if grep -E '^CONFIG_(DRM|DRM_PANFROST|BLK_DEV_SD)=[ym]' "$out/.config";then exit 1;fi
+ if grep -E '^CONFIG_(DRM_PANFROST|BLK_DEV_SD)=[ym]' "$out/.config";then exit 1;fi
 fi
 if [[ ${3:-} == --config-only ]]; then exit 0; fi
 run Image "${extra[@]}"
+if [[ $1 == media ]]; then run INSTALL_MOD_PATH=/out/install DEPMOD=true modules_install; fi
 sha256sum "$out/arch/arm64/boot/Image"
 if [[ $1 == wifi-probe ]];then
  grep -qx CONFIG_PCIE_GS101=y "$out/.config"

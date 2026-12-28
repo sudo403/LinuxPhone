@@ -1,0 +1,42 @@
+#!/bin/sh
+[ "$$" = 1 ] || exit 2
+export PATH=/bin
+umask 077
+/bin/busybox --install -s /bin
+die() {
+    echo "NI051 FAIL $1"
+    poweroff -f
+    while :; do sleep 10; done
+}
+mount -t proc proc /proc && mount -t sysfs sysfs /sys && mount -t devtmpfs devtmpfs /dev || die mounts
+grep -qw nura_vm_only=1 /proc/cmdline && grep -qw scenario=encrypted /proc/cmdline || die vm
+[ "$(cat /sys/block/vda/serial)" = nura051test ] || die disk
+mkdir -p /disk /data /run/cryptsetup /dev/mapper /etc || die dirs
+mount -t ext4 -o nodev,nosuid,noexec /dev/vda /disk || die ext4
+[ -f /disk/nura051-virtual-only ] && [ -f /disk/synthetic ] && [ ! -L /disk/synthetic ] || die fixture
+losetup /dev/loop0 /disk/synthetic || die loop
+dd if=/dev/urandom of=/run/key bs=64 count=1 || die random
+cryptsetup luksFormat --type luks2 --batch-mode --key-file /run/key --pbkdf-memory 32768 \
+    --pbkdf-parallel 1 /dev/loop0 || die format
+open_volume() {
+    cryptsetup open --type luks2 --key-file /run/key /dev/loop0 demo || die open
+}
+close_volume() {
+    umount /data && cryptsetup close demo || die close
+}
+open_volume
+dd if=/blank of=/dev/mapper/demo bs=1M || die filesystem
+mount -t ext4 -o nodev,nosuid,noexec /dev/mapper/demo /data || die mount
+mkdir /data/home && echo 'Nura synthetic file' > /data/home/demo || die write
+close_volume
+echo 'NI051 LUKS2 encrypted ext4 closed'
+open_volume
+mount -t ext4 -o ro,nodev,nosuid,noexec /dev/mapper/demo /data || die reopen
+[ "$(cat /data/home/demo)" = 'Nura synthetic file' ] || die mismatch
+close_volume
+rm /run/key && losetup -d /dev/loop0 && umount /disk || die cleanup
+echo 'NI051 LUKS2 file read after reopen'
+echo 'NI051 PASS encrypted'
+sleep .3
+poweroff -f
+while :; do sleep 1; done

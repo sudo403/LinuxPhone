@@ -35,7 +35,7 @@ def guards(out, storage):
     if storage:
         # This variant is built only with controller admission denied in-kernel.
         require(s.count('"disabled"') == 3, 'DT guards')
-        s = s.replace('"disabled"', '"okay"')
+        s = s.replace('"disabled"', '"okay"', 2)
         s = s[:s.index('    long n=readfile("/proc/swaps")')] + s[s.index('}\nU verify_timer_guards'):]
     s += '    return start.sec*1000000000UL+start.ns;\n}\n'
     (out/'guard.c').write_text(s)
@@ -44,7 +44,7 @@ def guards(out, storage):
     require(len(bytes.fromhex(proof)) == 32, 'proof')
     run(CC,'-static','-fno-pie','-std=gnu11','-Wall','-Wextra','-Werror','-O2',
         '-ffunction-sections','-fdata-sections','-Wl,--gc-sections,--build-id=none',
-        '-DSECONDS=7','-DPROOF="'+proof+'"','-I',src/'ni04',
+        * ([] if storage else ['-DLOCAL_MENU']), '-DSECONDS=7','-DPROOF="'+proof+'"','-I',src/'ni04',
         out/'guard.c',here/'init.c','-o',out/'init.elf')
     run(NDK/'bin/llvm-strip','-o',out/'init',out/'init.elf')
     elf = run(NDK/'bin/llvm-readelf','-hl',out/'init')
@@ -76,7 +76,7 @@ def build(k,out,storage):
     cfg=(k/'.config').read_text().splitlines()
     require(('CONFIG_SCSI_UFS_EXYNOS=y' in cfg)==storage, 'profile')
     if not storage:
-        require(not any(x.startswith(('CONFIG_DRM=', 'CONFIG_PCIE_GS101=', 'CONFIG_SCSI_UFS')) for x in cfg),'rescue')
+        require(not any(x.startswith(('CONFIG_DRM_PANFROST=', 'CONFIG_PCIE_GS101=', 'CONFIG_SCSI_UFS')) for x in cfg),'rescue')
     image=k/'arch/arm64/boot/Image'
     shutil.copyfile(image,out/'Image')
     dt=(image.parent/'dts/exynos/google/gs101-oriole.dtb').read_bytes()
@@ -92,7 +92,8 @@ def build(k,out,storage):
     ram=(out/'generic.cpio.lz4').read_bytes()
     header=bytearray((base/'boot.img').read_bytes()[:4096])
     require(header.startswith(b'ANDROID!') and struct.unpack_from('<I',header,40)==(4,),'v4')
-    header[44:1580]=b'rdinit=/init oops=panic panic=5 module.sig_enforce=1 bootconfig log_buf_len=4M'.ljust(1536,b'\0')
+    display=b'' if storage else b' gs101_drm.nur_60hz=1 gs101_drm.hibernation=0'
+    header[44:1580]=(b'rdinit=/init oops=panic panic=5 module.sig_enforce=1 bootconfig log_buf_len=4M'+display).ljust(1536,b'\0')
     struct.pack_into('<II',header,8,len(kernel),len(ram))
     boot=out/'boot.img'
     raw=header+align(kernel,4096)+align(ram,4096)

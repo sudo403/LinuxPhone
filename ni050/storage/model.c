@@ -21,6 +21,7 @@
 #define DEVICE_DESC_PARAM_NUM_LU 6
 #define DEVICE_DESC_PARAM_MANF_ID 24
 #define DEVICE_DESC_PARAM_SPEC_VER 16
+#define UNIT_DESC_PARAM_BOOT_LUN_ID 4
 #define UNIT_DESC_PARAM_UNIT_INDEX 2
 #define UNIT_DESC_PARAM_LU_ENABLE 3
 #define UNIT_DESC_PARAM_LOGICAL_BLK_SIZE 10
@@ -41,7 +42,7 @@
 struct scsi_device { char model[17]; };
 struct scsi_exec_args { int *resid; };
 struct ufs_hba {
-	void *host;
+	void *host, *dev;
 	struct { unsigned max_lu_supported; } dev_info;
 	unsigned luns_avail;
 };
@@ -70,6 +71,8 @@ static int scsi_execute_cmd(struct scsi_device *, const u8 *, int, void *, unsig
 			    int, int, const struct scsi_exec_args *);
 static struct scsi_device *__scsi_add_device(void *, int, int, unsigned, void *);
 static void scsi_device_put(struct scsi_device *s) { assert(s); }
+static int device_property_count_u64(void *, const char *);
+static int device_property_read_u64_array(void *, const char *, u64 *, unsigned);
 #include "ni050-host.h"
 
 static int fd;
@@ -78,6 +81,28 @@ static u64 disk_blocks;
 static const char *mode;
 static struct scsi_device dev = {"VIRTUAL"};
 static bool fault(const char *s) { return !strcmp(mode, s); }
+
+static unsigned units(void)
+{
+	return fault("four") || fault("wrong_last") || fault("last_disabled") ? 4 : 1;
+}
+
+static int device_property_count_u64(void *d, const char *key)
+{
+	assert(!d && !strcmp(key, "nura,verified-gpt-geometry"));
+	return fault("no_map") ? -EINVAL : fault("short_map") ? 2 : (int)units() * 3;
+}
+
+static int device_property_read_u64_array(void *d, const char *key, u64 *a, unsigned n)
+{
+	assert(device_property_count_u64(d, key) == (int)n);
+	for (unsigned i = 0; i < n; i += 3) {
+		a[i] = (1u << shift) + fault("wrong_bs");
+		a[i + 1] = disk_blocks + (i == 9 && fault("wrong_last"));
+		a[i + 2] = fault("wrong_boot");
+	}
+	return fault("map_error") ? -EINVAL : 0;
+}
 
 static int ufshcd_read_desc_param(struct ufs_hba *h, unsigned id, unsigned idx, unsigned off,
 				  u8 *p, unsigned len)
@@ -88,12 +113,13 @@ static int ufshcd_read_desc_param(struct ufs_hba *h, unsigned id, unsigned idx, 
 	p[0] = 32;
 	p[1] = id;
 	if (!id) {
-		p[6] = fault("extra_lu") ? 5 : 1;
+		p[6] = fault("extra_lu") ? 5 : units();
 		p[16] = 3;
 		p[17] = 16;
 	} else {
 		p[2] = idx;
-		p[3] = !fault("disabled");
+		p[3] = !fault("disabled") && !(idx == 3 && fault("last_disabled"));
+		p[4] = fault("invalid_boot") ? 3 : 0;
 		p[10] = shift;
 		put_unaligned_be64(fault("overflow") ? UINT64_MAX : disk_blocks, p+11);
 	}
@@ -113,7 +139,7 @@ static int scsi_execute_cmd(struct scsi_device *s, const u8 *c, int dir, void *d
 {
 	u64 n = get_unaligned_be64(c + 2);
 	assert(s == &dev && timeout == 2 * HZ && !retries && ni_stage == NI_SCAN);
-	assert(ni_cdb(c, 16, dir == REQ_OP_DRV_IN, bs, 0, ni_lun, ni_lba, ni_bs, ni_blocks));
+	assert(ni_cdb(c, 16, dir == REQ_OP_DRV_IN, bs, ni_lun, ni_lun, ni_lba, ni_bs, ni_blocks));
 	reads++;
 	if (reads == 2 && fault("timeout")) {
 		ni_stop("timeout");
@@ -122,7 +148,7 @@ static int scsi_execute_cmd(struct scsi_device *s, const u8 *c, int dir, void *d
 	if (reads == 3 && fault("array_io"))
 		return -EIO;
 	*a->resid = fault("short");
-	return pread(fd, dst, bs, n * bs) == bs ? 0 : -EIO;
+	return pread(fd, dst, bs, (ni_lun * disk_blocks + n) * bs) == bs ? 0 : -EIO;
 }
 
 static void policy(void)
@@ -216,8 +242,8 @@ int main(int argc, char **argv)
 	if (*end || bs < 512 || bs > 4096 || bs & (bs - 1) || st.st_size % bs)
 		return 2;
 	shift = __builtin_ctzl(bs);
-	disk_blocks = st.st_size / bs;
 	mode = argv[3];
+	disk_blocks = st.st_size / bs / (fault("four") ? 4 : 1);
 	policy();
 	int rc = boot();
 	unsigned saved = reads;

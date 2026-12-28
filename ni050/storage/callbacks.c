@@ -11,7 +11,7 @@ typedef uint8_t u8;
 
 enum failure {
 	OK, HCE_PRE, HCE_READY, HCE_POST, NO_RX, NO_TX, TABLES, PHY_INIT,
-	CLOCKS, CAL0, CAL1, LINK_FAIL, ABSENT, NEGOTIATION, POST_FAIL, CASES
+	ISOLATION, CLOCKS, CAL0, CAL1, LINK_FAIL, ABSENT, NEGOTIATION, POST_FAIL, CASES
 };
 enum { CFG_PRE_INIT, CFG_POST_INIT, CFG_PRE_PWR_HS, CFG_POST_PWR_HS, CFG_TAG_MAX };
 enum { PRE_CHANGE, POST_CHANGE, PA_AVAILRXDATALANES, PA_AVAILTXDATALANES };
@@ -62,7 +62,7 @@ struct uic_command { u32 command, argument1, argument2, argument3; bool cmd_acti
 #define for_each_phy_cfg(cfg) for (; (cfg)->id; (cfg)++)
 #define for_each_phy_lane(phy,i) for (i=0; i<(phy)->lane_cnt; i++)
 #define samsung_ufs_phy_config(...) ((void)++sim.writes)
-#define samsung_ufs_phy_ctrl_isol(phy,b) (sim.isolated=(b))
+#define samsung_ufs_phy_ctrl_isol(phy,b) (sim.isolated=(b), !(b) && sim.fault==ISOLATION ? -EIO : 0)
 #define clk_bulk_prepare_enable(...) (sim.fault==CLOCKS ? -EIO : (sim.clocks++,0))
 #define clk_bulk_disable_unprepare(...) ((void)--sim.clocks)
 
@@ -117,6 +117,7 @@ static u32 sample(unsigned addr, unsigned delay, unsigned budget)
 #define ufshcd_readl(...) ((void)0)
 #define ufshcd_make_hba_operational(h) (++sim.operational, 0)
 #define ni_stop(why) (ni_stopped=true)
+#define cmpxchg(p,o,n) ({ __typeof__(*(p)) v = *(p); if (v==(o)) *(p)=(n); v; })
 #define WRITE_ONCE(x,y) ((x)=(y))
 #define READ_ONCE(x) (x)
 #define ufshcd_vops_device_reset(h) (++sim.resets, -EOPNOTSUPP)
@@ -191,8 +192,8 @@ static void test(enum failure fault)
 		assert(!sim.clocks && sim.isolated && sim.exits == 1 && sim.logs >= 2);
 		assert(phy.state.ufs_phy_state == CFG_PRE_INIT);
 	}
-	if (fault == CLOCKS)
-		assert(sim.exits == 1 && !sim.clocks && !sim.samples);
+	if (fault == CLOCKS || fault == ISOLATION)
+		assert(sim.isolated && sim.exits == 1 && !sim.clocks && !sim.samples);
 	if (!rc) {
 		assert(sim.samples == 2 && sim.writes == 2 && sim.clocks == 1);
 		assert(phy.state.ufs_phy_state == CFG_POST_INIT);

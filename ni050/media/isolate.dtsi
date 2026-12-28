@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* NI-05.1. Modules supplied separately. No automatic load from the RAM system. */
+&pcie_0 { status = "disabled"; };
+&pcie_1 { status = "disabled"; };
+&{/cpif} { status = "disabled"; };
+&serial_16 {
+	bluetooth { status = "disabled"; };
+};
+&cs35l41_l { status = "disabled"; };
+&cs35l41_r { status = "disabled"; };
+&hsi2c_7 {
+	flash-led@63 { status = "disabled"; };
+};

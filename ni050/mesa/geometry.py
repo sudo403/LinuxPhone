@@ -24,7 +24,25 @@ def compare(desktop, reference, sample):
                 nonmatching_without_shift=scores[0])
 
 
-if __name__=='__main__':
+def bottom_rows(directory, prefix):
+    def read(png):
+        img = Image.open(png).convert('RGB')
+        if img.size != (720, 1600):
+            raise ValueError('Unexpected virtual output')
+        return img.crop((0,0,720,1570))
+    desktop = read(directory/(prefix+'.png'))
+    result = {}
+    for sample in sorted(directory.glob(prefix+'-*.png')):
+        bounds = ImageChops.difference(desktop, read(sample)).getbbox()
+        # A capture identical to the desktop has no evidence of an app.
+        result[sample.stem[len(prefix)+1:]] = 1570-bounds[3] if bounds else None
+    return result
+
+
+if __name__=='__main__' and len(sys.argv)==3:
+    print(json.dumps(dict(ni050=bottom_rows(Path(sys.argv[1]),'final-boot1'),
+                          ni051=bottom_rows(Path(sys.argv[2]),'boot1')),indent=2))
+elif __name__=='__main__':
     directory=Path(sys.argv[1])
     names=('final-boot1.png','boot1-settings.png','final-boot1-settings.png')
     print(json.dumps(compare(*(Image.open(directory/p).convert('RGB') for p in names)), indent=2))

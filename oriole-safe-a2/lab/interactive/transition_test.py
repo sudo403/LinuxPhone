@@ -1,4 +1,4 @@
-"""NI-05.0 host-only integration. Fake USB sysfs, transport clients, monitor and time."""
+"""NI-05.1 host-only integration. Fake USB sysfs, transport clients, monitor and time."""
 import contextlib
 import io
 import json
@@ -219,7 +219,7 @@ class Trial(unittest.TestCase):
             return reply(props[q]+'\n')
         self.assertEqual(argv[0],app.FB)
         if argv[3]!='getvar':
-            self.assertIn('RAM NI-05.0',self.answers)
+            self.assertIn('RAM NI-05.1',self.answers)
             self.assertIn(argv[3],('stage','boot'))
             self.transfers.append((argv[3],Path(q).name))
             if self.failure=='during_stage':
@@ -250,7 +250,7 @@ class Trial(unittest.TestCase):
             self.assertEqual(self.checks,1)
             self.answers.append('ДА')
             return 'ДА'
-        if '[RAM NI-05.0]' in prompt:
+        if '[RAM NI-05.1]' in prompt:
             self.assertTrue((self.r/'reason-before.log').exists())
             if self.failure=='before_stage':
                 raise KeyboardInterrupt
@@ -258,8 +258,8 @@ class Trial(unittest.TestCase):
                 return ''
             if self.failure=='changed_after':
                 self.log('host-usb',f'KERNEL[{self.now}] remove /usb2/{PORT} (usb)\n')
-            self.answers.append('RAM NI-05.0')
-            return 'RAM NI-05.0'
+            self.answers.append('RAM NI-05.1')
+            return 'RAM NI-05.1'
         self.fail('unexpected prompt '+prompt)
 
     def exercise(self, failure='', manual=False, fastboot=False, long_linux=False, no_ota=False):
@@ -291,7 +291,7 @@ class Trial(unittest.TestCase):
                 self.assertEqual(len(self.transfers),3 if returned else int(after))
             else:
                 app.main()
-                self.assertEqual(self.answers,['ДА','RAM NI-05.0'])
+                self.assertEqual(self.answers,['ДА','RAM NI-05.1'])
                 self.assertEqual(self.transfers,[('stage','ram-overlays.img'),
                     ('stage','vendor_boot.img'),('boot','boot.img')])
                 self.assertTrue((self.r/'after.json').exists())

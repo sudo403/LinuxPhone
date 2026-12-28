@@ -55,6 +55,7 @@ def main():
     cases = []
     for n, bs in enumerate((512, 1024, 2048, 4096)):
         cases.append((bs, "valid", None, list(android.values())[n]))
+    cases.append((4096, "four", None, []))
     cases.append((4096, "gaps", None, ["boot_a", "redacted_fixture", "userdata"]))
     for case, error in {
         "primary_header": "primary_header_crc", "backup_header": "backup_header_crc",
@@ -65,6 +66,8 @@ def main():
         "reserved": "range", "duplicate": "duplicate_id", "timeout": "header_io",
         "short": "header_io", "array_io": "array_io", "truncated": "format",
         "overflow": "STOP", "extra_lu": "STOP", "disabled": "STOP", "descriptor": "STOP",
+        "wrong_last": "STOP", "wrong_bs": "STOP", "wrong_boot": "STOP", "invalid_boot": "STOP",
+        "no_map": "STOP", "short_map": "STOP", "map_error": "STOP", "last_disabled": "STOP",
         "scan": "STOP", "calibration": "STOP", "init": "STOP", "link": "STOP"
     }.items():
         cases.append((4096, case, error, ["boot_a", "userdata"]))
@@ -74,7 +77,9 @@ def main():
     with tempfile.TemporaryDirectory(dir=out) as temp:
         image = Path(temp) / "mock.img"
         for bs, case, error, names in cases:
-            disk = fixture(bs, case, names)
+            disk = (b"".join(fixture(bs, case, v) for v in android.values()) if case == "four"
+                    else fixture(bs, case, names))
+            budget = (4 if case == "four" else 1) * (2 + 2*16384//bs)
             image.write_bytes(disk)
             sha = hashlib.sha256(disk).hexdigest()
             baseline = None
@@ -88,7 +93,7 @@ def main():
                 assert not r.stderr or r.stderr.startswith("reads="), r.stderr
                 baseline = (r.stdout, r.stderr)
             reads = int(r.stderr.strip().split("=")[-1] or 0)
-            assert reads <= 2 + 2*16384//bs
+            assert reads <= budget
             if error:
                 if error == "STOP":
                     assert reads == 0
@@ -96,11 +101,17 @@ def main():
                     assert reads == 2
                 malformed(r.stdout)
             else:
-                assert reads == 2 + 2*16384//bs
+                assert reads == budget
                 data = parse(r.stdout.splitlines(), True)
                 assert data["approved_bytes"] == 0 and data["bytes"] == len(disk)
                 assert "redacted_fixture" not in r.stdout
-                if case == "valid":
+                if case == "four":
+                    assert [d["android_exact"] for d in data["disks"]] == [[k] for k in android]
+                    (out / "four.html").write_text(render(data))
+                    (out / "four.json").write_text(json.dumps(data, indent=2, ensure_ascii=False))
+                    malformed(r.stdout.replace("GEOMETRY 3 4096", "GEOMETRY 3 1024"))
+                    malformed(r.stdout.replace("GEOMETRY 2", "GEOMETRY 3"))
+                elif case == "valid":
                     assert data["disks"][0]["android_exact"] == [list(android)[(512,1024,2048,4096).index(bs)]]
                 else:
                     assert "unknown" in r.stdout and not data["disks"][0]["android_exact"]

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Session-local actions only. Never close a window, inject Escape or change focus.
+set -eu
+export LC_ALL=C
+unlocked=$(gdbus call --session --timeout 1 --dest org.gnome.ScreenSaver \
+    --object-path /org/gnome/ScreenSaver --method org.gnome.ScreenSaver.GetActive)
+[ "$unlocked" = '(false,)' ] || exit 0
+visible=$(gdbus call --session --timeout 1 --dest sm.puri.OSK0 --object-path /sm/puri/OSK0 \
+    --method org.freedesktop.DBus.Properties.Get sm.puri.OSK0 Visible)
+case "$visible" in
+    '(<true>,)') exec gdbus call --session --timeout 1 --dest sm.puri.OSK0 \
+        --object-path /sm/puri/OSK0 --method sm.puri.OSK0.SetVisible false ;;
+    '(<false>,)') exec timeout 1 wtype -k XF86Back ;;
+esac

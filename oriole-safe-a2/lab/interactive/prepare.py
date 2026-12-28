@@ -5,7 +5,9 @@ import hashlib
 src=Path(__file__).resolve().parent
 def prepare(dest):
     screen=(src.parent/'display/screen.c').read_text()
-    backend=screen[:screen.index('static void box')]+screen[screen.index('static int char_dev'):screen.index('static void preview')]
+    frame=(src.parent/'display/frame.h').read_text()
+    backend=(screen[:screen.index('#include "frame.h"')]+frame[frame.index('#define MAX_BYTES'):frame.index('static void box')]+
+             frame[frame.index('static int char_dev'):]+screen[screen.index('static void drm_inventory'):screen.index('static void preview')])
     worker=screen[screen.index('void screen_worker'):]
     worker=worker.replace('uint64_t first=0','uint64_t first=0').replace('if (previous!=driver) first=now;', 'if (!first) first=now;')
     worker=worker.replace('render(&frame,s,now,first);','if (!draw(&frame,s,now)){s->screen_error=EINVAL;close(fd);break;}')

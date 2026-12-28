@@ -37,14 +37,17 @@ def inspect(profile, kernel, kit=None):
         node = re.findall(rf"^\s*{name} \{{([^{{}}]*)\}};", dts, re.M)
         require(len(node) == 1, name)
         nodes[name] = node[0]
-        expected = "okay" if probe or name.startswith("pcie") else "disabled"
+        expected = "okay" if (probe and name != "regulator-1") or name.startswith("pcie") else "disabled"
         require(f'status = "{expected}";' in node[0], name + " status")
     require('"ufs-vcc"' in nodes["regulator-1"], "regulator")
     require('0x214 0x04' in nodes["ufs@14700000"] and 'dma-coherent;' in nodes["ufs@14700000"], "IRQ/DMA")
+    if probe:
+        require("pinctrl-" not in nodes["ufs@14700000"], "default pinmux before guard")
+        require("nura,verified-gpt-geometry" not in dts, "unexpected GPT grant")
     binary = image.read_bytes()
     require(binary[56:60] == b"ARM\x64", "ARM64 Image")
     for tag in (b"NI050 BLOCKED UFS qualification pending", b"NI050 STOP lane=",
-                b"NI050 DENY SCSI", b"NI050 GPT ", b"NI050 COMPLETE"):
+                b"NI050 GEOMETRY ", b"NI050 DENY SCSI", b"NI050 GPT ", b"NI050 COMPLETE"):
         require((tag in binary) == probe, tag)
     sm = (kernel/"System.map").read_text()
     for symbol in ("ufshcd_init", "ufshcd_queuecommand"):

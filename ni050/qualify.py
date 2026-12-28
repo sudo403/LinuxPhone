@@ -10,7 +10,7 @@ import sys
 n=Path(__file__).resolve().parent
 w=n.parents[1]
 p=w.parents[1]
-o=p/'outputs/oriole-interactive-05.0'
+o=p/'outputs/oriole-interactive-05.1'
 src=n.parent/'oriole-safe-a2/lab/interactive'
 
 
@@ -29,7 +29,7 @@ def inspect(k):
     desktop=profile=='physical'
     wifi=profile=='wifi-probe'
     storage=profile=='storage-probe'
-    require(profile in ('physical','rescue','storage-probe','wifi-probe'),'profile')
+    require(profile in ('physical','rescue','storage-probe','wifi-probe','media'),'profile')
     pins=k.parent/('inputs.sha256' if desktop else profile+'.inputs')
     require(pins.read_bytes()==(src/'ni04/kernel.inputs').read_bytes(),'input mismatch')
     manifest=['.config','include/generated/autoconf.h','vmlinux','arch/arm64/boot/Image',
@@ -41,11 +41,14 @@ def inspect(k):
     dt=sp.check_output([k/'scripts/dtc/dtc','-qq','-I','dtb','-O','dts',k/manifest[4]],text=True)
     for name in ['ufs@14700000','phy@14704000','regulator-1']:
         block=re.findall(r'\s'+name+r' \{([^{}]*)\};',dt)
-        require(len(block)==1 and ('status = "'+('okay' if storage else 'disabled')+'";') in block[0],name)
+        require(len(block)==1 and ('status = "'+('okay' if storage and name!='regulator-1' else 'disabled')+'";') in block[0],name)
     flags=dict(USB_CONFIGFS_ACM=True,MODULE_SIG_FORCE=True,GS101_ACPM_TMU=True,
                BATTERY_MAX77759_FG_MODEL=True,CHARGER_MAX77759=True,DEVFREQ_THERMAL=True,
-               CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=True,DRM_PANFROST=desktop or wifi,
+               CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=True,DRM_PANFROST=desktop or wifi or profile=='media',
                PCIE_GS101=wifi,SCSI_UFS_EXYNOS=storage,PHY_SAMSUNG_UFS=storage)
+    if profile=='rescue':
+        flags.update(DRM_GS101=True, DRM_PANEL_SAMSUNG_S6E3FC3=True, DRM_FBDEV_EMULATION=True,
+                     KEYBOARD_GPIO=True, INPUT_EVDEV=True, BLK_DEV_SD=False)
     for key,enabled in flags.items():
         key='CONFIG_'+key
         require((key+'=y' in cfg.splitlines())==enabled and
@@ -63,7 +66,7 @@ def inspect(k):
             else:
                 require(f in cfg.splitlines(),f)
     counts={}
-    for group,required in [('drivers/gpu/drm/panfrost/',desktop or wifi),
+    for group,required in [('drivers/gpu/drm/panfrost/',desktop or wifi or profile=='media'),
                            ('drivers/pci/controller/dwc/pcie-gs101-',wifi),
                            ('drivers/ufs/',storage),('drivers/phy/samsung/phy-gs101-ufs',storage)]:
         objects=[x for x in members if x.startswith(group)]

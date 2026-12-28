@@ -1,0 +1,15 @@
+// The live account and SFTP principal never act as administrators.
+polkit.addAdminRule(function(action, subject) {
+    return ["unix-user:nura-admin"]
+})
+polkit.addRule(function(action, subject) {
+    if (subject.user == "nura-dev") {
+        return polkit.Result.NO
+    }
+    if (subject.user == "nura" && action.id == "org.nura.developer.enable") {
+        if (!subject.active || !subject.local) {
+            return polkit.Result.NO
+        }
+        return polkit.Result.AUTH_ADMIN
+    }
+})

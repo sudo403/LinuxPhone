@@ -5,9 +5,9 @@ set -euo pipefail
 umask 077
 n=$(dirname "$(realpath "$0")")
 p=$(realpath "$n/../../../../..")
-v=$p/outputs/oriole-interactive-05.0/storage-probe
+v=$p/outputs/oriole-interactive-05.1/storage-probe
 k=$(realpath "$1")
-x=$(mktemp -d "$p/work/ni050/gate.XXXXXXXX")
+x=$(mktemp -d "$p/work/ni051/gate.XXXXXXXX")
 mkdir "$x/vm"
 echo "$x"
 cmp "$k/arch/arm64/boot/Image" "$v/Image"
@@ -27,7 +27,7 @@ s=s[:start]+'''    soc@0 {
         ufs@14700000 { compatible = "google,gs101-ufs"; status = "okay"; };
         phy@14704000 { status = "okay"; };
     };
-    regulator-1 { status = "okay"; };
+    regulator-1 { status = "disabled"; };
 };
 '''
 Path(sys.argv[2]).write_text(s)

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import select
 import shutil
 import subprocess as sp
 import threading
@@ -281,6 +282,8 @@ class Session:
         self.sent = False
         self.bus = None
         self.bus_lock = threading.Lock()
+        self.forward = None
+        self.forward_attempted = False
 
     def record(self, text):
         print(text, flush=True)
@@ -348,7 +351,7 @@ class Session:
         # Avoid leaking a session credential into redirected console logs.
         with open('/dev/tty', 'w') as terminal:
             print('Временный PIN lab ·', self.pin, '· не записывайте экран ноутбука', file=terminal, flush=True)
-        self.record("PROGRESS · ожидание приёмника NI-05.0")
+        self.record("PROGRESS · ожидание приёмника NI-05.1")
         self.worker = threading.Thread(target=self.work, daemon=True)
         self.worker.start()
 
@@ -393,7 +396,62 @@ class Session:
         if lease is not None:
             lease.close()
 
+    def web_lease(self, dev=None):
+        """Send only a validated interface/index pair, or release it on NM loss."""
+        if not (self.owns and self.public and getattr(self, 'direct', False)):
+            return
+        try:
+            if dev and not self.forward_attempted:
+                self.forward_attempted = True
+                # Reuse launcher sudo -v. Never prompt from the ACM worker.
+                # An isolated interpreter needs no access to a writable import path.
+                src = Path(__file__).with_name('forward51.py').read_text()
+                self.forward = sp.Popen(['/usr/bin/sudo', '-n', '/usr/bin/setpriv',
+                    '--no-new-privs', '--bounding-set=-all,+net_admin',
+                    '/usr/bin/python3', '-IB', '-c', src, self.port], env=ENV,
+                    stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.DEVNULL, bufsize=0)
+            proc = self.forward
+            if proc is None:
+                return
+            message = f'{dev[0]} {dev[1]}\n' if dev else '-\n'
+            proc.stdin.write(message.encode('ascii'))
+            if not select.select([proc.stdout], [], [], 6)[0]:
+                raise TimeoutError()
+            status = proc.stdout.readline(64).strip().decode('ascii')
+            if status not in ('web', 'unchanged', 'unavailable', 'closed'):
+                raise OSError()
+        except (OSError, ValueError, sp.SubprocessError):
+            status = 'unavailable'
+            if self.forward:
+                self.forward.stdin.close()
+        if dev:
+            self.net39['forward_lease'] = status
+        else:
+            self.net39['forward_release'] = status
+        self.record('NCM · ' + {
+            'web':'пересылка TCP 80/443 разрешена для Nura',
+            'unchanged':'автоматическое исключение FORWARD неприменимо',
+            'closed':'временное исключение FORWARD снято',
+            'unavailable':'проверьте sudo, iptables, NAT и FORWARD · SSH остаётся доступным'
+        }[status])
+
     def network(self, journal):
+        try:
+            self._network(journal)
+        finally:
+            if self.forward:
+                # EOF is also delivered after SIGKILL of the launcher.
+                self.forward.stdin.close()
+                try:
+                    ok = self.forward.wait(timeout=15) == 0
+                except sp.TimeoutExpired:
+                    ok = False
+                self.forward.stdout.close()
+                self.net39['forward_cleanup'] = ok
+                if not ok:
+                    self.record('NCM · очистка не подтверждена, проверьте правила nura51- в FORWARD')
+
+    def _network(self, journal):
         import dbus
         stage=getattr(self,'wire39',None)
         self.net39={}
@@ -449,6 +507,7 @@ class Session:
                     if (not connected or time.monotonic() >= next_probe) and not ready(dev[0]):
                         (ROOT / 'online').unlink(missing_ok=True)
                         if connected:
+                            self.web_lease()
                             self.net39.update(route=False,dns=False,https=False,verified=False)
                             package=None
                             next_probe=0
@@ -489,6 +548,7 @@ class Session:
                             return
                         write(ROOT / 'online', '')
                         self.record('Проверен ключ Nura. Доступны ssh, push, pull.')
+                        self.web_lease(dev)
                         connected = True
                     if time.monotonic() >= next_probe:
                         require(interface(self.port)==dev and ready(dev[0]),'смена маршрута')
@@ -500,6 +560,12 @@ class Session:
                                 package=extra.get('package') if extra.get('ok') else None
                                 detail['extended']=extra
                                 self.net39.update(verified=bool(extra.get('ok')))
+                                self.record('NCM · ' + ' · '.join(label + (' OK' if success else ' нет')
+                                    for label, success in [('USB/IP/SSH', detail.get('ssh') == 0),
+                                        ('DNS', detail.get('dns_rc') == 0),
+                                        ('HTTPS Alpine', detail.get('ok')),
+                                        ('HTTPS kernel.org', extra.get('kernel_org', {}).get('ok')),
+                                        ('репозиторий apk', (extra.get('package') or {}).get('ok'))]))
                             self.net39['probe']=detail
                             self.record('NCM probe '+json.dumps(detail,sort_keys=True))
                         result = internet_probe(self.cancel, self.port, dev, save_probe)
@@ -561,6 +627,7 @@ class Session:
                         return
             finally:
                 self.close_lease(bus)
+                self.web_lease()
                 (ROOT / 'online').unlink(missing_ok=True)
             if direct and not self.cancel.is_set():
                 self.net39.update(disconnected=True,last_verified=self.net39.get("verified"),verified=False)

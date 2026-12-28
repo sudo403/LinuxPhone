@@ -9,10 +9,19 @@ if "ni050_hwsim" not in Path("/proc/cmdline").read_text().split():
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/test.apk":
+            data = Path("/run/fixture.apk").read_bytes()
+        elif self.path == "/bulk":
+            data = bytes(2 * 1024 * 1024)
+        elif self.path == "/":
+            data = b"NI050\n"
+        else:
+            self.send_error(404)
+            return
         self.send_response(200)
-        self.send_header("Content-Length", "6")
+        self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(b"NI050\n")
+        self.wfile.write(data)
 
 
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

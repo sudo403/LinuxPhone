@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 export P="$HOME/Apps/LinuxPhone"
-d="$P/work/ni050"
+d="$P/work/ni051"
 export F="$d/src/oriole-safe-a2" K="${NI050_BUILD:?}/physical" ORIOLE_INPUTS="$P" PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1
 export W="$P/work/no-ufs" B="$P/work/no-ufs-avb" T="$P/outputs/oriole-pid1-timer7"
 export H="$P/work/display-fix" Z="$P/outputs/oriole-display-fix" NI02=1
@@ -13,7 +13,7 @@ python3 -B ni04/layout.py "$K"
 cd "$F"
 for side in a b; do
  X=$(mktemp -d "$d/repack.XXXXXXXX")
- export X V=$X/oriole-interactive-05.0 O=$X/oriole-interactive-05.0
+ export X V=$X/oriole-interactive-05.1 O=$X/oriole-interactive-05.1
  mkdir -p "$V/checks"
  python3 -Bm lab.interactive.pack
  if [[ $side == a ]];then first=$V;fi

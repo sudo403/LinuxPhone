@@ -21,9 +21,13 @@ def require(cond,what):
 def verify(out):
     cmd=(out.with_suffix('.dhd')/'.dhd_linux.o.cmd').read_text()
     require('-DDHD_MODULE_INIT_FORCE_SUCCESS' not in cmd and '-DBCMDHD_MODULAR' in cmd, 'module errno')
+    for flag in ('POWERUP_MAX_RETRY=0','GET_CUSTOM_MAC_ENABLE','SUPPORT_MULTIPLE_NVRAM',
+                 'SUPPORT_MULTIPLE_CLMBLOB','DHD_LINUX_STD_FW_API'):
+        require('-D'+flag in cmd,flag)
     cfg=set((out/'.config').read_text().splitlines())
     for key in ('CFG80211','RFKILL','PCIE_GS101','FW_LOADER','CFG80211_REQUIRE_SIGNED_REGDB',
-                'MODULE_SIG_FORCE','MODULE_SIG_SHA512','EXYNOS_IOMMU'):
+                'MODULE_SIG_FORCE','MODULE_SIG_SHA512','EXYNOS_IOMMU','BT','BT_LE','BT_BREDR',
+                'BT_HIDP','UHID','BT_HCIUART','BT_HCIUART_BCM','BT_HCIUART_SERDEV','BT_BCM'):
         require('CONFIG_'+key+'=y' in cfg,key)
     require(not any('UFS' in k and k.endswith(('=y','=m')) for k in cfg),'UFS')
     dt=out/'arch/arm64/boot/dts/exynos/google/gs101-oriole.dtb'
@@ -33,6 +37,8 @@ def verify(out):
         block=text.split(node+' {',1)[1].split('};',1)[0]
         require('status = "'+status+'";' in block,node)
     require('android,bcmdhd_wlan' in text and 'wl_host_wake' in text,'wake')
+    bt=out/'gs101-oriole-bt.dtb'
+    sp.run(['bash',here/'radios.sh',dt,bt],check=True)
     module,=(out/'install').rglob('bcmdhd4389.ko*')
     plain=(out.with_suffix('.dhd')/'bcmdhd4389.ko').read_bytes()
     b=sp.check_output(['zstd','-dc',module]) if module.suffix=='.zst' else module.read_bytes()
@@ -57,7 +63,9 @@ def verify(out):
     require('pcie' in refs and 'cfg80211' in refs,'driver bindings')
     return dict(driver='bcmdhd4389',release=release,sha256=hashlib.sha256(b).hexdigest(),
                 signature='PASS',symbols=len(required),providers=sorted({exported[x] for x in required}),
-                panfrost=offsets(out),pcie0='disabled',pcie1='okay',radio='NOT TESTED')
+                panfrost=offsets(out),pcie0='disabled',pcie1='okay',pcie1_spi=509,
+                bluetooth='disabled in WLAN DTB',bt_only_dtb=hashlib.sha256(bt.read_bytes()).hexdigest(),
+                radio='NOT TESTED')
 
 
 if __name__=='__main__':
