@@ -92,7 +92,8 @@ def overview(plan,start,only_devfreq=False):
           'STOP при перегреве, потере измерений, ошибке GPU/CPUFreq, USB или возврата. Без повторов.\n'
           + ('Без раздачи сети и рабочего стола. ' if only_devfreq else
              'Последний этап использует временный общий интернет NetworkManager и SSH по USB. ')+
-          'Нужны питание ноутбука, резервная копия, проверенный возврат, холодный Pixel, один кабель, '
+          'Ноутбук может работать от аккумулятора. Убедитесь, что заряда хватит на весь сеанс. '
+          'Нужны резервная копия, проверенный возврат, холодный Pixel, один кабель, '
           'без OTA и других клиентов. Включите видео телефона. Не снимайте PIN на ноутбуке.\n'
           'Ctrl+C отменяет продолжение. Не вынимайте кабель. Дождитесь возврата либо завершите рабочий стол '
           'через «Возврат в Android». Системные запросы Android и sudo остаются отдельными.',flush=True)
@@ -108,10 +109,6 @@ def offline(app):
 
 
 def laptop():
-    supplies=Path('/sys/class/power_supply')
-    require(any((d/'online').is_file() and (d/'online').read_text().strip()=='1' and
-                (d/'type').read_text().strip() in ('Mains','USB_PD','USB_C')
-                for d in supplies.glob('*')),'нужно подтверждённое внешнее питание ноутбука')
     for p in Path('/proc').glob('[0-9]*/comm'):
         try:
             name=p.read_text().strip()

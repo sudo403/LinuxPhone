@@ -147,6 +147,22 @@ class Suite(unittest.TestCase):
         self.calls=[]
         self.permit=s.Permit(self.plan,0,lambda _: 'RAM '+s.key(self.plan)[:12])
 
+    def test_laptop_on_battery_still_checks_competing_clients(self):
+        proc=self.root/'proc'
+        proc.mkdir()
+        ac=self.root/'sys/class/power_supply/AC'
+        ac.mkdir(parents=True)
+        (ac/'type').write_text('Mains\n')
+        (ac/'online').write_text('0\n')
+        with patch.object(s,'Path',side_effect=lambda path: self.root/path.lstrip('/')):
+            s.laptop()
+            client=proc/'123'
+            client.mkdir()
+            (client/'comm').write_text('fastboot\n')
+            (client/'cmdline').write_bytes(b'fastboot\0devices\0')
+            with self.assertRaisesRegex(s.Stop,'конкурирующий клиент fastboot'):
+                s.laptop()
+
     def test_stream(self):
         for old in (False,):
             d=self.logs/('ni.old' if old else 'ni.new')

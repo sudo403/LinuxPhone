@@ -2,6 +2,8 @@
 
 Команда первого шага из этого каталога — `./nura-run check`. Она проверяет файлы локально. Самопроизвольных действий с подключённым телефоном нет.
 
+Из другого каталога используйте `~/Apps/LinuxPhone/outputs/oriole-interactive-05.0/nura-run rescue --dry-run` для проверки Rescue. В NI-04.4.1 команды rescue нет.
+
 [Сводный отчёт](reports/NI-05.0.html) · [Передача владельцу](HANDOFF.md) · [Порядок испытаний](PHYSICAL_TEST_PLAN.md) · [Ограничения](KNOWN_LIMITATIONS.md) · [Контрольные суммы](SHA256SUMS)
 
 | Команда | Поведение |
