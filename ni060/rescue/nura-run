@@ -1,0 +1,8 @@
+#!/bin/bash
+set -eu
+umask 077
+d=$(dirname "$(realpath "$0")")
+case "${1:-}" in
+  stock-plan|stock-verify) exec /usr/bin/python3 -IB "$d/stock.py" "$@" ;;
+  *) exec /usr/bin/python3 -IB "$d/owner.py" "$@" ;;
+esac
