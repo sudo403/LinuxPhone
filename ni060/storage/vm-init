@@ -1,0 +1,51 @@
+#!/bin/sh
+# Isolated ARM64 VM only. Do not use on an actual phone.
+[ "$$" = 1 ] || exit 2
+export PATH=/bin
+/bin/busybox --install -s /bin
+die() {
+    echo "NI051 FAIL $1"
+    sync
+    poweroff -f
+    while :; do sleep 1; done
+}
+mount -t proc proc /proc && mount -t sysfs sysfs /sys && mount -t devtmpfs devtmpfs /dev || die mounts
+grep -qw nura_vm_only=1 /proc/cmdline || die guard
+[ "$(cat /sys/block/vda/serial)" = nura051test ] || die vda
+mkdir /disk /merged /lower || die dirs
+mount -t ext4 -o nodev,nosuid /dev/vda /disk || die ext4
+. /expected
+grep -q ni060-virtual-v1 /disk/nura.json || die manifest
+[ "$(sha256sum /disk/$slot/root.sqfs | cut -f1 -d' ')" = "$root" ] || die hash
+losetup -r /dev/loop0 /disk/$slot/root.sqfs || die loop
+mount -t squashfs -o ro /dev/loop0 /lower || die rootfs
+mount -t overlay overlay -o lowerdir=/lower,upperdir=/disk/$slot/upper,workdir=/disk/$slot/work /merged || die overlay
+mount -o bind /disk/shared/home /merged/home || die home
+[ "$(cat /merged/etc/nura-base)" = "$slot" ] || die generation
+case "$testcase" in
+  install-A)
+    echo owner > /merged/home/demo && echo old > /merged/etc/version || die first
+    ;;
+  trial-B)
+    [ "$(cat /merged/home/demo)" = owner ] && [ ! -e /merged/etc/version ] || die layers
+    echo new > /merged/etc/version || die second
+    ;;
+  retry-B)
+    [ "$(cat /merged/home/demo)" = owner ] && [ ! -e /merged/etc/version ] &&
+        [ "$(cat /disk/B/upper.1/etc/version)" = new ] || die archive
+    ;;
+  stable-B)
+    [ "$(cat /merged/home/demo)" = owner ] && [ "$(cat /merged/etc/version)" = new ] || die confirm
+    ;;
+  rollback-A|cancel-A)
+    [ "$(cat /merged/home/demo)" = owner ] && [ "$(cat /merged/etc/version)" = old ] || die rollback
+    ;;
+  *) die testcase ;;
+esac
+chroot /merged /usr/bin/busybox true || die chroot
+umount /merged/home && umount /merged && umount /lower && losetup -d /dev/loop0 && umount /disk || die cleanup
+# Reuse ni050/generations/run.py transport and its fixed marker.
+echo "NI051 PASS $testcase"
+sleep 1
+poweroff -f
+while :; do sleep 1; done

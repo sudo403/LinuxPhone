@@ -44,7 +44,7 @@ def run(*args):
 
 
 def provision(p,tmp,baseline=False,full=False):
-    kernel=p/'work/ni03/virtual/arch/arm64/boot/Image'
+    kernel=p/'work/dependencies/vm/ni03/Image'
     image=p/'work'/('ni051' if baseline else 'ni052')/'nura.sqfs'
     source=BASE if baseline else CURRENT
     require(sha(kernel)==KERNEL and sha(image)==source,'unrecognized reference')
@@ -55,7 +55,7 @@ def provision(p,tmp,baseline=False,full=False):
     for d in ('A/upper','A/work','repo/aarch64'):(seed/d).mkdir(parents=True)
     (seed/'nura051-virtual-only').touch()
     for name,digest in PACKAGES.items():
-        src=p/'work/ni036/persistent/downloads'/name
+        src=p/'work/dependencies/apk'/name
         require(sha(src)==digest,'repository changed')
         shutil.copy(src,seed/'repo/aarch64'/name)
 
@@ -76,7 +76,7 @@ def provision(p,tmp,baseline=False,full=False):
         target=sysup/directory/f'nura_{version}.sqfs'
         if full:
             # Keep both release files immutable and unmodified, even in the transfer test.
-            run('cp','--reflink=auto',p/'work/ni051/nura.sqfs' if slot=='A' else image,target)
+            run('cp','--reflink=auto',p/'outputs/oriole-interactive-05.1/desktop/nura.sqfs' if slot=='A' else image,target)
             require(sha(target)==(BASE if slot=='A' else CURRENT),'unexpected generation')
         else:
             run(*loader,tools/'usr/bin/mksquashfs',mini,target,'-noappend','-all-root','-no-progress',
@@ -94,7 +94,7 @@ def provision(p,tmp,baseline=False,full=False):
     signer=Ed25519PrivateKey.generate()
     message=f"nura-virt-arm64:v2:schema2:{images['B']}".encode()
     (seed/'installed/nura_2.sig').write_bytes(signer.sign(message))
-    s=p/'work/ni02/mesa/sysroot'
+    s=p/'work/dependencies/mesa/sysroot'
     run('clang','--target=aarch64-alpine-linux-musl',f'--sysroot={s}',
         f'--gcc-install-dir={s}/usr/lib/gcc/aarch64-alpine-linux-musl/15.2.0',
         f'--ld-path={Path(cc).parent}/ld.lld','-idirafter','/usr/include','-O2','-fPIE','-pie',
@@ -119,14 +119,14 @@ def provision(p,tmp,baseline=False,full=False):
 
 
 def boot(p,tmp,number,scenario,initrd):
-    kernel=p/'work/ni03/virtual/arch/arm64/boot/Image'
+    kernel=p/'work/dependencies/vm/ni03/Image'
     require(sha(kernel)==KERNEL and sha(tmp/'initrd')==initrd,'boot pair mismatch')
     path=tmp/'disk.img'
     require(path.is_file() and not path.is_symlink() and path.stat().st_nlink==1,'disk guard')
     serial=tmp/f'boot-{number}.private'
     serial.touch(mode=0o600,exist_ok=False)
     args=['bwrap','--unshare-all','--new-session','--die-with-parent','--clearenv',
-        '--ro-bind',p/'work/build2/hostdb','/','--ro-bind',p/'work/ni03/qmods/usr/lib/qemu','/usr/lib/qemu',
+        '--ro-bind',p/'work/build2/hostdb','/','--ro-bind',p/'work/dependencies/qmods/usr/lib/qemu','/usr/lib/qemu',
         '--dev','/dev','--proc','/proc','--tmpfs','/tmp','--ro-bind',kernel,'/tmp/Image',
         '--ro-bind',tmp/'initrd','/tmp/initrd','--bind',path,'/tmp/disk','--bind',serial,'/tmp/serial',
         '--setenv','PATH','/usr/bin:/bin','/usr/bin/qemu-system-aarch64','-M','virt,gic-version=3',

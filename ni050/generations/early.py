@@ -15,7 +15,7 @@ from run import boot, provision, require, sha, cpio
 
 P = Path(__file__).resolve().parents[5]
 LAB = P/'work/ni052/ufslab'
-KERNEL = P/'work/ni03/virtual/arch/arm64/boot/Image'
+KERNEL = P/'work/dependencies/vm/ni03/Image'
 
 
 def flush(path, value):
@@ -114,7 +114,7 @@ class Trial:
         failed.write_bytes(cpio({'fault':b'no init program'}))
         # No virtual disk attached. The outer selector has already spent the try.
         cmd=['bwrap','--unshare-all','--new-session','--die-with-parent','--clearenv',
-             '--ro-bind',P/'work/build2/hostdb','/','--ro-bind',P/'work/ni03/qmods/usr/lib/qemu','/usr/lib/qemu',
+             '--ro-bind',P/'work/build2/hostdb','/','--ro-bind',P/'work/dependencies/qmods/usr/lib/qemu','/usr/lib/qemu',
              '--dev','/dev','--proc','/proc','--tmpfs','/tmp','--ro-bind',self.dir/'B/Image','/tmp/Image',
              '--ro-bind',failed,'/tmp/bad','--setenv','PATH','/usr/bin:/bin',
              '/usr/bin/qemu-system-aarch64','-M','virt,gic-version=3','-cpu','max','-accel','tcg,thread=single',
