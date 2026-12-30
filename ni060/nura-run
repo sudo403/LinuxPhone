@@ -114,6 +114,12 @@ def main(action,*params):
         for name,(expected,size) in json.loads((root/action/'images.json').read_text()).items():
             with (root/action/name).open('rb') as f:
                 ensure(os.fstat(f.fileno()).st_size==size and hashlib.file_digest(f,'sha256').hexdigest()==expected,name)
+        if action=='live':
+            pins=json.loads((root/'installed-A/manifest.json').read_text())
+            for name,path in [('root.sqfs','userspace/rootfs.sqfs'),('modules.sqfs','native/modules.sqfs')]:
+                with (root/path).open('rb') as f:
+                    ensure(hashlib.file_digest(f,'sha256').hexdigest()==pins[name],name)
+            print('Live · обе базы для передачи проверены. USB не открыт.')
         return
     if action in ('help','--help'): return print(commands)
     raise ValueError(commands)
