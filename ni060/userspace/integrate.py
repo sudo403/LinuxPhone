@@ -39,6 +39,13 @@ for name in ['session','nura-shell','firstboot','nura-usb-access']:
     dest={'session':'bin/nura-session','firstboot':'sbin/nura-first-login',
           'nura-usb-access':'sbin/nura-usb-access','nura-shell':'bin/nura-shell'}[name]
     put('usr/local/'+dest, (here/name).read_text(),0o755)
+# Phrog 0.53 sent an empty user to greetd in both VM profiles.
+edit('etc/group','input:x:23:\n','input:x:23:greetd\n')
+put('usr/local/bin/nura-greeter',(here/'nura-greeter').read_text(),0o755)
+edit('etc/phrog/greetd-config.toml','/usr/libexec/phrog-greetd-session','/usr/local/bin/nura-greeter')
+# NM r104 warns about this unsupported global default. Leave retry policy per profile.
+wifi=Path('usr/lib/NetworkManager/conf.d/90-oriole-wifi.conf')
+put(wifi,wifi.read_text().replace('connection.autoconnect-retries=0\n',''))
 system='etc/systemd/system/'
 for name in ('greetd.service','systemd-udev-trigger.service.d/80-nura.conf','systemd-udevd.service.d/80-nura.conf',
              'bluetooth.service.d/92-nura.conf','graphical.target.wants/nura-desktop.service',
@@ -89,9 +96,6 @@ edit('usr/share/glib-2.0/schemas/99_nura.gschema.override','idle-delay=0','idle-
 put('usr/share/glib-2.0/schemas/99_nura_auth.gschema.override',"""[org.gnome.desktop.screensaver:Phosh]
 lock-enabled=true
 lock-delay=0
-[mobi.phosh.phrog]
-last-user='lab'
-last-session='phosh'
 """)
 sp.run(['glib-compile-schemas','usr/share/glib-2.0/schemas'],check=True)
 phoc=Path('etc/phosh/phoc.ini')

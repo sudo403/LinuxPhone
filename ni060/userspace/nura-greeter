@@ -1,0 +1,69 @@
+#!/usr/bin/python3 -IB
+"""Local single-user greetd client. All authentication stays with PAM."""
+import json, os, resource, socket, struct, subprocess, sys, time
+
+def read_exact(sock,n):
+    if not 0<n<=65536:
+        raise ValueError('invalid greetd frame')
+    result=bytearray()
+    while len(result)<n:
+        part=sock.recv(n-len(result))
+        if not part:
+            raise EOFError
+        result.extend(part)
+    return bytes(result)
+
+def exchange(sock,kind,**data):
+    buf=json.dumps(dict(type=kind,**data)).encode()
+    sock.sendall(struct.pack('=I',len(buf))+buf)
+    length,=struct.unpack('=I',read_exact(sock,4))
+    return json.loads(read_exact(sock,length))
+
+def login(sock,prompt):
+    reply=exchange(sock,'create_session',username='lab')
+    answered=False
+    for _ in range(8):
+        if reply['type']=='success' and answered:
+            return exchange(sock,'start_session',cmd=['/usr/local/bin/nura-session'],
+                            env=['XDG_SESSION_TYPE=wayland','XDG_SESSION_DESKTOP=phosh',
+                                 'XDG_CURRENT_DESKTOP=Phosh:GNOME'])['type']=='success'
+        if reply['type']!='auth_message':
+            break
+        kind=reply['auth_message_type']
+        if kind=='secret' and not answered:
+            value=prompt()
+            if not value or len(value)>96 or any(ord(ch)<32 for ch in value):
+                break
+            answered=True
+            reply=exchange(sock,'post_auth_message_response',response=value)
+            del value
+        elif kind=='info':
+            reply=exchange(sock,'post_auth_message_response',response=None)
+        else:
+            break
+    exchange(sock,'cancel_session')
+    return False
+
+def main():
+    resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+    if os.getuid()==0 or not os.isatty(0):
+        raise ValueError('local greeter required')
+    label='Nura Linux  /  lab'
+    while True:
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(20)
+            sock.connect(os.environ['GREETD_SOCK'])
+            def prompt():
+                return subprocess.check_output(['/usr/bin/unl0kr','-m',label],text=True,
+                                               stderr=subprocess.DEVNULL).rstrip('\n')
+            if login(sock,prompt):
+                return
+        label='Login failed  /  lab'
+        time.sleep(3)
+
+if __name__=='__main__':
+    try:
+        main()
+    except Exception:
+        time.sleep(3)
+        sys.exit('Local login unavailable')
