@@ -1,0 +1,156 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-only
+[ "$$" = 1 ] || exit 2
+export PATH=/bin
+/bin/busybox --install -s /bin
+umask 077
+stop() {
+    echo "NI060 STOP $1"
+    sync
+    if [ "${mode:-}" = installed ]; then poweroff -f; fi
+    reboot -f
+    while :; do sleep 3; done
+}
+mount -t proc proc /proc || stop proc
+mount -t sysfs sysfs /sys || stop sys
+mount -t devtmpfs devtmpfs /dev || stop dev
+mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /run || stop run
+mkdir -m755 /run/nura /newroot /run/base /run/state || stop mkdir
+mode=@MODE@
+slot=@SLOT@
+echo "NI060 init $mode"
+# Only the VM variant understands virtio disks. A boot argument cannot select another mode.
+if [ "$mode" = vm ]; then
+    [ "$(cat /sys/block/vda/serial)" = nura060test ] || stop virtio
+    data=/dev/vda
+else
+    tr '\000' '\n' </proc/device-tree/compatible | grep -qx google,gs101-oriole || stop board
+    [ "$(uname -r)" = '@RELEASE@' ] || stop abi
+    echo 1 >/proc/sys/kernel/kexec_load_disabled || stop kexec
+fi
+@LOAD@
+usb() {
+    mount -t configfs none /sys/kernel/config || return 1
+    g=/sys/kernel/config/usb_gadget/nura
+    mkdir "$g" && cd "$g" || return 1
+    echo 0x1d6b >idVendor && echo 0x0104 >idProduct &&
+    mkdir strings/0x409 configs/c.1 functions/acm.usb0 &&
+    echo Nura >strings/0x409/manufacturer && echo "NI060 $mode" >strings/0x409/product &&
+    ln -s "$g/functions/acm.usb0" configs/c.1/ || return 1
+    if [ "$mode" != ufs ]; then
+        mkdir functions/acm.live functions/ncm.usb0 &&
+        echo 02:77:03:00:00:01 >functions/ncm.usb0/host_addr &&
+        echo 02:77:03:00:00:02 >functions/ncm.usb0/dev_addr &&
+        ln -s "$g/functions/acm.live" configs/c.1/ &&
+        ln -s "$g/functions/ncm.usb0" configs/c.1/ || return 1
+    fi
+    for i in $(seq 1 100); do
+        set -- /sys/class/udc/*
+        [ -d "$1" ] && break
+        sleep .1
+    done
+    [ "$#" = 1 ] && [ -d "$1" ] && echo "${1##*/}" >UDC && cd /
+}
+freeze() {
+    for i in $(seq 1 100); do
+        set -- /dev/sd[a-z]
+        [ "$#" = 4 ] && break
+        sleep .1
+    done
+    [ "$#" = 4 ] || return 1
+    for dev in /dev/sd[a-z] /dev/sd[a-z][0-9]*; do
+        [ -b "$dev" ] && blockdev --setro "$dev" &&
+            [ "$(blockdev --getro "$dev")" = 1 ] || return 1
+    done
+}
+case "$mode" in
+ufs|live)
+    freeze || stop readonly
+    usb || stop usb
+    if [ "$mode" = ufs ]; then
+        timeout 25 /bin/nura-gpt --read-only-ufs >/run/map 2>&1 || echo 'NI060 STOP GPT' >>/run/map
+        cat /run/map
+        timeout 25 sh -c 'cat /run/map >/dev/ttyGS0'
+        sleep 2
+        stop end
+    fi
+    # Untrusted ACM bytes remain in tmpfs and cannot be mounted before both hashes match.
+    timeout 200 sh -c 'stty -F /dev/ttyGS1 raw -echo &&
+        exec 3</dev/ttyGS1 && echo NI060-READY >/dev/ttyGS0 &&
+        dd bs=4096 iflag=fullblock count=@BLOCKS@ <&3 of=/run/state/root.sqfs &&
+        head -c @MODSIZE@ <&3 >/run/state/modules.sqfs' || stop transfer
+    base=/run/state
+    ;;
+installed)
+    grep -Eq '^androidboot.slot_suffix[[:space:]]*=[[:space:]]*"_@LOW@"$' /proc/bootconfig || stop slot
+    for i in $(seq 1 100); do [ -e /sys/class/block/sda27 ] && break; sleep .1; done
+    matches=0
+    for entry in /sys/class/block/sd*/uevent; do
+        grep -qx 'PARTNAME=userdata' "$entry" || continue
+        case "$(readlink -f "$entry")" in */14700000.ufs/host*) ;; *) stop host;; esac
+        data=/dev/$(basename "$(dirname "$entry")")
+        matches=$((matches+1))
+    done
+    [ "$matches" = 1 ] || stop partition
+    # Only the donor's LUKS2 subsystem oriole-inline. Never try a plain mapping.
+    oriole-fde status "$data" >/dev/null || stop not-inline
+    mkdir -p /dev/mapper /run/cryptsetup || stop mapper
+    systemd-udevd --daemon || stop udev
+    udevadm trigger --action=add --subsystem-match=input || stop input
+    udevadm settle -t 10 || stop settle
+    # One local attempt. No cached credential, remote unlock or Weaver enrolment.
+    CRYPTTAB_SOURCE="$data" CRYPTTAB_TRIED=0 unl0kr -m 'Nura Linux' |
+        oriole-fde open "$data" nura || stop unlock
+    udevadm control --exit || stop udev-exit
+    [ -b /dev/mapper/nura ] || stop encrypted-volume-required
+    data=/dev/mapper/nura
+    (usb) || echo "NI060 NCM unavailable"
+    ;;
+vm) ;;
+*) stop profile;;
+esac
+if [ "$mode" != live ]; then
+    mount -t ext4 -o nodev,nosuid "$data" /run/state || stop volume
+    base=/run/state/$slot
+fi
+check() {
+    [ -f "$base/$1" ] && [ ! -L "$base/$1" ] &&
+        echo "$2  $base/$1" | sha256sum -c - >/dev/null || stop "$1"
+}
+check root.sqfs @ROOT@
+check modules.sqfs @MOD@
+echo 'NI060 hashes OK'
+mount -t squashfs -o loop,ro,nodev "$base/root.sqfs" /run/base || stop lower
+mkdir -p "$base/upper" "$base/work" || stop overlay
+mount -t overlay overlay -o "lowerdir=/run/base,upperdir=$base/upper,workdir=$base/work" /newroot || stop overlay
+mkdir -p /newroot/usr/lib/modules || stop modules
+mount -t squashfs -o loop,ro,nodev,nosuid "$base/modules.sqfs" /newroot/usr/lib/modules || stop modules
+[ -s /newroot/usr/lib/modules/@RELEASE@/modules.dep ] || stop module-abi
+share() {
+    dir=/run/state/shared/$1
+    dst=/newroot/$2
+    [ -d "$dir" ] && [ ! -L "$dir" ] && [ ! -L "$dst" ] || stop shared
+    mkdir -p "$dst" || stop dst
+    if [ "$1" = home ] && [ ! -d "$dir/lab" ]; then
+        cp -a "$dst/." "$dir/" || stop seed
+    fi
+    mount -o bind "$dir" "$dst" || stop bind
+}
+if [ "$mode" != live ]; then
+    share home home
+    share NetworkManager etc/NetworkManager/system-connections
+    share bluetooth var/lib/bluetooth
+fi
+[ -x /newroot/usr/lib/systemd/systemd ] || stop systemd
+echo 'NI060 root and modules mounted'
+if [ "$mode" = vm ]; then
+    chroot /newroot /usr/bin/apk --no-network info -e phosh || stop phosh
+    chroot /newroot /usr/bin/apk --no-network info -e oriole-system || stop donor
+    echo "NI060 VM PASS $slot"
+    sync
+    poweroff -f
+    stop shutdown
+fi
+umask 022
+for d in sys proc dev run; do mount -o move "/$d" "/newroot/$d" || stop move; done
+exec switch_root /newroot /sbin/init

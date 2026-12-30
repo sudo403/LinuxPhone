@@ -1,0 +1,125 @@
+#!/usr/bin/python3 -IB
+"""NI-06.0 owner CLI. Physical boot is restricted to the independent kit."""
+import os, json, re, subprocess as sp, sys, uuid, ipaddress, hashlib
+from pathlib import Path
+
+root=Path(__file__).resolve().parent
+kit=root/'rescue/kit/nura-run'
+target='10.77.0.2'
+peer='lab@'+target
+commands='check | report | rescue [--dry-run] | stock-plan --archive ZIP | factory-check --archive ZIP | stock-verify | ufs --dry-run | live --dry-run | install | backup | update | rollback | restore | trial | confirm | status | share | connect | shell | logs | diagnose | deploy FILE'
+os.umask(0o077)
+
+def ensure(ok,msg):
+    if not ok: raise ValueError(msg)
+
+def check():
+    sp.run(['sha256sum','--strict','--quiet','-c','SHA256SUMS'],cwd=root,check=True)
+    sp.run([kit,'check'],check=True)
+    print('NI-06.0 · Контрольные суммы совпали. Физическая установка закрыта.')
+
+def ncm():
+    interfaces=[]
+    for path in Path('/sys/class/net').iterdir():
+        if not (path/'device/driver').is_symlink(): continue
+        if (path/'device/driver').resolve().name!='cdc_ncm': continue
+        if (path/'address').read_text().strip()!='02:77:03:00:00:01': continue
+        usb=(path/'device').resolve().parent
+        if (usb/'manufacturer').read_text().strip()=='Nura' and (usb/'product').read_text().strip() in ('NI060 live','NI060 installed'):
+            interfaces.append(path.name)
+    ensure(len(interfaces)==1,'Нужен один NCM NI-06.0')
+    return interfaces[0]
+
+def routes(*args):
+    return json.loads(sp.check_output(['ip','-j','-4','route',*args]))
+
+def share():
+    iface=ncm()
+    for r in routes('show','table','all'):
+        dst=r.get('dst','default')
+        if dst=='default': continue
+        if ipaddress.ip_network(dst,strict=False).overlaps(ipaddress.ip_network('10.77.0.0/29')):
+            raise ValueError('Сеть 10.77.0.0/29 уже используется')
+    ident=str(uuid.uuid4())
+    nm=['nmcli','--wait','15','connection']
+    sp.run([*nm,'add','save','no','type','ethernet','ifname',iface,'con-name','Nura-'+ident[:8],
+            'connection.uuid',ident,'connection.autoconnect','no','ipv4.method','shared',
+            'ipv4.addresses','10.77.0.1/29','ipv4.shared-dhcp-range','10.77.0.3,10.77.0.6',
+            'ipv4.never-default','yes','ipv6.method','disabled','ethernet.cloned-mac-address','preserve'],check=True)
+    try:
+        sp.run([*nm,'up','uuid',ident,'ifname',iface],check=True)
+        input('Нажмите Enter для остановки раздачи. ')
+    finally:
+        sp.run([*nm,'delete','uuid',ident],check=True)
+
+def developer(action,args):
+    if args==['--dry-run']:
+        print('Только NCM NI-06.0, lab, локальное разрешение разблокированного владельца и проверка ключа SSH. Подключения не было.')
+        return
+    if action=='share' and not args:
+        return share()
+    ensure(action!='share' and len(args)==int(action=='deploy'),commands)
+    iface=ncm()
+    route=routes('get',target)
+    ensure(len(route)==1 and route[0].get('dev')==iface and route[0].get('prefsrc')=='10.77.0.1'
+           and not route[0].get('gateway'),'Нет прямого NCM. Запустите share в другом терминале')
+    directory=Path(os.environ['XDG_RUNTIME_DIR'])/'nura060'
+    directory.mkdir(mode=0o700,exist_ok=True)
+    ensure(not directory.is_symlink() and directory.stat().st_uid==os.getuid() and
+           directory.stat().st_mode&0o077==0,'Небезопасный каталог сеанса')
+    hosts=directory/'hosts'
+    key=Path(os.environ.get('NURA_IDENTITY',Path.home()/'.ssh/id_ed25519')).resolve()
+    ensure(key.is_file(),'Укажите свой ключ Ed25519 в NURA_IDENTITY')
+    if action=='connect':
+        row=sp.check_output(['ssh-keyscan','-T','4','-t','ed25519',target],stderr=sp.DEVNULL)
+        ensure(re.fullmatch(rb'10\.77\.0\.2 ssh-ed25519 [A-Za-z0-9+/]{68}\n',row),'Нет корректного ответа SSH')
+        actual=sp.check_output(['ssh-keygen','-lf','-'],input=row).decode().split()[1]
+        ensure(input('Введите SHA256:… сервера с экрана Pixel › ').strip()==actual,'Отпечатки не совпадают')
+        hosts.write_bytes(row)
+    ensure(hosts.is_file(),'Сначала connect и сверка ключа')
+    opts=['-F','/dev/null','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','ConnectTimeout=6',
+          '-o','StrictHostKeyChecking=yes','-o','GlobalKnownHostsFile=/dev/null',
+          '-o','UserKnownHostsFile='+str(hosts),'-o','ClearAllForwardings=yes','-i',str(key)]
+    if action=='deploy':
+        file=Path(args[0]).resolve()
+        ensure(file.is_file() and file.stat().st_size<=1<<30,'Нужен обычный файл до 1 ГиБ')
+        dst='upload-'+uuid.uuid4().hex
+        sp.run(['scp',*opts,'--',file,peer+':'+dst],check=True)
+        print('Файл без запуска в домашнем каталоге lab · '+dst)
+        return
+    remote={'connect':['id -un'],'logs':['journalctl --user -b -p warning --no-pager -n 80'],
+            'diagnose':['uname -r; systemctl is-system-running; nmcli -t -f DEVICE,TYPE,STATE device; df -h /home'],
+            'shell':[]}
+    sp.run(['ssh',*opts,peer,*remote[action]],check=True)
+
+def main(action,*params):
+    args=list(params)
+    if action=='check' and not args: return check()
+    if action=='report' and not args: return print(root/'index.html')
+    if action in ('rescue','recovery','stock-plan','stock-verify','factory-check'):
+        os.execv(kit,[str(kit),'rescue' if action=='recovery' else action,*args])
+    if action in ('install','update','rollback','restore','backup','status','trial','confirm'):
+        if action in ('install','update') and not any(a.startswith('--rootfs') for a in args):
+            slot='A' if action=='install' else 'B'
+            profile=root/('installed-'+slot)
+            if action=='update' and any(x.startswith('--virtual') for x in args):
+                raise ValueError('Для обновления стенда укажите полный набор целевого слота по storage/INSTALLATION.md')
+            args+=['--rootfs',root/'userspace/rootfs.sqfs','--boot',profile/'boot.img','--vendor-boot',
+                   profile/'vendor_boot.img','--modules',root/'native/modules.sqfs','--manifest',profile/'manifest.json']
+        os.execv(sys.executable,[sys.executable,'-IB',root/'storage/nura_storage.py',action,*args])
+    if action in ('connect','deploy','diagnose','logs','shell','share'): return developer(action,args)
+    if action in ('live','ufs'):
+        print('BLOCKED · нужны испытание Rescue, проверка handoff UFS и раннего возврата A2. Загрузка не запущена.')
+        ensure(args==['--dry-run'],'Нет допуска к физическому сеансу')
+        for name,(expected,size) in json.loads((root/action/'images.json').read_text()).items():
+            with (root/action/name).open('rb') as f:
+                ensure(os.fstat(f.fileno()).st_size==size and hashlib.file_digest(f,'sha256').hexdigest()==expected,name)
+        return
+    if action in ('help','--help'): return print(commands)
+    raise ValueError(commands)
+
+if __name__=='__main__':
+    try:
+        main(*(sys.argv[1:] or ['help']))
+    except (OSError,EOFError,KeyError,ValueError,sp.SubprocessError) as e:
+        sys.exit('STOP · '+str(e))
