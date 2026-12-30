@@ -1,0 +1,18 @@
+[connection]
+id=Nura USB
+type=ethernet
+autoconnect=true
+
+[ethernet]
+mac-address=02:77:03:00:00:02
+cloned-mac-address=preserve
+
+[ipv4]
+method=manual
+address1=10.77.0.2/29,10.77.0.1
+dns=10.77.0.1;
+route-metric=600
+dns-priority=600
+
+[ipv6]
+method=disabled

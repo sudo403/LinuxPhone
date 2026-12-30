@@ -1,0 +1,36 @@
+#!/bin/bash
+# Run inside a transient service. KillMode=control-group closes all child sessions.
+set -eu
+umask 077
+[[ $(id -u) = 0 ]]
+[[ -n ${INVOCATION_ID:-} ]] && grep -q "/nura-usb-access.service$" /proc/self/cgroup || exit 1
+sid=$(loginctl show-seat seat0 -p ActiveSession --value)
+unlocked() {
+  [[ -n "$sid" && $(loginctl show-session "$sid" -p Name --value) == lab &&
+     $(loginctl show-session "$sid" -p Active --value) == yes &&
+     $(loginctl show-session "$sid" -p LockedHint --value) == no ]]
+}
+unlocked
+exec 8>/run/nura-usb.lock
+flock -n 8
+install -dm755 /run/nura-ssh /run/sshd
+cd /run/nura-ssh
+cleanup(){
+    if [[ -n ${pid:-} ]]; then kill "$pid" 2>/dev/null || :;fi
+    rm -f client.pub
+}
+trap cleanup EXIT
+read -r type pub trailing
+[[ $type == ssh-ed25519 && $pub =~ ^[A-Za-z0-9+/]{68}$ ]]
+printf '%s %s\n' "$type" "$pub" >client.pub
+ssh-keygen -lf client.pub
+chmod 644 client.pub
+[[ -s server ]] || ssh-keygen -q -t ed25519 -C '' -N '' -f server
+ssh-keygen -lf server.pub
+sshd -t -f /etc/nura-sshd.conf
+/usr/bin/sshd -D -e -f /etc/nura-sshd.conf &
+pid=$!
+for ((i=0; i<900; i++));do
+    unlocked && kill -0 "$pid" && grep -qx configured /sys/class/udc/*/state || break
+    sleep 1
+done

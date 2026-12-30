@@ -1,0 +1,30 @@
+#!/bin/bash
+# Local DRM input only. No serial input, persistent files with plaintext or argv credentials.
+set -eu -o pipefail
+umask 077
+ulimit -c 0
+[[ $(id -u) = 0 && -e /etc/nura-first-login ]] || exit 1
+grep -q '^lab:[!*]' /etc/shadow && grep -q '^maint:[!*]' /etc/shadow || exit 1
+udevadm settle --timeout=20
+read_twice(){
+    local first second
+    while :; do
+        first=$(unl0kr -m "$1")
+        [[ ${#first} -ge "$2" && ${#first} -le 96 && "$first" != *:* &&
+            "$first" != *[[:cntrl:]]* && "$first" != "${login_secret:-}" ]] || continue
+        second=$(unl0kr -m "Confirm $1")
+        if [[ "$first" == "$second" ]]; then
+            credential=$first
+            return
+        fi
+    done
+}
+read_twice "Nura login (lab): PIN or password, 6+ characters" 6
+login_secret=$credential
+read_twice "Admin (maint): separate password, 12+ characters" 12
+printf 'lab:%s\nmaint:%s\n' "$login_secret" "$credential" | busybox chpasswd -c sha512
+unset login_secret credential
+for u in lab maint; do grep -q "^$u:"'\$6\$' /etc/shadow || exit 1; done
+sync /etc/shadow
+rm /etc/nura-first-login
+sync /etc

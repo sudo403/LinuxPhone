@@ -1,0 +1,13 @@
+[Unit]
+Description=Set independent Nura credentials on local display
+After=systemd-udev-trigger.service systemd-modules-load.service
+Before=greetd.service
+ConditionPathExists=/etc/nura-first-login
+
+[Service]
+Type=oneshot
+TimeoutStartSec=infinity
+LimitCORE=0
+ExecStart=/usr/local/sbin/nura-first-login
+StandardOutput=null
+StandardError=null
