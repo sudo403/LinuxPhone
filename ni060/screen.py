@@ -101,11 +101,17 @@ with tempfile.TemporaryDirectory(dir=w) as folder:
                                     with Image.open(t/'desktop.ppm') as im:
                                         if im.size!=(720,1600) or max(im.getpixel((360,y))[0] for y in range(1515,1540))<200:
                                             raise RuntimeError('lock screen not confirmed')
-                                    qmp('send-key',keys=[dict(type='qcode',data='ret')])
-                                    time.sleep(3)
+                                    # Pair press and release in one QMP event batch. An emulated
+                                    # key held across slow rendering generated autorepeat on virt.
+                                    def tap(code):
+                                        qmp('input-send-event',events=[
+                                            dict(type='key',data=dict(down=down,key=dict(type='qcode',data=code)))
+                                            for down in (True,False)])
+                                    tap('ret')
+                                    time.sleep(6)
                                     for ch in [*pin,'ret']:
-                                        qmp('send-key',keys=[dict(type='qcode',data=ch)],**{'hold-time':85})
-                                        time.sleep(.32)
+                                        tap(ch)
+                                        time.sleep(.85)
                                     time.sleep(30)
                                     qmp('screendump',filename='/tmp/q/session.ppm')
                                     Image.open(t/'session.ppm').save(w/'session.png')

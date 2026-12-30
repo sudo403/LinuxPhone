@@ -36,7 +36,7 @@ save(o/'DEPENDENCIES.lock',lock)
 if (o/'reference/gs101-oriole.dtb').read_bytes()!=(o/'native/gs101-oriole.dtb').read_bytes():
     raise ValueError('DTB')
 def config(file):
-    return dict(re.findall('^CONFIG_(\w+)=(.+)$',file.read_text(),re.M))
+    return dict(re.findall(r'^CONFIG_(\w+)=(.+)$',file.read_text(),re.M))
 configs={name:config(p/'outputs'/('oriole-interactive-'+name)/'desktop/kernel.config') for name in ['05.1','05.2']}
 configs.update({'04.4.1':config(p/'work/dependencies/rescue-base/kernel.config'),
     '05.2-WLAN':config(p/'outputs/oriole-interactive-05.2/connectivity/kernel.config'),
